@@ -19,9 +19,10 @@ __pycache__/
 *.pyo
 *.pyd
 
-# Generated figures
-images/*
-!images/.gitkeep
+# Unpublished generated figures
+images/Ag-wsm-ge-gesquare.png
+images/Ag-wsm-ge-square-hole.png
+images/Ag-wsm-ge-square-hole-local-period.png
 
 # Unpublished local examples
 examples/Ag-wsm-ge-gesquare-未发布.py
