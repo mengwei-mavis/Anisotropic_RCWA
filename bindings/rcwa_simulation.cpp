@@ -1,0 +1,1524 @@
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <pybind11/complex.h>
+#include <pybind11/numpy.h>
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
+
+#include "rcwa_binding_utils.hpp"
+#include "rcwa_material_models.hpp"
+#include "rcwa_simulation.hpp"
+
+#include "rcwa/fourier.hpp"
+#include "rcwa/material.hpp"
+#include "rcwa/pattern.hpp"
+#include "rcwa/rcwa_solver.hpp"
+
+namespace py = pybind11;
+
+namespace {
+
+using rcwa::Complex;
+using rcwa::FieldComponent;
+using rcwa::FieldPlane;
+using rcwa::FieldPlaneRequest;
+using rcwa::FieldPlaneResult;
+using rcwa::LatticeTruncation;
+using rcwa::Polarization;
+using rcwa::Real;
+
+using namespace rcwa_py;
+
+template <typename T>
+void write_unaligned(char* row, std::size_t offset, const T& value) {
+    std::memcpy(row + offset, &value, sizeof(T));
+}
+
+void write_numpy_u4(char* row, std::size_t offset, Polarization pol) {
+    std::array<std::uint32_t, 4> text{};
+    switch (pol) {
+    case Polarization::TE:
+        text = {'T', 'E', 0, 0};
+        break;
+    case Polarization::TM:
+        text = {'T', 'M', 0, 0};
+        break;
+    case Polarization::Both:
+        text = {'B', 'o', 't', 'h'};
+        break;
+    }
+    std::memcpy(row + offset, text.data(), sizeof(std::uint32_t) * text.size());
+}
+
+struct Region {
+    enum class Shape {
+        Circle,
+        Rectangle,
+        Polygon,
+    };
+
+    Shape shape{Shape::Circle};
+    std::string material;
+    Real x{};
+    Real y{};
+    Real angle_deg{};
+    Real radius{};
+    Real halfwidth_x{};
+    Real halfwidth_y{};
+    std::vector<rcwa::Vec2> vertices;
+};
+
+struct Layer {
+    enum class Kind {
+        Patterned,
+        Grating,
+    };
+
+    Kind kind{Kind::Patterned};
+    std::string name;
+    Real thickness_um{};
+    std::string background;
+    std::vector<Region> regions;
+    std::string ridge_material;
+    Real fill_factor{1.0};
+    Real grating_period_um{1.0};
+    Real grating_period_y_um{1.0};
+    int sample_count_x{};
+    int sample_count_y{};
+    mutable std::shared_ptr<const rcwa::PrecomputedPeriodicLayer2D> cached_precomputed;
+    mutable std::set<std::string> cached_material_dependencies;
+    mutable std::mutex cache_mutex;
+
+    Layer() = default;
+
+    Layer(std::string layer_name, Real thickness, std::string material)
+        : name(std::move(layer_name)), thickness_um(thickness), background(std::move(material)) {}
+
+    static Layer grating(std::string layer_name,
+                         Real thickness,
+                         std::string ridge,
+                         std::string groove,
+                         Real fill,
+                         Real period,
+                         Real period_y) {
+        Layer layer;
+        layer.kind = Kind::Grating;
+        layer.name = std::move(layer_name);
+        layer.thickness_um = thickness;
+        layer.background = std::move(groove);
+        layer.ridge_material = std::move(ridge);
+        layer.fill_factor = fill;
+        layer.grating_period_um = period;
+        layer.grating_period_y_um = period_y;
+        return layer;
+    }
+
+    Layer(const Layer& other)
+        : kind(other.kind),
+          name(other.name),
+          thickness_um(other.thickness_um),
+          background(other.background),
+          regions(other.regions),
+          ridge_material(other.ridge_material),
+          fill_factor(other.fill_factor),
+          grating_period_um(other.grating_period_um),
+          grating_period_y_um(other.grating_period_y_um),
+          sample_count_x(other.sample_count_x),
+          sample_count_y(other.sample_count_y),
+          cached_precomputed(other.cached_precomputed),
+          cached_material_dependencies(other.cached_material_dependencies) {}
+
+    Layer& operator=(const Layer& other) {
+        if (this == &other) {
+            return *this;
+        }
+        std::scoped_lock lock(cache_mutex, other.cache_mutex);
+        kind = other.kind;
+        name = other.name;
+        thickness_um = other.thickness_um;
+        background = other.background;
+        regions = other.regions;
+        ridge_material = other.ridge_material;
+        fill_factor = other.fill_factor;
+        grating_period_um = other.grating_period_um;
+        grating_period_y_um = other.grating_period_y_um;
+        sample_count_x = other.sample_count_x;
+        sample_count_y = other.sample_count_y;
+        cached_precomputed = other.cached_precomputed;
+        cached_material_dependencies = other.cached_material_dependencies;
+        return *this;
+    }
+
+    Layer(Layer&& other) noexcept
+        : kind(other.kind),
+          name(std::move(other.name)),
+          thickness_um(other.thickness_um),
+          background(std::move(other.background)),
+          regions(std::move(other.regions)),
+          ridge_material(std::move(other.ridge_material)),
+          fill_factor(other.fill_factor),
+          grating_period_um(other.grating_period_um),
+          grating_period_y_um(other.grating_period_y_um),
+          sample_count_x(other.sample_count_x),
+          sample_count_y(other.sample_count_y),
+          cached_precomputed(std::move(other.cached_precomputed)),
+          cached_material_dependencies(std::move(other.cached_material_dependencies)) {}
+
+    Layer& operator=(Layer&& other) noexcept {
+        if (this == &other) {
+            return *this;
+        }
+        std::scoped_lock lock(cache_mutex, other.cache_mutex);
+        kind = other.kind;
+        name = std::move(other.name);
+        thickness_um = other.thickness_um;
+        background = std::move(other.background);
+        regions = std::move(other.regions);
+        ridge_material = std::move(other.ridge_material);
+        fill_factor = other.fill_factor;
+        grating_period_um = other.grating_period_um;
+        grating_period_y_um = other.grating_period_y_um;
+        sample_count_x = other.sample_count_x;
+        sample_count_y = other.sample_count_y;
+        cached_precomputed = std::move(other.cached_precomputed);
+        cached_material_dependencies = std::move(other.cached_material_dependencies);
+        return *this;
+    }
+};
+
+void require_positive_finite(Real value, const char* name) {
+    if (!(value > Real{0.0}) || !std::isfinite(value)) {
+        throw std::invalid_argument(std::string(name) + " must be positive and finite");
+    }
+}
+
+int checked_vertex_count(int count, int multiplier = 1) {
+    if (count < 3 || count > 4096) {
+        throw std::invalid_argument("polygon approximation vertex count must be in [3, 4096]");
+    }
+    if (multiplier > 1 && count > 4096 / multiplier) {
+        throw std::invalid_argument("polygon approximation has too many vertices");
+    }
+    return count;
+}
+
+int checked_slice_count(int count) {
+    if (count < 1 || count > 4096) {
+        throw std::invalid_argument("conical frustum slices must be in [1, 4096]");
+    }
+    return count;
+}
+
+std::vector<rcwa::Vec2> regular_ellipse_vertices(Real radius_x,
+                                                 Real radius_y,
+                                                 int vertices) {
+    require_positive_finite(radius_x, "ellipse radius_x");
+    require_positive_finite(radius_y, "ellipse radius_y");
+    checked_vertex_count(vertices);
+    std::vector<rcwa::Vec2> out;
+    out.reserve(static_cast<std::size_t>(vertices));
+    for (int i = 0; i < vertices; ++i) {
+        const Real t = rcwa::two_pi * static_cast<Real>(i) / static_cast<Real>(vertices);
+        out.push_back({radius_x * std::cos(t), radius_y * std::sin(t)});
+    }
+    return out;
+}
+
+std::vector<rcwa::Vec2> regular_polygon_vertices(int sides, Real radius) {
+    if (sides < 3 || sides > 4096) {
+        throw std::invalid_argument("regular polygon sides must be in [3, 4096]");
+    }
+    require_positive_finite(radius, "regular polygon radius");
+    std::vector<rcwa::Vec2> out;
+    out.reserve(static_cast<std::size_t>(sides));
+    for (int i = 0; i < sides; ++i) {
+        const Real t = rcwa::two_pi * static_cast<Real>(i) / static_cast<Real>(sides);
+        out.push_back({radius * std::cos(t), radius * std::sin(t)});
+    }
+    return out;
+}
+
+std::vector<rcwa::Vec2> rounded_rectangle_vertices(Real halfwidth_x,
+                                                   Real halfwidth_y,
+                                                   Real radius,
+                                                   int vertices_per_corner) {
+    require_positive_finite(halfwidth_x, "rounded rectangle halfwidth_x");
+    require_positive_finite(halfwidth_y, "rounded rectangle halfwidth_y");
+    if (!(radius >= Real{0.0}) || !std::isfinite(radius)) {
+        throw std::invalid_argument("rounded rectangle corner_radius must be finite and non-negative");
+    }
+    const Real max_radius = std::min(halfwidth_x, halfwidth_y);
+    if (radius > max_radius) {
+        throw std::invalid_argument("rounded rectangle corner_radius exceeds the smaller halfwidth");
+    }
+    checked_vertex_count(vertices_per_corner, 4);
+    if (radius == Real{0.0}) {
+        return {
+            {halfwidth_x, halfwidth_y},
+            {-halfwidth_x, halfwidth_y},
+            {-halfwidth_x, -halfwidth_y},
+            {halfwidth_x, -halfwidth_y},
+        };
+    }
+
+    std::vector<rcwa::Vec2> out;
+    out.reserve(static_cast<std::size_t>(4 * vertices_per_corner));
+    const std::array<rcwa::Vec2, 4> centers = {{
+        {halfwidth_x - radius, halfwidth_y - radius},
+        {-halfwidth_x + radius, halfwidth_y - radius},
+        {-halfwidth_x + radius, -halfwidth_y + radius},
+        {halfwidth_x - radius, -halfwidth_y + radius},
+    }};
+    const std::array<Real, 4> start_angles = {{
+        Real{0.0},
+        Real{0.5} * rcwa::pi,
+        rcwa::pi,
+        Real{1.5} * rcwa::pi,
+    }};
+    for (std::size_t corner = 0; corner < centers.size(); ++corner) {
+        for (int i = 0; i < vertices_per_corner; ++i) {
+            const Real t = start_angles[corner] +
+                Real{0.5} * rcwa::pi * static_cast<Real>(i) /
+                    static_cast<Real>(std::max(vertices_per_corner - 1, 1));
+            out.push_back({
+                centers[corner].x + radius * std::cos(t),
+                centers[corner].y + radius * std::sin(t),
+            });
+        }
+    }
+    return out;
+}
+
+std::vector<rcwa::Vec2> capsule_vertices(Real length,
+                                         Real radius,
+                                         int vertices_per_cap) {
+    require_positive_finite(length, "capsule length");
+    require_positive_finite(radius, "capsule radius");
+    if (length < Real{2.0} * radius) {
+        throw std::invalid_argument("capsule length must be at least 2 * radius");
+    }
+    checked_vertex_count(vertices_per_cap, 2);
+    const Real center = Real{0.5} * length - radius;
+    std::vector<rcwa::Vec2> out;
+    out.reserve(static_cast<std::size_t>(2 * vertices_per_cap));
+    for (int i = 0; i < vertices_per_cap; ++i) {
+        const Real t = -Real{0.5} * rcwa::pi +
+            rcwa::pi * static_cast<Real>(i) /
+                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
+        out.push_back({center + radius * std::cos(t), radius * std::sin(t)});
+    }
+    for (int i = 0; i < vertices_per_cap; ++i) {
+        const Real t = Real{0.5} * rcwa::pi +
+            rcwa::pi * static_cast<Real>(i) /
+                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
+        out.push_back({-center + radius * std::cos(t), radius * std::sin(t)});
+    }
+    return out;
+}
+
+class Simulation {
+public:
+    Simulation(py::object lattice,
+               py::object harmonics,
+               py::object orders,
+               std::string truncation)
+        : truncation_(parse_truncation(truncation)) {
+        set_lattice(lattice);
+        configure_harmonics(std::move(harmonics), std::move(orders));
+    }
+
+    void SetMaterial(const std::string& name, py::handle epsilon, py::object mu) {
+        rcwa::Material material;
+        if (!mu.is_none()) {
+            const bool eps_tensor = py::isinstance<py::array>(epsilon);
+            const bool mu_tensor = py::isinstance<py::array>(mu);
+            if (eps_tensor || mu_tensor) {
+                const rcwa::Tensor3 eps = eps_tensor
+                    ? tensor_from_array(epsilon)
+                    : rcwa::Tensor3::isotropic(epsilon.cast<Complex>());
+                const rcwa::Tensor3 muv = mu_tensor
+                    ? tensor_from_array(mu)
+                    : rcwa::Tensor3::isotropic(mu.cast<Complex>());
+                material = rcwa::Material::anisotropic(name, eps, muv);
+            } else {
+                material =
+                    rcwa::Material::constant(name, epsilon.cast<Complex>(), mu.cast<Complex>());
+            }
+            assign_material(name, std::move(material));
+            return;
+        }
+        assign_material(name, material_from_object(epsilon, name));
+    }
+
+    void SetMaterialModel(const std::string& name,
+                          const std::string& model,
+                          py::handle parameters) {
+        assign_material(name, builtin_material_model_from_object(name, model, parameters));
+    }
+
+    void SetSuperstrate(const std::string& material) {
+        require_material(material);
+        superstrate_name_ = material;
+    }
+
+    void SetSubstrate(const std::string& material) {
+        require_material(material);
+        substrate_name_ = material;
+    }
+
+    void AddLayer(const std::string& name, Real thickness_um, const std::string& material) {
+        require_material(material);
+        layers_.emplace_back(name, thickness_um, material);
+    }
+
+    void AddGratingLayer(const std::string& name,
+                         Real thickness_um,
+                         const std::string& ridge_material,
+                         const std::string& groove_material,
+                         Real fill_factor,
+                         py::object period,
+                         py::object period_y) {
+        require_material(ridge_material);
+        require_material(groove_material);
+        require_positive_finite(thickness_um, "grating layer thickness");
+        if (fill_factor < Real{0.0} || fill_factor > Real{1.0} ||
+            !std::isfinite(fill_factor)) {
+            throw std::invalid_argument("grating fill factor must be finite and in [0, 1]");
+        }
+        const Real period_x_um = period.is_none() ? period_x_um_ : period.cast<Real>();
+        const Real period_y_um = period_y.is_none() ? period_y_um_ : period_y.cast<Real>();
+        require_positive_finite(period_x_um, "grating period");
+        require_positive_finite(period_y_um, "grating period_y");
+        layers_.push_back(Layer::grating(
+            name,
+            thickness_um,
+            ridge_material,
+            groove_material,
+            fill_factor,
+            period_x_um,
+            period_y_um));
+    }
+
+    void SetLayer(const std::string& name, Real thickness_um, const std::string& material) {
+        AddLayer(name, thickness_um, material);
+    }
+
+    void SetLayerSampleGrid(const std::string& layer, int sample_count_x, int sample_count_y) {
+        if (sample_count_x <= 0 || sample_count_y <= 0) {
+            throw std::invalid_argument("layer sample counts must be positive");
+        }
+        auto& target = layer_by_name(layer);
+        target.sample_count_x = sample_count_x;
+        target.sample_count_y = sample_count_y;
+        target.cached_precomputed.reset();
+        target.cached_material_dependencies.clear();
+    }
+
+    void AddConicalFrustum(const std::string& name,
+                           Real thickness_um,
+                           const std::string& background,
+                           const std::string& material,
+                           py::object center,
+                           Real bottom_radius,
+                           Real top_radius,
+                           int slices = 32) {
+        require_material(background);
+        require_material(material);
+        require_positive_finite(thickness_um, "conical frustum thickness");
+        if (!(bottom_radius >= Real{0.0}) || !std::isfinite(bottom_radius)) {
+            throw std::invalid_argument(
+                "conical frustum bottom_radius must be finite and non-negative");
+        }
+        if (!(top_radius >= Real{0.0}) || !std::isfinite(top_radius)) {
+            throw std::invalid_argument(
+                "conical frustum top_radius must be finite and non-negative");
+        }
+        const int layer_count = checked_slice_count(slices);
+        if (bottom_radius == Real{0.0} && top_radius == Real{0.0}) {
+            throw std::invalid_argument("conical frustum requires at least one positive radius");
+        }
+
+        const auto c = pair_from_object(center, "Center");
+        const Real slice_thickness = thickness_um / static_cast<Real>(layer_count);
+        for (int i = 0; i < layer_count; ++i) {
+            const Real z_fraction =
+                (static_cast<Real>(i) + Real{0.5}) / static_cast<Real>(layer_count);
+            const Real radius =
+                top_radius + (bottom_radius - top_radius) * z_fraction;
+            const std::string layer_name = name + "_" + std::to_string(i);
+            Layer layer(layer_name, slice_thickness, background);
+            if (radius > Real{0.0}) {
+                Region region;
+                region.shape = Region::Shape::Circle;
+                region.material = material;
+                region.x = c.first;
+                region.y = c.second;
+                region.radius = radius;
+                layer.regions.push_back(std::move(region));
+            }
+            layers_.push_back(std::move(layer));
+        }
+    }
+
+    void AddCone(const std::string& name,
+                 Real thickness_um,
+                 const std::string& background,
+                 const std::string& material,
+                 py::object center,
+                 Real base_radius,
+                 int slices = 32,
+                 bool apex_on_top = true) {
+        require_positive_finite(base_radius, "cone base_radius");
+        const Real bottom_radius = apex_on_top ? base_radius : Real{0.0};
+        const Real top_radius = apex_on_top ? Real{0.0} : base_radius;
+        AddConicalFrustum(
+            name,
+            thickness_um,
+            background,
+            material,
+            std::move(center),
+            bottom_radius,
+            top_radius,
+            slices);
+    }
+
+    void SetRegionCircle(const std::string& layer,
+                         const std::string& material,
+                         py::object center,
+                         Real radius) {
+        require_material(material);
+        auto& target = layer_by_name(layer);
+        const auto c = pair_from_object(center, "Center");
+        Region region;
+        region.shape = Region::Shape::Circle;
+        region.material = material;
+        region.x = c.first;
+        region.y = c.second;
+        region.radius = radius;
+        target.regions.push_back(std::move(region));
+        target.cached_precomputed.reset();
+        target.cached_material_dependencies.clear();
+    }
+
+    void SetRegionRectangle(const std::string& layer,
+                            const std::string& material,
+                            py::object center,
+                            Real angle,
+                            py::object halfwidths) {
+        require_material(material);
+        auto& target = layer_by_name(layer);
+        const auto c = pair_from_object(center, "Center");
+        const auto hw = pair_from_object(halfwidths, "Halfwidths");
+        Region region;
+        region.shape = Region::Shape::Rectangle;
+        region.material = material;
+        region.x = c.first;
+        region.y = c.second;
+        region.angle_deg = angle;
+        region.halfwidth_x = hw.first;
+        region.halfwidth_y = hw.second;
+        target.regions.push_back(std::move(region));
+        target.cached_precomputed.reset();
+        target.cached_material_dependencies.clear();
+    }
+
+    void SetRegionPolygon(const std::string& layer,
+                          const std::string& material,
+                          py::object center,
+                          Real angle,
+                          py::object vertices) {
+        require_material(material);
+        auto& target = layer_by_name(layer);
+        const auto c = pair_from_object(center, "Center");
+        const Real theta = angle * rcwa::pi / 180.0;
+        Region region;
+        region.shape = Region::Shape::Polygon;
+        region.material = material;
+        for (py::handle item : vertices) {
+            const auto v = pair_from_object(py::reinterpret_borrow<py::object>(item), "Vertex");
+            const Real xr = v.first * std::cos(theta) - v.second * std::sin(theta);
+            const Real yr = v.first * std::sin(theta) + v.second * std::cos(theta);
+            region.vertices.push_back({c.first + xr, c.second + yr});
+        }
+        target.regions.push_back(std::move(region));
+        target.cached_precomputed.reset();
+        target.cached_material_dependencies.clear();
+    }
+
+    void add_polygon_region(const std::string& layer,
+                            const std::string& material,
+                            const std::vector<rcwa::Vec2>& vertices) {
+        require_material(material);
+        if (vertices.size() < 3) {
+            throw std::invalid_argument("polygon region must contain at least three vertices");
+        }
+        auto& target = layer_by_name(layer);
+        Region region;
+        region.shape = Region::Shape::Polygon;
+        region.material = material;
+        region.vertices = vertices;
+        target.regions.push_back(std::move(region));
+        target.cached_precomputed.reset();
+        target.cached_material_dependencies.clear();
+    }
+
+    void rotate_last_region_about(const std::string& layer,
+                                  Real center_x,
+                                  Real center_y,
+                                  Real angle_deg) {
+        auto& target = layer_by_name(layer);
+        if (target.regions.empty()) {
+            throw std::logic_error("cannot transform an empty region list");
+        }
+        Region& region = target.regions.back();
+        if (region.shape != Region::Shape::Polygon) {
+            throw std::logic_error("last region is not a polygon");
+        }
+        const Real theta = angle_deg * rcwa::pi / Real{180.0};
+        for (auto& vertex : region.vertices) {
+            const Real xr = vertex.x * std::cos(theta) - vertex.y * std::sin(theta);
+            const Real yr = vertex.x * std::sin(theta) + vertex.y * std::cos(theta);
+            vertex.x = center_x + xr;
+            vertex.y = center_y + yr;
+        }
+    }
+
+    void SetRegionEllipse(const std::string& layer,
+                          const std::string& material,
+                          py::object center,
+                          Real angle,
+                          py::object radii,
+                          int vertices = 96) {
+        const auto c = pair_from_object(center, "Center");
+        const auto r = pair_from_object(radii, "Radii");
+        add_polygon_region(
+            layer,
+            material,
+            regular_ellipse_vertices(r.first, r.second, checked_vertex_count(vertices)));
+        rotate_last_region_about(layer, c.first, c.second, angle);
+    }
+
+    void SetRegionRegularPolygon(const std::string& layer,
+                                 const std::string& material,
+                                 py::object center,
+                                 Real angle,
+                                 int sides,
+                                 Real radius) {
+        const auto c = pair_from_object(center, "Center");
+        add_polygon_region(
+            layer,
+            material,
+            regular_polygon_vertices(sides, radius));
+        rotate_last_region_about(layer, c.first, c.second, angle);
+    }
+
+    void SetRegionTriangle(const std::string& layer,
+                           const std::string& material,
+                           py::object center,
+                           Real angle,
+                           Real radius) {
+        SetRegionRegularPolygon(layer, material, center, angle, 3, radius);
+    }
+
+    void SetRegionCross(const std::string& layer,
+                        const std::string& material,
+                        py::object center,
+                        Real angle,
+                        Real arm_length,
+                        Real arm_width) {
+        require_positive_finite(arm_length, "cross arm_length");
+        require_positive_finite(arm_width, "cross arm_width");
+        if (arm_width > arm_length) {
+            throw std::invalid_argument("cross arm_width must be <= arm_length");
+        }
+        const Real h = Real{0.5} * arm_length;
+        const Real w = Real{0.5} * arm_width;
+        const std::vector<rcwa::Vec2> vertices = {
+            {-w, -h}, {w, -h}, {w, -w}, {h, -w},
+            {h, w}, {w, w}, {w, h}, {-w, h},
+            {-w, w}, {-h, w}, {-h, -w}, {-w, -w},
+        };
+        const auto c = pair_from_object(center, "Center");
+        add_polygon_region(layer, material, vertices);
+        rotate_last_region_about(layer, c.first, c.second, angle);
+    }
+
+    void SetRegionRing(const std::string& layer,
+                       const std::string& material,
+                       const std::string& hole_material,
+                       py::object center,
+                       Real outer_radius,
+                       Real inner_radius) {
+        require_material(hole_material);
+        if (!(outer_radius > inner_radius) || !(inner_radius >= Real{0.0})) {
+            throw std::invalid_argument("ring requires outer_radius > inner_radius >= 0");
+        }
+        SetRegionCircle(layer, material, center, outer_radius);
+        SetRegionCircle(layer, hole_material, center, inner_radius);
+    }
+
+    void SetRegionRoundedRectangle(const std::string& layer,
+                                   const std::string& material,
+                                   py::object center,
+                                   Real angle,
+                                   py::object halfwidths,
+                                   Real corner_radius,
+                                   int vertices_per_corner = 16) {
+        const auto c = pair_from_object(center, "Center");
+        const auto hw = pair_from_object(halfwidths, "Halfwidths");
+        add_polygon_region(
+            layer,
+            material,
+            rounded_rectangle_vertices(
+                hw.first,
+                hw.second,
+                corner_radius,
+                checked_vertex_count(vertices_per_corner, 4)));
+        rotate_last_region_about(layer, c.first, c.second, angle);
+    }
+
+    void SetRegionCapsule(const std::string& layer,
+                          const std::string& material,
+                          py::object center,
+                          Real angle,
+                          Real length,
+                          Real radius,
+                          int vertices_per_cap = 32) {
+        const auto c = pair_from_object(center, "Center");
+        add_polygon_region(
+            layer,
+            material,
+            capsule_vertices(length, radius, checked_vertex_count(vertices_per_cap, 2)));
+        rotate_last_region_about(layer, c.first, c.second, angle);
+    }
+
+    void SetRegionStripe(const std::string& layer,
+                         const std::string& material,
+                         py::object center,
+                         Real angle,
+                         Real width) {
+        require_positive_finite(width, "stripe width");
+        SetRegionRectangle(
+            layer,
+            material,
+            center,
+            angle,
+            py::make_tuple(Real{0.5} * std::hypot(period_x_um_, period_y_um_) + width,
+                           Real{0.5} * width));
+    }
+
+    void SetExcitationPlanewave(py::object angles,
+                                Complex s_amplitude,
+                                Complex p_amplitude,
+                                int order) {
+        if (order != 0) {
+            throw std::invalid_argument("only zero-order incident planewaves are supported");
+        }
+        const auto pair = pair_from_object(angles, "Angles");
+        theta_deg_ = pair.first;
+        phi_deg_ = pair.second;
+        if (std::abs(s_amplitude) > 0.0 && std::abs(p_amplitude) > 0.0) {
+            polarization_ = Polarization::Both;
+        } else if (std::abs(p_amplitude) > 0.0) {
+            polarization_ = Polarization::TM;
+        } else {
+            polarization_ = Polarization::TE;
+        }
+    }
+
+    void SetFrequency(Real frequency) {
+        if (!(frequency > 0.0)) {
+            throw std::invalid_argument("frequency must be positive");
+        }
+        wavelength_um_ = Real{1.0} / frequency;
+    }
+
+    void SetWavelength(Real wavelength_um) {
+        if (!(wavelength_um > 0.0)) {
+            throw std::invalid_argument("wavelength must be positive");
+        }
+        wavelength_um_ = wavelength_um;
+    }
+
+    void SetLatticeTruncation(const std::string& truncation) {
+        truncation_ = parse_truncation(truncation);
+        clear_cached_layers();
+    }
+
+    void SetHarmonics(int harmonic_count) {
+        harmonic_count_ = harmonic_count;
+        harmonic_count_mode_ = true;
+        order_x_ = 0;
+        order_y_ = 0;
+        clear_cached_layers();
+    }
+
+    void SetHarmonicOrders(int order_x, int order_y) {
+        harmonic_count_ = 0;
+        harmonic_count_mode_ = false;
+        order_x_ = order_x;
+        order_y_ = order_y;
+        clear_cached_layers();
+    }
+
+    py::array GetPowerFlux(py::object layer_name, Real z_offset) const {
+        (void)layer_name;
+        (void)z_offset;
+        const auto result = solve_one(polarization_);
+        py::array_t<Real> out({2});
+        auto view = out.mutable_unchecked<1>();
+        view(0) = result.R_total;
+        view(1) = result.T_total;
+        return out;
+    }
+
+    py::array GetSpectrum(py::object wavelengths, py::object polarizations, int workers) const {
+        const auto wavelength_values = vector_from_array(wavelengths);
+        const auto pols = polarizations_from_object(polarizations);
+        if (wavelength_values.empty() || pols.empty()) {
+            return spectrum_totals_array({}, pols);
+        }
+        const int worker_count = normalized_worker_count(workers, wavelength_values.size());
+        std::vector<rcwa::SpectrumTotalsResult> results;
+
+        {
+            py::gil_scoped_release release;
+            const Real reference_wavelength =
+                wavelength_values.empty() ? wavelength_um_ : wavelength_values.front();
+            auto solver = make_batch_solver(reference_wavelength, polarization_);
+            results = solver.solve_spectrum_batch_totals_only(
+                wavelength_values,
+                pols,
+                worker_count);
+        }
+
+        return spectrum_totals_array(results, pols);
+    }
+
+    py::array GetSpectrumForAngles(py::object wavelengths,
+                                   py::object angles,
+                                   py::object polarizations,
+                                   Real phi_deg,
+                                   int workers) const {
+        const auto wavelength_values = vector_from_array(wavelengths);
+        const auto theta_values = vector_from_array(angles);
+        const auto pols = polarizations_from_object(polarizations);
+        if (wavelength_values.empty() || theta_values.empty() || pols.empty()) {
+            return spectrum_totals_array({}, pols);
+        }
+        const std::size_t job_count = wavelength_values.size() * theta_values.size();
+        const int worker_count = normalized_worker_count(workers, job_count);
+        std::vector<rcwa::SpectrumTotalsResult> results(job_count * pols.size());
+
+        {
+            py::gil_scoped_release release;
+            const Real reference_wavelength = wavelength_values.front();
+            auto solver = make_batch_solver(reference_wavelength, polarization_);
+            results = solver.solve_spectrum_batch_totals_for_angles(
+                theta_values,
+                phi_deg,
+                wavelength_values,
+                pols,
+                worker_count);
+        }
+
+        return spectrum_totals_array(results, pols);
+    }
+
+    py::array GetFieldPlane(Real wavelength_um,
+                            const std::string& polarization,
+                            Real theta_deg,
+                            Real phi_deg,
+                            py::object components,
+                            const std::string& plane,
+                            Real u_min_um,
+                            Real u_max_um,
+                            int u_points,
+                            Real v_min_um,
+                            Real v_max_um,
+                            int v_points,
+                            Real fixed_um,
+                            int workers) const {
+        auto solver = make_solver(wavelength_um, parse_polarization(polarization));
+        solver.set_incidence(theta_deg, phi_deg);
+        FieldPlaneRequest request;
+        request.plane = parse_field_plane(plane);
+        request.u_min_um = u_min_um;
+        request.u_max_um = u_max_um;
+        request.u_points = u_points;
+        request.v_min_um = v_min_um;
+        request.v_max_um = v_max_um;
+        request.v_points = v_points;
+        request.fixed_um = fixed_um;
+        request.workers = normalized_worker_count(
+            workers,
+            static_cast<std::size_t>(std::max(u_points, 1)) *
+                static_cast<std::size_t>(std::max(v_points, 1)));
+        request.components.clear();
+        for (py::handle component : components) {
+            request.components.push_back(parse_field_component(component.cast<std::string>()));
+        }
+        FieldPlaneResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solve_field_plane(request);
+        }
+        return field_plane_array(polarization, result);
+    }
+
+private:
+    void set_lattice(py::object lattice) {
+        if (py::isinstance<py::float_>(lattice) || py::isinstance<py::int_>(lattice)) {
+            period_x_um_ = lattice.cast<Real>();
+            period_y_um_ = period_x_um_;
+            return;
+        }
+        const auto pair = pair_from_object(lattice, "Lattice");
+        period_x_um_ = pair.first;
+        period_y_um_ = pair.second;
+    }
+
+    void configure_harmonics(py::object harmonics, py::object orders) {
+        if (!orders.is_none()) {
+            const auto pair = pair_from_object(std::move(orders), "Orders");
+            SetHarmonicOrders(static_cast<int>(pair.first), static_cast<int>(pair.second));
+            return;
+        }
+        if (harmonics.is_none()) {
+            SetHarmonics(1);
+            return;
+        }
+        SetHarmonics(harmonics.cast<int>());
+    }
+
+    rcwa::HarmonicBasis harmonic_basis() const {
+        return harmonic_count_mode_
+            ? rcwa::make_harmonic_basis_count(harmonic_count_, truncation_)
+            : rcwa::make_harmonic_basis_orders(order_x_, order_y_, truncation_);
+    }
+
+    static std::pair<Real, Real> pair_from_object(py::object obj, const char* name) {
+        py::sequence seq = py::reinterpret_borrow<py::sequence>(obj);
+        if (seq.size() != 2) {
+            throw std::invalid_argument(std::string(name) + " must contain two values");
+        }
+        return {seq[0].cast<Real>(), seq[1].cast<Real>()};
+    }
+
+    static std::vector<Real> vector_from_array(py::handle values) {
+        py::array_t<Real, py::array::c_style | py::array::forcecast> arr(
+            py::reinterpret_borrow<py::object>(values));
+        const auto view = arr.unchecked<1>();
+        std::vector<Real> out(static_cast<std::size_t>(view.shape(0)));
+        for (py::ssize_t i = 0; i < view.shape(0); ++i) {
+            out[static_cast<std::size_t>(i)] = view(i);
+        }
+        return out;
+    }
+
+    static std::vector<Polarization> polarizations_from_object(py::handle obj) {
+        if (obj.is_none()) {
+            return {Polarization::TE};
+        }
+        if (py::isinstance<py::str>(obj)) {
+            return {parse_polarization(obj.cast<std::string>())};
+        }
+        std::vector<Polarization> out;
+        for (py::handle item : obj) {
+            out.push_back(parse_polarization(item.cast<std::string>()));
+        }
+        return out;
+    }
+
+    template <typename SpectrumRow>
+    static py::array spectrum_array_impl(const std::vector<SpectrumRow>& results,
+                                         const std::vector<Polarization>& polarizations) {
+        py::dtype dtype = make_dtype({
+            {"lambda_um", "f8"},
+            {"pol", "U4"},
+            {"theta_deg", "f8"},
+            {"phi_deg", "f8"},
+            {"harmonics", "i4"},
+            {"R0", "f8"},
+            {"T0", "f8"},
+            {"R", "f8"},
+            {"T", "f8"},
+            {"A", "f8"},
+            {"conservation", "f8"},
+        });
+        py::array out = make_structured_array(dtype, results.size());
+        const std::size_t pol_count = polarizations.empty() ? std::size_t{1} : polarizations.size();
+        py::buffer_info buffer = out.request();
+        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
+        char* data = static_cast<char*>(buffer.ptr);
+        for (std::size_t i = 0; i < results.size(); ++i) {
+            const auto& result = results[i];
+            const Polarization pol = polarizations.empty()
+                ? Polarization::TE
+                : polarizations[i % pol_count];
+            char* row = data + i * stride;
+            write_unaligned(row, 0, static_cast<double>(result.wavelength_um));
+            write_numpy_u4(row, 8, pol);
+            write_unaligned(row, 24, static_cast<double>(result.theta_deg));
+            write_unaligned(row, 32, static_cast<double>(result.phi_deg));
+            write_unaligned(row, 40, static_cast<std::int32_t>(result.N));
+            write_unaligned(row, 44, static_cast<double>(result.R0));
+            write_unaligned(row, 52, static_cast<double>(result.T0));
+            write_unaligned(row, 60, static_cast<double>(result.R_total));
+            write_unaligned(row, 68, static_cast<double>(result.T_total));
+            write_unaligned(row, 76, static_cast<double>(
+                1.0 - result.R_total - result.T_total));
+            write_unaligned(row, 84, static_cast<double>(result.conservation));
+        }
+        return out;
+    }
+
+    static py::array spectrum_totals_array(
+        const std::vector<rcwa::SpectrumTotalsResult>& results,
+        const std::vector<Polarization>& polarizations) {
+        return spectrum_array_impl(results, polarizations);
+    }
+
+    static py::array field_plane_array(const std::string& pol, const FieldPlaneResult& result) {
+        py::dtype dtype = make_dtype({
+            {"lambda_um", "f8"},
+            {"pol", "U4"},
+            {"theta_deg", "f8"},
+            {"phi_deg", "f8"},
+            {"plane", "U2"},
+            {"component", "U4"},
+            {"iu", "i4"},
+            {"iv", "i4"},
+            {"layer_index", "i4"},
+            {"x_um", "f8"},
+            {"y_um", "f8"},
+            {"z_um", "f8"},
+            {"z_local_um", "f8"},
+            {"value_re", "f8"},
+            {"value_im", "f8"},
+            {"magnitude", "f8"},
+        });
+        py::array out = make_structured_array(dtype, result.samples.size());
+        py::object arr = py::reinterpret_borrow<py::object>(out);
+        for (std::size_t i = 0; i < result.samples.size(); ++i) {
+            const auto& sample = result.samples[i];
+            arr.attr("__setitem__")(
+                i,
+                py::make_tuple(
+                    result.wavelength_um,
+                    pol,
+                    result.theta_deg,
+                    result.phi_deg,
+                    rcwa::field_plane_name(result.plane),
+                    rcwa::field_component_name(sample.component),
+                    sample.iu,
+                    sample.iv,
+                    sample.layer_index,
+                    sample.x_um,
+                    sample.y_um,
+                    sample.z_um,
+                    sample.z_local_um,
+                    std::real(sample.value),
+                    std::imag(sample.value),
+                    sample.magnitude));
+        }
+        return out;
+    }
+
+    const rcwa::Material& require_material(const std::string& name) const {
+        const auto it = materials_.find(name);
+        if (it == materials_.end()) {
+            throw std::invalid_argument("unknown material: " + name);
+        }
+        return it->second;
+    }
+
+    Layer& layer_by_name(const std::string& name) {
+        for (auto& layer : layers_) {
+            if (layer.name == name) {
+                return layer;
+            }
+        }
+        throw std::invalid_argument("unknown layer: " + name);
+    }
+
+    void clear_cached_layers() {
+        for (auto& layer : layers_) {
+            layer.cached_precomputed.reset();
+            layer.cached_material_dependencies.clear();
+        }
+    }
+
+    bool material_is_dispersive(const std::string& name) const {
+        return require_material(name).is_dispersive();
+    }
+
+    bool layer_depends_on_dispersive_material(const Layer& layer) const {
+        if (layer.kind == Layer::Kind::Grating) {
+            return material_is_dispersive(layer.background) ||
+                   material_is_dispersive(layer.ridge_material);
+        }
+        if (material_is_dispersive(layer.background)) {
+            return true;
+        }
+        for (const auto& region : layer.regions) {
+            if (material_is_dispersive(region.material)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void assign_material(const std::string& name, rcwa::Material material) {
+        const auto old = materials_.find(name);
+        if (old != materials_.end() &&
+            old->second.is_dispersive() == material.is_dispersive() &&
+            materials_identical_at_reference_wavelength(old->second, material)) {
+            old->second = std::move(material);
+            return;
+        }
+        materials_[name] = std::move(material);
+        invalidate_layers_using_material(name);
+    }
+
+    void invalidate_layers_using_material(const std::string& material) {
+        for (auto& layer : layers_) {
+            if (layer.cached_precomputed &&
+                layer.cached_material_dependencies.find(material) ==
+                    layer.cached_material_dependencies.end()) {
+                continue;
+            }
+            if (layer.background == material) {
+                layer.cached_precomputed.reset();
+                layer.cached_material_dependencies.clear();
+                continue;
+            }
+            if (layer.ridge_material == material) {
+                layer.cached_precomputed.reset();
+                layer.cached_material_dependencies.clear();
+                continue;
+            }
+            for (const auto& region : layer.regions) {
+                if (region.material == material) {
+                    layer.cached_precomputed.reset();
+                    layer.cached_material_dependencies.clear();
+                    break;
+                }
+            }
+        }
+    }
+
+    rcwa::PatternRegion pattern_region_from_region(const Region& region) const {
+        switch (region.shape) {
+        case Region::Shape::Circle:
+            return rcwa::PatternRegion::circle(
+                require_material(region.material),
+                {region.x, region.y},
+                region.radius);
+        case Region::Shape::Rectangle:
+            return rcwa::PatternRegion::rectangle(
+                require_material(region.material),
+                {region.x, region.y},
+                region.angle_deg,
+                {region.halfwidth_x, region.halfwidth_y});
+        case Region::Shape::Polygon: {
+            rcwa::PatternRegion out;
+            out.shape = rcwa::PatternRegionShape::Polygon;
+            out.material = require_material(region.material);
+            out.center = {0.0, 0.0};
+            out.vertices = region.vertices;
+            return out;
+        }
+        }
+        throw std::invalid_argument("unsupported pattern region shape");
+    }
+
+    rcwa::GratingLayer grating_layer(const Layer& layer) const {
+        rcwa::GratingLayer out;
+        out.material_ridge = require_material(layer.ridge_material);
+        out.material_groove = require_material(layer.background);
+        out.fill_factor = layer.fill_factor;
+        out.period_um = layer.grating_period_um;
+        out.period_y_um = layer.grating_period_y_um;
+        out.thickness_um = layer.thickness_um;
+        return out;
+    }
+
+    rcwa::PatternedLayer2D patterned_layer(const Layer& layer) const {
+        rcwa::PatternedLayer2D out;
+        out.background = require_material(layer.background);
+        out.period_x_um = period_x_um_;
+        out.period_y_um = period_y_um_;
+        out.thickness_um = layer.thickness_um;
+        out.sample_count_x = layer.sample_count_x > 0 ? layer.sample_count_x :
+            sample_count_for_basis();
+        out.sample_count_y = layer.sample_count_y > 0 ? layer.sample_count_y :
+            sample_count_for_basis();
+        out.prefer_analytic = true;
+        out.regions.reserve(layer.regions.size());
+        for (const auto& region : layer.regions) {
+            out.regions.push_back(pattern_region_from_region(region));
+        }
+        return out;
+    }
+
+    std::shared_ptr<const rcwa::PrecomputedPeriodicLayer2D> precompute_layer(
+        const Layer& layer,
+        Real wavelength_um) const {
+        const bool wavelength_independent = !layer_depends_on_dispersive_material(layer);
+        if (wavelength_independent) {
+            std::lock_guard<std::mutex> lock(layer.cache_mutex);
+            if (!layer.cached_precomputed) {
+                layer.cached_precomputed = std::make_shared<const rcwa::PrecomputedPeriodicLayer2D>(
+                    rcwa::precompute_patterned_layer_2d(
+                        patterned_layer(layer),
+                        harmonic_basis(),
+                        wavelength_um));
+                layer.cached_material_dependencies.clear();
+                layer.cached_material_dependencies.insert(layer.background);
+                for (const auto& region : layer.regions) {
+                    layer.cached_material_dependencies.insert(region.material);
+                }
+            }
+            return layer.cached_precomputed;
+        }
+
+        return std::make_shared<const rcwa::PrecomputedPeriodicLayer2D>(
+            rcwa::precompute_patterned_layer_2d(
+                patterned_layer(layer),
+                harmonic_basis(),
+                wavelength_um));
+    }
+
+    int sample_count_for_basis() const {
+        const auto basis = harmonic_basis();
+        const int required_x = 4 * basis.order_x + 1;
+        const int required_y = 4 * basis.order_y + 1;
+        // Curved 2D boundaries such as circular holes need substantially denser
+        // spatial sampling than the strict convolution-aliasing lower bound.
+        // Use a conservative grid tied to the retained basis span so patterned
+        // examples converge more like reference RCWA setups.
+        const int recommended_x = 8 * basis.order_x + 1;
+        const int recommended_y = 8 * basis.order_y + 1;
+        return std::max({required_x, required_y, recommended_x, recommended_y, 65});
+    }
+
+    rcwa::RcwaSolver make_solver(Real wavelength_um, Polarization pol) const {
+        return make_solver_impl(wavelength_um, pol, false);
+    }
+
+    rcwa::RcwaSolver make_batch_solver(Real reference_wavelength_um, Polarization pol) const {
+        return make_solver_impl(reference_wavelength_um, pol, true);
+    }
+
+    rcwa::RcwaSolver make_solver_impl(
+        Real wavelength_um,
+        Polarization pol,
+        bool defer_dispersive_patterned_layers) const {
+        rcwa::RcwaSolver solver;
+        solver.set_wavelength(wavelength_um);
+        solver.set_incidence(theta_deg_, phi_deg_);
+        if (harmonic_count_mode_) {
+            solver.set_harmonic_count(harmonic_count_, truncation_);
+        } else {
+            solver.set_harmonic_orders(order_x_, order_y_, truncation_);
+        }
+        solver.set_polarization(pol);
+        solver.set_superstrate(require_material(superstrate_name_));
+        solver.set_substrate(require_material(substrate_name_));
+        for (const auto& layer : layers_) {
+            if (layer.kind == Layer::Kind::Grating) {
+                if (layer.fill_factor <= Real{0.0}) {
+                    solver.add_uniform_layer(require_material(layer.background), layer.thickness_um);
+                } else if (layer.fill_factor >= Real{1.0} ||
+                           layer.ridge_material == layer.background) {
+                    solver.add_uniform_layer(
+                        require_material(layer.ridge_material), layer.thickness_um);
+                } else {
+                    solver.add_grating_layer(grating_layer(layer));
+                }
+            } else if (layer.regions.empty()) {
+                solver.add_uniform_layer(require_material(layer.background), layer.thickness_um);
+            } else if (defer_dispersive_patterned_layers &&
+                       layer_depends_on_dispersive_material(layer)) {
+                solver.add_patterned_layer_2d(patterned_layer(layer));
+            } else {
+                solver.add_precomputed_periodic_layer_2d(precompute_layer(layer, wavelength_um));
+            }
+        }
+        return solver;
+    }
+
+    rcwa::SpectrumResult solve_one(Polarization pol) const {
+        auto solver = make_solver(wavelength_um_, pol);
+        return solver.solve_spectrum_only();
+    }
+
+    Real period_x_um_{1.0};
+    Real period_y_um_{1.0};
+    int harmonic_count_{1};
+    int order_x_{0};
+    int order_y_{0};
+    bool harmonic_count_mode_{true};
+    LatticeTruncation truncation_{LatticeTruncation::Circular};
+    Real wavelength_um_{1.0};
+    Real theta_deg_{0.0};
+    Real phi_deg_{0.0};
+    Polarization polarization_{Polarization::TE};
+    std::map<std::string, rcwa::Material> materials_{{"Vacuum", rcwa::Material::vacuum()}};
+    std::string superstrate_name_{"Vacuum"};
+    std::string substrate_name_{"Vacuum"};
+    std::vector<Layer> layers_;
+};
+
+py::array wavelength_grid(Real start_um, Real stop_um, int points) {
+    if (points <= 0) {
+        throw std::invalid_argument("points must be positive");
+    }
+    py::array_t<Real> out(static_cast<py::ssize_t>(points));
+    auto view = out.mutable_unchecked<1>();
+    if (points == 1) {
+        view(0) = start_um;
+        return out;
+    }
+    for (int i = 0; i < points; ++i) {
+        const Real t = static_cast<Real>(i) / static_cast<Real>(points - 1);
+        view(i) = start_um + (stop_um - start_um) * t;
+    }
+    return out;
+}
+
+Simulation New(py::object lattice,
+               py::object harmonics,
+               py::object orders,
+               const std::string& truncation) {
+    return Simulation(std::move(lattice), std::move(harmonics), std::move(orders), truncation);
+}
+
+} // namespace
+
+void bind_rcwa_cpp(py::module_& m) {
+    py::class_<Simulation>(m, "Simulation")
+        .def("SetMaterial",
+             &Simulation::SetMaterial,
+             py::arg("Name"),
+             py::arg("Epsilon"),
+             py::arg("Mu") = py::none())
+        .def("SetMaterialModel",
+             [](Simulation& self,
+                const std::string& name,
+                const std::string& model,
+                py::object parameters) {
+                 self.SetMaterialModel(name, model, parameters);
+             },
+             py::arg("Name"),
+             py::arg("Model"),
+             py::arg("Parameters") = py::none())
+        .def("SetSuperstrate", &Simulation::SetSuperstrate, py::arg("Material"))
+        .def("SetSubstrate", &Simulation::SetSubstrate, py::arg("Material"))
+        .def("AddLayer",
+             &Simulation::AddLayer,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("Material"))
+        .def("AddGratingLayer",
+             &Simulation::AddGratingLayer,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("RidgeMaterial"),
+             py::arg("GrooveMaterial"),
+             py::arg("FillFactor"),
+             py::arg("Period") = py::none(),
+             py::arg("PeriodY") = py::none())
+        .def("SetLayer",
+             &Simulation::SetLayer,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("Material"))
+        .def("SetLayerSampleGrid",
+             &Simulation::SetLayerSampleGrid,
+             py::arg("Layer"),
+             py::arg("SampleCountX"),
+             py::arg("SampleCountY"))
+        .def("AddConicalFrustum",
+             &Simulation::AddConicalFrustum,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("Background"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("BottomRadius"),
+             py::arg("TopRadius"),
+             py::arg("Slices") = 32)
+        .def("AddCone",
+             &Simulation::AddCone,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("Background"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("BaseRadius"),
+             py::arg("Slices") = 32,
+             py::arg("ApexOnTop") = true)
+        .def("SetRegionCircle",
+             &Simulation::SetRegionCircle,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Radius"))
+        .def("SetRegionRectangle",
+             &Simulation::SetRegionRectangle,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Halfwidths"))
+        .def("SetRegionPolygon",
+             &Simulation::SetRegionPolygon,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Vertices"))
+        .def("SetRegionEllipse",
+             &Simulation::SetRegionEllipse,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Radii"),
+             py::arg("Vertices") = 96)
+        .def("SetRegionRegularPolygon",
+             &Simulation::SetRegionRegularPolygon,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Sides"),
+             py::arg("Radius"))
+        .def("SetRegionTriangle",
+             &Simulation::SetRegionTriangle,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Radius"))
+        .def("SetRegionCross",
+             &Simulation::SetRegionCross,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("ArmLength"),
+             py::arg("ArmWidth"))
+        .def("SetRegionRing",
+             &Simulation::SetRegionRing,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("HoleMaterial"),
+             py::arg("Center"),
+             py::arg("OuterRadius"),
+             py::arg("InnerRadius"))
+        .def("SetRegionRoundedRectangle",
+             &Simulation::SetRegionRoundedRectangle,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Halfwidths"),
+             py::arg("CornerRadius"),
+             py::arg("VerticesPerCorner") = 16)
+        .def("SetRegionCapsule",
+             &Simulation::SetRegionCapsule,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Length"),
+             py::arg("Radius"),
+             py::arg("VerticesPerCap") = 32)
+        .def("SetRegionStripe",
+             &Simulation::SetRegionStripe,
+             py::arg("Layer"),
+             py::arg("Material"),
+             py::arg("Center"),
+             py::arg("Angle"),
+             py::arg("Width"))
+        .def("SetExcitationPlanewave",
+             &Simulation::SetExcitationPlanewave,
+             py::arg("Angles"),
+             py::arg("sAmplitude") = Complex{1.0, 0.0},
+             py::arg("pAmplitude") = Complex{0.0, 0.0},
+             py::arg("Order") = 0)
+        .def("SetFrequency", &Simulation::SetFrequency, py::arg("Frequency"))
+        .def("SetWavelength", &Simulation::SetWavelength, py::arg("Wavelength"))
+        .def("SetLatticeTruncation",
+             &Simulation::SetLatticeTruncation,
+             py::arg("LatticeTruncation"))
+        .def("SetHarmonics", &Simulation::SetHarmonics, py::arg("Harmonics"))
+        .def("SetHarmonicOrders",
+             &Simulation::SetHarmonicOrders,
+             py::arg("OrderX"),
+             py::arg("OrderY"))
+        .def("GetPowerFlux",
+             &Simulation::GetPowerFlux,
+             py::arg("Layer") = py::none(),
+             py::arg("zOffset") = 0.0)
+        .def("GetSpectrum",
+             &Simulation::GetSpectrum,
+             py::arg("Wavelengths"),
+             py::arg("Polarizations") = py::none(),
+             py::arg("Workers") = 1)
+        .def("GetSpectrumForAngles",
+             &Simulation::GetSpectrumForAngles,
+             py::arg("Wavelengths"),
+             py::arg("Angles"),
+             py::arg("Polarizations") = py::none(),
+             py::arg("Phi") = 0.0,
+             py::arg("Workers") = 1)
+        .def("GetFieldPlane",
+             &Simulation::GetFieldPlane,
+             py::arg("Wavelength"),
+             py::arg("Polarization"),
+             py::arg("Theta"),
+             py::arg("Phi"),
+             py::arg("Components"),
+             py::arg("Plane"),
+             py::arg("u_min_um"),
+             py::arg("u_max_um"),
+             py::arg("u_points"),
+             py::arg("v_min_um"),
+             py::arg("v_max_um"),
+             py::arg("v_points"),
+             py::arg("fixed_um"),
+             py::arg("Workers") = 1);
+
+    m.def(
+        "New",
+        &New,
+        py::arg("Lattice"),
+        py::arg("Harmonics") = py::int_(1),
+        py::arg("Orders") = py::none(),
+        py::arg("LatticeTruncation") = "Circular",
+        "Create an S4-style RCWA simulation. Use Harmonics=100 or Orders=(8, 8); "
+        "circular truncation is the default.");
+
+    m.def("wavelength_grid", &wavelength_grid, py::arg("start_um"), py::arg("stop_um"), py::arg("points"));
+}

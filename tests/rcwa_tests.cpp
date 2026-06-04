@@ -1,0 +1,1497 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "rcwa/rcwa_solver.hpp"
+
+namespace {
+
+double airy_reflectance(double n0,
+                        double n1,
+                        double n2,
+                        double thickness_um,
+                        double wavelength_um) {
+    using C = std::complex<double>;
+    const C r01 = (n0 - n1) / (n0 + n1);
+    const C r12 = (n1 - n2) / (n1 + n2);
+    const C phase = std::exp(C{0.0, 4.0 * rcwa::pi * n1 * thickness_um / wavelength_um});
+    const C r = (r01 + r12 * phase) / (C{1.0, 0.0} + r01 * r12 * phase);
+    return std::norm(r);
+}
+
+double airy_reflectance_oblique(double n0,
+                                double n1,
+                                double n2,
+                                double thickness_um,
+                                double wavelength_um,
+                                double theta_deg,
+                                rcwa::Polarization pol) {
+    using C = std::complex<double>;
+    const double theta = theta_deg * rcwa::pi / 180.0;
+    const C sin0 = std::sin(theta);
+    const auto cos_in = [&](double n) {
+        const C ratio = C{n0 / n, 0.0} * sin0;
+        return std::sqrt(C{1.0, 0.0} - ratio * ratio);
+    };
+    const C cos0 = std::cos(theta);
+    const C cos1 = cos_in(n1);
+    const C cos2 = cos_in(n2);
+    const auto admittance = [&](double n, C c) {
+        return pol == rcwa::Polarization::TE ? C{n, 0.0} * c : C{n, 0.0} / c;
+    };
+    const C y0 = admittance(n0, cos0);
+    const C y1 = admittance(n1, cos1);
+    const C y2 = admittance(n2, cos2);
+    const C r01 = (y0 - y1) / (y0 + y1);
+    const C r12 = (y1 - y2) / (y1 + y2);
+    const C phase = std::exp(C{0.0, 4.0 * rcwa::pi * n1 *
+                                      thickness_um / wavelength_um} * cos1);
+    const C r = (r01 + r12 * phase) / (C{1.0, 0.0} + r01 * r12 * phase);
+    return std::norm(r);
+}
+
+double fresnel_reflectance(double n0,
+                           double n1,
+                           double theta_deg,
+                           rcwa::Polarization pol) {
+    return airy_reflectance_oblique(n0, n1, n1, 0.0, 1.0, theta_deg, pol);
+}
+
+template <typename Fn>
+bool throws_containing(Fn&& fn, const std::string& needle) {
+    try {
+        fn();
+    } catch (const std::exception& e) {
+        return std::string(e.what()).find(needle) != std::string::npos;
+    }
+    return false;
+}
+
+void require_matrix_close(const rcwa::Matrix& a,
+                          const rcwa::Matrix& b,
+                          double margin) {
+    REQUIRE(a.rows() == b.rows());
+    REQUIRE(a.cols() == b.cols());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        REQUIRE(std::abs(a.data()[i] - b.data()[i]) <= margin);
+    }
+}
+
+} // namespace
+
+TEST_CASE("third-party numerical backends are active") {
+    using namespace rcwa;
+
+    REQUIRE(fourier_uses_fftw());
+    REQUIRE(std::string(linear_algebra_backend_detail()).find("LAPACKE") != std::string::npos);
+    REQUIRE(std::string(matrix_multiply_backend_detail()).find("CBLAS") != std::string::npos);
+
+    Matrix A(2, 2);
+    A(0, 0) = {2.0, 0.0};
+    A(0, 1) = {1.0, 1.0};
+    A(1, 0) = {0.0, -1.0};
+    A(1, 1) = {3.0, 0.0};
+    Matrix B(2, 1);
+    B(0, 0) = {1.0, 0.0};
+    B(1, 0) = {2.0, -1.0};
+    const Matrix X = solve_linear(A, B);
+    const Matrix residual = A * X - B;
+    REQUIRE(max_abs(residual) < 1e-11);
+
+    Matrix D(2, 2);
+    D(0, 0) = {1.0, 0.0};
+    D(1, 1) = {2.0, 0.0};
+    const auto eig_result = eig(D);
+    REQUIRE(eig_result.values.size() == 2);
+    REQUIRE(eig_result.vectors.rows() == 2);
+    REQUIRE(eig_result.vectors.cols() == 2);
+
+    Matrix C(2, 3);
+    C(0, 0) = {1.0, 0.0};
+    C(0, 1) = {2.0, -1.0};
+    C(0, 2) = {0.5, 0.25};
+    C(1, 0) = {-1.0, 0.5};
+    C(1, 1) = {0.0, 2.0};
+    C(1, 2) = {3.0, -0.5};
+    Matrix Dm(3, 2);
+    Dm(0, 0) = {0.25, 0.5};
+    Dm(0, 1) = {2.0, 0.0};
+    Dm(1, 0) = {-1.0, 0.0};
+    Dm(1, 1) = {0.0, 1.0};
+    Dm(2, 0) = {0.5, -0.25};
+    Dm(2, 1) = {-0.5, 0.5};
+    const Matrix CD = C * Dm;
+    REQUIRE(CD.rows() == 2);
+    REQUIRE(CD.cols() == 2);
+    REQUIRE(std::abs(CD(0, 0) - Complex{-1.4375, 1.5}) == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(CD(0, 1) - Complex{2.625, 2.125}) == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(CD(1, 0) - Complex{0.875, -3.375}) == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(CD(1, 1) - Complex{-5.25, 2.75}) == Catch::Approx(0.0).margin(1e-12));
+}
+
+TEST_CASE("matrix shape errors throw in release builds") {
+    using namespace rcwa;
+
+    Matrix A(2, 3);
+    Matrix B(2, 2);
+    REQUIRE_THROWS_AS(A + B, std::invalid_argument);
+    REQUIRE_THROWS_AS(A * B, std::invalid_argument);
+    REQUIRE_THROWS_AS(A.block(1, 1, 2, 1), std::out_of_range);
+    REQUIRE_THROWS_AS(A.set_block(1, 2, Matrix(2, 2)), std::out_of_range);
+    REQUIRE_THROWS_AS(Matrix(2, 2, std::vector<Complex>(3)), std::invalid_argument);
+}
+
+TEST_CASE("sampled Fourier coefficients use FFTW convention") {
+    using namespace rcwa;
+
+    std::vector<Complex> samples;
+    samples.reserve(16);
+    for (int s = 0; s < 16; ++s) {
+        const double x = static_cast<double>(s) / 16.0;
+        samples.push_back(Complex{2.0, 0.0} +
+                          std::exp(Complex{0.0, two_pi * x}) * Complex{0.25, -0.1});
+    }
+    const auto coeffs = fourier_coeffs_from_samples(samples, 3);
+    REQUIRE(std::real(coeffs[1]) == Catch::Approx(2.0).margin(1e-12));
+    REQUIRE(std::imag(coeffs[1]) == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::real(coeffs[2]) == Catch::Approx(0.25).margin(1e-12));
+    REQUIRE(std::imag(coeffs[2]) == Catch::Approx(-0.1).margin(1e-12));
+
+    std::vector<Complex> samples_2d;
+    constexpr int sx_count = 8;
+    constexpr int sy_count = 10;
+    const Complex harmonic_amplitude{0.15, -0.07};
+    samples_2d.reserve(static_cast<std::size_t>(sx_count * sy_count));
+    for (int iy = 0; iy < sy_count; ++iy) {
+        const double y = (static_cast<double>(iy) + 0.5) / sy_count - 0.5;
+        for (int ix = 0; ix < sx_count; ++ix) {
+            const double x = (static_cast<double>(ix) + 0.5) / sx_count - 0.5;
+            samples_2d.push_back(
+                Complex{2.0, 0.0} +
+                harmonic_amplitude * std::exp(Complex{0.0, two_pi * (x + y)}));
+        }
+    }
+    const auto coeffs_2d = fourier_coeffs_from_samples_2d(
+        samples_2d,
+        sx_count,
+        sy_count,
+        3,
+        3);
+    REQUIRE(std::abs(coeffs_2d[4] - Complex{2.0, 0.0}) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(coeffs_2d[8] - harmonic_amplitude) ==
+            Catch::Approx(0.0).margin(1e-12));
+}
+
+TEST_CASE("vacuum and Fresnel stacks conserve power") {
+    using namespace rcwa;
+
+    RcwaSolver vacuum;
+    vacuum.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    vacuum.set_superstrate(Material::vacuum());
+    vacuum.set_substrate(Material::vacuum());
+    vacuum.set_polarization(Polarization::TE);
+    const auto rv = vacuum.solve();
+    REQUIRE(rv.R_total == Catch::Approx(0.0).margin(1e-8));
+    REQUIRE(rv.T_total == Catch::Approx(1.0).margin(1e-8));
+
+    RcwaSolver vacuum2d;
+    vacuum2d.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    vacuum2d.set_superstrate(Material::vacuum());
+    vacuum2d.set_substrate(Material::vacuum());
+    vacuum2d.set_polarization(Polarization::TE);
+    const auto r2d = vacuum2d.solve();
+    REQUIRE(r2d.N == 9);
+    REQUIRE(r2d.center_idx == 4);
+    REQUIRE(r2d.R_total == Catch::Approx(0.0).margin(1e-8));
+    REQUIRE(r2d.T_total == Catch::Approx(1.0).margin(1e-8));
+
+    RcwaSolver circular_vacuum;
+    circular_vacuum.set_harmonic_count(9);
+    circular_vacuum.set_superstrate(Material::vacuum());
+    circular_vacuum.set_substrate(Material::vacuum());
+    circular_vacuum.set_polarization(Polarization::TE);
+    const auto rcirc = circular_vacuum.solve();
+    REQUIRE(rcirc.N == 9);
+    REQUIRE(rcirc.R_total == Catch::Approx(0.0).margin(1e-8));
+    REQUIRE(rcirc.T_total == Catch::Approx(1.0).margin(1e-8));
+
+    RcwaSolver interface_solver;
+    interface_solver.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    interface_solver.set_superstrate(Material::vacuum());
+    interface_solver.set_substrate(Material::from_index("n1.5", {1.5, 0.0}));
+    interface_solver.set_polarization(Polarization::TE);
+    const auto ri = interface_solver.solve();
+    const double fresnel_R = std::pow((1.0 - 1.5) / (1.0 + 1.5), 2.0);
+    REQUIRE(ri.R_total == Catch::Approx(fresnel_R).margin(1e-8));
+    REQUIRE(ri.conservation == Catch::Approx(1.0).margin(1e-8));
+
+    for (Polarization pol : {Polarization::TE, Polarization::TM}) {
+        RcwaSolver oblique_interface;
+        oblique_interface.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+        oblique_interface.set_incidence(37.0, 0.0);
+        oblique_interface.set_superstrate(Material::vacuum());
+        oblique_interface.set_substrate(Material::from_index("n1.7", {1.7, 0.0}));
+        oblique_interface.set_polarization(pol);
+        const auto ro = oblique_interface.solve();
+        REQUIRE(ro.R_total ==
+                Catch::Approx(fresnel_reflectance(1.0, 1.7, 37.0, pol)).margin(1e-8));
+        REQUIRE(ro.conservation == Catch::Approx(1.0).margin(1e-8));
+    }
+}
+
+TEST_CASE("uniform film agrees with Airy result") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.set_wavelength(0.633);
+    solver.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::from_index("glass", {1.52, 0.0}));
+    solver.set_polarization(Polarization::TE);
+    solver.add_uniform_layer(Material::from_index("film", {2.1, 0.0}), 0.11);
+    const auto r = solver.solve();
+    REQUIRE(r.R_total == Catch::Approx(airy_reflectance(1.0, 2.1, 1.52, 0.11, 0.633)).margin(1e-8));
+    REQUIRE(r.conservation == Catch::Approx(1.0).margin(1e-8));
+
+    RcwaSolver circular_solver;
+    circular_solver.set_wavelength(0.633);
+    circular_solver.set_harmonic_count(9);
+    circular_solver.set_superstrate(Material::vacuum());
+    circular_solver.set_substrate(Material::from_index("glass", {1.52, 0.0}));
+    circular_solver.set_polarization(Polarization::TE);
+    circular_solver.add_uniform_layer(Material::from_index("film", {2.1, 0.0}), 0.11);
+    const auto circular_r = circular_solver.solve();
+    REQUIRE(circular_r.R_total ==
+            Catch::Approx(airy_reflectance(1.0, 2.1, 1.52, 0.11, 0.633)).margin(1e-8));
+    REQUIRE(circular_r.conservation == Catch::Approx(1.0).margin(1e-8));
+
+    for (Polarization pol : {Polarization::TE, Polarization::TM}) {
+        RcwaSolver oblique;
+        oblique.set_wavelength(0.633);
+        oblique.set_incidence(31.0, 0.0);
+        oblique.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+        oblique.set_superstrate(Material::vacuum());
+        oblique.set_substrate(Material::from_index("glass", {1.52, 0.0}));
+        oblique.set_polarization(pol);
+        oblique.add_uniform_layer(Material::from_index("film", {2.1, 0.0}), 0.11);
+        const auto ro = oblique.solve();
+        REQUIRE(ro.R_total == Catch::Approx(airy_reflectance_oblique(
+            1.0, 2.1, 1.52, 0.11, 0.633, 31.0, pol)).margin(1e-8));
+        REQUIRE(ro.conservation == Catch::Approx(1.0).margin(1e-8));
+    }
+}
+
+TEST_CASE("spectrum and field calculations are separate S4-style entry points") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.set_wavelength(1.0);
+    solver.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::vacuum());
+    solver.set_polarization(Polarization::TE);
+    solver.add_uniform_layer(Material::vacuum(), 0.5);
+
+    const auto legacy = solver.solve();
+    const auto spectrum = solver.solve_spectrum_only();
+    REQUIRE(legacy.R_total == Catch::Approx(spectrum.R_total).margin(1e-12));
+    REQUIRE(legacy.T_total == Catch::Approx(spectrum.T_total).margin(1e-12));
+    REQUIRE(spectrum.conservation == Catch::Approx(1.0).margin(1e-12));
+
+    const auto both_light = solver.solve_spectrum_only_for_polarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(both_light.size() == 2);
+    REQUIRE(both_light[0].R_total == Catch::Approx(spectrum.R_total).margin(1e-12));
+    REQUIRE(both_light[0].T_total == Catch::Approx(spectrum.T_total).margin(1e-12));
+
+    solver.set_polarization(Polarization::TM);
+    const auto tm = solver.solve_spectrum_only();
+    REQUIRE(both_light[1].R_total == Catch::Approx(tm.R_total).margin(1e-12));
+    REQUIRE(both_light[1].T_total == Catch::Approx(tm.T_total).margin(1e-12));
+    solver.set_polarization(Polarization::TE);
+
+    const auto batch = solver.solve_spectrum_batch_only(
+        std::vector<double>{0.9, 1.0},
+        {Polarization::TE, Polarization::TM},
+        2);
+    const auto batch_totals = solver.solve_spectrum_batch_totals_only(
+        std::vector<double>{0.9, 1.0},
+        {Polarization::TE, Polarization::TM},
+        2);
+    REQUIRE(batch.size() == 4);
+    REQUIRE(batch_totals.size() == batch.size());
+    for (std::size_t iw = 0; iw < 2; ++iw) {
+        RcwaSolver point_solver = solver;
+        point_solver.set_wavelength(iw == 0 ? 0.9 : 1.0);
+        const auto point_results = point_solver.solve_spectrum_only_for_polarizations(
+            {Polarization::TE, Polarization::TM});
+        REQUIRE(batch[2 * iw].R_total == Catch::Approx(point_results[0].R_total).margin(1e-12));
+        REQUIRE(batch[2 * iw].T_total == Catch::Approx(point_results[0].T_total).margin(1e-12));
+        REQUIRE(batch[2 * iw + 1].R_total ==
+                Catch::Approx(point_results[1].R_total).margin(1e-12));
+        REQUIRE(batch[2 * iw + 1].T_total ==
+                Catch::Approx(point_results[1].T_total).margin(1e-12));
+        REQUIRE(batch_totals[2 * iw].R_total ==
+                Catch::Approx(batch[2 * iw].R_total).margin(1e-12));
+        REQUIRE(batch_totals[2 * iw].T_total ==
+                Catch::Approx(batch[2 * iw].T_total).margin(1e-12));
+        REQUIRE(batch_totals[2 * iw + 1].R_total ==
+                Catch::Approx(batch[2 * iw + 1].R_total).margin(1e-12));
+        REQUIRE(batch_totals[2 * iw + 1].T_total ==
+                Catch::Approx(batch[2 * iw + 1].T_total).margin(1e-12));
+    }
+
+    const auto angle_batch = solver.solve_spectrum_batch_for_angles(
+        std::vector<double>{15.0, -15.0},
+        0.0,
+        std::vector<double>{0.9, 1.0},
+        {Polarization::TE, Polarization::TM},
+        2);
+    const auto angle_totals = solver.solve_spectrum_batch_totals_for_angles(
+        std::vector<double>{15.0, -15.0},
+        0.0,
+        std::vector<double>{0.9, 1.0},
+        {Polarization::TE, Polarization::TM},
+        2);
+    REQUIRE(angle_batch.size() == 8);
+    REQUIRE(angle_totals.size() == angle_batch.size());
+    for (std::size_t angle_index = 0; angle_index < 2; ++angle_index) {
+        for (std::size_t iw = 0; iw < 2; ++iw) {
+            RcwaSolver point_solver = solver;
+            point_solver.set_incidence(angle_index == 0 ? 15.0 : -15.0, 0.0);
+            point_solver.set_wavelength(iw == 0 ? 0.9 : 1.0);
+            const auto point_results = point_solver.solve_spectrum_only_for_polarizations(
+                {Polarization::TE, Polarization::TM});
+            const std::size_t offset = (angle_index * 2 + iw) * 2;
+            REQUIRE(angle_batch[offset].R_total ==
+                    Catch::Approx(point_results[0].R_total).margin(1e-12));
+            REQUIRE(angle_batch[offset].T_total ==
+                    Catch::Approx(point_results[0].T_total).margin(1e-12));
+            REQUIRE(angle_batch[offset + 1].R_total ==
+                    Catch::Approx(point_results[1].R_total).margin(1e-12));
+            REQUIRE(angle_batch[offset + 1].T_total ==
+                    Catch::Approx(point_results[1].T_total).margin(1e-12));
+            REQUIRE(angle_totals[offset].R_total ==
+                    Catch::Approx(angle_batch[offset].R_total).margin(1e-12));
+            REQUIRE(angle_totals[offset].T_total ==
+                    Catch::Approx(angle_batch[offset].T_total).margin(1e-12));
+            REQUIRE(angle_totals[offset + 1].R_total ==
+                    Catch::Approx(angle_batch[offset + 1].R_total).margin(1e-12));
+            REQUIRE(angle_totals[offset + 1].T_total ==
+                    Catch::Approx(angle_batch[offset + 1].T_total).margin(1e-12));
+        }
+    }
+
+    FieldPlaneRequest field_request;
+    field_request.plane = FieldPlane::XZ;
+    field_request.u_min_um = 0.0;
+    field_request.u_max_um = 0.0;
+    field_request.u_points = 1;
+    field_request.v_min_um = 0.0;
+    field_request.v_max_um = 0.25;
+    field_request.v_points = 2;
+    field_request.fixed_um = 0.0;
+    field_request.components = {
+        FieldComponent::Ex,
+        FieldComponent::Ey,
+        FieldComponent::Ez,
+        FieldComponent::Hx,
+        FieldComponent::Hy,
+        FieldComponent::Hz,
+        FieldComponent::E,
+    };
+    const auto fields = solver.solve_field_plane(field_request);
+    REQUIRE(fields.samples.size() == 14);
+    REQUIRE(std::abs(fields.samples[0].value) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(std::abs(fields.samples[1].value) == Catch::Approx(1.0).margin(1e-10));
+    REQUIRE(std::abs(fields.samples[2].value) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(std::abs(fields.samples[3].value) == Catch::Approx(1.0).margin(1e-10));
+    REQUIRE(std::abs(fields.samples[4].value) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(std::abs(fields.samples[5].value) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(fields.samples[6].magnitude == Catch::Approx(1.0).margin(1e-10));
+    REQUIRE(fields.samples[7].iv == 1);
+    REQUIRE(fields.samples[7].z_um == Catch::Approx(0.25).margin(1e-12));
+    REQUIRE(std::abs(fields.samples[8].value) == Catch::Approx(1.0).margin(1e-10));
+
+    FieldPlaneRequest outside_request;
+    outside_request.plane = FieldPlane::XZ;
+    outside_request.u_min_um = 0.0;
+    outside_request.u_max_um = 0.0;
+    outside_request.u_points = 1;
+    outside_request.v_min_um = -0.2;
+    outside_request.v_max_um = 0.7;
+    outside_request.v_points = 3;
+    outside_request.fixed_um = 0.0;
+    outside_request.components = {FieldComponent::E};
+    const auto outside = solver.solve_field_plane(outside_request);
+    REQUIRE(outside.samples.size() == 3);
+    REQUIRE(outside.samples[0].layer_index == -1);
+    REQUIRE(outside.samples[2].layer_index == 1);
+    for (const auto& sample : outside.samples) {
+        REQUIRE(sample.magnitude == Catch::Approx(1.0).margin(1e-10));
+    }
+
+    FieldPlaneRequest substrate_request;
+    substrate_request.plane = FieldPlane::XY;
+    substrate_request.u_min_um = 0.0;
+    substrate_request.u_max_um = 0.0;
+    substrate_request.u_points = 1;
+    substrate_request.v_min_um = 0.0;
+    substrate_request.v_max_um = 0.0;
+    substrate_request.v_points = 1;
+    substrate_request.fixed_um = 0.75;
+    substrate_request.components = {FieldComponent::E};
+    const auto substrate_plane = solver.solve_field_plane(substrate_request);
+    REQUIRE(substrate_plane.samples.size() == 1);
+    REQUIRE(substrate_plane.samples[0].layer_index == 1);
+    REQUIRE(substrate_plane.samples[0].magnitude == Catch::Approx(1.0).margin(1e-10));
+
+    RcwaSolver physical_incident;
+    physical_incident.set_wavelength(1.0);
+    physical_incident.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    physical_incident.set_superstrate(Material::from_index("incident", {1.45, 0.0}));
+    physical_incident.set_substrate(Material::vacuum());
+    physical_incident.set_polarization(Polarization::TM);
+    physical_incident.add_uniform_layer(Material::vacuum(), 0.3);
+    FieldPlaneRequest transmitted_field_request;
+    transmitted_field_request.plane = FieldPlane::XZ;
+    transmitted_field_request.u_min_um = 0.0;
+    transmitted_field_request.u_max_um = 0.0;
+    transmitted_field_request.u_points = 1;
+    transmitted_field_request.v_min_um = 0.1;
+    transmitted_field_request.v_max_um = 0.4;
+    transmitted_field_request.v_points = 2;
+    transmitted_field_request.fixed_um = 0.0;
+    transmitted_field_request.components = {FieldComponent::E, FieldComponent::H};
+    const auto transmitted_field = physical_incident.solve_field_plane(transmitted_field_request);
+    const double expected_t = 2.0 * 1.45 / (1.45 + 1.0);
+    REQUIRE(transmitted_field.samples.size() == 4);
+    REQUIRE(transmitted_field.samples[0].magnitude == Catch::Approx(expected_t).margin(1e-10));
+    REQUIRE(transmitted_field.samples[1].magnitude == Catch::Approx(expected_t).margin(1e-10));
+    REQUIRE(transmitted_field.samples[2].magnitude == Catch::Approx(expected_t).margin(1e-10));
+    REQUIRE(transmitted_field.samples[3].magnitude == Catch::Approx(expected_t).margin(1e-10));
+
+    FieldPlaneRequest xz_plane_request;
+    xz_plane_request.plane = FieldPlane::XZ;
+    xz_plane_request.u_min_um = 0.0;
+    xz_plane_request.u_max_um = 0.2;
+    xz_plane_request.u_points = 3;
+    xz_plane_request.v_min_um = 0.17;
+    xz_plane_request.v_max_um = 0.17;
+    xz_plane_request.v_points = 1;
+    xz_plane_request.fixed_um = 0.0;
+    xz_plane_request.components = {FieldComponent::Ey};
+    xz_plane_request.workers = 2;
+
+    RcwaSolver phased;
+    phased.set_wavelength(1.0);
+    phased.set_incidence(23.0, 0.0);
+    phased.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    phased.set_superstrate(Material::vacuum());
+    phased.set_substrate(Material::vacuum());
+    phased.set_polarization(Polarization::TE);
+    phased.add_uniform_layer(Material::vacuum(), 0.5);
+    const auto xz_plane = phased.solve_field_plane(xz_plane_request);
+    REQUIRE(xz_plane.samples.size() == 3);
+    REQUIRE(std::string(field_plane_name(xz_plane.plane)) == "xz");
+    const Complex expected_x_phase =
+        std::exp(Complex{0.0, 2.0 * pi * std::sin(23.0 * pi / 180.0) * 0.1});
+    for (std::size_t i = 0; i < xz_plane.samples.size(); ++i) {
+        REQUIRE(xz_plane.samples[i].iu == static_cast<int>(i));
+        REQUIRE(xz_plane.samples[i].iv == 0);
+        REQUIRE(xz_plane.samples[i].y_um == Catch::Approx(0.0).margin(1e-12));
+        REQUIRE(xz_plane.samples[i].z_um == Catch::Approx(0.17).margin(1e-12));
+    }
+    REQUIRE(std::abs(xz_plane.samples[1].value / xz_plane.samples[0].value -
+                     expected_x_phase) == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(xz_plane.samples[2].value / xz_plane.samples[1].value -
+                     expected_x_phase) == Catch::Approx(0.0).margin(1e-12));
+
+    FieldPlaneRequest xy_plane_request;
+    xy_plane_request.plane = FieldPlane::XY;
+    xy_plane_request.u_min_um = 0.0;
+    xy_plane_request.u_max_um = 0.2;
+    xy_plane_request.u_points = 3;
+    xy_plane_request.v_min_um = 0.0;
+    xy_plane_request.v_max_um = 0.0;
+    xy_plane_request.v_points = 1;
+    xy_plane_request.fixed_um = 0.17;
+    xy_plane_request.components = {FieldComponent::Ey};
+    xy_plane_request.workers = 2;
+    const auto xy_plane = phased.solve_field_plane(xy_plane_request);
+    REQUIRE(xy_plane.samples.size() == 3);
+    REQUIRE(std::string(field_plane_name(xy_plane.plane)) == "xy");
+    for (std::size_t i = 0; i < xy_plane.samples.size(); ++i) {
+        REQUIRE(xy_plane.samples[i].x_um == Catch::Approx(xz_plane.samples[i].x_um).margin(1e-12));
+        REQUIRE(xy_plane.samples[i].y_um == Catch::Approx(0.0).margin(1e-12));
+        REQUIRE(xy_plane.samples[i].z_um == Catch::Approx(0.17).margin(1e-12));
+        REQUIRE(std::abs(xy_plane.samples[i].value - xz_plane.samples[i].value) ==
+                Catch::Approx(0.0).margin(1e-12));
+    }
+
+    FieldPlaneRequest yz_plane_request;
+    yz_plane_request.plane = FieldPlane::YZ;
+    yz_plane_request.u_min_um = 0.0;
+    yz_plane_request.u_max_um = 0.2;
+    yz_plane_request.u_points = 3;
+    yz_plane_request.v_min_um = 0.17;
+    yz_plane_request.v_max_um = 0.17;
+    yz_plane_request.v_points = 1;
+    yz_plane_request.fixed_um = 0.0;
+    yz_plane_request.components = {FieldComponent::Ey};
+    yz_plane_request.workers = 2;
+    const auto yz_plane = phased.solve_field_plane(yz_plane_request);
+    REQUIRE(yz_plane.samples.size() == 3);
+    REQUIRE(std::string(field_plane_name(yz_plane.plane)) == "yz");
+    for (std::size_t i = 0; i < yz_plane.samples.size(); ++i) {
+        REQUIRE(yz_plane.samples[i].x_um == Catch::Approx(0.0).margin(1e-12));
+        REQUIRE(yz_plane.samples[i].z_um == Catch::Approx(0.17).margin(1e-12));
+        REQUIRE(std::abs(yz_plane.samples[i].value - yz_plane.samples[0].value) ==
+                Catch::Approx(0.0).margin(1e-12));
+    }
+
+    FieldPlaneRequest bad = xz_plane_request;
+    bad.components.clear();
+    REQUIRE_THROWS_AS(solver.solve_field_plane(bad), std::invalid_argument);
+
+    RcwaSolver reflective;
+    reflective.set_wavelength(1.0);
+    reflective.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    reflective.set_superstrate(Material::vacuum());
+    reflective.set_substrate(Material::from_index("glass", {1.8, 0.0}));
+    reflective.set_polarization(Polarization::TE);
+    reflective.add_uniform_layer(Material::vacuum(), 0.5);
+    FieldPlaneRequest reflective_request;
+    reflective_request.plane = FieldPlane::XZ;
+    reflective_request.u_min_um = 0.0;
+    reflective_request.u_max_um = 0.0;
+    reflective_request.u_points = 1;
+    reflective_request.v_min_um = 0.0;
+    reflective_request.v_max_um = 0.5;
+    reflective_request.v_points = 2;
+    reflective_request.fixed_um = 0.0;
+    reflective_request.components = {FieldComponent::Ey};
+    const auto reflective_fields = reflective.solve_field_plane(reflective_request);
+    REQUIRE(reflective_fields.samples.size() == 2);
+    REQUIRE(std::abs(reflective_fields.samples[0].value - reflective_fields.samples[1].value) >
+            1e-3);
+
+    RcwaSolver continuity;
+    continuity.set_wavelength(1.0);
+    continuity.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    continuity.set_superstrate(Material::vacuum());
+    continuity.set_substrate(Material::from_index("glass", {1.8, 0.0}));
+    continuity.set_polarization(Polarization::TM);
+    continuity.add_uniform_layer(Material::from_index("film", {1.45, 0.0}), 0.37);
+    continuity.add_uniform_layer(Material::from_index("film", {1.45, 0.0}), 0.22);
+    FieldPlaneRequest continuity_request;
+    continuity_request.plane = FieldPlane::XZ;
+    continuity_request.u_min_um = 0.0;
+    continuity_request.u_max_um = 0.0;
+    continuity_request.u_points = 1;
+    continuity_request.v_min_um = 0.37 - 1e-9;
+    continuity_request.v_max_um = 0.37 + 1e-9;
+    continuity_request.v_points = 2;
+    continuity_request.fixed_um = 0.0;
+    continuity_request.components = {
+        FieldComponent::Ex,
+        FieldComponent::Ey,
+        FieldComponent::Ez,
+        FieldComponent::Hx,
+        FieldComponent::Hy,
+        FieldComponent::Hz,
+    };
+    const auto continuity_fields = continuity.solve_field_plane(continuity_request);
+    REQUIRE(continuity_fields.samples.size() == 12);
+    REQUIRE(continuity_fields.samples[0].layer_index == 0);
+    REQUIRE(continuity_fields.samples[6].layer_index == 1);
+    for (std::size_t component = 0; component < 6; ++component) {
+        REQUIRE(std::abs(continuity_fields.samples[component].value -
+                         continuity_fields.samples[6 + component].value) ==
+                Catch::Approx(0.0).margin(1e-7));
+    }
+
+}
+
+TEST_CASE("anisotropic uniform layers remain finite and conservative") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    eps(0, 2) = {0.12, 0.0};
+    eps(2, 0) = {0.12, 0.0};
+
+    RcwaSolver solver;
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::vacuum());
+    solver.add_uniform_layer(Material::anisotropic("biaxial", eps), 0.3);
+    const auto r = solver.solve();
+    REQUIRE(std::isfinite(r.R_total));
+    REQUIRE(std::isfinite(r.T_total));
+    REQUIRE(r.conservation == Catch::Approx(1.0).margin(1e-8));
+
+    eps(0, 2) = {0.08, 0.0};
+    eps(2, 0) = {0.08, 0.0};
+    RcwaSolver tilted;
+    tilted.set_wavelength(0.633);
+    tilted.set_incidence(15.0, 0.0);
+    tilted.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    tilted.set_superstrate(Material::vacuum());
+    tilted.set_substrate(Material::vacuum());
+    tilted.set_polarization(Polarization::TE);
+    tilted.add_uniform_layer(Material::anisotropic("tilted_biaxial", eps), 0.25);
+    REQUIRE(tilted.solve().conservation == Catch::Approx(1.0).margin(1e-8));
+}
+
+TEST_CASE("anisotropic spectra use the spectrum-only path consistently") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.10, 0.02}, {2.45, 0.01}, {2.80, 0.03});
+    eps(0, 1) = {0.05, 0.01};
+    eps(1, 0) = {-0.05, -0.01};
+    eps(0, 2) = {0.08, 0.00};
+    eps(2, 0) = {0.08, 0.00};
+
+    RcwaSolver solver;
+    solver.set_wavelength(1.15);
+    solver.set_incidence(17.0, 9.0);
+    solver.set_harmonic_orders(2, 2, LatticeTruncation::Circular);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::from_index("glass", {1.45, 0.0}));
+    solver.set_polarization(Polarization::TE);
+    solver.add_uniform_layer(Material::anisotropic("gyrotropic slab", eps), 0.35);
+    solver.add_uniform_layer(Material::constant("lossy cap", {2.25, 0.08}), 0.12);
+
+    const auto via_solve = solver.solve();
+    const auto te = solver.solve_spectrum_only();
+    REQUIRE(te.N == via_solve.N);
+    REQUIRE(te.R_total == Catch::Approx(via_solve.R_total).margin(1e-12));
+    REQUIRE(te.T_total == Catch::Approx(via_solve.T_total).margin(1e-12));
+    REQUIRE(std::isfinite(te.conservation));
+
+    const auto both = solver.solve_spectrum_only_for_polarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(both.size() == 2);
+    REQUIRE(both[0].R_total == Catch::Approx(te.R_total).margin(1e-12));
+    REQUIRE(both[0].T_total == Catch::Approx(te.T_total).margin(1e-12));
+
+    solver.set_polarization(Polarization::TM);
+    const auto tm = solver.solve_spectrum_only();
+    REQUIRE(both[1].R_total == Catch::Approx(tm.R_total).margin(1e-12));
+    REQUIRE(both[1].T_total == Catch::Approx(tm.T_total).margin(1e-12));
+
+    const auto batch = solver.solve_spectrum_batch_only(
+        std::vector<double>{1.10, 1.15},
+        {Polarization::TE, Polarization::TM},
+        2);
+    REQUIRE(batch.size() == 4);
+    REQUIRE(batch[2].R_total == Catch::Approx(both[0].R_total).margin(1e-12));
+    REQUIRE(batch[2].T_total == Catch::Approx(both[0].T_total).margin(1e-12));
+    REQUIRE(batch[3].R_total == Catch::Approx(both[1].R_total).margin(1e-12));
+    REQUIRE(batch[3].T_total == Catch::Approx(both[1].T_total).margin(1e-12));
+}
+
+TEST_CASE("uniform layer runs are handled by the generic local transfer path") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.15, 0.01}, {2.45, 0.02}, {2.75, 0.01});
+    eps(0, 1) = {0.03, 0.0};
+    eps(1, 0) = {-0.03, 0.0};
+
+    RcwaSolver solver;
+    solver.set_wavelength(1.35);
+    solver.set_incidence(21.0, 13.0);
+    solver.set_harmonic_orders(2, 2, LatticeTruncation::Circular);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::from_index("glass", {1.52, 0.0}));
+    solver.set_polarization(Polarization::TE);
+    solver.add_uniform_layer(Material::constant("iso film", {2.25, 0.01}), 0.12);
+    solver.add_uniform_layer(Material::anisotropic("tensor film", eps), 0.21);
+    solver.add_uniform_layer(Material::constant("metal cap", {-12.0, 0.8}), 0.06);
+
+    const auto te = solver.solve_spectrum_only();
+    REQUIRE(te.N == 13);
+    REQUIRE(std::isfinite(te.R_total));
+    REQUIRE(std::isfinite(te.T_total));
+    REQUIRE(std::isfinite(te.conservation));
+
+    const auto both = solver.solve_spectrum_only_for_polarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(both.size() == 2);
+    REQUIRE(both[0].R_total == Catch::Approx(te.R_total).margin(1e-12));
+    REQUIRE(both[0].T_total == Catch::Approx(te.T_total).margin(1e-12));
+    REQUIRE(std::isfinite(both[1].R_total));
+    REQUIRE(std::isfinite(both[1].T_total));
+}
+
+TEST_CASE("batch spectra with periodic layers reuse wavelength caches consistently") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material dielectric = Material::constant("dielectric", {2.25, 0.0});
+
+    PatternedLayer2D layer;
+    layer.background = air;
+    layer.period_x_um = 1.0;
+    layer.period_y_um = 1.0;
+    layer.thickness_um = 0.25;
+    layer.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.18, 0.28}));
+
+    RcwaSolver solver;
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Circular);
+    solver.set_superstrate(air);
+    solver.set_substrate(air);
+    solver.set_polarization(Polarization::TE);
+    solver.add_patterned_layer_2d(layer);
+
+    const auto batch = solver.solve_spectrum_batch_for_angles(
+        std::vector<double>{12.0, -12.0},
+        0.0,
+        std::vector<double>{0.9, 1.0},
+        {Polarization::TE, Polarization::TM},
+        2);
+    REQUIRE(batch.size() == 8);
+
+    for (std::size_t angle_index = 0; angle_index < 2; ++angle_index) {
+        for (std::size_t iw = 0; iw < 2; ++iw) {
+            RcwaSolver point_solver = solver;
+            point_solver.set_incidence(angle_index == 0 ? 12.0 : -12.0, 0.0);
+            point_solver.set_wavelength(iw == 0 ? 0.9 : 1.0);
+            const auto point_results = point_solver.solve_spectrum_only_for_polarizations(
+                {Polarization::TE, Polarization::TM});
+            const std::size_t offset = (angle_index * 2 + iw) * 2;
+            REQUIRE(batch[offset].R_total ==
+                    Catch::Approx(point_results[0].R_total).margin(1e-12));
+            REQUIRE(batch[offset].T_total ==
+                    Catch::Approx(point_results[0].T_total).margin(1e-12));
+            REQUIRE(batch[offset + 1].R_total ==
+                    Catch::Approx(point_results[1].R_total).margin(1e-12));
+            REQUIRE(batch[offset + 1].T_total ==
+                    Catch::Approx(point_results[1].T_total).margin(1e-12));
+        }
+    }
+}
+
+TEST_CASE("uniform limit of patterned grating matches uniform tensor layer") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    eps(0, 1) = {0.04, 0.0};
+    eps(1, 0) = {0.04, 0.0};
+    eps(0, 2) = {0.12, 0.0};
+    eps(2, 0) = {0.12, 0.0};
+
+    RcwaSolver uniform;
+    uniform.set_wavelength(1.0);
+    uniform.set_incidence(20.0, 0.0);
+    uniform.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    uniform.set_superstrate(Material::vacuum());
+    uniform.set_substrate(Material::vacuum());
+    uniform.set_polarization(Polarization::TE);
+    uniform.add_uniform_layer(Material::anisotropic("uniform tensor", eps), 0.3);
+    const auto ru = uniform.solve();
+
+    GratingLayer g;
+    g.material_ridge = Material::anisotropic("same tensor ridge", eps);
+    g.material_groove = Material::anisotropic("same tensor groove", eps);
+    g.fill_factor = 0.5;
+    g.period_um = 1.0;
+    g.thickness_um = 0.3;
+
+    RcwaSolver grating;
+    grating.set_wavelength(1.0);
+    grating.set_incidence(20.0, 0.0);
+    grating.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    grating.set_superstrate(Material::vacuum());
+    grating.set_substrate(Material::vacuum());
+    grating.set_polarization(Polarization::TE);
+    grating.add_grating_layer(g);
+    const auto rg = grating.solve();
+    REQUIRE(rg.conservation == Catch::Approx(1.0).margin(1e-7));
+    REQUIRE(rg.R_total == Catch::Approx(ru.R_total).margin(1e-6));
+    REQUIRE(rg.T_total == Catch::Approx(ru.T_total).margin(1e-6));
+}
+
+TEST_CASE("anisotropic grating and lossy metal cases are stable") {
+    using namespace rcwa;
+
+    Tensor3 eps_ridge = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    eps_ridge(0, 1) = {0.04, 0.0};
+    eps_ridge(1, 0) = {0.04, 0.0};
+    eps_ridge(0, 2) = {0.36, 0.0};
+    eps_ridge(2, 0) = {0.36, 0.0};
+    eps_ridge(1, 2) = {0.16, 0.0};
+    eps_ridge(2, 1) = {0.16, 0.0};
+
+    GratingLayer g;
+    g.material_ridge = Material::anisotropic("biaxial ridge", eps_ridge);
+    g.material_groove = Material::anisotropic("air groove tensor", Tensor3::isotropic({1.0, 0.0}));
+    g.fill_factor = 0.5;
+    g.period_um = 1.0;
+    g.thickness_um = 0.4;
+
+    RcwaSolver grating;
+    grating.set_wavelength(1.0);
+    grating.set_incidence(30.0, 0.0);
+    grating.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    grating.set_superstrate(Material::vacuum());
+    grating.set_substrate(Material::vacuum());
+    grating.set_polarization(Polarization::TE);
+    grating.add_grating_layer(g);
+    const auto rg = grating.solve();
+    REQUIRE(std::isfinite(rg.R_total));
+    REQUIRE(std::isfinite(rg.T_total));
+    REQUIRE(rg.conservation == Catch::Approx(1.0).margin(1e-6));
+
+    RcwaSolver metal;
+    metal.set_wavelength(15.0);
+    metal.set_incidence(26.0, 0.0);
+    metal.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    metal.set_superstrate(Material::vacuum());
+    metal.set_substrate(Material::vacuum());
+    metal.set_polarization(Polarization::TM);
+    metal.add_uniform_layer(Material::constant("lossy metal", {-100.0, 10.0}), 1.0);
+    const auto rm = metal.solve();
+    REQUIRE(std::isfinite(rm.R_total));
+    REQUIRE(std::isfinite(rm.T_total));
+}
+
+TEST_CASE("lamellar grating uses the same Li factorization in 1D and 2D harmonic grids") {
+    using namespace rcwa;
+
+    Tensor3 eps_ridge = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    eps_ridge(0, 1) = {0.04, 0.0};
+    eps_ridge(1, 0) = {0.04, 0.0};
+    eps_ridge(0, 2) = {0.36, 0.0};
+    eps_ridge(2, 0) = {0.36, 0.0};
+    eps_ridge(1, 2) = {0.16, 0.0};
+    eps_ridge(2, 1) = {0.16, 0.0};
+
+    GratingLayer g;
+    g.material_ridge = Material::anisotropic("biaxial ridge", eps_ridge);
+    g.material_groove = Material::vacuum();
+    g.fill_factor = 0.5;
+    g.period_um = 1.0;
+    g.period_y_um = 1.0;
+    g.thickness_um = 0.4;
+
+    RcwaSolver one_dimensional;
+    one_dimensional.set_wavelength(1.0);
+    one_dimensional.set_incidence(25.0, 17.0);
+    one_dimensional.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    one_dimensional.set_superstrate(Material::vacuum());
+    one_dimensional.set_substrate(Material::vacuum());
+    one_dimensional.set_polarization(Polarization::TE);
+    one_dimensional.add_grating_layer(g);
+    const auto r1 = one_dimensional.solve();
+
+    RcwaSolver lifted_to_2d;
+    lifted_to_2d.set_wavelength(1.0);
+    lifted_to_2d.set_incidence(25.0, 17.0);
+    lifted_to_2d.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    lifted_to_2d.set_superstrate(Material::vacuum());
+    lifted_to_2d.set_substrate(Material::vacuum());
+    lifted_to_2d.set_polarization(Polarization::TE);
+    lifted_to_2d.add_grating_layer(g);
+    const auto r2 = lifted_to_2d.solve();
+
+    REQUIRE(r2.N == 9);
+    REQUIRE(r2.R_total == Catch::Approx(r1.R_total).margin(1e-7));
+    REQUIRE(r2.T_total == Catch::Approx(r1.T_total).margin(1e-7));
+}
+
+TEST_CASE("binary 1D grating matches the equivalent centered rectangle layer") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material dielectric = Material::constant("ridge", {3.24, 0.0});
+    const Real period_x = 1.3;
+    const Real period_y = 0.9;
+    const Real fill = 0.37;
+    const Real thickness = 0.28;
+    const Real wavelength = 0.82;
+    const auto basis = make_harmonic_basis_orders(
+        2,
+        1,
+        LatticeTruncation::Parallelogramic);
+
+    const auto [eps_ridge, mu_ridge] = dielectric.tensors(wavelength);
+    const auto [eps_groove, mu_groove] = air.tensors(wavelength);
+    const TensorFourierMatrices grating_tensors =
+        tensor_fourier_matrices_binary_grating(
+            fill,
+            eps_ridge,
+            eps_groove,
+            mu_ridge,
+            mu_groove,
+            basis);
+
+    PatternedLayer2D rectangle;
+    rectangle.background = air;
+    rectangle.period_x_um = period_x;
+    rectangle.period_y_um = period_y;
+    rectangle.thickness_um = thickness;
+    rectangle.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.5 * fill * period_x, 0.5 * period_y}));
+    const TensorFourierMatrices rectangle_tensors =
+        tensor_fourier_matrices_patterned_layer_2d(rectangle, basis, wavelength);
+
+    require_matrix_close(grating_tensors.eps[0][0], rectangle_tensors.eps[0][0], 1e-12);
+    require_matrix_close(grating_tensors.eps[1][1], rectangle_tensors.eps[1][1], 1e-12);
+    require_matrix_close(grating_tensors.eps[2][2], rectangle_tensors.eps[2][2], 1e-12);
+    require_matrix_close(grating_tensors.mu[0][0], rectangle_tensors.mu[0][0], 1e-12);
+    require_matrix_close(grating_tensors.li_eps_q[1][1], rectangle_tensors.eps[1][1], 1e-12);
+    require_matrix_close(grating_tensors.li_eps_q[2][2], rectangle_tensors.eps[2][2], 1e-12);
+
+    GratingLayer grating;
+    grating.material_ridge = dielectric;
+    grating.material_groove = air;
+    grating.fill_factor = fill;
+    grating.period_um = period_x;
+    grating.period_y_um = period_y;
+    grating.thickness_um = thickness;
+
+    RcwaSolver native;
+    native.set_wavelength(wavelength);
+    native.set_incidence(17.0, 0.0);
+    native.set_harmonic_orders(2, 0, LatticeTruncation::Parallelogramic);
+    native.set_superstrate(air);
+    native.set_substrate(air);
+    native.set_polarization(Polarization::TE);
+    native.add_grating_layer(grating);
+    const auto rn = native.solve();
+
+    RcwaSolver patterned;
+    patterned.set_wavelength(wavelength);
+    patterned.set_incidence(17.0, 0.0);
+    patterned.set_harmonic_orders(2, 0, LatticeTruncation::Parallelogramic);
+    patterned.set_superstrate(air);
+    patterned.set_substrate(air);
+    patterned.set_polarization(Polarization::TE);
+    patterned.add_patterned_layer_2d(rectangle);
+    const auto rp = patterned.solve();
+
+    REQUIRE(rn.N == rp.N);
+    REQUIRE(rn.R_total == Catch::Approx(rp.R_total).margin(1e-10));
+    REQUIRE(rn.T_total == Catch::Approx(rp.T_total).margin(1e-10));
+    REQUIRE(rn.conservation == Catch::Approx(1.0).margin(1e-8));
+}
+
+TEST_CASE("multi-strip full-height grating uses analytic lamellar Fourier blocks") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material metal = Material::constant("metal", {-80.0, 7.0});
+    const Real period_x = 8.8;
+    const Real period_y = 8.8;
+    const Real w1 = 1.76;
+    const Real gap = 3.168;
+    const Real w2 = 2.2;
+    const auto basis = make_harmonic_basis_orders(2, 0, LatticeTruncation::Parallelogramic);
+
+    PatternedLayer2D single;
+    single.background = air;
+    single.period_x_um = period_x;
+    single.period_y_um = period_y;
+    single.thickness_um = 0.55;
+    single.regions.push_back(PatternRegion::rectangle(
+        metal,
+        {0.0, 0.0},
+        0.0,
+        {0.5 * w1, 0.5 * period_y}));
+    const auto single_pattern = tensor_fourier_matrices_patterned_layer_2d(single, basis, 13.25);
+    const auto [eps_metal, mu_metal] = metal.tensors(13.25);
+    const auto [eps_air, mu_air] = air.tensors(13.25);
+    const auto single_grating = tensor_fourier_matrices_binary_grating(
+        w1 / period_x,
+        eps_metal,
+        eps_air,
+        mu_metal,
+        mu_air,
+        basis);
+    require_matrix_close(single_pattern.eps[0][0], single_grating.eps[0][0], 1e-11);
+    require_matrix_close(single_pattern.li_eps_q[1][1], single_grating.li_eps_q[1][1], 1e-11);
+
+    PatternedLayer2D four_part;
+    four_part.background = air;
+    four_part.period_x_um = period_x;
+    four_part.period_y_um = period_y;
+    four_part.thickness_um = 0.55;
+    const Real left = -0.5 * period_x;
+    four_part.regions.push_back(PatternRegion::rectangle(
+        metal,
+        {left + 0.5 * w1, 0.0},
+        0.0,
+        {0.5 * w1, 0.5 * period_y}));
+    four_part.regions.push_back(PatternRegion::rectangle(
+        metal,
+        {left + w1 + gap + 0.5 * w2, 0.0},
+        0.0,
+        {0.5 * w2, 0.5 * period_y}));
+    const auto four_part_tensors =
+        tensor_fourier_matrices_patterned_layer_2d(four_part, basis, 13.25);
+    REQUIRE(four_part_tensors.eps[0][0].rows() == basis.size());
+    REQUIRE(four_part_tensors.li_eps_q[0][0].rows() == basis.size());
+
+    RcwaSolver solver;
+    solver.set_wavelength(13.25);
+    solver.set_incidence(25.0, 0.0);
+    solver.set_harmonic_orders(2, 0, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(air);
+    solver.set_substrate(air);
+    solver.set_polarization(Polarization::TM);
+    solver.add_patterned_layer_2d(four_part);
+    const auto result = solver.solve();
+    REQUIRE(std::isfinite(result.R_total));
+    REQUIRE(std::isfinite(result.T_total));
+}
+
+TEST_CASE("invalid patterned material and lattice inputs are rejected") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    Tensor3 mu_bad = Tensor3::diagonal({1.0, 0.0}, {1.1, 0.0}, {1.0, 0.0});
+    GratingLayer bad_mu;
+    bad_mu.material_ridge = Material::anisotropic("bad mu ridge", eps, mu_bad);
+    bad_mu.material_groove = Material::anisotropic("bad mu groove", eps);
+    bad_mu.fill_factor = 0.5;
+    bad_mu.period_um = 1.0;
+    bad_mu.thickness_um = 0.2;
+
+    RcwaSolver solver;
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.add_grating_layer(bad_mu);
+    REQUIRE(throws_containing([&] { (void)solver.solve(); }, "scalar permeability"));
+
+    PeriodicLayer2D under_sampled;
+    under_sampled.sample_count_x = 3;
+    under_sampled.sample_count_y = 5;
+    under_sampled.period_x_um = 1.0;
+    under_sampled.period_y_um = 1.0;
+    under_sampled.thickness_um = 0.1;
+    under_sampled.cells.assign(15, Material::vacuum());
+    RcwaSolver sampled_solver;
+    sampled_solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    sampled_solver.add_periodic_layer_2d(under_sampled);
+    REQUIRE(throws_containing([&] { (void)sampled_solver.solve(); }, "sampling"));
+
+    GratingLayer g;
+    g.material_ridge = Material::constant("hi", {2.25, 0.0});
+    g.material_groove = Material::vacuum();
+    g.period_um = 1.0;
+    g.period_y_um = 1.0;
+    PeriodicLayer2D p;
+    p.sample_count_x = 5;
+    p.sample_count_y = 5;
+    p.period_x_um = 1.1;
+    p.period_y_um = 1.0;
+    p.thickness_um = 0.1;
+    p.cells.assign(25, Material::vacuum());
+    RcwaSolver mixed;
+    mixed.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    mixed.add_grating_layer(g);
+    mixed.add_periodic_layer_2d(p);
+    REQUIRE(throws_containing([&] { (void)mixed.solve(); }, "lattice"));
+}
+
+TEST_CASE("invalid global solve parameters are rejected before computation") {
+    using namespace rcwa;
+
+    RcwaSolver bad_wavelength;
+    bad_wavelength.set_wavelength(0.0);
+    REQUIRE(throws_containing([&] { (void)bad_wavelength.solve(); }, "wavelength"));
+
+    RcwaSolver bad_angle;
+    bad_angle.set_incidence(std::numeric_limits<double>::quiet_NaN(), 0.0);
+    REQUIRE(throws_containing([&] { (void)bad_angle.solve(); }, "theta_deg"));
+
+    RcwaSolver bad_harmonics;
+    bad_harmonics.set_harmonic_count(0, LatticeTruncation::Parallelogramic);
+    REQUIRE(throws_containing([&] { (void)bad_harmonics.solve(); }, "harmonic count"));
+}
+
+TEST_CASE("2D sampled layer cell count is validated without integer overflow") {
+    using namespace rcwa;
+
+    PeriodicLayer2D huge;
+    huge.sample_count_x = 50000;
+    huge.sample_count_y = 50000;
+    huge.period_x_um = 1.0;
+    huge.period_y_um = 1.0;
+    huge.thickness_um = 0.1;
+    huge.cells.assign(1, Material::vacuum());
+
+    RcwaSolver solver;
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.add_periodic_layer_2d(huge);
+    REQUIRE(throws_containing([&] { (void)solver.solve(); }, "cells size"));
+}
+
+TEST_CASE("sampled 2D periodic layers are finite and match uniform limit") {
+    using namespace rcwa;
+
+    PeriodicLayer2D layer;
+    layer.sample_count_x = 5;
+    layer.sample_count_y = 5;
+    layer.period_x_um = 1.0;
+    layer.period_y_um = 1.2;
+    layer.thickness_um = 0.2;
+    layer.cells.reserve(25);
+    for (int iy = 0; iy < layer.sample_count_y; ++iy) {
+        for (int ix = 0; ix < layer.sample_count_x; ++ix) {
+            layer.cells.push_back((ix == iy || ix + iy == 4)
+                ? Material::constant("hi", {2.25, 0.0})
+                : Material::vacuum());
+        }
+    }
+
+    RcwaSolver solver;
+    solver.set_wavelength(0.8);
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::vacuum());
+    solver.set_polarization(Polarization::TE);
+    solver.add_periodic_layer_2d(layer);
+    const auto r = solver.solve();
+    REQUIRE(r.N == 9);
+    REQUIRE(r.center_idx == 4);
+    REQUIRE(std::isfinite(r.R_total));
+    REQUIRE(std::isfinite(r.T_total));
+    REQUIRE(std::isfinite(r.conservation));
+
+    Tensor3 eps = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    eps(0, 1) = {0.03, 0.0};
+    eps(1, 0) = {0.03, 0.0};
+    eps(0, 2) = {0.07, 0.0};
+    eps(2, 0) = {0.07, 0.0};
+    RcwaSolver uniform;
+    uniform.set_wavelength(0.9);
+    uniform.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    uniform.set_superstrate(Material::vacuum());
+    uniform.set_substrate(Material::vacuum());
+    uniform.add_uniform_layer(Material::anisotropic("uniform 3D tensor", eps), 0.18);
+    const auto ru = uniform.solve();
+
+    PeriodicLayer2D sampled;
+    sampled.sample_count_x = 5;
+    sampled.sample_count_y = 5;
+    sampled.period_x_um = 1.0;
+    sampled.period_y_um = 1.1;
+    sampled.thickness_um = 0.18;
+    sampled.cells.assign(25, Material::anisotropic("sampled 3D tensor", eps));
+    RcwaSolver periodic;
+    periodic.set_wavelength(0.9);
+    periodic.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    periodic.set_superstrate(Material::vacuum());
+    periodic.set_substrate(Material::vacuum());
+    periodic.add_periodic_layer_2d(sampled);
+    const auto rp = periodic.solve();
+    REQUIRE(rp.R_total == Catch::Approx(ru.R_total).margin(1e-7));
+    REQUIRE(rp.T_total == Catch::Approx(ru.T_total).margin(1e-7));
+
+    std::vector<Tensor3> eps_samples(sampled.cells.size());
+    std::vector<Tensor3> mu_samples(sampled.cells.size());
+    for (std::size_t i = 0; i < sampled.cells.size(); ++i) {
+        eps_samples[i] = sampled.cells[i].epsilon_tensor(0.9);
+        mu_samples[i] = sampled.cells[i].mu_tensor(0.9);
+    }
+    PrecomputedPeriodicLayer2D precomputed;
+    precomputed.tensors = tensor_fourier_matrices_from_samples_2d(
+        eps_samples,
+        mu_samples,
+        sampled.sample_count_x,
+        sampled.sample_count_y,
+        3,
+        3);
+    precomputed.period_x_um = sampled.period_x_um;
+    precomputed.period_y_um = sampled.period_y_um;
+    precomputed.thickness_um = sampled.thickness_um;
+
+    RcwaSolver precomputed_solver;
+    precomputed_solver.set_wavelength(0.9);
+    precomputed_solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    precomputed_solver.set_superstrate(Material::vacuum());
+    precomputed_solver.set_substrate(Material::vacuum());
+    precomputed_solver.add_precomputed_periodic_layer_2d(precomputed);
+    const auto rpre = precomputed_solver.solve();
+    REQUIRE(rpre.R_total == Catch::Approx(rp.R_total).margin(1e-10));
+    REQUIRE(rpre.T_total == Catch::Approx(rp.T_total).margin(1e-10));
+}
+
+TEST_CASE("library patterned 2D layers parse simple regions") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material dielectric = Material::constant("dielectric", {2.25, 0.0});
+    const auto basis = make_harmonic_basis_orders(1, 1, LatticeTruncation::Parallelogramic);
+
+    PatternedLayer2D rectangle;
+    rectangle.background = air;
+    rectangle.period_x_um = 1.0;
+    rectangle.period_y_um = 1.0;
+    rectangle.thickness_um = 0.2;
+    rectangle.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.25, 0.20}));
+
+    const PrecomputedPeriodicLayer2D precomputed =
+        precompute_patterned_layer_2d(rectangle, basis, 0.8);
+    const int zero_order = basis.center_index();
+    const double rectangle_fill = 4.0 * 0.25 * 0.20;
+    const double expected_rectangle_average_eps = 1.0 + (2.25 - 1.0) * rectangle_fill;
+    REQUIRE(std::real(precomputed.tensors.eps[0][0](zero_order, zero_order)) ==
+            Catch::Approx(expected_rectangle_average_eps).margin(1e-12));
+
+    RcwaSolver solver;
+    solver.set_wavelength(0.8);
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(air);
+    solver.set_substrate(air);
+    solver.set_polarization(Polarization::TE);
+    solver.add_patterned_layer_2d(rectangle);
+    const auto r = solver.solve();
+    REQUIRE(r.N == 9);
+    REQUIRE(std::isfinite(r.R_total));
+    REQUIRE(std::isfinite(r.T_total));
+
+    PatternedLayer2D square_hole = rectangle;
+    square_hole.regions.clear();
+    square_hole.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.30, 0.30}));
+    square_hole.regions.push_back(PatternRegion::rectangle(
+        air,
+        {0.0, 0.0},
+        0.0,
+        {0.10, 0.10}));
+    const PrecomputedPeriodicLayer2D precomputed_hole =
+        precompute_patterned_layer_2d(square_hole, basis, 0.8);
+    const double outer_fill = 4.0 * 0.30 * 0.30;
+    const double inner_fill = 4.0 * 0.10 * 0.10;
+    const double expected_average_eps = 1.0 + (2.25 - 1.0) * (outer_fill - inner_fill);
+    REQUIRE(std::real(precomputed_hole.tensors.eps[0][0](zero_order, zero_order)) ==
+            Catch::Approx(expected_average_eps).margin(1e-12));
+    REQUIRE(std::imag(precomputed_hole.tensors.eps[0][0](zero_order, zero_order)) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    PatternedLayer2D rectangle_cross = rectangle;
+    rectangle_cross.sample_count_x = 3;
+    rectangle_cross.sample_count_y = 3;
+    rectangle_cross.regions.clear();
+    rectangle_cross.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.15, 0.50}));
+    rectangle_cross.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.50, 0.15}));
+    const PrecomputedPeriodicLayer2D precomputed_cross =
+        precompute_patterned_layer_2d(rectangle_cross, basis, 0.8);
+    const double cross_fill = 0.30 + 0.30 - 0.09;
+    const double expected_cross_average_eps = 1.0 + (2.25 - 1.0) * cross_fill;
+    REQUIRE(std::real(precomputed_cross.tensors.eps[0][0](zero_order, zero_order)) ==
+            Catch::Approx(expected_cross_average_eps).margin(1e-12));
+
+    PatternedLayer2D eccentric_ring = rectangle;
+    eccentric_ring.regions.clear();
+    eccentric_ring.regions.push_back(PatternRegion::circle(
+        dielectric,
+        {0.02, -0.03},
+        0.30));
+    eccentric_ring.regions.push_back(PatternRegion::circle(
+        air,
+        {0.08, -0.01},
+        0.11));
+    const PrecomputedPeriodicLayer2D precomputed_ring =
+        precompute_patterned_layer_2d(eccentric_ring, basis, 0.8);
+    const double outer_circle_fill = rcwa::pi * 0.30 * 0.30;
+    const double inner_circle_fill = rcwa::pi * 0.11 * 0.11;
+    const double expected_ring_average_eps =
+        1.0 + (2.25 - 1.0) * (outer_circle_fill - inner_circle_fill);
+    REQUIRE(std::real(precomputed_ring.tensors.eps[0][0](zero_order, zero_order)) ==
+            Catch::Approx(expected_ring_average_eps).margin(1e-12));
+    REQUIRE(std::imag(precomputed_ring.tensors.eps[0][0](zero_order, zero_order)) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    PatternedLayer2D polygon = rectangle;
+    polygon.regions.clear();
+    polygon.sample_count_x = 9;
+    polygon.sample_count_y = 9;
+    polygon.regions.push_back(PatternRegion::polygon(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {{-0.2, -0.2}, {0.2, -0.2}, {0.0, 0.2}}));
+    const auto sampled = sample_patterned_layer_2d(polygon, basis);
+    REQUIRE(sampled.sample_count_x == 9);
+    REQUIRE(sampled.sample_count_y == 9);
+    REQUIRE(sampled.cells.size() == 81);
+}
+
+TEST_CASE("sampled patterned library supports composed polygon-style shapes") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material dielectric = Material::constant("dielectric", {2.25, 0.0});
+    const auto basis = make_harmonic_basis_orders(1, 1, LatticeTruncation::Circular);
+
+    PatternedLayer2D shapes;
+    shapes.background = air;
+    shapes.period_x_um = 1.0;
+    shapes.period_y_um = 1.0;
+    shapes.thickness_um = 0.2;
+    shapes.sample_count_x = 17;
+    shapes.sample_count_y = 17;
+    shapes.regions.push_back(PatternRegion::polygon(
+        dielectric,
+        {-0.22, -0.18},
+        15.0,
+        {{0.12, 0.0}, {0.06, 0.10}, {-0.06, 0.10},
+         {-0.12, 0.0}, {-0.06, -0.10}, {0.06, -0.10}}));
+    shapes.regions.push_back(PatternRegion::polygon(
+        dielectric,
+        {0.20, -0.18},
+        0.0,
+        {{-0.04, -0.14}, {0.04, -0.14}, {0.04, -0.04}, {0.14, -0.04},
+         {0.14, 0.04}, {0.04, 0.04}, {0.04, 0.14}, {-0.04, 0.14},
+         {-0.04, 0.04}, {-0.14, 0.04}, {-0.14, -0.04}, {-0.04, -0.04}}));
+    shapes.regions.push_back(PatternRegion::circle(
+        dielectric,
+        {0.18, 0.20},
+        0.11));
+    shapes.regions.push_back(PatternRegion::circle(
+        air,
+        {0.18, 0.20},
+        0.05));
+
+    const auto sampled = sample_patterned_layer_2d(shapes, basis);
+    REQUIRE(sampled.cells.size() == 289);
+
+    RcwaSolver solver;
+    solver.set_wavelength(0.8);
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Circular);
+    solver.set_superstrate(air);
+    solver.set_substrate(air);
+    solver.set_polarization(Polarization::TE);
+    solver.add_patterned_layer_2d(shapes);
+    const auto result = solver.solve();
+    REQUIRE(result.N == 5);
+    REQUIRE(std::isfinite(result.R_total));
+    REQUIRE(std::isfinite(result.T_total));
+    REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-6));
+}
+
+TEST_CASE("sampled 2D anisotropic patterned layers solve through full tensor route") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    eps(0, 1) = {0.05, 0.0};
+    eps(1, 0) = {0.05, 0.0};
+
+    PeriodicLayer2D sampled;
+    sampled.sample_count_x = 5;
+    sampled.sample_count_y = 5;
+    sampled.period_x_um = 1.0;
+    sampled.period_y_um = 1.0;
+    sampled.thickness_um = 0.18;
+    sampled.cells.assign(25, Material::vacuum());
+    sampled.cells[12] = Material::anisotropic("anisotropic cell", eps);
+
+    std::vector<Tensor3> eps_samples(sampled.cells.size());
+    std::vector<Tensor3> mu_samples(sampled.cells.size());
+    for (std::size_t i = 0; i < sampled.cells.size(); ++i) {
+        eps_samples[i] = sampled.cells[i].epsilon_tensor(0.9);
+        mu_samples[i] = sampled.cells[i].mu_tensor(0.9);
+    }
+    const auto basis = make_harmonic_basis_orders(1, 1, LatticeTruncation::Parallelogramic);
+    const auto tensors = tensor_fourier_matrices_from_samples_2d(
+        eps_samples,
+        mu_samples,
+        sampled.sample_count_x,
+        sampled.sample_count_y,
+        basis);
+    REQUIRE(std::abs(tensors.eps[0][1](basis.center_index(), basis.center_index())) >
+            0.0);
+
+    RcwaSolver solver;
+    solver.set_wavelength(0.9);
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::vacuum());
+    solver.add_periodic_layer_2d(sampled);
+    const auto result = solver.solve();
+    REQUIRE(result.N == 9);
+    REQUIRE(std::isfinite(result.R_total));
+    REQUIRE(std::isfinite(result.T_total));
+    REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-6));
+}
+
+TEST_CASE("periodic modes handle scalar and tensor epsilon blocks") {
+    using namespace rcwa;
+
+    const Real wavelength_um = 0.9;
+    const auto basis = make_harmonic_basis_orders(1, 1, LatticeTruncation::Parallelogramic);
+    const Matrix Kx = make_kx_matrix(0.0, wavelength_um, basis);
+    const Matrix Ky = make_ky_matrix(0.0, wavelength_um, basis);
+
+    std::vector<Tensor3> eps_scalar(25, Tensor3::isotropic({1.0, 0.0}));
+    std::vector<Tensor3> mu_samples(25, Tensor3::isotropic({1.0, 0.0}));
+    eps_scalar[12] = Tensor3::isotropic({2.25, 0.0});
+    const auto scalar_tensors = tensor_fourier_matrices_from_samples_2d(
+        eps_scalar,
+        mu_samples,
+        5,
+        5,
+        basis);
+    const auto scalar_auto = compute_periodic_modes(
+        scalar_tensors,
+        Kx,
+        Ky,
+        0.18,
+        wavelength_um);
+    REQUIRE(scalar_auto.W.rows() == 4 * basis.size());
+    REQUIRE(scalar_auto.kind == LayerComputationKind::PatternedRcwa);
+
+    std::vector<Tensor3> eps_tensor = eps_scalar;
+    Tensor3 anisotropic_eps =
+        Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    anisotropic_eps(0, 1) = {0.05, 0.0};
+    anisotropic_eps(1, 0) = {0.05, 0.0};
+    eps_tensor[12] = anisotropic_eps;
+    const auto tensor_tensors = tensor_fourier_matrices_from_samples_2d(
+        eps_tensor,
+        mu_samples,
+        5,
+        5,
+        basis);
+    const auto tensor_auto = compute_periodic_modes(
+        tensor_tensors,
+        Kx,
+        Ky,
+        0.18,
+        wavelength_um);
+    REQUIRE(tensor_auto.W.rows() == 4 * basis.size());
+    REQUIRE(tensor_auto.kind == LayerComputationKind::PatternedRcwa);
+}

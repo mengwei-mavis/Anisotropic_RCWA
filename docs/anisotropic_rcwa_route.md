@@ -1,0 +1,389 @@
+# RCWA 实现路径与算法说明
+
+本文档说明整个项目的实现路线、主要算法、源码模块职责和后续扩展位置。公开 API 的具体参数、返回字段和 Python 调用示例见 `docs/rcwa_api_reference.md`；内置图案结构见 `docs/builtin_pattern_structures.md`。
+
+## 总体架构
+
+项目分为四层：
+
+| 层级 | 主要路径 | 职责 |
+| --- | --- | --- |
+| 构建与依赖 | `CMakeLists.txt`, `cmake/deps.cmake` | 发现 MKL，查找或下载 FFTW3/Catch2，构建静态库、测试和 Python 扩展。 |
+| C++ 求解核心 | `include/rcwa/`, `src/rcwa/` | 材料、傅里叶矩阵、层模式、S 矩阵、批量谱和场重建。 |
+| Python 绑定 | `bindings/` | S4 风格 `rcwa_cpp.New(...)` 接口、材料模型、图案快捷方法和 NumPy structured array 输出。 |
+| 示例和工具 | `examples/`, `utils/`, `tests/` | 光谱/场图示例、运行时扩展加载、非互易性后处理和回归验证。 |
+
+核心数据流：
+
+```text
+Python examples / C++ caller
+  -> rcwa_cpp.Simulation or rcwa::RcwaSolver
+  -> StackBuilder
+  -> HarmonicBasis + Kx/Ky + layer modes
+  -> Fourier/pattern tensor convolution matrices
+  -> S-matrix cascade
+  -> SpectrumResult / NumPy spectrum rows
+  -> optional FieldPlaneResult / NumPy field rows
+```
+
+## 核心数据结构
+
+| 类型 | 定义位置 | 说明 |
+| --- | --- | --- |
+| `Real`, `Complex` | `include/rcwa/types.hpp` | 默认 double 精度；启用 `RCWA_SINGLE_PRECISION` 时为 float。 |
+| `Material`, `Tensor3` | `include/rcwa/material.hpp` | 常数、色散、各向异性和张量材料。 |
+| `Matrix` | `include/rcwa/matrix.hpp` | 行主序复矩阵包装；矩阵乘、线性方程和本征值调用 MKL。 |
+| `HarmonicBasis` | `include/rcwa/fourier.hpp` | 保留衍射级次和截断方式。 |
+| `TensorFourierMatrices` | `include/rcwa/fourier.hpp` | epsilon/mu Fourier convolution blocks 以及 Li-style `li_eps_q` blocks。 |
+| `LayerModes` | `include/rcwa/layer.hpp` | 每层的 `[Ex,Ey,Hx,Hy]^T` 模态矩阵、传播相位和 `gamma`。 |
+| `LayerSpec` | `include/rcwa/rcwa_solver.hpp` | `UniformLayer`、`GratingLayer`、`PeriodicLayer2D`、`PatternedLayer2D`、`PrecomputedPeriodicLayer2DPtr` 的 variant。 |
+| `PreparedStack` | `include/rcwa/solver_internal.hpp` | 已准备好的 `Kx/Ky`、层模式、谐波基和晶格信息。 |
+| `SMatrix` | `include/rcwa/smatrix.hpp` | 四块散射矩阵 `S11/S12/S21/S22`。 |
+| `SpectrumResult` | `include/rcwa/rcwa_solver.hpp` | 分级次和总反射/透射。 |
+| `FieldPlaneResult` | `include/rcwa/field.hpp` | 近场平面采样结果。 |
+
+## 谐波基和晶格
+
+实现位置：`src/rcwa/fourier.cpp`、`src/rcwa/rcwa_solver.cpp`。
+
+调用者可用两种方式设置谐波：
+
+- `set_harmonic_count(N, truncation)` 或 Python `Harmonics=N`：生成近似数量为 `N` 的保留级次。
+- `set_harmonic_orders(order_x, order_y, truncation)` 或 Python `Orders=(Nx, Ny)`：显式给出 `m/n` 方向阶数。
+
+截断方式：
+
+- `Circular`：保留圆形截断内的级次。
+- `Parallelogramic`：保留完整矩形/parallelogramic 网格。
+
+`StackBuilder` 会推断所有周期层共享的 `period_x/period_y`。如果一个 stack 中出现多个不一致周期，`infer_stack_lattice()` 会抛错，而不是静默复用第一个周期。
+
+对每个 retained order，归一化横向波矢由 `make_kx_matrix()` 和 `make_ky_matrix()` 构造。概念上：
+
+```text
+kx_h = Re(n_inc) * sin(theta) * cos(phi) + m * lambda / period_x
+ky_h = Re(n_inc) * sin(theta) * sin(phi) + n * lambda / period_y
+```
+
+这里 `Kx/Ky` 是以 `k0 = 2*pi/lambda` 归一化后的对角矩阵。
+
+## 材料路径
+
+实现位置：`src/rcwa/material.cpp`、`bindings/rcwa_material_models.cpp`、`bindings/rcwa_binding_utils.cpp`。
+
+C++ 材料支持：
+
+- `Material::constant(name, epsilon, mu)`
+- `Material::from_index(name, n)`
+- `Material::dispersive(name, fn)`
+- `Material::anisotropic(name, epsilon_tensor, mu_tensor)`
+- `Material::anisotropic_dispersive(name, fn)`
+
+Python 绑定支持 scalar、`3 x 3` NumPy tensor、材料字典和内置材料模型。内置模型按计算模型分组：
+
+| 模型 | 路径 | 特点 |
+| --- | --- | --- |
+| `Air`, `Vacuum`, `Si`, `Ge` | `builtin_material_model()` | 固定 isotropic 材料。 |
+| `Drude` | `drude_epsilon()` | 金属 Drude 色散。 |
+| `WSM` | `wsm_epsilon_tensor()` | Weyl semimetal 张量色散，xz gyrotropy。 |
+| `GrapheneKubo` | `graphene_kubo_epsilon()` | local Kubo conductivity 转等效 epsilon。 |
+| `InAsMagneto` | `inas_epsilon_tensor()` | y 方向磁化 InAs 张量。 |
+| `CdTeLorentzDrude` | `cdte_lorentz_drude_epsilon_tensor()` | 磁化 CdTe Lorentz-Drude 张量。 |
+
+`Material` 对色散张量有简单缓存。Python 侧如果重新设置材料，会通过 `invalidate_layers_using_material()` 清理依赖该材料的图案层预计算缓存。
+
+## 傅里叶卷积矩阵
+
+实现位置：`src/rcwa/fourier.cpp`、`src/rcwa/pattern.cpp`。
+
+RCWA 的周期层首先转成 Fourier convolution matrices。矩阵元素使用 order difference：
+
+```text
+Conv[r, c] = coeff(order_r - order_c)
+```
+
+### 均匀层
+
+`tensor_fourier_matrices_uniform()` 只在零阶系数上放入材料张量，形成对角卷积矩阵。均匀层真正求模式时会走更快的 uniform route，不会为每层建立完整周期本征问题。
+
+### 1D 二元光栅
+
+`tensor_fourier_matrices_binary_grating()` 生成 lamellar grating 的 Fourier blocks。1D x-only 光栅在 `Ny > 1` 时可提升到 2D 谐波网格。
+
+epsilon factorization 使用 Li-style inverse-rule `Q_ij` blocks，集中在：
+
+```text
+fill_li_eps_q_uniform()
+fill_li_eps_q_binary()
+fill_li_eps_q_binary_2d()
+fill_li_eps_q_from_convolution()
+```
+
+### 2D 采样层
+
+`tensor_fourier_matrices_from_samples_2d()` 从 sample grid 生成张量 Fourier blocks。采样 Fourier 系数使用 FFTW3，并缓存 FFTW plan。
+
+采样网格必须覆盖保留阶差范围。代码要求：
+
+```text
+sample_count_x >= 4 * basis.order_x + 1
+sample_count_y >= 4 * basis.order_y + 1
+```
+
+这样可以覆盖 convolution matrix 需要的 order-difference coefficients，避免 aliasing 藏进 RCWA 矩阵。
+
+### 图案化 2D 层
+
+`PatternedLayer2D` 由 background material 和 regions 组成。后添加 region 覆盖先添加 region。
+
+`tensor_fourier_matrices_patterned_layer_2d()` 优先尝试解析 Fourier route：
+
+- 单个 scalar circle。
+- 单个 scalar rectangle。
+- 同材料轴对齐双矩形并集。
+- rectangle-with-rectangle。
+- circle-with-circle，支持 eccentric ring。
+- axis-aligned rectangle-with-circle。
+- 满高 1D binary lamellar rectangles。
+
+不满足解析条件时，`sample_patterned_layer_2d()` 会把图案采样成 `PeriodicLayer2D`，再走 FFTW sampled route。
+
+## 层模式算法
+
+实现位置：`src/rcwa/layer.cpp`。
+
+每层都转换成同一形式：
+
+```text
+state = [Ex, Ey, Hx, Hy]^T
+W     = 4N x 4N modal state matrix
+gamma = normalized kz/k0 for each modal column
+phase = exp(i * gamma * k0 * thickness)
+```
+
+`LayerModes` 中前 `2N` 列是 downward/forward modes，后 `2N` 列是 upward/backward modes。
+
+### 均匀 isotropic 层
+
+`isotropic_uniform_modes()` 解析构造 TE/TM 基。每个 retained order 独立计算：
+
+```text
+gamma = sqrt(epsilon * mu - kx^2 - ky^2)
+```
+
+再根据 TE 或 TM 构造切向场分量。`gamma_branch()` 选择向前传播/衰减的平方根分支。最后用 z 向 Poynting flux 归一化模式。
+
+### 均匀 anisotropic 层
+
+`anisotropic_uniform_modes()` 对每个 retained order 解一个独立 `4 x 4` 一阶 Maxwell 本征问题。矩阵由 `anisotropic_order_matrix()` 构造。它支持 tensor epsilon，但要求 scalar permeability。
+
+这样做的优点是均匀各向异性层不需要构造完整 Fourier convolution matrix，也不会把不同 order 人为耦合。
+
+### 周期 isotropic 层
+
+`compute_isotropic_periodic_modes_impl()` 会检查 epsilon blocks 是否是 scalar material route。若 `li_eps_q` 是 diagonal blocks，则调用 `compute_periodic_modes_reduced()`，求一个 reduced `2N x 2N` electric eigensystem，再恢复 `Hx/Hy`。
+
+该路径适用于 scalar 1D/2D 图案以及 Li factorization 能表达为 diagonal epsilon blocks 的情况。
+
+### 周期 anisotropic 层
+
+`compute_anisotropic_tensor_periodic_modes_impl()` 用完整 tensor epsilon blocks 构造 `4N x 4N` 一阶 Maxwell operator，然后调用 `modes_from_state_matrix()` 做本征分解。它支持 spatially varying tensor epsilon，但仍要求 scalar permeability。
+
+### 数值后端
+
+实现位置：`src/rcwa/matrix.cpp`。
+
+- `Matrix::operator*` / `multiply()` 调用 MKL CBLAS `zgemm` 或单精度时的 `cgemm`。
+- `solve_linear()` 调用 MKL LAPACKE `zgesv` / `cgesv`。
+- `eig()` 调用 MKL LAPACKE `zgeev` / `cgeev`。
+
+没有 Eigen、OpenBLAS、Reference LAPACK、CUDA 或手写 fallback route。`matrix.hpp` 中保留了 backend 枚举接口，但当前 CMake 只允许 MKL 路线。
+
+## S 矩阵级联
+
+实现位置：`src/rcwa/smatrix.cpp`。
+
+本项目使用 S-matrix / Redheffer star product，而不是经典 transfer matrix。这样可以避免把指数增长的 evanescent propagation factor 直接放进全局逆矩阵，提高厚层和高阶数下的稳定性。
+
+核心步骤：
+
+1. 对相邻介质建立 interface S-matrix，满足切向场连续。
+2. 对有限层建立 propagation S-matrix。
+3. 通过 Redheffer star product 级联 interface 和 propagation。
+4. 只对请求的 incident channels 计算 partial S-matrix，避免不必要的列。
+5. 用模态 Poynting flux weights 把反射/透射幅度转换为功率效率。
+
+关键函数：
+
+| 函数 | 作用 |
+| --- | --- |
+| `local_interface_smatrix()` | 均匀层之间按 harmonic 建局部界面矩阵。 |
+| `dense_interface_smatrix()` | 一般模式之间建立完整 dense interface。 |
+| `propagation_smatrix()` | 把层内传播相位转为 S-matrix。 |
+| `full_star_product()` | 标准 Redheffer star product。 |
+| `stack_to_partial_smatrix()` | 从全 stack 得到只含目标 incident channels 的 partial S-matrix。 |
+| `compute_stack_efficiencies_impl()` | 计算 R/T/R0/T0/conservation。 |
+
+均匀连续层会被 `uniform_run_end()` 和相关 segment 函数合并处理，减少不必要的 dense solve。
+
+功率计算中，evanescent order 的 z 向 flux weight 为零，因此不会贡献 far-field R/T。
+
+## 光谱批量求解
+
+实现位置：`src/rcwa/spectrum.cpp`、`src/rcwa/rcwa_solver.cpp`。
+
+批量入口：
+
+```text
+solve_spectrum_batch_only(wavelengths, polarizations, workers)
+solve_spectrum_batch_for_angles(theta_degs, phi_deg, wavelengths, polarizations, workers)
+solve_spectrum_batch_totals_only(...)
+solve_spectrum_batch_totals_for_angles(...)
+```
+
+结果排序：
+
+```text
+angle-major -> wavelength-major -> polarization-major
+```
+
+单角度 `GetSpectrum()` 只有一个 angle，所以表现为 wavelength-major、polarization-major。
+
+`SpectrumBatchRunner` 根据任务情况选择两种调度：
+
+- `run_flat_jobs()`：每个 angle/wavelength 是独立 job。
+- `run_wavelength_grouped_jobs()`：当多角度并且存在可缓存周期层时，按 wavelength 分组。这样同一波长下多个角度可共享 patterned layer Fourier cache。
+
+`run_indexed_jobs()` 用 `std::thread` 做简单 work queue，并捕获第一个异常后在主线程重新抛出。
+
+## 近场重建
+
+实现位置：`src/rcwa/field.cpp`。
+
+近场和远场是分离入口。光谱只需要 S-matrix；场图才会额外求层内振幅和空间场。
+
+`RcwaSolver::solve_field_plane()` 的流程：
+
+1. 验证 `FieldPlaneRequest`。
+2. 用 `StackBuilder` 准备同一 stack。
+3. 对需要缓存的周期层生成 Fourier tensor cache。
+4. 用 `physical_incident_amplitudes()` 把入射 TE/TM 模式归一化到物理切向平面波幅度。
+5. 调用 `solve_stack_amplitudes()` 解每层上下行模态幅度。
+6. 根据 `finite_layer_thicknesses()` 和 `locate_global_depth()` 判断每个采样点位于 superstrate、有限层或 substrate。
+7. 用 `harmonic_field_components()` 从 `[Ex,Ey,Hx,Hy]` 恢复 `Ez/Hz`。
+8. 用 Fourier phase 累加空间场：
+
+```text
+F(x, y, z) = sum_h F_h(z) * exp(i * (kx_h * x + ky_h * y) * 2*pi/lambda)
+```
+
+9. 按 `iv -> iu -> component` 顺序写入 `FieldPlaneResult.samples`。
+
+`XY` 平面所有点具有相同 `z`，所以代码会复用同一个 row state。`XZ/YZ` 平面会沿 `v` 方向为每个 z 深度准备 state。
+
+## Python 绑定实现路径
+
+实现位置：`bindings/rcwa_simulation.cpp`。
+
+Python `Simulation` 保存：
+
+- lattice period。
+- harmonic count 或 explicit orders。
+- truncation。
+- 当前 wavelength、theta、phi、polarization。
+- material map。
+- layer list。
+- patterned layer precomputed cache。
+
+`make_solver_impl()` 把 Python 层堆栈转换为 C++ `RcwaSolver`：
+
+- grating `FillFactor=0` 退化为 groove uniform layer。
+- grating `FillFactor=1` 或 ridge/groove 相同退化为 ridge uniform layer。
+- 没有 regions 的 `AddLayer` 退化为 uniform layer。
+- 波长无关 patterned layer 会预计算并缓存 `PrecomputedPeriodicLayer2D`。
+- 依赖色散材料的 patterned layer 在 batch 中延迟到具体波长计算。
+
+NumPy 输出由 `make_structured_array()` 和 dtype 字段手动组装。谱输出字段包括 `lambda_um`、`pol`、`theta_deg`、`phi_deg`、`harmonics`、`R0`、`T0`、`R`、`T`、`A`、`conservation`。场输出字段包括平面、分量、坐标、layer index、复数实虚部和 magnitude。
+
+## 当前支持边界
+
+材料和结构支持：
+
+- 均匀层支持 isotropic epsilon/mu 和 anisotropic epsilon。
+- 1D/2D patterned layer 支持 isotropic 或 anisotropic epsilon tensor。
+- patterned layer 要求整层只有一个 common scalar permeability。
+- tensor permeability in patterned layer 会显式拒绝。
+- fully 2D sampled anisotropic patterned layer 走 direct sampled full-tensor route。
+- 高反差或尖角图案可能需要更高 sample grid 和 harmonic convergence check。
+
+几何约束：
+
+- 一个 solve 中所有 periodic/patterned/grating layer 必须共享同一 `period_x/period_y`。
+- `PeriodicLayer2D.cells.size()` 必须等于 `sample_count_x * sample_count_y`。
+- 采样网格不足时直接抛错。
+
+数值约束：
+
+- double precision 是默认和回归基线。
+- single precision 可编译，但需要用户自行做精度验证。
+- MKL 是唯一 dense backend。
+
+## 回归测试覆盖
+
+实现位置：`tests/rcwa_tests.cpp`。
+
+测试覆盖：
+
+- MKL LAPACKE/CBLAS 和 FFTW 是否启用。
+- 矩阵 shape 错误、线性方程、本征值和 FFTW Fourier convention。
+- vacuum stack、Fresnel interface、oblique TE/TM、uniform film Airy/TMM。
+- scalar vs tensor isotropic equivalence。
+- lossless anisotropic uniform layer。
+- lossy metal stability。
+- anisotropic lamellar grating。
+- 1D grating lifted into 2D harmonic grid。
+- sampled 2D periodic layer。
+- 2D anisotropic uniform-limit consistency。
+- spectrum 和 field 分离入口。
+- uniform vacuum 中六分量场重建。
+- undersampled 2D layer 和 mixed-lattice stack 错误。
+- fully 2D anisotropic sampled patterned route。
+
+修改算法后至少运行：
+
+```powershell
+cmake --build build --config Release --target rcwa_tests rcwa_cpp
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## 扩展路径
+
+### 添加新的 Python 材料模型
+
+1. 在 `bindings/rcwa_material_models.hpp` 添加参数结构或复用现有结构。
+2. 在 `bindings/rcwa_material_models.cpp` 添加识别函数、默认参数、公式函数和 `builtin_material_model()` overload。
+3. 在 `bindings/rcwa_binding_utils.cpp` 添加参数字典解析别名。
+4. 在 `docs/rcwa_api_reference.md` 更新模型名、参数和单位。
+5. 添加一个小测试或示例，确认模型能随 wavelength 更新。
+
+### 添加新的图案快捷接口
+
+1. 如果底层可用 circle/rectangle/polygon 表示，优先只在 `bindings/rcwa_simulation.cpp` 添加 `SetRegion...` 方法，把几何转换为已有 region。
+2. 如果需要新的 analytic Fourier route，再修改 `src/rcwa/pattern.cpp`。
+3. 更新 `docs/builtin_pattern_structures.md`。
+4. 添加 gallery 绘图或最小谱测试。
+
+### 添加新的层类型
+
+1. 在 `LayerSpec` variant 中加入新类型。
+2. 更新 `infer_stack_lattice()`、`tensor_matrices_for_layer()`、`compute_layer_modes()`、`finite_layer_thicknesses()`。
+3. 如果 Python 也需要支持，在 `bindings/rcwa_simulation.cpp` 增加 layer 描述和转换。
+4. 添加 C++ 回归测试和 API 文档。
+
+### 修改 S 矩阵或本征模式算法
+
+1. 先保留 `SpectrumResult` 和 `FieldPlaneResult` 的公开语义。
+2. 对比 vacuum/Fresnel/uniform film 基准。
+3. 检查 lossless conservation、lossy absorption、field reconstruction。
+4. 保持 evanescent order 不贡献 far-field power。
+5. 更新本文档中的算法路径。

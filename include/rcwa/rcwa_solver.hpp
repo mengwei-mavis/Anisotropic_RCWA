@@ -1,0 +1,160 @@
+#pragma once
+
+#include <memory>
+#include <variant>
+#include <vector>
+
+#include "rcwa/field.hpp"
+#include "rcwa/layer.hpp"
+#include "rcwa/material.hpp"
+#include "rcwa/pattern.hpp"
+#include "rcwa/types.hpp"
+
+namespace rcwa {
+
+struct SolverState;
+
+struct UniformLayer {
+    Material material;
+    Real thickness_um{};
+};
+
+struct GratingLayer {
+    Material material_ridge;
+    Material material_groove;
+    Real fill_factor{0.5};
+    Real period_um{1.0};
+    Real period_y_um{1.0};
+    Real thickness_um{0.3};
+};
+
+using LayerSpec = std::variant<
+    UniformLayer,
+    GratingLayer,
+    PeriodicLayer2D,
+    PatternedLayer2D,
+    PrecomputedPeriodicLayer2DPtr>;
+
+struct SpectrumResult {
+    std::vector<Real> R_orders;
+    std::vector<Real> T_orders;
+    int center_idx{};
+
+    Real R0{};
+    Real T0{};
+    Real R_total{};
+    Real T_total{};
+    Real conservation{};
+
+    Real wavelength_um{};
+    Real theta_deg{};
+    Real phi_deg{};
+    int N{};
+};
+
+struct SpectrumTotalsResult {
+    int center_idx{};
+
+    Real R0{};
+    Real T0{};
+    Real R_total{};
+    Real T_total{};
+    Real conservation{};
+
+    Real wavelength_um{};
+    Real theta_deg{};
+    Real phi_deg{};
+    int N{};
+};
+
+class RcwaSolver {
+public:
+    RcwaSolver();
+    RcwaSolver(const RcwaSolver& other);
+    RcwaSolver& operator=(const RcwaSolver& other);
+    RcwaSolver(RcwaSolver&& other) noexcept;
+    RcwaSolver& operator=(RcwaSolver&& other) noexcept;
+    ~RcwaSolver();
+
+    void set_wavelength(Real lambda_um);
+    void set_incidence(Real theta_deg, Real phi_deg = 0.0);
+    void set_harmonic_count(
+        int harmonic_count,
+        LatticeTruncation truncation = LatticeTruncation::Circular);
+    void set_harmonic_orders(
+        int order_x,
+        int order_y,
+        LatticeTruncation truncation = LatticeTruncation::Circular);
+    void set_polarization(Polarization pol);
+
+    void set_superstrate(Material m);
+    void set_substrate(Material m);
+
+    void add_layer(LayerSpec layer);
+    void add_uniform_layer(Material mat, Real thickness_um);
+    void add_grating_layer(GratingLayer g);
+    void add_periodic_layer_2d(PeriodicLayer2D layer);
+    void add_patterned_layer_2d(PatternedLayer2D layer);
+    void add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2D layer);
+    void add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2DPtr layer);
+    void clear_layers();
+
+    [[nodiscard]] SpectrumResult solve() const;
+    [[nodiscard]] SpectrumResult solve_spectrum_only() const;
+    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_only_for_polarizations(
+        const std::vector<Polarization>& polarizations) const;
+    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_only(
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations) const;
+    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_only(
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations,
+        int workers) const;
+    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angles(
+        const std::vector<Real>& theta_degs,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations) const;
+    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angles(
+        const std::vector<Real>& theta_degs,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations,
+        int workers) const;
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_only(
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations) const;
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_only(
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations,
+        int workers) const;
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_for_angles(
+        const std::vector<Real>& theta_degs,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations) const;
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_for_angles(
+        const std::vector<Real>& theta_degs,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations,
+        int workers) const;
+    [[nodiscard]] FieldPlaneResult solve_field_plane(const FieldPlaneRequest& request) const;
+
+private:
+    template <typename Result, typename RunBatch>
+    [[nodiscard]] std::vector<Result> solve_spectrum_batch_for_angles_with(
+        const std::vector<Real>& theta_degs,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations,
+        int workers,
+        RunBatch&& run_batch) const;
+
+    [[nodiscard]] SolverState& state();
+    [[nodiscard]] const SolverState& state() const;
+
+    std::unique_ptr<SolverState> state_;
+};
+
+} // namespace rcwa

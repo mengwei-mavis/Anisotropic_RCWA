@@ -1,0 +1,692 @@
+# RCWA API Reference / API 使用文档
+
+This document describes the public C++ and Python interfaces for the RCWA
+solver. Length units are microns unless a parameter name says otherwise.
+Angles are in degrees.
+
+The supported production route is double precision MKL LAPACKE/CBLAS plus
+FFTW-backed sampled Fourier blocks. Spectrum solves use S-matrix cascading.
+
+本文档是公开接口的维护位置：写调用方法、参数、返回字段和支持边界；构建步骤放在
+`../README.md`，算法和源码实现路径放在 `anisotropic_rcwa_route.md`，内置图案的逐项
+几何说明放在 `builtin_pattern_structures.md`。
+
+## Quick Index
+
+| Section | Use |
+| --- | --- |
+| C++ API | Direct use of `rcwa::RcwaSolver` from C++. |
+| C++ Field API | Near-field plane requests and field result layout. |
+| Python API | S4-style `rcwa_cpp.New(...)` workflow. |
+| Python Materials | Scalar, tensor, dispersive, and built-in material model inputs. |
+| Python Geometry Regions | Layer, grating, and `SetRegion...` geometry entry points. |
+| Python Spectrum API | `GetSpectrum`, `GetSpectrumForAngles`, and structured-array fields. |
+| Python Field API | `GetFieldPlane` signature and structured-array fields. |
+| Supported Boundary | Explicitly supported and rejected configurations. |
+
+## C++ API
+
+Include the solver header:
+
+```cpp
+#include "rcwa/rcwa_solver.hpp"
+```
+
+### Basic Spectrum Solve
+
+Use `rcwa::RcwaSolver` for a single wavelength and polarization:
+
+```cpp
+rcwa::RcwaSolver solver;
+solver.set_wavelength(1.0);
+solver.set_incidence(5.0, 0.0);
+solver.set_harmonic_count(81, rcwa::LatticeTruncation::Circular);
+solver.set_superstrate(rcwa::Material::vacuum());
+solver.set_substrate(rcwa::Material::vacuum());
+solver.set_polarization(rcwa::Polarization::TE);
+
+const rcwa::SpectrumResult spectrum = solver.solve_spectrum_only();
+```
+
+`solve()` is a compatibility alias for `solve_spectrum_only()`.
+
+### Solver Configuration
+
+`RcwaSolver` stores one stack definition and one current solve state.
+
+| Method | Description |
+| --- | --- |
+| `set_wavelength(lambda_um)` | Sets the active wavelength. |
+| `set_incidence(theta_deg, phi_deg = 0.0)` | Sets the incident plane-wave angles. |
+| `set_harmonic_count(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders. |
+| `set_harmonic_orders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits. |
+| `set_polarization(pol)` | Sets `TE`, `TM`, or `Both` for single-solve entry points. |
+| `set_superstrate(material)` | Sets the incident half space. |
+| `set_substrate(material)` | Sets the transmission half space. |
+| `add_uniform_layer(material, thickness_um)` | Adds a finite uniform layer. |
+| `add_grating_layer(grating)` | Adds a 1D binary lamellar grating layer. |
+| `add_periodic_layer_2d(layer)` | Adds a sampled 2D periodic layer. |
+| `add_patterned_layer_2d(layer)` | Adds a shape-based 2D patterned layer. |
+| `add_precomputed_periodic_layer_2d(layer)` | Adds a precomputed Fourier-block 2D periodic layer. |
+| `clear_layers()` | Removes all finite layers. |
+
+Harmonic count and explicit harmonic orders are mutually exclusive. Calling one
+mode resets the other.
+
+`Polarization::Both` solves equal-amplitude TE and TM incidence and reports the
+combined power response. Use explicit `{TE, TM}` batches when separate TE and
+TM rows are needed.
+
+### Materials
+
+Common material constructors:
+
+```cpp
+auto air = rcwa::Material::constant("Air", {1.0, 0.0});
+auto si = rcwa::Material::from_index("Si", {3.48, 0.0});
+auto tensor = rcwa::Material::anisotropic(
+    "uniaxial",
+    rcwa::Tensor3::diagonal({2.25, 0.0}, {2.25, 0.0}, {2.56, 0.0}));
+```
+
+Use `Material::dispersive()` or `Material::anisotropic_dispersive()` when the
+permittivity depends on wavelength.
+
+### Layer Types
+
+Finite layers are stacked along `z`. Periodicity is in the `x/y` plane.
+
+| Type | Use |
+| --- | --- |
+| `UniformLayer` | Uniform isotropic or anisotropic finite layer. |
+| `GratingLayer` | 1D binary grating with ridge/groove materials, fill factor, period, and thickness. |
+| `PeriodicLayer2D` | Explicit sampled material cells on one `period_x_um` by `period_y_um` lattice. |
+| `PatternedLayer2D` | Background plus circle, rectangle, or polygon regions. |
+| `PrecomputedPeriodicLayer2D` | Cached tensor Fourier matrices for repeated solves. |
+
+All patterned layers in one solve must use the same `x/y` lattice. Mixed
+periods are rejected.
+
+For `PatternedLayer2D`, later regions override earlier regions at overlapping
+sample points.
+
+Analytic Fourier blocks are used for scalar circle, scalar rectangle,
+same-material axis-aligned two-rectangle unions, rectangle-with-rectangle,
+circle-with-circle, and rectangle-with-circle compositions when the inner
+shape is fully contained by the outer shape. Circle-with-circle supports
+eccentric rings. Other shape compositions fall back to sampled Fourier blocks.
+
+### Batch Spectra
+
+Use the batch wavelength API for high-throughput spectra:
+
+```cpp
+std::vector<double> wavelengths{16.4, 16.5, 16.6};
+std::vector<rcwa::Polarization> pols{
+    rcwa::Polarization::TE,
+    rcwa::Polarization::TM,
+};
+
+std::vector<rcwa::SpectrumResult> rows =
+    solver.solve_spectrum_batch_only(wavelengths, pols, 20);
+```
+
+The result order is wavelength-major. For each wavelength, results appear in
+the same order as `pols`. Internally each wavelength builds one prepared stack
+and shares it across the requested polarizations.
+
+For one wavelength with multiple polarizations, call
+`solve_spectrum_only_for_polarizations(pols)`.
+
+### SpectrumResult
+
+`SpectrumResult` contains diffraction-order and total power data:
+
+| Field | Meaning |
+| --- | --- |
+| `R_orders`, `T_orders` | Reflection and transmission efficiencies for retained orders. |
+| `center_idx` | Index of the zero diffraction order. |
+| `R0`, `T0` | Zero-order reflection and transmission efficiencies. |
+| `R_total`, `T_total` | Sum over propagating diffraction orders. |
+| `conservation` | Power conservation diagnostic returned by the solver. |
+| `wavelength_um`, `theta_deg`, `phi_deg` | Solve state used for the row. |
+| `N` | Number of retained harmonics. |
+
+Absorption is usually computed by callers as `1 - R_total - T_total`.
+
+## C++ Field API
+
+Near fields use one public entry point:
+
+```cpp
+rcwa::FieldPlaneRequest request;
+request.plane = rcwa::FieldPlane::XZ;
+request.u_min_um = -4.15;
+request.u_max_um = 4.15;
+request.u_points = 161;
+request.v_min_um = 0.0;
+request.v_max_um = 7.1;
+request.v_points = 181;
+request.fixed_um = 0.0;
+request.components = {rcwa::FieldComponent::E, rcwa::FieldComponent::H};
+request.workers = 8;
+
+const rcwa::FieldPlaneResult field = solver.solve_field_plane(request);
+```
+
+The request uses global coordinates, with `z = 0` at the top of the first
+finite layer. Negative `z` samples the incident half space. `z` beyond the
+finite stack samples the transmission half space.
+
+Plane coordinate mapping:
+
+| Plane | `u` axis | `v` axis | `fixed_um` |
+| --- | --- | --- | --- |
+| `XY` | `x` | `y` | `z` |
+| `XZ` | `x` | `z` | `y` |
+| `YZ` | `y` | `z` | `x` |
+
+Valid components are `Ex`, `Ey`, `Ez`, `E`, `Hx`, `Hy`, `Hz`, and `H`.
+Aggregate `E` and `H` are magnitudes of their vector components.
+
+`FieldPlaneResult.samples` is ordered by `iv`, then `iu`, then requested
+component order.
+
+## Field Scale
+
+The solver's native modal state uses normalized magnetic fields.
+
+- `E`, `Ex`, `Ey`, and `Ez` return electric-field components in the solver's
+  normalized amplitude scale.
+- `H`, `Hx`, `Hy`, and `Hz` return the normalized magnetic components used by
+  the modal solver.
+
+Do not put `|E|` and `|H|` on one shared plot scale unless the magnetic field
+has been intentionally converted for that post-processing workflow.
+
+## Python API
+
+Import the pybind module:
+
+```python
+import numpy as np
+import rcwa_cpp
+```
+
+Create a simulation with the S4-style constructor:
+
+```python
+sim = rcwa_cpp.New(
+    Lattice=(8.3, 8.3),
+    Harmonics=81,
+    LatticeTruncation="Circular",
+)
+```
+
+`Lattice` may be a scalar period or a two-value `(period_x_um, period_y_um)`
+sequence. Use `Harmonics=N` for count-based truncation or `Orders=(Nx, Ny)` for
+explicit order limits. `LatticeTruncation` accepts `"Circular"` or
+`"Parallelogramic"`; `"Parallelogram"` and `"Rectangular"` are accepted aliases
+for parallelogramic truncation.
+
+Configuration methods can be called after construction:
+
+| Method | Description |
+| --- | --- |
+| `SetWavelength(Wavelength)` | Sets the active wavelength for single-state methods. |
+| `SetFrequency(Frequency)` | Sets the active wavelength to `1 / Frequency`. |
+| `SetLatticeTruncation(LatticeTruncation)` | Changes the truncation mode and clears patterned-layer caches. |
+| `SetHarmonics(Harmonics)` | Switches to count-based harmonic selection. |
+| `SetHarmonicOrders(OrderX, OrderY)` | Switches to explicit order limits. |
+| `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | Overrides the sampled Fourier grid for one patterned layer. |
+
+### Python Stack Setup
+
+```python
+sim.SetMaterial("Vacuum", 1.0 + 0.0j)
+sim.SetMaterial("Air", 1.0 + 0.0j)
+sim.SetMaterial("Si", 3.48**2 + 0.0j)
+
+sim.SetSuperstrate("Vacuum")
+sim.SetSubstrate("Vacuum")
+sim.AddLayer("Si_nanopore", 2.3, "Si")
+sim.SetRegionRectangle(
+    "Si_nanopore",
+    "Air",
+    Center=(0.0, 0.0),
+    Angle=0.0,
+    Halfwidths=(1.2, 1.2),
+)
+sim.SetExcitationPlanewave((5.0, 0.0))
+```
+
+Use `AddGratingLayer` for a 1D binary lamellar grating. This maps directly to
+the C++ `GratingLayer` path instead of the general sampled 2D patterned-layer
+path:
+
+```python
+sim.AddGratingLayer(
+    "Si_grating",
+    Thickness=0.65,
+    RidgeMaterial="Si",
+    GrooveMaterial="Air",
+    FillFactor=3.355 / 5.5,
+    Period=5.5,
+)
+```
+
+`FillFactor=0` and `FillFactor=1` are simplified internally to uniform layers.
+If `Period` or `PeriodY` is omitted, the simulation lattice period is used.
+
+`SetLayer(Name, Thickness, Material)` is currently an alias for `AddLayer`.
+`AddConicalFrustum` and `AddCone` are convenience stack builders: they expand a
+conical solid into many thin circular patterned layers. Each slice uses the
+analytic circle Fourier route, while the continuous z taper is represented by
+the requested number of slices.
+
+```python
+sim.AddConicalFrustum(
+    "Si_post",
+    Thickness=1.0,
+    Background="Air",
+    Material="Si",
+    Center=(0.0, 0.0),
+    BottomRadius=0.35,
+    TopRadius=0.15,
+    Slices=48,
+)
+
+sim.AddCone(
+    "Si_cone",
+    Thickness=1.0,
+    Background="Air",
+    Material="Si",
+    Center=(0.0, 0.0),
+    BaseRadius=0.35,
+    Slices=48,
+    ApexOnTop=True,
+)
+```
+
+### Python Materials
+
+`SetMaterial(Name, Epsilon, Mu=None)` accepts:
+
+| Input | Meaning |
+| --- | --- |
+| complex scalar | Constant isotropic permittivity. |
+| complex scalar plus `Mu` | Constant isotropic permittivity and permeability. |
+| `3 x 3` NumPy array | Constant anisotropic permittivity tensor. |
+| `3 x 3` epsilon plus `3 x 3` `Mu` | Constant anisotropic epsilon and mu tensors. |
+| dict | One of the material dictionaries below. |
+
+Supported material dictionaries:
+
+```python
+{"kind": "vacuum"}
+{"kind": "constant", "epsilon": 12.0 + 0.0j, "mu": 1.0 + 0.0j}
+{"kind": "index", "n": 3.48 + 0.0j}
+{"kind": "tensor", "epsilon": eps_3x3, "mu": mu_3x3}
+{"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp": 1.39e16, "gamma": 2.7e13}}
+{"kind": "builtin", "model": "WSM", "parameters": {"fermi_energy_ev": 0.15}}
+{"kind": "builtin", "model": "GrapheneKubo", "parameters": {"fermi_energy_ev": 0.3}}
+{"kind": "builtin", "model": "InAsMagneto", "parameters": {"magnetic_field_t": 3.0}}
+{"kind": "builtin", "model": "CdTeLorentzDrude", "parameters": {"magnetic_field_t": 3.0}}
+```
+
+`SetMaterialModel(Name, Model, Parameters=None)` is the built-in material
+entry point. `Parameters` must be a dictionary whenever the selected built-in
+model has variable physical parameters. The old scalar `parameter` key and
+scalar third argument were removed.
+
+Built-in materials are grouped by calculation model, not by one-off material
+names. Use the same model name and change the parameter dictionary for
+different parameter sets:
+
+| Category | Model names | Notes |
+| --- | --- | --- |
+| Fixed isotropic | `Air`, `Vacuum`, `Si`, `Silicon`, `Ge`, `Germanium` | no parameter dictionary needed |
+| Metal Drude | `Drude`, `MetalDrude`, `Metal_Drude` | use parameters for Ag, Al, or any other Drude metal; element-specific Drude model names from older revisions are not supported |
+| Weyl semimetal | `WSM`, `Weyl_Semimetal`, `Weyl-Semimetal` | tensor orientation is fixed to the solver's xz gyrotropy convention |
+| Magnetized InAs | `InAsMagneto`, `InAs_Magneto`, `InAs` | magnetization is fixed along the y axis; paper-specific n-InAs variants from older revisions were removed |
+| Magnetized CdTe | `CdTeLorentzDrude`, `CdTe_Lorentz_Drude`, `CdTeMagneto`, `CdTe` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
+| Graphene Kubo | `GrapheneKubo` | full local Kubo conductivity model |
+
+Example Drude parameter dictionaries:
+
+```python
+AG_DRUDE_PARAMETERS = {
+    "eps_inf": 3.4,
+    "plasma_frequency_rad_s": 1.39e16,
+    "damping_rate_rad_s": 2.7e13,
+}
+AL_DRUDE_PARAMETERS = {
+    "eps_inf": 1.0,
+    "plasma_frequency_rad_s": 2.24e16,
+    "damping_rate_rad_s": 1.24e14,
+}
+
+sim.SetMaterialModel("Ag", "Drude", AG_DRUDE_PARAMETERS)
+sim.SetMaterialModel("Al", "Drude", AL_DRUDE_PARAMETERS)
+```
+
+Example WSM and y-magnetized InAs parameter dictionaries:
+
+```python
+WSM_PARAMETERS = {
+    "node_separation_m_inv": 2.0e9,
+    "fermi_velocity_m_s": 0.83e5,
+    "cutoff_xi": 3.0,
+    "background_epsilon": 6.2,
+    "temperature_k": 300.0,
+    "degeneracy": 2.0,
+    "tau_fs": 1000.0,
+    "fermi_energy_ev": 0.15,
+}
+INAS_PARAMETERS = {
+    "magnetic_field_t": 4.0,
+    "eps_inf": 12.37,
+    "carrier_density_cm3": 7.8e17,
+    "effective_mass_ratio": 0.033,
+    "damping_rate_rad_s": 1.55e11,
+}
+
+sim.SetMaterialModel("WSM", "WSM", WSM_PARAMETERS)
+sim.SetMaterialModel("InAs", "InAsMagneto", INAS_PARAMETERS)
+```
+
+Example y-magnetized CdTe Lorentz-Drude parameter dictionary:
+
+```python
+CDTE_PARAMETERS = {
+    "magnetic_field_t": 3.0,
+    "eps_inf": 7.1,
+    "carrier_density_cm3": 3.0e17,
+    "effective_mass_ratio": 0.09,
+    "transverse_resonance_rad_s": 2.652e13,
+    "damping_rate_rad_s": 1.24e12,
+}
+
+sim.SetMaterialModel("CdTe", "CdTeLorentzDrude", CDTE_PARAMETERS)
+```
+
+Graphene uses the complete local Kubo model. Custom settings must be passed
+as a named dictionary:
+
+```python
+sim.SetMaterialModel("Graphene", "GrapheneKubo", {
+    "fermi_energy_ev": 0.3,
+    "temperature_k": 300.0,
+    "tau_ps": 1.0,
+    "thickness_nm": 0.34,
+})
+
+sim.SetMaterial("Graphene", {
+    "kind": "builtin",
+    "model": "GrapheneKubo",
+    "parameters": {
+        "fermi_energy_ev": 0.3,
+        "tau_ps": 1.0,
+        "thickness_nm": 0.34,
+    },
+})
+```
+
+Graphene parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| Fermi energy / chemical potential | `fermi_energy_ev`, `fermi_ev`, `ef_ev`, `chemical_potential_ev`, `mu_c_ev`, `chemical_potential`, `mu_c` | eV | `1.0` |
+| Temperature | `temperature_k`, `temperature` | K | `300` |
+| Relaxation time | `relaxation_time_s`, `tau_s`, `tau`, `relaxation_time_ps`, `tau_ps`, `relaxation_time_fs`, `tau_fs` | s, ps, or fs by key | `0.5 ps` |
+| Effective thickness | `thickness_m`, `graphene_thickness_m`, `thickness_nm`, `graphene_thickness_nm`, `thickness_um`, `graphene_thickness_um` | m, nm, or um by key | `0.34 nm` |
+
+Drude parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `1.0` |
+| Plasma angular frequency | `plasma_frequency_rad_s`, `omega_p_rad_s`, `wp_rad_s`, `wp` | rad/s | required |
+| Damping angular frequency | `damping_rate_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | required |
+
+WSM parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| Weyl-node separation | `node_separation_m_inv`, `b_m_inv`, `b` | 1/m | `2.0e9` |
+| Fermi velocity | `fermi_velocity_m_s`, `v_f_m_s`, `vf_m_s`, `v_f` | m/s | `0.83e5` |
+| Cutoff | `cutoff_xi`, `xi_c`, `xi` | dimensionless | `3.0` |
+| Background permittivity | `background_epsilon`, `eps_b`, `epsilon_b` | dimensionless | `6.2` |
+| Temperature | `temperature_k`, `temperature` | K | `300` |
+| Degeneracy | `degeneracy`, `g` | dimensionless | `2.0` |
+| Relaxation time | `relaxation_time_s`, `tau_s`, `tau`, `relaxation_time_fs`, `tau_fs` | s or fs by key | `1000 fs` |
+| Fermi energy | `fermi_energy_ev`, `fermi_ev`, `ef_ev` | eV | `0.15` |
+
+InAsMagneto parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| Magnetic field along y | `magnetic_field_t`, `b_t`, `B_t`, `B` | T | `0.0` |
+| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `12.37` |
+| Carrier density | `carrier_density_cm3`, `density_cm3`, `n_cm3`, `carrier_density_m3`, `density_m3`, `n_m3` | cm^-3 or m^-3 by key | `7.8e17 cm^-3` |
+| Effective mass ratio | `effective_mass_ratio`, `m_eff_over_me`, `mstar` | m*/me | `0.033` |
+| Damping angular frequency | `damping_rate_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | `1.55e11` |
+
+CdTeLorentzDrude parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| Magnetic field along y | `magnetic_field_t`, `b_t`, `B_t`, `B` | T | `0.0` |
+| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `7.1` |
+| Carrier density | `carrier_density_cm3`, `density_cm3`, `n_cm3`, `carrier_density_m3`, `density_m3`, `n_m3` | cm^-3 or m^-3 by key | `3.0e17 cm^-3` |
+| Effective mass ratio | `effective_mass_ratio`, `m_eff_over_me`, `mstar` | m*/me | `0.09` |
+| Transverse resonance angular frequency | `transverse_resonance_rad_s`, `omega_t_rad_s`, `omega_t` | rad/s | `2.652e13` |
+| Damping/collision angular frequency | `damping_rate_rad_s`, `collision_frequency_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | `1.24e12` |
+
+### Python Geometry Regions
+
+For a detailed guide with one example per built-in pattern structure, see
+[`docs/builtin_pattern_structures.md`](builtin_pattern_structures.md). A visual
+gallery can be generated with `python examples\run_builtin_pattern_gallery.py`.
+
+Regions are added to an existing layer and replace the layer background inside
+the region. Later regions override earlier regions where they overlap.
+
+| Method | Main parameters |
+| --- | --- |
+| `SetRegionCircle` | `Center`, `Radius` |
+| `SetRegionRectangle` | `Center`, `Angle`, `Halfwidths` |
+| `SetRegionPolygon` | `Center`, `Angle`, `Vertices` |
+| `SetRegionEllipse` | `Center`, `Angle`, `Radii`, `Vertices=96` |
+| `SetRegionRegularPolygon` | `Center`, `Angle`, `Sides`, `Radius` |
+| `SetRegionTriangle` | `Center`, `Angle`, `Radius` |
+| `SetRegionCross` | `Center`, `Angle`, `ArmLength`, `ArmWidth` |
+| `SetRegionRing` | `Center`, `OuterRadius`, `InnerRadius`, `HoleMaterial` |
+| `SetRegionRoundedRectangle` | `Center`, `Angle`, `Halfwidths`, `CornerRadius`, `VerticesPerCorner=16` |
+| `SetRegionCapsule` | `Center`, `Angle`, `Length`, `Radius`, `VerticesPerCap=32` |
+| `SetRegionStripe` | `Center`, `Angle`, `Width` |
+
+Angles are in degrees. Polygon vertices are local coordinates before rotation
+and translation by `Center`.
+
+Stack-builder methods:
+
+| Method | Main parameters |
+| --- | --- |
+| `AddConicalFrustum` | `Thickness`, `Background`, `Material`, `Center`, `BottomRadius`, `TopRadius`, `Slices=32` |
+| `AddCone` | `Thickness`, `Background`, `Material`, `Center`, `BaseRadius`, `Slices=32`, `ApexOnTop=True` |
+
+`AddConicalFrustum("name", ...)` creates layers named `name_0`, `name_1`, and
+so on in top-to-bottom stack order. `TopRadius` is used at the incident side
+and `BottomRadius` at the substrate side. The radius of each slice is sampled
+at the slice mid-plane, so increasing `Slices` improves the z-direction taper
+resolution.
+
+Arbitrary polygon-style regions use sampled Fourier blocks when no analytic
+route applies. The default sampled grid is conservative for the retained
+harmonics; use `SetLayerSampleGrid` to raise the grid for sharper boundaries or
+lower it for quick exploratory runs.
+
+### Python Spectrum API
+
+```python
+rows = sim.GetSpectrum(
+    np.linspace(16.4, 17.6, 500),
+    ["TE", "TM"],
+    Workers=20,
+)
+```
+
+`GetSpectrum(Wavelengths, Polarizations=None, Workers=1)` returns a NumPy
+structured array. `Wavelengths` must be one-dimensional. `Polarizations` may be
+`None`, a string, or a sequence containing `"TE"`, `"TM"`, or `"Both"`.
+`None` defaults to `["TE"]`.
+
+Rows are wavelength-major and preserve the requested polarization order.
+
+For high-throughput forward/reverse angle sweeps, prefer the multi-angle batch
+API:
+
+```python
+rows = sim.GetSpectrumForAngles(
+    np.linspace(16.4, 17.6, 500),
+    [+5.0, -5.0],
+    ["TE", "TM"],
+    Phi=0.0,
+    Workers=20,
+)
+```
+
+`GetSpectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0,
+Workers=1)` returns the same structured dtype as `GetSpectrum`. Rows are
+angle-major, then wavelength-major, then polarization-major. The method keeps
+one C++ work queue for all angle/wavelength jobs and lets one `Simulation`
+share cached patterned-layer Fourier blocks across the requested angles.
+
+Structured-array fields:
+
+| Field | Meaning |
+| --- | --- |
+| `lambda_um` | Wavelength. |
+| `pol` | Polarization label. |
+| `theta_deg`, `phi_deg` | Incidence angles. |
+| `harmonics` | Number of retained harmonics. |
+| `R0`, `T0` | Zero-order reflection and transmission. |
+| `R`, `T` | Total reflection and transmission. |
+| `A` | `1 - R - T`. |
+| `conservation` | Solver power-conservation diagnostic. |
+
+`GetSpectrum` calls the C++ batch wavelength API. The Python bridge caches
+precomputed patterned-layer Fourier matrices by material dependency: changing
+a wavelength-dependent uniform layer such as `WSM`, `InAs`, or `Ag` does not
+force unrelated patterned geometry layers such as `Si/Air` pores to rebuild
+their sampled Fourier blocks.
+
+`GetPowerFlux(Layer=None, zOffset=0.0)` is a compatibility helper. In the
+current binding it ignores `Layer` and `zOffset` and returns a two-element
+array `[R, T]` for the active wavelength, incidence, and polarization. Use
+`GetSpectrum` for wavelength-resolved spectra and `GetFieldPlane` for spatial
+field sampling.
+
+### Python Field API
+
+`GetFieldPlane` returns a structured array of field samples:
+
+```python
+field = sim.GetFieldPlane(
+    16.9,
+    "TM",
+    5.0,
+    0.0,
+    ["E", "H"],
+    "xz",
+    -4.15,
+    4.15,
+    161,
+    0.0,
+    7.1,
+    181,
+    0.0,
+    Workers=8,
+)
+```
+
+Signature:
+
+```python
+sim.GetFieldPlane(
+    Wavelength,
+    Polarization,
+    Theta,
+    Phi,
+    Components,
+    Plane,
+    u_min_um,
+    u_max_um,
+    u_points,
+    v_min_um,
+    v_max_um,
+    v_points,
+    fixed_um,
+    Workers=1,
+)
+```
+
+Valid planes are `"xy"`, `"xz"`, and `"yz"`. Valid components are `"E"`,
+`"Ex"`, `"Ey"`, `"Ez"`, `"H"`, `"Hx"`, `"Hy"`, and `"Hz"`.
+
+Example `xy` plane:
+
+```python
+field_xy = sim.GetFieldPlane(
+    0.66,
+    "TM",
+    0.0,
+    0.0,
+    ["E"],
+    "xy",
+    -0.175,
+    0.175,
+    161,
+    -0.175,
+    0.175,
+    161,
+    1.60,
+    Workers=8,
+)
+```
+
+Field structured-array fields:
+
+| Field | Meaning |
+| --- | --- |
+| `lambda_um`, `pol`, `theta_deg`, `phi_deg` | Solve state. |
+| `plane`, `component` | Requested plane and component. |
+| `iu`, `iv` | Grid indices. |
+| `layer_index` | `-1` in the superstrate, `0..n-1` in finite layers, `n` in the substrate. |
+| `x_um`, `y_um`, `z_um` | Global coordinates. |
+| `z_local_um` | Local depth in the containing region. |
+| `value_re`, `value_im` | Complex component value. |
+| `magnitude` | Absolute value of the returned component. |
+
+### Utility Functions
+
+`rcwa_cpp.wavelength_grid(start_um, stop_um, points)` returns an evenly spaced
+NumPy array. `points` must be positive.
+
+## Supported Boundary
+
+Current material and patterning support:
+
+- Uniform layers support isotropic epsilon/mu and anisotropic epsilon.
+- 1D and 2D patterned layers support isotropic or anisotropic epsilon tensors
+  with one common scalar permeability across the patterned layer.
+- Tensor permeability in patterned layers is rejected.
+- Fully 2D sampled anisotropic patterned layers use direct full-tensor Fourier
+  convolution. This route is valid for scalar permeability; high-contrast
+  discontinuous tensor boundaries may require finer sampling.
+- Sampled 2D layers require enough samples to cover the retained
+  order-difference range.
+
+These restrictions are part of the public contract: unsupported configurations
+raise explicit errors instead of silently using an incorrect factorization.

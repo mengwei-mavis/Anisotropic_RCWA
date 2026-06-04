@@ -1,0 +1,35 @@
+# Build directory
+build/
+
+# Compiled object and binary artifacts
+*.exe
+*.dll
+*.lib
+*.a
+*.obj
+*.o
+*.pdb
+*.ilk
+*.user
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Generated figures
+images/*
+!images/.gitkeep
+
+# Unpublished local examples
+examples/Ag-wsm-ge-gesquare-未发布.py
+examples/Ag-wsm-ge-square-hole-未发布.py
+examples/Ag-wsm-ge-square-hole-local-period-未发布.py
+
+# Claude Code skills
+.codex/
+
+# Local tool/runtime installer caches
+.dotnet-runtime-installers/
