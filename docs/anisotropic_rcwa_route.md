@@ -40,6 +40,7 @@ Python examples / C++ caller
 | `PreparedStack` | `include/rcwa/solver_internal.hpp` | 已准备好的 `Kx/Ky`、层模式、谐波基和晶格信息。 |
 | `SMatrix` | `include/rcwa/smatrix.hpp` | 四块散射矩阵 `S11/S12/S21/S22`。 |
 | `SpectrumResult` | `include/rcwa/rcwa_solver.hpp` | 分级次和总反射/透射。 |
+| `SpectrumAnglePolarization` | `include/rcwa/rcwa_solver.hpp` | 一行 angle/polarization pair 批量谱请求。 |
 | `FieldPlaneResult` | `include/rcwa/field.hpp` | 近场平面采样结果。 |
 
 ## 谐波基和晶格
@@ -255,6 +256,26 @@ angle-major -> wavelength-major -> polarization-major
 - `run_wavelength_grouped_jobs()`：当多角度并且存在可缓存周期层时，按 wavelength 分组。这样同一波长下多个角度可共享 patterned layer Fourier cache。
 
 `run_indexed_jobs()` 用 `std::thread` 做简单 work queue，并捕获第一个异常后在主线程重新抛出。
+
+圆偏振和 pair 批量入口使用同一套 S-matrix 光谱核心：
+
+```text
+LCP = (TE + i TM) / sqrt(2)
+RCP = (TE - i TM) / sqrt(2)
+```
+
+`make_spectrum_solve_plan()` 会先扫描请求的 polarization，决定本次 stack
+是否需要零级 TE 通道、TM 通道或两者。`LCP`、`RCP` 和 `Both` 都会请求 TE/TM
+两列，但同一个 angle/wavelength stack 中这些列只解一次；后续在
+`compute_stack_efficiencies_impl()` 中按复振幅相干叠加，再做反射/透射功率求和。
+
+`SpectrumAnglePolarizationBatchRunner` 服务
+`solve_spectrum_batch_for_angle_polarizations()` 和
+`solve_spectrum_batch_totals_for_angle_polarizations()`。它先按完全相同的
+`theta_deg` 分组，每个角度组只保留该角度真正需要的 polarization 列表。输出顺序仍按
+调用者传入的 request-major、wavelength-major 写回；重复角度和重复 polarization
+请求会复用同一份结果。对于 LCP/RCP 半角扫描，这能避免把 `theta=0` 或其他共享角度拆成
+多次 stack/S-matrix 求解。
 
 ## 近场重建
 

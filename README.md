@@ -130,7 +130,8 @@ python examples/run_wsm_ag_spectrum.py
 3. 用 `SetMaterial` 或 `SetMaterialModel` 定义材料。
 4. 用 `SetSuperstrate`、`SetSubstrate` 定义上下半空间。
 5. 用 `AddLayer`、`AddGratingLayer` 和 `SetRegion...` 建立层堆栈。
-6. 用 `GetSpectrum` 或 `GetSpectrumForAngles` 求远场谱。
+6. 用 `GetSpectrum`、`GetSpectrumForAngles` 或
+   `GetSpectrumForAnglePolarizationPairs` 求远场谱。
 7. 需要近场时再用 `GetFieldPlane` 求 `XY`、`XZ` 或 `YZ` 平面。
 
 最小示例：
@@ -167,6 +168,28 @@ rows = sim.GetSpectrum(np.linspace(16.4, 17.6, 101), ["TE", "TM"], Workers=8)
 print(rows[["lambda_um", "pol", "R", "T", "A", "conservation"]])
 ```
 
+圆偏振可以直接用 `"LCP"` / `"RCP"`。求解器会在同一个
+angle/wavelength stack 中复用 TE/TM 入射通道，并在功率求和前做相干叠加：
+
+```python
+rows = sim.GetSpectrum(np.linspace(5.15, 5.50, 151), ["LCP", "RCP"], Workers=20)
+```
+
+如果每个角度只需要一个偏振，例如 LCP 只扫 `-10..0`、RCP 只扫 `0..10`，
+使用 pair 批量入口可以避免把两个半区拆成多次求解：
+
+```python
+angles = np.r_[np.linspace(-10.0, 0.0, 21), np.linspace(0.0, 10.0, 21)]
+pols = ["LCP"] * 21 + ["RCP"] * 21
+rows = sim.GetSpectrumForAnglePolarizationPairs(
+    np.linspace(5.15, 5.50, 151),
+    angles,
+    pols,
+    Phi=90.0,
+    Workers=20,
+)
+```
+
 更多 Python/C++ API、材料参数、图案接口、谱字段和场图字段统一维护在
 `docs/rcwa_api_reference.md`；内置图案结构的逐项示例统一维护在
 `docs/builtin_pattern_structures.md`。
@@ -181,6 +204,8 @@ print(rows[["lambda_um", "pol", "R", "T", "A", "conservation"]])
 | `examples/run_cdte_grating_nonreciprocal_spectrum.py` | 磁化 CdTe 1D 光栅非互易光谱。 |
 | `examples/run_si_nanopore_graphene_inas_spectrum.py` | Si nanopore / graphene / InAs / Al 结构光谱。 |
 | `examples/run_al_graphene_inas_tunable_spectrum.py` | Graphene/InAs 可调参数光谱。 |
+| `examples/run_mutlu_2012_hcg_circular_polarizer_spectrum.py` | HCG 圆偏振器的 LCP/RCP 与 Jones 系数示例。 |
+| `examples/run_sun_2025_saddle_band_fig3cd_emissivity.py` | Sun 2025 Fig. 3c,d 风格 LCP/RCP 角分辨热发射复现。 |
 
 所有示例都优先通过 `utils.runtime` 加载当前构建产物。若你有多个 build 目录，可设置：
 
@@ -196,8 +221,13 @@ $env:RCWA_BUILD_DIR = "D:\RCWA-C++-codex\build"
 
 - 先用较小 `Orders` 或 `Harmonics` 做结构检查，再逐步提高阶数做收敛性测试。
 - 对尖锐边界、圆角、多边形和高折射率反差结构，可提高 `SetLayerSampleGrid`。
-- `GetSpectrum` 和 `GetSpectrumForAngles` 支持 `Workers`；MKL 线程默认由 `utils.runtime` 控制为 1，避免和 Python/NumPy 运行时冲突。
+- `GetSpectrum`、`GetSpectrumForAngles` 和
+  `GetSpectrumForAnglePolarizationPairs` 支持 `Workers`；MKL 线程默认由
+  `utils.runtime` 控制为 1，避免和 Python/NumPy 运行时冲突。
 - 多角度批量扫描会复用与波长相关的图案层傅里叶缓存；波长无关的图案层会在 Python 绑定中跨求解复用。
+- 圆偏振谱应一次请求 `["LCP", "RCP"]`，或用
+  `GetSpectrumForAnglePolarizationPairs` 描述每个角度需要的 handedness；这样同一
+  angle/wavelength 的 TE/TM 通道和 S-matrix 不会重复计算。
 - `conservation` 应接近 `R + T`。无损结构通常接近 1；有损结构中吸收为 `1 - R - T`。
 
 ## 常见问题

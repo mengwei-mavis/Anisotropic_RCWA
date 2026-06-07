@@ -151,6 +151,35 @@ and shares it across the requested polarizations.
 For one wavelength with multiple polarizations, call
 `solve_spectrum_only_for_polarizations(pols)`.
 
+For sparse angle/polarization requests, use the pair batch API. This is useful
+for circular-emission maps where one handedness is sampled on one half-angle
+range and the opposite handedness is sampled on the other:
+
+```cpp
+std::vector<rcwa::SpectrumAnglePolarization> requests{
+    {-10.0, rcwa::Polarization::LCP},
+    {-5.0, rcwa::Polarization::LCP},
+    {0.0, rcwa::Polarization::LCP},
+    {0.0, rcwa::Polarization::RCP},
+    {5.0, rcwa::Polarization::RCP},
+    {10.0, rcwa::Polarization::RCP},
+};
+
+std::vector<rcwa::SpectrumTotalsResult> rows =
+    solver.solve_spectrum_batch_totals_for_angle_polarizations(
+        requests,
+        90.0,
+        wavelengths,
+        20);
+```
+
+`SpectrumAnglePolarization` contains `theta_deg` and `polarization`. Result
+order is request-major, then wavelength-major. Internally, equal `theta_deg`
+requests are grouped, so the example above solves the normal direction once
+and computes LCP/RCP from the same prepared stack and TE/TM incident channels.
+The same grouping is available with diffraction-order output through
+`solve_spectrum_batch_for_angle_polarizations()`.
+
 ### SpectrumResult
 
 `SpectrumResult` contains diffraction-order and total power data:
@@ -612,6 +641,28 @@ angle-major, then wavelength-major, then polarization-major. The method keeps
 one C++ work queue for all angle/wavelength jobs and lets one `Simulation`
 share cached patterned-layer Fourier blocks across the requested angles.
 
+For per-angle polarization requests, use:
+
+```python
+angles = np.r_[np.linspace(-10.0, 0.0, 21), np.linspace(0.0, 10.0, 21)]
+pols = ["LCP"] * 21 + ["RCP"] * 21
+
+rows = sim.GetSpectrumForAnglePolarizationPairs(
+    np.linspace(5.15, 5.50, 151),
+    angles,
+    pols,
+    Phi=90.0,
+    Workers=20,
+)
+```
+
+`GetSpectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations,
+Phi=0.0, Workers=1)` accepts one polarization string for all angles or one
+polarization per angle. Rows are request-major, then wavelength-major. Matching
+angles are solved once with the union of requested polarizations, which avoids
+duplicate normal-incidence solves in LCP/RCP half-angle scans. This is a
+general batch API; it is not tied to any particular example.
+
 Structured-array fields:
 
 | Field | Meaning |
@@ -647,6 +698,10 @@ rows = sim.GetSpectrum(
 )
 cd = rows[rows["pol"] == "LCP"]["A"] - rows[rows["pol"] == "RCP"]["A"]
 ```
+
+For angle-resolved circular dichroism where LCP and RCP are sampled at
+different angle sets, prefer `GetSpectrumForAnglePolarizationPairs` so shared
+angles reuse one S-matrix solve.
 
 ### Python S-Parameter API
 

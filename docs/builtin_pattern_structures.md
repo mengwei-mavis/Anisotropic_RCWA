@@ -16,6 +16,11 @@ python examples\run_builtin_pattern_gallery.py
 images/builtin_pattern_gallery.png
 ```
 
+图案文档只说明几何建模。远场谱、圆偏振和角度批量扫描的完整签名见
+`rcwa_api_reference.md`。常用入口包括 `GetSpectrum`、`GetSpectrumForAngles`
+和 `GetSpectrumForAnglePolarizationPairs`；其中 pair 入口适合 LCP/RCP
+分别扫描不同角度范围的手性热发射或圆二色谱图。
+
 ## 快速索引
 
 | 类别 | 接口 |
@@ -81,7 +86,7 @@ sim.SetRegionCircle("ring", "Air", Center=(0.0, 0.0), Radius=0.7)
 
 - 单个圆形区域
 - 单个矩形区域
-- 同材料的两个轴对齐矩形并集
+- 同材料的多个互不重叠、轴对齐矩形并集
 - 矩形内嵌矩形
 - 圆内嵌圆，支持偏心圆环，只要内圆完全在外圆内
 - 轴对齐矩形内嵌圆
@@ -93,6 +98,15 @@ sim.SetRegionCircle("ring", "Air", Center=(0.0, 0.0), Radius=0.7)
 ```python
 sim.SetLayerSampleGrid("pattern", SampleCountX=161, SampleCountY=161)
 ```
+
+如果图案是手性或非镜像对称结构，可以直接在谱计算中请求圆偏振：
+
+```python
+rows = sim.GetSpectrum(wavelengths_um, ["LCP", "RCP"], Workers=20)
+```
+
+当不同 handedness 对应不同出射角范围时，用
+`GetSpectrumForAnglePolarizationPairs` 描述每个角度需要的偏振，避免为共享角度重复求解。
 
 ## 1D 光栅层
 
