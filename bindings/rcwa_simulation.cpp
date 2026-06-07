@@ -44,6 +44,7 @@ using rcwa::LatticeTruncation;
 using rcwa::Polarization;
 using rcwa::Real;
 using rcwa::SParameterResult;
+using rcwa::SpectrumAnglePolarization;
 using rcwa::ZeroOrderAmplitudeResult;
 
 using namespace rcwa_py;
@@ -854,6 +855,53 @@ public:
         return spectrum_totals_array(results, pols);
     }
 
+    py::array GetSpectrumForAnglePolarizationPairs(py::object wavelengths,
+                                                   py::object angles,
+                                                   py::object polarizations,
+                                                   Real phi_deg,
+                                                   int workers) const {
+        const auto wavelength_values = vector_from_array(wavelengths);
+        const auto theta_values = vector_from_array(angles);
+        const auto pols = polarizations_from_object(polarizations, polarization_);
+        if (wavelength_values.empty() || theta_values.empty() || pols.empty()) {
+            return spectrum_totals_array({}, pols);
+        }
+        if (pols.size() != 1 && pols.size() != theta_values.size()) {
+            throw std::invalid_argument(
+                "GetSpectrumForAnglePolarizationPairs expects one polarization or one "
+                "polarization per angle");
+        }
+
+        std::vector<SpectrumAnglePolarization> requests;
+        std::vector<Polarization> request_polarizations;
+        requests.reserve(theta_values.size());
+        request_polarizations.reserve(theta_values.size());
+        for (std::size_t i = 0; i < theta_values.size(); ++i) {
+            const Polarization pol = pols.size() == 1 ? pols.front() : pols[i];
+            requests.push_back({theta_values[i], pol});
+            request_polarizations.push_back(pol);
+        }
+
+        const std::size_t job_count = wavelength_values.size() * theta_values.size();
+        const int worker_count = normalized_worker_count(workers, job_count);
+        std::vector<rcwa::SpectrumTotalsResult> results;
+
+        {
+            py::gil_scoped_release release;
+            auto solver = make_batch_solver(wavelength_values.front(), polarization_);
+            results = solver.solve_spectrum_batch_totals_for_angle_polarizations(
+                requests,
+                phi_deg,
+                wavelength_values,
+                worker_count);
+        }
+
+        return spectrum_totals_array_for_angle_polarizations(
+            results,
+            request_polarizations,
+            wavelength_values.size());
+    }
+
     py::array GetSParameters(Real wavelength_um, py::object theta, py::object phi) const {
         const Real theta_deg = theta.is_none() ? theta_deg_ : theta.cast<Real>();
         const Real phi_deg = phi.is_none() ? phi_deg_ : phi.cast<Real>();
@@ -1017,9 +1065,9 @@ private:
         return complex_close(p_amplitude / s_amplitude, handed_phase);
     }
 
-    template <typename SpectrumRow>
-    static py::array spectrum_array_impl(const std::vector<SpectrumRow>& results,
-                                         const std::vector<Polarization>& polarizations) {
+    template <typename SpectrumRow, typename PolarizationAt>
+    static py::array spectrum_array_impl_with(const std::vector<SpectrumRow>& results,
+                                              PolarizationAt polarization_at) {
         py::dtype dtype = make_dtype({
             {"lambda_um", "f8"},
             {"pol", "U4"},
@@ -1034,15 +1082,12 @@ private:
             {"conservation", "f8"},
         });
         py::array out = make_structured_array(dtype, results.size());
-        const std::size_t pol_count = polarizations.empty() ? std::size_t{1} : polarizations.size();
         py::buffer_info buffer = out.request();
         const auto stride = static_cast<std::size_t>(buffer.strides[0]);
         char* data = static_cast<char*>(buffer.ptr);
         for (std::size_t i = 0; i < results.size(); ++i) {
             const auto& result = results[i];
-            const Polarization pol = polarizations.empty()
-                ? Polarization::TE
-                : polarizations[i % pol_count];
+            const Polarization pol = polarization_at(i);
             char* row = data + i * stride;
             write_unaligned(row, 0, static_cast<double>(result.wavelength_um));
             write_numpy_u4(row, 8, pol);
@@ -1060,10 +1105,37 @@ private:
         return out;
     }
 
+    template <typename SpectrumRow>
+    static py::array spectrum_array_impl(const std::vector<SpectrumRow>& results,
+                                         const std::vector<Polarization>& polarizations) {
+        const std::size_t pol_count = polarizations.empty() ? std::size_t{1} : polarizations.size();
+        return spectrum_array_impl_with(results, [&](std::size_t i) {
+            return polarizations.empty() ? Polarization::TE : polarizations[i % pol_count];
+        });
+    }
+
     static py::array spectrum_totals_array(
         const std::vector<rcwa::SpectrumTotalsResult>& results,
         const std::vector<Polarization>& polarizations) {
         return spectrum_array_impl(results, polarizations);
+    }
+
+    static py::array spectrum_totals_array_for_angle_polarizations(
+        const std::vector<rcwa::SpectrumTotalsResult>& results,
+        const std::vector<Polarization>& request_polarizations,
+        std::size_t wavelength_count) {
+        if (results.empty()) {
+            return spectrum_array_impl_with(results, [](std::size_t) {
+                return Polarization::TE;
+            });
+        }
+        if (wavelength_count == 0 ||
+            results.size() != request_polarizations.size() * wavelength_count) {
+            throw std::invalid_argument("angle/polarization spectrum result shape is inconsistent");
+        }
+        return spectrum_array_impl_with(results, [&](std::size_t i) {
+            return request_polarizations[i / wavelength_count];
+        });
     }
 
     static const rcwa::Matrix& zero_order_block(const ZeroOrderAmplitudeResult& result,
@@ -1745,6 +1817,13 @@ void bind_rcwa_cpp(py::module_& m) {
              py::arg("Wavelengths"),
              py::arg("Angles"),
              py::arg("Polarizations") = py::none(),
+             py::arg("Phi") = 0.0,
+             py::arg("Workers") = 1)
+        .def("GetSpectrumForAnglePolarizationPairs",
+             &Simulation::GetSpectrumForAnglePolarizationPairs,
+             py::arg("Wavelengths"),
+             py::arg("Angles"),
+             py::arg("Polarizations"),
              py::arg("Phi") = 0.0,
              py::arg("Workers") = 1)
         .def("GetSParameters",

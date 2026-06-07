@@ -67,6 +67,11 @@ struct SpectrumTotalsResult {
     int N{};
 };
 
+struct SpectrumAnglePolarization {
+    Real theta_deg{};
+    Polarization polarization{Polarization::TE};
+};
+
 struct SParameterResult {
     Matrix S11;
     Matrix S12;
@@ -146,6 +151,15 @@ public:
         const std::vector<Real>& wavelengths_um,
         const std::vector<Polarization>& polarizations,
         int workers) const;
+    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angle_polarizations(
+        const std::vector<SpectrumAnglePolarization>& requests,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um) const;
+    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angle_polarizations(
+        const std::vector<SpectrumAnglePolarization>& requests,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
+        int workers) const;
     [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_only(
         const std::vector<Real>& wavelengths_um,
         const std::vector<Polarization>& polarizations) const;
@@ -163,6 +177,17 @@ public:
         Real phi_deg,
         const std::vector<Real>& wavelengths_um,
         const std::vector<Polarization>& polarizations,
+        int workers) const;
+    [[nodiscard]] std::vector<SpectrumTotalsResult>
+    solve_spectrum_batch_totals_for_angle_polarizations(
+        const std::vector<SpectrumAnglePolarization>& requests,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um) const;
+    [[nodiscard]] std::vector<SpectrumTotalsResult>
+    solve_spectrum_batch_totals_for_angle_polarizations(
+        const std::vector<SpectrumAnglePolarization>& requests,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
         int workers) const;
     [[nodiscard]] SParameterResult solve_s_parameters() const;
     [[nodiscard]] ZeroOrderAmplitudeResult solve_zero_order_amplitudes() const;

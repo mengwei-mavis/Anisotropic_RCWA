@@ -326,6 +326,15 @@ void require_positive(Real value, const char* name);
     std::vector<Polarization> polarizations,
     int workers);
 
+[[nodiscard]] std::vector<SpectrumResult> run_spectrum_angle_polarization_batch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
+    int workers);
+
 [[nodiscard]] std::vector<SpectrumTotalsResult> run_spectrum_totals_batch(
     const StackBuilder& builder,
     const Material& superstrate,
@@ -334,6 +343,15 @@ void require_positive(Real value, const char* name);
     Real phi_deg,
     const std::vector<Real>& wavelengths_um,
     std::vector<Polarization> polarizations,
+    int workers);
+
+[[nodiscard]] std::vector<SpectrumTotalsResult> run_spectrum_totals_angle_polarization_batch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
     int workers);
 
 } // namespace rcwa

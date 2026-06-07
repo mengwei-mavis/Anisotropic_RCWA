@@ -468,8 +468,11 @@ std::mutex& fftw_plan_cache_mutex() {
 }
 
 std::map<FftwPlanKey, std::unique_ptr<CachedFftwPlan>>& fftw_plan_cache() {
-    static std::map<FftwPlanKey, std::unique_ptr<CachedFftwPlan>> cache;
-    return cache;
+    // Keep FFTW plans alive until process teardown.  When rcwa is loaded as a
+    // Python extension on Windows, DLL unload order can otherwise destroy FFTW
+    // before this static cache runs its destructors.
+    static auto* cache = new std::map<FftwPlanKey, std::unique_ptr<CachedFftwPlan>>();
+    return *cache;
 }
 
 const CachedFftwPlan& cached_fftw_plan(bool two_dimensional, int x, int y = 1) {

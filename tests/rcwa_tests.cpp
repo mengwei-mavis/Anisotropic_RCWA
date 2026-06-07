@@ -836,6 +836,70 @@ TEST_CASE("circular polarization spectra use coherent TE/TM amplitudes") {
     REQUIRE(single_rcp.T_total == Catch::Approx(rows[4].T_total).margin(1e-12));
 }
 
+TEST_CASE("angle-polarization spectrum batches preserve requested pair rows") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.10, 0.03}, {2.40, 0.04}, {2.70, 0.02});
+    eps(0, 1) = {0.05, 0.11};
+    eps(1, 0) = {-0.04, -0.09};
+
+    RcwaSolver solver;
+    solver.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::vacuum());
+    solver.add_uniform_layer(Material::anisotropic("pair batch tensor slab", eps), 0.37);
+
+    const std::vector<double> wavelengths{1.02, 1.08, 1.14};
+    const std::vector<SpectrumAnglePolarization> requests{
+        {-4.0, Polarization::LCP},
+        {0.0, Polarization::LCP},
+        {0.0, Polarization::RCP},
+        {4.0, Polarization::RCP},
+        {4.0, Polarization::RCP},
+    };
+    const double phi_deg = 17.0;
+
+    const auto rows = solver.solve_spectrum_batch_totals_for_angle_polarizations(
+        requests,
+        phi_deg,
+        wavelengths,
+        3);
+    REQUIRE(rows.size() == requests.size() * wavelengths.size());
+
+    for (std::size_t request_index = 0; request_index < requests.size(); ++request_index) {
+        for (std::size_t wavelength_index = 0; wavelength_index < wavelengths.size();
+             ++wavelength_index) {
+            const auto baseline = solver.solve_spectrum_batch_totals_for_angles(
+                {requests[request_index].theta_deg},
+                phi_deg,
+                {wavelengths[wavelength_index]},
+                {requests[request_index].polarization},
+                1);
+            REQUIRE(baseline.size() == 1);
+
+            const auto& row = rows[request_index * wavelengths.size() + wavelength_index];
+            REQUIRE(row.wavelength_um ==
+                    Catch::Approx(wavelengths[wavelength_index]).margin(1e-12));
+            REQUIRE(row.theta_deg ==
+                    Catch::Approx(requests[request_index].theta_deg).margin(1e-12));
+            REQUIRE(row.phi_deg == Catch::Approx(phi_deg).margin(1e-12));
+            REQUIRE(row.R_total == Catch::Approx(baseline[0].R_total).margin(1e-12));
+            REQUIRE(row.T_total == Catch::Approx(baseline[0].T_total).margin(1e-12));
+            REQUIRE(row.conservation == Catch::Approx(baseline[0].conservation).margin(1e-12));
+        }
+    }
+
+    const auto full_rows = solver.solve_spectrum_batch_for_angle_polarizations(
+        requests,
+        phi_deg,
+        wavelengths,
+        2);
+    REQUIRE(full_rows.size() == rows.size());
+    REQUIRE(full_rows[0].R_orders.size() == 1);
+    REQUIRE(full_rows[0].R_total == Catch::Approx(rows[0].R_total).margin(1e-12));
+    REQUIRE(full_rows[0].T_total == Catch::Approx(rows[0].T_total).margin(1e-12));
+}
+
 TEST_CASE("uniform layer runs are handled by the generic local transfer path") {
     using namespace rcwa;
 
@@ -1450,6 +1514,34 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
     const double expected_cross_average_eps = 1.0 + (2.25 - 1.0) * cross_fill;
     REQUIRE(std::real(precomputed_cross.tensors.eps[0][0](zero_order, zero_order)) ==
             Catch::Approx(expected_cross_average_eps).margin(1e-12));
+
+    PatternedLayer2D three_rectangles = rectangle;
+    three_rectangles.sample_count_x = 3;
+    three_rectangles.sample_count_y = 3;
+    three_rectangles.regions.clear();
+    three_rectangles.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.10, 0.50}));
+    three_rectangles.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.20, -0.25},
+        0.0,
+        {0.10, 0.10}));
+    three_rectangles.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {-0.20, 0.25},
+        0.0,
+        {0.10, 0.10}));
+    const PrecomputedPeriodicLayer2D precomputed_three_rectangles =
+        precompute_patterned_layer_2d(three_rectangles, basis, 0.8);
+    const double three_rectangle_fill = 0.20 + 0.04 + 0.04;
+    const double expected_three_rectangle_average_eps =
+        1.0 + (2.25 - 1.0) * three_rectangle_fill;
+    REQUIRE(std::real(
+                precomputed_three_rectangles.tensors.eps[0][0](zero_order, zero_order)) ==
+            Catch::Approx(expected_three_rectangle_average_eps).margin(1e-12));
 
     PatternedLayer2D eccentric_ring = rectangle;
     eccentric_ring.regions.clear();

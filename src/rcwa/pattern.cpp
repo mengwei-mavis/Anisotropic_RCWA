@@ -424,6 +424,43 @@ Matrix scalar_same_value_rectangle_union_convolution(const HarmonicBasis& basis,
     return out;
 }
 
+Matrix scalar_same_value_disjoint_rectangles_convolution(
+    const HarmonicBasis& basis,
+    Real period_x_um,
+    Real period_y_um,
+    const std::vector<const PatternRegion*>& rectangles,
+    Complex background,
+    Complex inclusion) {
+    Matrix out(basis.size(), basis.size());
+    for (std::size_t r = 0; r < basis.orders.size(); ++r) {
+        for (std::size_t c = 0; c < basis.orders.size(); ++c) {
+            const int dm = basis.orders[r].m - basis.orders[c].m;
+            const int dn = basis.orders[r].n - basis.orders[c].n;
+            Complex indicator{};
+            for (const PatternRegion* rectangle : rectangles) {
+                indicator += rectangle_indicator_coefficient(
+                    dm,
+                    dn,
+                    period_x_um,
+                    period_y_um,
+                    rectangle->center.x,
+                    rectangle->center.y,
+                    rectangle->angle_deg,
+                    rectangle->halfwidth_x_um,
+                    rectangle->halfwidth_y_um);
+            }
+
+            Complex value{};
+            if (dm == 0 && dn == 0) {
+                value = background;
+            }
+            value += (inclusion - background) * indicator;
+            out(r, c) = value;
+        }
+    }
+    return out;
+}
+
 Matrix scalar_circle_with_circle_convolution(const HarmonicBasis& basis,
                                              Real period_x_um,
                                              Real period_y_um,
@@ -931,6 +968,91 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     has_intersection ? &intersection : nullptr,
                     mu_background,
                     mu_first);
+
+                TensorFourierMatrices tensors;
+                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
+                return tensors;
+            }
+        }
+
+        if (layer.regions.size() >= 2) {
+            std::vector<const PatternRegion*> rectangles;
+            rectangles.reserve(layer.regions.size());
+            bool all_axis_aligned_rectangles = true;
+            bool has_positive_area_overlap = false;
+            for (const auto& region : layer.regions) {
+                if (region.shape != PatternRegionShape::Rectangle ||
+                    std::abs(region.angle_deg) > Real{1e-12}) {
+                    all_axis_aligned_rectangles = false;
+                    break;
+                }
+                rectangles.push_back(&region);
+            }
+            if (all_axis_aligned_rectangles) {
+                for (std::size_t i = 0; i < rectangles.size(); ++i) {
+                    for (std::size_t j = i + 1; j < rectangles.size(); ++j) {
+                        PatternRegion ignored;
+                        if (axis_aligned_rectangle_intersection(
+                                *rectangles[i],
+                                *rectangles[j],
+                                &ignored)) {
+                            has_positive_area_overlap = true;
+                        }
+                    }
+                }
+            }
+
+            Complex eps_background{};
+            Complex eps_inclusion{};
+            Complex mu_background{};
+            Complex mu_inclusion{};
+            bool same_scalar_inclusion = all_axis_aligned_rectangles &&
+                !has_positive_area_overlap;
+            if (same_scalar_inclusion) {
+                const auto [background_eps_tensor, background_mu_tensor] =
+                    layer.background.tensors(wavelength_um);
+                same_scalar_inclusion =
+                    tensor_is_scalar(background_eps_tensor, &eps_background) &&
+                    tensor_is_scalar(background_mu_tensor, &mu_background);
+            }
+            if (same_scalar_inclusion) {
+                const auto [first_eps_tensor, first_mu_tensor] =
+                    rectangles.front()->material.tensors(wavelength_um);
+                same_scalar_inclusion =
+                    tensor_is_scalar(first_eps_tensor, &eps_inclusion) &&
+                    tensor_is_scalar(first_mu_tensor, &mu_inclusion);
+            }
+            if (same_scalar_inclusion) {
+                for (const PatternRegion* rectangle : rectangles) {
+                    Complex eps_region{};
+                    Complex mu_region{};
+                    const auto [eps_tensor, mu_tensor] =
+                        rectangle->material.tensors(wavelength_um);
+                    same_scalar_inclusion =
+                        tensor_is_scalar(eps_tensor, &eps_region) &&
+                        tensor_is_scalar(mu_tensor, &mu_region) &&
+                        std::abs(eps_region - eps_inclusion) <= Real{1e-12} &&
+                        std::abs(mu_region - mu_inclusion) <= Real{1e-12};
+                    if (!same_scalar_inclusion) {
+                        break;
+                    }
+                }
+            }
+            if (same_scalar_inclusion) {
+                const Matrix eps_conv = scalar_same_value_disjoint_rectangles_convolution(
+                    basis,
+                    layer.period_x_um,
+                    layer.period_y_um,
+                    rectangles,
+                    eps_background,
+                    eps_inclusion);
+                const Matrix mu_conv = scalar_same_value_disjoint_rectangles_convolution(
+                    basis,
+                    layer.period_x_um,
+                    layer.period_y_um,
+                    rectangles,
+                    mu_background,
+                    mu_inclusion);
 
                 TensorFourierMatrices tensors;
                 fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);

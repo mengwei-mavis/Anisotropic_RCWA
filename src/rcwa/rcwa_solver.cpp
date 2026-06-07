@@ -1142,6 +1142,39 @@ std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angles(
         run_spectrum_batch);
 }
 
+std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angle_polarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um) const {
+    return solve_spectrum_batch_for_angle_polarizations(requests, phi_deg, wavelengths_um, 1);
+}
+
+std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angle_polarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
+    int workers) const {
+    if (requests.empty() || wavelengths_um.empty()) {
+        return {};
+    }
+    const SolverState& s = state();
+    const StackBuilder builder(
+        s.harmonic_count,
+        s.order_x,
+        s.order_y,
+        s.harmonic_count_mode,
+        s.truncation,
+        s.layers);
+    return run_spectrum_angle_polarization_batch(
+        builder,
+        s.superstrate,
+        s.substrate,
+        requests,
+        phi_deg,
+        wavelengths_um,
+        workers);
+}
+
 std::vector<SpectrumTotalsResult> RcwaSolver::solve_spectrum_batch_totals_only(
     const std::vector<Real>& wavelengths_um,
     const std::vector<Polarization>& polarizations) const {
@@ -1187,6 +1220,45 @@ std::vector<SpectrumTotalsResult> RcwaSolver::solve_spectrum_batch_totals_for_an
         polarizations,
         workers,
         run_spectrum_totals_batch);
+}
+
+std::vector<SpectrumTotalsResult>
+RcwaSolver::solve_spectrum_batch_totals_for_angle_polarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um) const {
+    return solve_spectrum_batch_totals_for_angle_polarizations(
+        requests,
+        phi_deg,
+        wavelengths_um,
+        1);
+}
+
+std::vector<SpectrumTotalsResult>
+RcwaSolver::solve_spectrum_batch_totals_for_angle_polarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
+    int workers) const {
+    if (requests.empty() || wavelengths_um.empty()) {
+        return {};
+    }
+    const SolverState& s = state();
+    const StackBuilder builder(
+        s.harmonic_count,
+        s.order_x,
+        s.order_y,
+        s.harmonic_count_mode,
+        s.truncation,
+        s.layers);
+    return run_spectrum_totals_angle_polarization_batch(
+        builder,
+        s.superstrate,
+        s.substrate,
+        requests,
+        phi_deg,
+        wavelengths_um,
+        workers);
 }
 
 SParameterResult RcwaSolver::solve_s_parameters() const {
