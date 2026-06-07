@@ -65,6 +65,22 @@ Intel oneAPI MKL 是当前唯一的 dense numerical backend。CMake 必须能找
 
 ## Windows 快速开始
 
+推荐先用脚本检查并配置环境：
+
+```powershell
+python scripts\check_env.py --warn-only
+.\scripts\setup_windows.ps1
+```
+
+脚本会创建 `.venv`、安装 Python 包、配置 CMake preset、构建
+`rcwa_cpp` / `rcwa_tests` 并运行测试。构建成功后可运行示例：
+
+```powershell
+.\scripts\run_example.ps1 examples\run_wsm_ag_spectrum.py
+```
+
+如果需要手动配置，步骤如下。
+
 1. 创建虚拟环境并安装 Python 包：
 
 ```powershell
@@ -83,14 +99,14 @@ $env:MKLROOT = "C:\Program Files (x86)\Intel\oneAPI\mkl\latest"
 3. 配置和构建：
 
 ```powershell
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --target rcwa_cpp rcwa_tests
+cmake --preset release
+cmake --build --preset release
 ```
 
 4. 运行测试：
 
 ```powershell
-ctest --test-dir build -C Release --output-on-failure
+ctest --preset release
 ```
 
 5. 运行示例：
@@ -280,10 +296,12 @@ cmake/
 docs/
 examples/
 include/
+scripts/
 src/
 tests/
 utils/
 CMakeLists.txt
+CMakePresets.json
 README.md
 requirements.txt
 .gitignore

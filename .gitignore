@@ -24,6 +24,9 @@ images/Ag-wsm-ge-gesquare.png
 images/Ag-wsm-ge-square-hole.png
 images/Ag-wsm-ge-square-hole-local-period.png
 
+# Generated numeric outputs
+images/*.csv
+
 # Unpublished local examples
 examples/Ag-wsm-ge-gesquare-未发布.py
 examples/Ag-wsm-ge-square-hole-未发布.py
