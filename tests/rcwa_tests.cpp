@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rcwa/rcwa_solver.hpp"
@@ -82,6 +83,38 @@ void require_matrix_close(const rcwa::Matrix& a,
     for (std::size_t i = 0; i < a.size(); ++i) {
         REQUIRE(std::abs(a.data()[i] - b.data()[i]) <= margin);
     }
+}
+
+std::pair<double, double> circular_zero_order_totals(const rcwa::SParameterResult& s,
+                                                     bool left_handed) {
+    using C = std::complex<double>;
+    REQUIRE(s.N == 1);
+    const C te = C{1.0 / std::sqrt(2.0), 0.0};
+    const C tm = (left_handed ? C{0.0, 1.0} : C{0.0, -1.0}) * te;
+    const C r_te = s.S11(0, 0) * te + s.S11(0, 1) * tm;
+    const C r_tm = s.S11(1, 0) * te + s.S11(1, 1) * tm;
+    const C t_te = s.S21(0, 0) * te + s.S21(0, 1) * tm;
+    const C t_tm = s.S21(1, 0) * te + s.S21(1, 1) * tm;
+    return {
+        std::norm(r_te) + std::norm(r_tm),
+        std::norm(t_te) + std::norm(t_tm),
+    };
+}
+
+std::pair<double, double> circular_zero_order_totals(
+    const rcwa::ZeroOrderAmplitudeResult& amplitudes,
+    bool left_handed) {
+    using C = std::complex<double>;
+    const C te = C{1.0 / std::sqrt(2.0), 0.0};
+    const C tm = (left_handed ? C{0.0, 1.0} : C{0.0, -1.0}) * te;
+    const C r_te = amplitudes.R(0, 0) * te + amplitudes.R(0, 1) * tm;
+    const C r_tm = amplitudes.R(1, 0) * te + amplitudes.R(1, 1) * tm;
+    const C t_te = amplitudes.T(0, 0) * te + amplitudes.T(0, 1) * tm;
+    const C t_tm = amplitudes.T(1, 0) * te + amplitudes.T(1, 1) * tm;
+    return {
+        std::norm(r_te) + std::norm(r_tm),
+        std::norm(t_te) + std::norm(t_tm),
+    };
 }
 
 } // namespace
@@ -317,6 +350,66 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     REQUIRE(both_light[1].R_total == Catch::Approx(tm.R_total).margin(1e-12));
     REQUIRE(both_light[1].T_total == Catch::Approx(tm.T_total).margin(1e-12));
     solver.set_polarization(Polarization::TE);
+
+    const auto s_parameters = solver.solve_s_parameters();
+    REQUIRE(s_parameters.N == 1);
+    REQUIRE(s_parameters.center_idx == 0);
+    REQUIRE(s_parameters.orders.size() == 1);
+    REQUIRE(s_parameters.S11.rows() == 2);
+    REQUIRE(s_parameters.S11.cols() == 2);
+    REQUIRE(s_parameters.S12.rows() == 2);
+    REQUIRE(s_parameters.S21.rows() == 2);
+    REQUIRE(s_parameters.S22.rows() == 2);
+    REQUIRE(max_abs(s_parameters.S11) < 1e-12);
+    REQUIRE(max_abs(s_parameters.S22) < 1e-12);
+    REQUIRE(std::abs(s_parameters.S12(0, 0)) == Catch::Approx(1.0).margin(1e-12));
+    REQUIRE(std::abs(s_parameters.S12(1, 1)) == Catch::Approx(1.0).margin(1e-12));
+    REQUIRE(std::abs(s_parameters.S21(0, 0)) == Catch::Approx(1.0).margin(1e-12));
+    REQUIRE(std::abs(s_parameters.S21(1, 1)) == Catch::Approx(1.0).margin(1e-12));
+    const auto spectrum_after_s_parameters = solver.solve_spectrum_only();
+    REQUIRE(spectrum_after_s_parameters.R_total ==
+            Catch::Approx(spectrum.R_total).margin(1e-12));
+    REQUIRE(spectrum_after_s_parameters.T_total ==
+            Catch::Approx(spectrum.T_total).margin(1e-12));
+
+    RcwaSolver fresnel_solver;
+    fresnel_solver.set_wavelength(1.0);
+    fresnel_solver.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    fresnel_solver.set_superstrate(Material::vacuum());
+    fresnel_solver.set_substrate(Material::from_index("glass", {1.52, 0.0}));
+    fresnel_solver.set_polarization(Polarization::TE);
+    const auto fresnel_spectrum = fresnel_solver.solve_spectrum_only();
+    const auto fresnel_s = fresnel_solver.solve_s_parameters();
+    REQUIRE(std::norm(fresnel_s.S11(0, 0)) ==
+            Catch::Approx(fresnel_spectrum.R_total).margin(1e-12));
+
+    const auto zero_order = solver.solve_zero_order_amplitudes();
+    REQUIRE(zero_order.N == s_parameters.N);
+    REQUIRE(zero_order.center_idx == s_parameters.center_idx);
+    REQUIRE(zero_order.R.rows() == 2);
+    REQUIRE(zero_order.R.cols() == 2);
+    REQUIRE(zero_order.T.rows() == 2);
+    REQUIRE(zero_order.T.cols() == 2);
+    REQUIRE(zero_order.R(0, 0) == s_parameters.S11(0, 0));
+    REQUIRE(zero_order.R(0, 1) == s_parameters.S11(0, 1));
+    REQUIRE(zero_order.R(1, 0) == s_parameters.S11(1, 0));
+    REQUIRE(zero_order.R(1, 1) == s_parameters.S11(1, 1));
+    REQUIRE(zero_order.T(0, 0) == s_parameters.S21(0, 0));
+    REQUIRE(zero_order.T(0, 1) == s_parameters.S21(0, 1));
+    REQUIRE(zero_order.T(1, 0) == s_parameters.S21(1, 0));
+    REQUIRE(zero_order.T(1, 1) == s_parameters.S21(1, 1));
+
+    const auto zero_order_batch = solver.solve_zero_order_amplitudes_batch_only(
+        std::vector<double>{0.9, 1.0},
+        2);
+    REQUIRE(zero_order_batch.size() == 2);
+    RcwaSolver zero_order_point = solver;
+    zero_order_point.set_wavelength(0.9);
+    const auto zero_order_at_09 = zero_order_point.solve_zero_order_amplitudes();
+    require_matrix_close(zero_order_batch[0].R, zero_order_at_09.R, 1e-12);
+    require_matrix_close(zero_order_batch[0].T, zero_order_at_09.T, 1e-12);
+    require_matrix_close(zero_order_batch[1].R, zero_order.R, 1e-12);
+    require_matrix_close(zero_order_batch[1].T, zero_order.T, 1e-12);
 
     const auto batch = solver.solve_spectrum_batch_only(
         std::vector<double>{0.9, 1.0},
@@ -697,6 +790,50 @@ TEST_CASE("anisotropic spectra use the spectrum-only path consistently") {
     REQUIRE(batch[2].T_total == Catch::Approx(both[0].T_total).margin(1e-12));
     REQUIRE(batch[3].R_total == Catch::Approx(both[1].R_total).margin(1e-12));
     REQUIRE(batch[3].T_total == Catch::Approx(both[1].T_total).margin(1e-12));
+}
+
+TEST_CASE("circular polarization spectra use coherent TE/TM amplitudes") {
+    using namespace rcwa;
+
+    Tensor3 eps = Tensor3::diagonal({2.15, 0.04}, {2.30, 0.06}, {2.65, 0.02});
+    eps(0, 1) = {0.08, 0.18};
+    eps(1, 0) = {-0.02, -0.12};
+
+    RcwaSolver solver;
+    solver.set_wavelength(1.05);
+    solver.set_harmonic_orders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.set_superstrate(Material::vacuum());
+    solver.set_substrate(Material::vacuum());
+    solver.add_uniform_layer(Material::anisotropic("coherent tensor slab", eps), 0.42);
+
+    const auto rows = solver.solve_spectrum_only_for_polarizations(
+        {Polarization::TE, Polarization::TM, Polarization::Both,
+         Polarization::LCP, Polarization::RCP});
+    REQUIRE(rows.size() == 5);
+    for (const auto& row : rows) {
+        REQUIRE(std::isfinite(row.R_total));
+        REQUIRE(std::isfinite(row.T_total));
+        REQUIRE(std::isfinite(row.conservation));
+    }
+
+    const auto s = solver.solve_s_parameters();
+    const auto expected_lcp = circular_zero_order_totals(s, true);
+    const auto expected_rcp = circular_zero_order_totals(s, false);
+    REQUIRE(rows[3].R_total == Catch::Approx(expected_lcp.first).margin(1e-11));
+    REQUIRE(rows[3].T_total == Catch::Approx(expected_lcp.second).margin(1e-11));
+    REQUIRE(rows[4].R_total == Catch::Approx(expected_rcp.first).margin(1e-11));
+    REQUIRE(rows[4].T_total == Catch::Approx(expected_rcp.second).margin(1e-11));
+    REQUIRE(std::abs(rows[3].T_total - rows[4].T_total) > 1e-7);
+
+    solver.set_polarization(Polarization::LCP);
+    const auto single_lcp = solver.solve_spectrum_only();
+    REQUIRE(single_lcp.R_total == Catch::Approx(rows[3].R_total).margin(1e-12));
+    REQUIRE(single_lcp.T_total == Catch::Approx(rows[3].T_total).margin(1e-12));
+
+    solver.set_polarization(Polarization::RCP);
+    const auto single_rcp = solver.solve_spectrum_only();
+    REQUIRE(single_rcp.R_total == Catch::Approx(rows[4].R_total).margin(1e-12));
+    REQUIRE(single_rcp.T_total == Catch::Approx(rows[4].T_total).margin(1e-12));
 }
 
 TEST_CASE("uniform layer runs are handled by the generic local transfer path") {

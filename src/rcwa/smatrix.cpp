@@ -1053,6 +1053,64 @@ PartialSMatrix stack_to_partial_smatrix(const std::vector<LayerModes>& media,
     return S;
 }
 
+SMatrix stack_to_full_smatrix(const std::vector<LayerModes>& media) {
+    if (media.size() < 2) {
+        throw std::invalid_argument("full stack S-parameter solve expects at least two media");
+    }
+
+    SMatrix S;
+    bool initialized = false;
+    const auto cascade = [&](const SMatrix& next) {
+        if (initialized) {
+            S = full_star_product(S, next);
+        } else {
+            S = next;
+            initialized = true;
+        }
+    };
+
+    const std::size_t last = media.size() - 1;
+    for (std::size_t pos = 0; pos < last; ++pos) {
+        if (pos != 0) {
+            cascade(propagation_smatrix(media[pos]));
+        }
+        cascade(interface_smatrix(media[pos], media[pos + 1]));
+    }
+    if (!initialized) {
+        throw std::logic_error("full stack solve did not produce a scattering matrix");
+    }
+    return S;
+}
+
+ZeroOrderAmplitudes stack_to_zero_order_amplitudes(const std::vector<LayerModes>& media,
+                                                   int harmonic_count,
+                                                   int center_idx) {
+    if (media.size() < 2) {
+        throw std::invalid_argument("zero-order amplitude solve expects at least two media");
+    }
+    if (harmonic_count <= 0 || center_idx < 0 || center_idx >= harmonic_count) {
+        throw std::invalid_argument("zero-order amplitude solve received invalid harmonic indices");
+    }
+
+    const std::size_t N = static_cast<std::size_t>(harmonic_count);
+    const std::size_t te0 = static_cast<std::size_t>(center_idx);
+    const std::size_t tm0 = N + static_cast<std::size_t>(center_idx);
+    const PartialSMatrix S = stack_to_partial_smatrix(media, {te0, tm0});
+
+    ZeroOrderAmplitudes out;
+    out.R = Matrix(2, 2);
+    out.T = Matrix(2, 2);
+    out.R(0, 0) = S.R(te0, 0);
+    out.R(0, 1) = S.R(te0, 1);
+    out.R(1, 0) = S.R(tm0, 0);
+    out.R(1, 1) = S.R(tm0, 1);
+    out.T(0, 0) = S.T(te0, 0);
+    out.T(0, 1) = S.T(te0, 1);
+    out.T(1, 0) = S.T(tm0, 0);
+    out.T(1, 1) = S.T(tm0, 1);
+    return out;
+}
+
 template <bool IncludeOrders>
 using DiffractionOutput = std::conditional_t<IncludeOrders, DiffractionResult, DiffractionTotals>;
 
@@ -1076,8 +1134,10 @@ SpectrumSolvePlan make_spectrum_solve_plan(const std::vector<Polarization>& pola
     bool need_te = false;
     bool need_tm = false;
     for (Polarization pol : polarizations) {
-        need_te = need_te || pol == Polarization::TE || pol == Polarization::Both;
-        need_tm = need_tm || pol == Polarization::TM || pol == Polarization::Both;
+        need_te = need_te || pol == Polarization::TE || pol == Polarization::Both ||
+                  pol == Polarization::LCP || pol == Polarization::RCP;
+        need_tm = need_tm || pol == Polarization::TM || pol == Polarization::Both ||
+                  pol == Polarization::LCP || pol == Polarization::RCP;
     }
     if (need_te) {
         plan.channels.push_back(te0);
@@ -1111,11 +1171,19 @@ SpectrumSolvePlan make_spectrum_solve_plan(const std::vector<Polarization>& pola
             incident.columns = {channel_column(tm0), 0};
             incident.amplitudes = {Complex{1.0, 0.0}, Complex{}};
             incident.count = 1;
-        } else {
+        } else if (pol == Polarization::Both) {
             const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
             incident.channels = {te0, tm0};
             incident.columns = {channel_column(te0), channel_column(tm0)};
             incident.amplitudes = {amplitude, amplitude};
+            incident.count = 2;
+        } else {
+            const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
+            const Complex handed_phase =
+                pol == Polarization::LCP ? Complex{0.0, 1.0} : Complex{0.0, -1.0};
+            incident.channels = {te0, tm0};
+            incident.columns = {channel_column(te0), channel_column(tm0)};
+            incident.amplitudes = {amplitude, handed_phase * amplitude};
             incident.count = 2;
         }
         plan.incidents.push_back(incident);
@@ -1254,6 +1322,16 @@ std::vector<DiffractionTotals> compute_stack_totals_for_polarizations(
         harmonic_count,
         center_idx,
         polarizations);
+}
+
+SMatrix compute_stack_smatrix(const std::vector<LayerModes>& media) {
+    return stack_to_full_smatrix(media);
+}
+
+ZeroOrderAmplitudes compute_zero_order_amplitudes(const std::vector<LayerModes>& media,
+                                                  int harmonic_count,
+                                                  int center_idx) {
+    return stack_to_zero_order_amplitudes(media, harmonic_count, center_idx);
 }
 
 } // namespace rcwa

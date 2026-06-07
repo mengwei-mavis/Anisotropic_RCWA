@@ -16,11 +16,13 @@ FFTW-backed sampled Fourier blocks. Spectrum solves use S-matrix cascading.
 | Section | Use |
 | --- | --- |
 | C++ API | Direct use of `rcwa::RcwaSolver` from C++. |
+| C++ S-Parameter API | Complex scattering-amplitude matrices for retained channels. |
 | C++ Field API | Near-field plane requests and field result layout. |
 | Python API | S4-style `rcwa_cpp.New(...)` workflow. |
 | Python Materials | Scalar, tensor, dispersive, and built-in material model inputs. |
 | Python Geometry Regions | Layer, grating, and `SetRegion...` geometry entry points. |
 | Python Spectrum API | `GetSpectrum`, `GetSpectrumForAngles`, and structured-array fields. |
+| Python S-Parameter API | `GetSParameters`, `GetZeroOrderAmplitudes`, and structured-array fields. |
 | Python Field API | `GetFieldPlane` signature and structured-array fields. |
 | Supported Boundary | Explicitly supported and rejected configurations. |
 
@@ -60,7 +62,7 @@ const rcwa::SpectrumResult spectrum = solver.solve_spectrum_only();
 | `set_incidence(theta_deg, phi_deg = 0.0)` | Sets the incident plane-wave angles. |
 | `set_harmonic_count(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders. |
 | `set_harmonic_orders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits. |
-| `set_polarization(pol)` | Sets `TE`, `TM`, or `Both` for single-solve entry points. |
+| `set_polarization(pol)` | Sets `TE`, `TM`, `Both`, `LCP`, or `RCP` for single-solve entry points. |
 | `set_superstrate(material)` | Sets the incident half space. |
 | `set_substrate(material)` | Sets the transmission half space. |
 | `add_uniform_layer(material, thickness_um)` | Adds a finite uniform layer. |
@@ -76,6 +78,17 @@ mode resets the other.
 `Polarization::Both` solves equal-amplitude TE and TM incidence and reports the
 combined power response. Use explicit `{TE, TM}` batches when separate TE and
 TM rows are needed.
+
+`Polarization::LCP` and `Polarization::RCP` use coherent zero-order circular
+states in the solver's TE/TM basis:
+
+```text
+LCP = (TE + i TM) / sqrt(2)
+RCP = (TE - i TM) / sqrt(2)
+```
+
+Circular spectra are computed from the complex S-matrix amplitudes before
+power summation, so TE/TM conversion and interference terms are retained.
 
 ### Materials
 
@@ -153,6 +166,29 @@ For one wavelength with multiple polarizations, call
 | `N` | Number of retained harmonics. |
 
 Absorption is usually computed by callers as `1 - R_total - T_total`.
+
+## C++ S-Parameter API
+
+Use `solve_s_parameters()` when complex scattering amplitudes are needed
+without running the spectrum or field-plane entry points:
+
+```cpp
+const rcwa::SParameterResult s = solver.solve_s_parameters();
+```
+
+The returned `S11`, `S12`, `S21`, and `S22` matrices use the usual two-port
+scattering convention:
+
+```text
+[outgoing top, outgoing bottom]^T =
+[[S11, S12], [S21, S22]] [incident top, incident bottom]^T
+```
+
+Each block has shape `(2 * N, 2 * N)`, where `N` is the number of retained
+harmonics. Channels `0..N-1` are TE for `orders[channel]`; channels `N..2N-1`
+are TM for `orders[channel - N]`. Values are complex amplitude coefficients,
+not power efficiencies. Power spectra still use the existing flux-normalized
+`solve_spectrum_*` APIs.
 
 ## C++ Field API
 
@@ -258,6 +294,18 @@ sim.SetRegionRectangle(
     Halfwidths=(1.2, 1.2),
 )
 sim.SetExcitationPlanewave((5.0, 0.0))
+```
+
+For circular incidence, pass equal-magnitude s/p amplitudes with a `+90` or
+`-90` degree relative phase. The Python bridge maps these to the native
+`LCP`/`RCP` coherent paths:
+
+```python
+sim.SetExcitationPlanewave(
+    (5.0, 0.0),
+    sAmplitude=1 / np.sqrt(2),
+    pAmplitude=1j / np.sqrt(2),   # LCP
+)
 ```
 
 Use `AddGratingLayer` for a 1D binary lamellar grating. This maps directly to
@@ -539,8 +587,9 @@ rows = sim.GetSpectrum(
 
 `GetSpectrum(Wavelengths, Polarizations=None, Workers=1)` returns a NumPy
 structured array. `Wavelengths` must be one-dimensional. `Polarizations` may be
-`None`, a string, or a sequence containing `"TE"`, `"TM"`, or `"Both"`.
-`None` defaults to `["TE"]`.
+`None`, a string, or a sequence containing `"TE"`, `"TM"`, `"Both"`, `"LCP"`,
+or `"RCP"`. `None` uses the current `SetExcitationPlanewave` polarization;
+the initial default is `["TE"]`.
 
 Rows are wavelength-major and preserve the requested polarization order.
 
@@ -588,6 +637,78 @@ array `[R, T]` for the active wavelength, incidence, and polarization. Use
 `GetSpectrum` for wavelength-resolved spectra and `GetFieldPlane` for spatial
 field sampling.
 
+For circular-dichroism spectra, request both handednesses explicitly:
+
+```python
+rows = sim.GetSpectrum(
+    np.linspace(16.4, 17.6, 500),
+    ["LCP", "RCP"],
+    Workers=20,
+)
+cd = rows[rows["pol"] == "LCP"]["A"] - rows[rows["pol"] == "RCP"]["A"]
+```
+
+### Python S-Parameter API
+
+```python
+s = sim.GetSParameters(16.9, Theta=5.0, Phi=0.0)
+```
+
+`GetSParameters(Wavelength, Theta=None, Phi=None)` returns one structured row
+per complex matrix entry in `S11`, `S12`, `S21`, and `S22`. If `Theta` or `Phi`
+is omitted, the current `SetExcitationPlanewave` angles are used.
+
+Structured-array fields:
+
+| Field | Meaning |
+| --- | --- |
+| `lambda_um`, `theta_deg`, `phi_deg` | Solve state. |
+| `harmonics` | Number of retained harmonics. |
+| `block` | `S11`, `S12`, `S21`, or `S22`. |
+| `out_port`, `in_port` | Port numbers, with `1` as the superstrate/top side and `2` as the substrate/bottom side. |
+| `out_m`, `out_n`, `out_pol` | Output diffraction order and TE/TM channel. |
+| `in_m`, `in_n`, `in_pol` | Input diffraction order and TE/TM channel. |
+| `value_re`, `value_im` | Complex amplitude coefficient. |
+| `magnitude`, `phase_rad` | Magnitude and phase of the coefficient. |
+
+These values are amplitudes. To compare with `GetSpectrum`, convert amplitudes
+to power with the appropriate incident/reflected/transmitted flux weights; do
+not treat `|S|^2` as a transmission efficiency when the two ports have
+different media.
+
+For wavelength sweeps that only need the zero diffraction order, use the lighter
+batch helper:
+
+```python
+a = sim.GetZeroOrderAmplitudes(
+    np.linspace(1.0, 3.5, 251),
+    Theta=0.0,
+    Phi=0.0,
+    Workers=20,
+)
+```
+
+`GetZeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` returns
+one structured row per zero-order complex amplitude in the `R` and `T` 2x2
+TE/TM blocks. Rows are wavelength-major, then block-major, then output/input
+polarization. The block convention is row=`out_pol`, column=`in_pol`, with
+polarization order `TE`, `TM`.
+
+Structured-array fields:
+
+| Field | Meaning |
+| --- | --- |
+| `lambda_um`, `theta_deg`, `phi_deg` | Solve state. |
+| `harmonics` | Number of retained harmonics. |
+| `block` | `R` for reflected zero order or `T` for transmitted zero order. |
+| `out_pol`, `in_pol` | Output and input TE/TM channel labels. |
+| `value_re`, `value_im` | Complex amplitude coefficient. |
+| `magnitude`, `phase_rad` | Magnitude and phase of the coefficient. |
+
+This helper is intended for Jones-matrix spectra, circular conversion plots,
+phase retardance, and paper reproduction workflows. It avoids materializing the
+full `S11/S12/S21/S22` matrices for every wavelength.
+
 ### Python Field API
 
 `GetFieldPlane` returns a structured array of field samples:
@@ -634,6 +755,7 @@ sim.GetFieldPlane(
 
 Valid planes are `"xy"`, `"xz"`, and `"yz"`. Valid components are `"E"`,
 `"Ex"`, `"Ey"`, `"Ez"`, `"H"`, `"Hx"`, `"Hy"`, and `"Hz"`.
+Valid polarizations are `"TE"`, `"TM"`, `"Both"`, `"LCP"`, and `"RCP"`.
 
 Example `xy` plane:
 

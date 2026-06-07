@@ -33,6 +33,11 @@ struct DiffractionTotals {
     Real conservation{};
 };
 
+struct ZeroOrderAmplitudes {
+    Matrix R;
+    Matrix T;
+};
+
 std::vector<DiffractionResult> compute_stack_efficiencies_for_polarizations(
     const std::vector<LayerModes>& media,
     int harmonic_count,
@@ -46,5 +51,11 @@ std::vector<DiffractionTotals> compute_stack_totals_for_polarizations(
     int center_idx,
     const std::vector<Polarization>& polarizations
 );
+
+[[nodiscard]] SMatrix compute_stack_smatrix(const std::vector<LayerModes>& media);
+[[nodiscard]] ZeroOrderAmplitudes compute_zero_order_amplitudes(
+    const std::vector<LayerModes>& media,
+    int harmonic_count,
+    int center_idx);
 
 } // namespace rcwa

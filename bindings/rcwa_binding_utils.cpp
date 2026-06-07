@@ -395,16 +395,25 @@ bool materials_identical_at_reference_wavelength(const rcwa::Material& a,
 }
 
 rcwa::Polarization parse_polarization(std::string_view text) {
-    if (text == "TE" || text == "te") {
+    const std::string value = lowercase(std::string{text});
+    if (value == "te" || value == "s") {
         return rcwa::Polarization::TE;
     }
-    if (text == "TM" || text == "tm") {
+    if (value == "tm" || value == "p") {
         return rcwa::Polarization::TM;
     }
-    if (text == "Both" || text == "both") {
+    if (value == "both" || value == "linear45") {
         return rcwa::Polarization::Both;
     }
-    throw std::invalid_argument("polarization must be TE, TM, or Both");
+    if (value == "lcp" || value == "lhcp" || value == "left" ||
+        value == "leftcircular" || value == "left-circular") {
+        return rcwa::Polarization::LCP;
+    }
+    if (value == "rcp" || value == "rhcp" || value == "right" ||
+        value == "rightcircular" || value == "right-circular") {
+        return rcwa::Polarization::RCP;
+    }
+    throw std::invalid_argument("polarization must be TE, TM, Both, LCP, or RCP");
 }
 
 const char* polarization_name(rcwa::Polarization pol) {
@@ -415,6 +424,10 @@ const char* polarization_name(rcwa::Polarization pol) {
         return "TM";
     case rcwa::Polarization::Both:
         return "Both";
+    case rcwa::Polarization::LCP:
+        return "LCP";
+    case rcwa::Polarization::RCP:
+        return "RCP";
     }
     return "Unknown";
 }

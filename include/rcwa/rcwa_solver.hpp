@@ -67,6 +67,31 @@ struct SpectrumTotalsResult {
     int N{};
 };
 
+struct SParameterResult {
+    Matrix S11;
+    Matrix S12;
+    Matrix S21;
+    Matrix S22;
+    std::vector<HarmonicIndex> orders;
+    int center_idx{};
+
+    Real wavelength_um{};
+    Real theta_deg{};
+    Real phi_deg{};
+    int N{};
+};
+
+struct ZeroOrderAmplitudeResult {
+    Matrix R;
+    Matrix T;
+    int center_idx{};
+
+    Real wavelength_um{};
+    Real theta_deg{};
+    Real phi_deg{};
+    int N{};
+};
+
 class RcwaSolver {
 public:
     RcwaSolver();
@@ -138,6 +163,13 @@ public:
         Real phi_deg,
         const std::vector<Real>& wavelengths_um,
         const std::vector<Polarization>& polarizations,
+        int workers) const;
+    [[nodiscard]] SParameterResult solve_s_parameters() const;
+    [[nodiscard]] ZeroOrderAmplitudeResult solve_zero_order_amplitudes() const;
+    [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solve_zero_order_amplitudes_batch_only(
+        const std::vector<Real>& wavelengths_um) const;
+    [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solve_zero_order_amplitudes_batch_only(
+        const std::vector<Real>& wavelengths_um,
         int workers) const;
     [[nodiscard]] FieldPlaneResult solve_field_plane(const FieldPlaneRequest& request) const;
 

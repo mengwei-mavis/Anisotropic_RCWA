@@ -794,9 +794,15 @@ Matrix make_incident_amplitudes(std::size_t total_harmonics,
         inc(te0, 0) = {1.0, 0.0};
     } else if (pol == Polarization::TM) {
         inc(tm0, 0) = {1.0, 0.0};
-    } else {
+    } else if (pol == Polarization::Both) {
         inc(te0, 0) = {1.0 / std::sqrt(2.0), 0.0};
         inc(tm0, 0) = {1.0 / std::sqrt(2.0), 0.0};
+    } else {
+        const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
+        inc(te0, 0) = amplitude;
+        inc(tm0, 0) =
+            pol == Polarization::LCP ? Complex{0.0, 1.0} * amplitude
+                                     : Complex{0.0, -1.0} * amplitude;
     }
     return inc;
 }
@@ -987,6 +993,22 @@ SpectrumTotalsResult make_spectrum_totals_result(const PreparedStack& stack,
     return result;
 }
 
+ZeroOrderAmplitudeResult make_zero_order_amplitude_result(const PreparedStack& stack,
+                                                          ZeroOrderAmplitudes amplitudes,
+                                                          Real wavelength_um,
+                                                          Real theta_deg,
+                                                          Real phi_deg) {
+    ZeroOrderAmplitudeResult result;
+    result.R = std::move(amplitudes.R);
+    result.T = std::move(amplitudes.T);
+    result.center_idx = stack.center_idx;
+    result.wavelength_um = wavelength_um;
+    result.theta_deg = theta_deg;
+    result.phi_deg = phi_deg;
+    result.N = stack.total_harmonics;
+    return result;
+}
+
 SpectrumResult RcwaSolver::solve() const {
     return solve_spectrum_only();
 }
@@ -1165,6 +1187,96 @@ std::vector<SpectrumTotalsResult> RcwaSolver::solve_spectrum_batch_totals_for_an
         polarizations,
         workers,
         run_spectrum_totals_batch);
+}
+
+SParameterResult RcwaSolver::solve_s_parameters() const {
+    const SolverState& s = state();
+    PreparedStack stack = prepare_stack(
+        s.wavelength_um,
+        s.theta_deg,
+        s.phi_deg,
+        s.harmonic_count,
+        s.order_x,
+        s.order_y,
+        s.harmonic_count_mode,
+        s.truncation,
+        s.superstrate,
+        s.substrate,
+        s.layers);
+    SMatrix smatrix = compute_stack_smatrix(stack.media);
+
+    SParameterResult result;
+    result.S11 = std::move(smatrix.S11);
+    result.S12 = std::move(smatrix.S12);
+    result.S21 = std::move(smatrix.S21);
+    result.S22 = std::move(smatrix.S22);
+    result.orders = stack.basis.orders;
+    result.center_idx = stack.center_idx;
+    result.wavelength_um = s.wavelength_um;
+    result.theta_deg = s.theta_deg;
+    result.phi_deg = s.phi_deg;
+    result.N = stack.total_harmonics;
+    return result;
+}
+
+ZeroOrderAmplitudeResult RcwaSolver::solve_zero_order_amplitudes() const {
+    const SolverState& s = state();
+    PreparedStack stack = prepare_stack(
+        s.wavelength_um,
+        s.theta_deg,
+        s.phi_deg,
+        s.harmonic_count,
+        s.order_x,
+        s.order_y,
+        s.harmonic_count_mode,
+        s.truncation,
+        s.superstrate,
+        s.substrate,
+        s.layers);
+    return make_zero_order_amplitude_result(
+        stack,
+        compute_zero_order_amplitudes(stack.media, stack.total_harmonics, stack.center_idx),
+        s.wavelength_um,
+        s.theta_deg,
+        s.phi_deg);
+}
+
+std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solve_zero_order_amplitudes_batch_only(
+    const std::vector<Real>& wavelengths_um) const {
+    return solve_zero_order_amplitudes_batch_only(wavelengths_um, 1);
+}
+
+std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solve_zero_order_amplitudes_batch_only(
+    const std::vector<Real>& wavelengths_um,
+    int workers) const {
+    if (wavelengths_um.empty()) {
+        return {};
+    }
+    const SolverState& s = state();
+    const StackBuilder builder(
+        s.harmonic_count,
+        s.order_x,
+        s.order_y,
+        s.harmonic_count_mode,
+        s.truncation,
+        s.layers);
+    std::vector<ZeroOrderAmplitudeResult> out(wavelengths_um.size());
+    run_indexed_jobs(wavelengths_um.size(), workers, [&](std::size_t index) {
+        const Real wavelength_um = wavelengths_um[index];
+        PreparedStack stack = builder.prepare(
+            wavelength_um,
+            s.theta_deg,
+            s.phi_deg,
+            s.superstrate,
+            s.substrate);
+        out[index] = make_zero_order_amplitude_result(
+            stack,
+            compute_zero_order_amplitudes(stack.media, stack.total_harmonics, stack.center_idx),
+            wavelength_um,
+            s.theta_deg,
+            s.phi_deg);
+    });
+    return out;
 }
 
 } // namespace rcwa

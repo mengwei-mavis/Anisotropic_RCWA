@@ -43,6 +43,8 @@ using rcwa::FieldPlaneResult;
 using rcwa::LatticeTruncation;
 using rcwa::Polarization;
 using rcwa::Real;
+using rcwa::SParameterResult;
+using rcwa::ZeroOrderAmplitudeResult;
 
 using namespace rcwa_py;
 
@@ -62,6 +64,12 @@ void write_numpy_u4(char* row, std::size_t offset, Polarization pol) {
         break;
     case Polarization::Both:
         text = {'B', 'o', 't', 'h'};
+        break;
+    case Polarization::LCP:
+        text = {'L', 'C', 'P', 0};
+        break;
+    case Polarization::RCP:
+        text = {'R', 'C', 'P', 0};
         break;
     }
     std::memcpy(row + offset, text.data(), sizeof(std::uint32_t) * text.size());
@@ -734,7 +742,11 @@ public:
         const auto pair = pair_from_object(angles, "Angles");
         theta_deg_ = pair.first;
         phi_deg_ = pair.second;
-        if (std::abs(s_amplitude) > 0.0 && std::abs(p_amplitude) > 0.0) {
+        if (is_circular_amplitude_pair(s_amplitude, p_amplitude, {0.0, 1.0})) {
+            polarization_ = Polarization::LCP;
+        } else if (is_circular_amplitude_pair(s_amplitude, p_amplitude, {0.0, -1.0})) {
+            polarization_ = Polarization::RCP;
+        } else if (std::abs(s_amplitude) > 0.0 && std::abs(p_amplitude) > 0.0) {
             polarization_ = Polarization::Both;
         } else if (std::abs(p_amplitude) > 0.0) {
             polarization_ = Polarization::TM;
@@ -791,7 +803,7 @@ public:
 
     py::array GetSpectrum(py::object wavelengths, py::object polarizations, int workers) const {
         const auto wavelength_values = vector_from_array(wavelengths);
-        const auto pols = polarizations_from_object(polarizations);
+        const auto pols = polarizations_from_object(polarizations, polarization_);
         if (wavelength_values.empty() || pols.empty()) {
             return spectrum_totals_array({}, pols);
         }
@@ -819,7 +831,7 @@ public:
                                    int workers) const {
         const auto wavelength_values = vector_from_array(wavelengths);
         const auto theta_values = vector_from_array(angles);
-        const auto pols = polarizations_from_object(polarizations);
+        const auto pols = polarizations_from_object(polarizations, polarization_);
         if (wavelength_values.empty() || theta_values.empty() || pols.empty()) {
             return spectrum_totals_array({}, pols);
         }
@@ -840,6 +852,42 @@ public:
         }
 
         return spectrum_totals_array(results, pols);
+    }
+
+    py::array GetSParameters(Real wavelength_um, py::object theta, py::object phi) const {
+        const Real theta_deg = theta.is_none() ? theta_deg_ : theta.cast<Real>();
+        const Real phi_deg = phi.is_none() ? phi_deg_ : phi.cast<Real>();
+        auto solver = make_solver(wavelength_um, polarization_);
+        solver.set_incidence(theta_deg, phi_deg);
+        SParameterResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solve_s_parameters();
+        }
+        return sparameter_array(result);
+    }
+
+    py::array GetZeroOrderAmplitudes(py::object wavelengths,
+                                     py::object theta,
+                                     py::object phi,
+                                     int workers) const {
+        const auto wavelength_values = vector_from_array(wavelengths);
+        if (wavelength_values.empty()) {
+            return zero_order_amplitude_array({});
+        }
+        const Real theta_deg = theta.is_none() ? theta_deg_ : theta.cast<Real>();
+        const Real phi_deg = phi.is_none() ? phi_deg_ : phi.cast<Real>();
+        const int worker_count = normalized_worker_count(workers, wavelength_values.size());
+        std::vector<ZeroOrderAmplitudeResult> results;
+        {
+            py::gil_scoped_release release;
+            auto solver = make_batch_solver(wavelength_values.front(), polarization_);
+            solver.set_incidence(theta_deg, phi_deg);
+            results = solver.solve_zero_order_amplitudes_batch_only(
+                wavelength_values,
+                worker_count);
+        }
+        return zero_order_amplitude_array(results);
     }
 
     py::array GetFieldPlane(Real wavelength_um,
@@ -933,9 +981,10 @@ private:
         return out;
     }
 
-    static std::vector<Polarization> polarizations_from_object(py::handle obj) {
+    static std::vector<Polarization> polarizations_from_object(py::handle obj,
+                                                              Polarization default_polarization) {
         if (obj.is_none()) {
-            return {Polarization::TE};
+            return {default_polarization};
         }
         if (py::isinstance<py::str>(obj)) {
             return {parse_polarization(obj.cast<std::string>())};
@@ -945,6 +994,27 @@ private:
             out.push_back(parse_polarization(item.cast<std::string>()));
         }
         return out;
+    }
+
+    static bool real_close(Real a, Real b) {
+        const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
+        return std::abs(a - b) <= Real{1e-10} * scale;
+    }
+
+    static bool complex_close(Complex a, Complex b) {
+        const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
+        return std::abs(a - b) <= Real{1e-10} * scale;
+    }
+
+    static bool is_circular_amplitude_pair(Complex s_amplitude,
+                                           Complex p_amplitude,
+                                           Complex handed_phase) {
+        const Real s_abs = std::abs(s_amplitude);
+        const Real p_abs = std::abs(p_amplitude);
+        if (s_abs == Real{0.0} || p_abs == Real{0.0} || !real_close(s_abs, p_abs)) {
+            return false;
+        }
+        return complex_close(p_amplitude / s_amplitude, handed_phase);
     }
 
     template <typename SpectrumRow>
@@ -994,6 +1064,190 @@ private:
         const std::vector<rcwa::SpectrumTotalsResult>& results,
         const std::vector<Polarization>& polarizations) {
         return spectrum_array_impl(results, polarizations);
+    }
+
+    static const rcwa::Matrix& zero_order_block(const ZeroOrderAmplitudeResult& result,
+                                                int block) {
+        switch (block) {
+        case 0:
+            return result.R;
+        case 1:
+            return result.T;
+        }
+        throw std::invalid_argument("unsupported zero-order amplitude block");
+    }
+
+    static const char* zero_order_block_name(int block) {
+        switch (block) {
+        case 0:
+            return "R";
+        case 1:
+            return "T";
+        }
+        throw std::invalid_argument("unsupported zero-order amplitude block");
+    }
+
+    static py::array zero_order_amplitude_array(
+        const std::vector<ZeroOrderAmplitudeResult>& results) {
+        py::dtype dtype = make_dtype({
+            {"lambda_um", "f8"},
+            {"theta_deg", "f8"},
+            {"phi_deg", "f8"},
+            {"harmonics", "i4"},
+            {"block", "U1"},
+            {"out_pol", "U2"},
+            {"in_pol", "U2"},
+            {"value_re", "f8"},
+            {"value_im", "f8"},
+            {"magnitude", "f8"},
+            {"phase_rad", "f8"},
+        });
+        py::array out = make_structured_array(dtype, results.size() * 8);
+        py::object arr = py::reinterpret_borrow<py::object>(out);
+        const std::array<Polarization, 2> pols{Polarization::TE, Polarization::TM};
+
+        std::size_t row = 0;
+        for (const auto& result : results) {
+            for (int block = 0; block < 2; ++block) {
+                const rcwa::Matrix& matrix = zero_order_block(result, block);
+                if (matrix.rows() != 2 || matrix.cols() != 2) {
+                    throw std::invalid_argument("zero-order amplitude blocks must be 2x2");
+                }
+                for (std::size_t out_pol = 0; out_pol < pols.size(); ++out_pol) {
+                    for (std::size_t in_pol = 0; in_pol < pols.size(); ++in_pol) {
+                        const Complex value = matrix(out_pol, in_pol);
+                        arr.attr("__setitem__")(
+                            row++,
+                            py::make_tuple(
+                                result.wavelength_um,
+                                result.theta_deg,
+                                result.phi_deg,
+                                result.N,
+                                zero_order_block_name(block),
+                                polarization_name(pols[out_pol]),
+                                polarization_name(pols[in_pol]),
+                                std::real(value),
+                                std::imag(value),
+                                std::abs(value),
+                                std::arg(value)));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    static const rcwa::Matrix& sparameter_block(const SParameterResult& result, int block) {
+        switch (block) {
+        case 0:
+            return result.S11;
+        case 1:
+            return result.S12;
+        case 2:
+            return result.S21;
+        case 3:
+            return result.S22;
+        }
+        throw std::invalid_argument("unsupported S-parameter block");
+    }
+
+    static const char* sparameter_block_name(int block) {
+        switch (block) {
+        case 0:
+            return "S11";
+        case 1:
+            return "S12";
+        case 2:
+            return "S21";
+        case 3:
+            return "S22";
+        }
+        throw std::invalid_argument("unsupported S-parameter block");
+    }
+
+    static int sparameter_out_port(int block) {
+        return (block == 0 || block == 1) ? 1 : 2;
+    }
+
+    static int sparameter_in_port(int block) {
+        return (block == 0 || block == 2) ? 1 : 2;
+    }
+
+    static py::array sparameter_array(const SParameterResult& result) {
+        const std::size_t harmonic_count = result.orders.size();
+        const std::size_t channel_count = 2 * harmonic_count;
+        for (int block = 0; block < 4; ++block) {
+            const rcwa::Matrix& matrix = sparameter_block(result, block);
+            if (matrix.rows() != channel_count || matrix.cols() != channel_count) {
+                throw std::invalid_argument("S-parameter matrix dimensions do not match basis");
+            }
+        }
+
+        py::dtype dtype = make_dtype({
+            {"lambda_um", "f8"},
+            {"theta_deg", "f8"},
+            {"phi_deg", "f8"},
+            {"harmonics", "i4"},
+            {"block", "U3"},
+            {"out_port", "i4"},
+            {"in_port", "i4"},
+            {"out_m", "i4"},
+            {"out_n", "i4"},
+            {"out_pol", "U2"},
+            {"in_m", "i4"},
+            {"in_n", "i4"},
+            {"in_pol", "U2"},
+            {"value_re", "f8"},
+            {"value_im", "f8"},
+            {"magnitude", "f8"},
+            {"phase_rad", "f8"},
+        });
+        py::array out = make_structured_array(
+            dtype,
+            4 * channel_count * channel_count);
+        py::object arr = py::reinterpret_borrow<py::object>(out);
+
+        std::size_t row = 0;
+        for (int block = 0; block < 4; ++block) {
+            const rcwa::Matrix& matrix = sparameter_block(result, block);
+            for (std::size_t out_channel = 0; out_channel < channel_count; ++out_channel) {
+                const bool out_is_te = out_channel < harmonic_count;
+                const std::size_t out_order_index =
+                    out_is_te ? out_channel : out_channel - harmonic_count;
+                const rcwa::HarmonicIndex out_order = result.orders[out_order_index];
+                const Polarization out_pol = out_is_te ? Polarization::TE : Polarization::TM;
+
+                for (std::size_t in_channel = 0; in_channel < channel_count; ++in_channel) {
+                    const bool in_is_te = in_channel < harmonic_count;
+                    const std::size_t in_order_index =
+                        in_is_te ? in_channel : in_channel - harmonic_count;
+                    const rcwa::HarmonicIndex in_order = result.orders[in_order_index];
+                    const Polarization in_pol = in_is_te ? Polarization::TE : Polarization::TM;
+                    const Complex value = matrix(out_channel, in_channel);
+                    arr.attr("__setitem__")(
+                        row++,
+                        py::make_tuple(
+                            result.wavelength_um,
+                            result.theta_deg,
+                            result.phi_deg,
+                            result.N,
+                            sparameter_block_name(block),
+                            sparameter_out_port(block),
+                            sparameter_in_port(block),
+                            out_order.m,
+                            out_order.n,
+                            polarization_name(out_pol),
+                            in_order.m,
+                            in_order.n,
+                            polarization_name(in_pol),
+                            std::real(value),
+                            std::imag(value),
+                            std::abs(value),
+                            std::arg(value)));
+                }
+            }
+        }
+        return out;
     }
 
     static py::array field_plane_array(const std::string& pol, const FieldPlaneResult& result) {
@@ -1492,6 +1746,17 @@ void bind_rcwa_cpp(py::module_& m) {
              py::arg("Angles"),
              py::arg("Polarizations") = py::none(),
              py::arg("Phi") = 0.0,
+             py::arg("Workers") = 1)
+        .def("GetSParameters",
+             &Simulation::GetSParameters,
+             py::arg("Wavelength"),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none())
+        .def("GetZeroOrderAmplitudes",
+             &Simulation::GetZeroOrderAmplitudes,
+             py::arg("Wavelengths"),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none(),
              py::arg("Workers") = 1)
         .def("GetFieldPlane",
              &Simulation::GetFieldPlane,

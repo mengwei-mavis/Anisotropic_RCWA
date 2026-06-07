@@ -46,6 +46,8 @@ enum class Polarization {
     TE,
     TM,
     Both,
+    LCP,
+    RCP,
 };
 
 enum class LatticeTruncation {
@@ -58,6 +60,8 @@ inline std::string to_string(Polarization p) {
         case Polarization::TE: return "TE";
         case Polarization::TM: return "TM";
         case Polarization::Both: return "Both";
+        case Polarization::LCP: return "LCP";
+        case Polarization::RCP: return "RCP";
     }
     return "Unknown";
 }
