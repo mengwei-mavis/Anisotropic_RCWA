@@ -23,7 +23,6 @@
 #include <pybind11/stl.h>
 
 #include "rcwa_binding_utils.hpp"
-#include "rcwa_material_models.hpp"
 #include "rcwa_simulation.hpp"
 
 #include "rcwa/fourier.hpp"
@@ -214,128 +213,11 @@ void require_positive_finite(Real value, const char* name) {
     }
 }
 
-int checked_vertex_count(int count, int multiplier = 1) {
-    if (count < 3 || count > 4096) {
-        throw std::invalid_argument("polygon approximation vertex count must be in [3, 4096]");
-    }
-    if (multiplier > 1 && count > 4096 / multiplier) {
-        throw std::invalid_argument("polygon approximation has too many vertices");
-    }
-    return count;
-}
-
 int checked_slice_count(int count) {
     if (count < 1 || count > 4096) {
         throw std::invalid_argument("conical frustum slices must be in [1, 4096]");
     }
     return count;
-}
-
-std::vector<rcwa::Vec2> regular_ellipse_vertices(Real radius_x,
-                                                 Real radius_y,
-                                                 int vertices) {
-    require_positive_finite(radius_x, "ellipse radius_x");
-    require_positive_finite(radius_y, "ellipse radius_y");
-    checked_vertex_count(vertices);
-    std::vector<rcwa::Vec2> out;
-    out.reserve(static_cast<std::size_t>(vertices));
-    for (int i = 0; i < vertices; ++i) {
-        const Real t = rcwa::two_pi * static_cast<Real>(i) / static_cast<Real>(vertices);
-        out.push_back({radius_x * std::cos(t), radius_y * std::sin(t)});
-    }
-    return out;
-}
-
-std::vector<rcwa::Vec2> regular_polygon_vertices(int sides, Real radius) {
-    if (sides < 3 || sides > 4096) {
-        throw std::invalid_argument("regular polygon sides must be in [3, 4096]");
-    }
-    require_positive_finite(radius, "regular polygon radius");
-    std::vector<rcwa::Vec2> out;
-    out.reserve(static_cast<std::size_t>(sides));
-    for (int i = 0; i < sides; ++i) {
-        const Real t = rcwa::two_pi * static_cast<Real>(i) / static_cast<Real>(sides);
-        out.push_back({radius * std::cos(t), radius * std::sin(t)});
-    }
-    return out;
-}
-
-std::vector<rcwa::Vec2> rounded_rectangle_vertices(Real halfwidth_x,
-                                                   Real halfwidth_y,
-                                                   Real radius,
-                                                   int vertices_per_corner) {
-    require_positive_finite(halfwidth_x, "rounded rectangle halfwidth_x");
-    require_positive_finite(halfwidth_y, "rounded rectangle halfwidth_y");
-    if (!(radius >= Real{0.0}) || !std::isfinite(radius)) {
-        throw std::invalid_argument("rounded rectangle corner_radius must be finite and non-negative");
-    }
-    const Real max_radius = std::min(halfwidth_x, halfwidth_y);
-    if (radius > max_radius) {
-        throw std::invalid_argument("rounded rectangle corner_radius exceeds the smaller halfwidth");
-    }
-    checked_vertex_count(vertices_per_corner, 4);
-    if (radius == Real{0.0}) {
-        return {
-            {halfwidth_x, halfwidth_y},
-            {-halfwidth_x, halfwidth_y},
-            {-halfwidth_x, -halfwidth_y},
-            {halfwidth_x, -halfwidth_y},
-        };
-    }
-
-    std::vector<rcwa::Vec2> out;
-    out.reserve(static_cast<std::size_t>(4 * vertices_per_corner));
-    const std::array<rcwa::Vec2, 4> centers = {{
-        {halfwidth_x - radius, halfwidth_y - radius},
-        {-halfwidth_x + radius, halfwidth_y - radius},
-        {-halfwidth_x + radius, -halfwidth_y + radius},
-        {halfwidth_x - radius, -halfwidth_y + radius},
-    }};
-    const std::array<Real, 4> start_angles = {{
-        Real{0.0},
-        Real{0.5} * rcwa::pi,
-        rcwa::pi,
-        Real{1.5} * rcwa::pi,
-    }};
-    for (std::size_t corner = 0; corner < centers.size(); ++corner) {
-        for (int i = 0; i < vertices_per_corner; ++i) {
-            const Real t = start_angles[corner] +
-                Real{0.5} * rcwa::pi * static_cast<Real>(i) /
-                    static_cast<Real>(std::max(vertices_per_corner - 1, 1));
-            out.push_back({
-                centers[corner].x + radius * std::cos(t),
-                centers[corner].y + radius * std::sin(t),
-            });
-        }
-    }
-    return out;
-}
-
-std::vector<rcwa::Vec2> capsule_vertices(Real length,
-                                         Real radius,
-                                         int vertices_per_cap) {
-    require_positive_finite(length, "capsule length");
-    require_positive_finite(radius, "capsule radius");
-    if (length < Real{2.0} * radius) {
-        throw std::invalid_argument("capsule length must be at least 2 * radius");
-    }
-    checked_vertex_count(vertices_per_cap, 2);
-    const Real center = Real{0.5} * length - radius;
-    std::vector<rcwa::Vec2> out;
-    out.reserve(static_cast<std::size_t>(2 * vertices_per_cap));
-    for (int i = 0; i < vertices_per_cap; ++i) {
-        const Real t = -Real{0.5} * rcwa::pi +
-            rcwa::pi * static_cast<Real>(i) /
-                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
-        out.push_back({center + radius * std::cos(t), radius * std::sin(t)});
-    }
-    for (int i = 0; i < vertices_per_cap; ++i) {
-        const Real t = Real{0.5} * rcwa::pi +
-            rcwa::pi * static_cast<Real>(i) /
-                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
-        out.push_back({-center + radius * std::cos(t), radius * std::sin(t)});
-    }
-    return out;
 }
 
 class Simulation {
@@ -748,7 +630,7 @@ public:
         add_polygon_region(
             layer,
             material,
-            regular_ellipse_vertices(r.first, r.second, checked_vertex_count(vertices)));
+            rcwa::regular_ellipse_vertices(r.first, r.second, vertices));
         rotate_last_region_about(layer, c.first, c.second, angle);
     }
 
@@ -762,7 +644,7 @@ public:
         add_polygon_region(
             layer,
             material,
-            regular_polygon_vertices(sides, radius));
+            rcwa::regular_polygon_vertices(sides, radius));
         rotate_last_region_about(layer, c.first, c.second, angle);
     }
 
@@ -823,11 +705,11 @@ public:
         add_polygon_region(
             layer,
             material,
-            rounded_rectangle_vertices(
+            rcwa::rounded_rectangle_vertices(
                 hw.first,
                 hw.second,
                 corner_radius,
-                checked_vertex_count(vertices_per_corner, 4)));
+                vertices_per_corner));
         rotate_last_region_about(layer, c.first, c.second, angle);
     }
 
@@ -842,7 +724,7 @@ public:
         add_polygon_region(
             layer,
             material,
-            capsule_vertices(length, radius, checked_vertex_count(vertices_per_cap, 2)));
+            rcwa::capsule_vertices(length, radius, vertices_per_cap));
         rotate_last_region_about(layer, c.first, c.second, angle);
     }
 

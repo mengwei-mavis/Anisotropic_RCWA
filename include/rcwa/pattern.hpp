@@ -69,6 +69,17 @@ struct PatternedLayer2D {
 
 using PrecomputedPeriodicLayer2DPtr = std::shared_ptr<const PrecomputedPeriodicLayer2D>;
 
+[[nodiscard]] std::vector<Vec2> regular_ellipse_vertices(Real radius_x_um,
+                                                         Real radius_y_um,
+                                                         int vertices);
+[[nodiscard]] std::vector<Vec2> regular_polygon_vertices(int sides, Real radius_um);
+[[nodiscard]] std::vector<Vec2> rounded_rectangle_vertices(Real halfwidth_x_um,
+                                                           Real halfwidth_y_um,
+                                                           Real corner_radius_um,
+                                                           int vertices_per_corner);
+[[nodiscard]] std::vector<Vec2> capsule_vertices(Real length_um,
+                                                 Real radius_um,
+                                                 int vertices_per_cap);
 [[nodiscard]] bool point_inside_region(const PatternRegion& region, Real x_um, Real y_um);
 [[nodiscard]] int recommended_pattern_sample_count(const HarmonicBasis& basis);
 [[nodiscard]] int recommended_pattern_sample_count(const PatternedLayer2D& layer,

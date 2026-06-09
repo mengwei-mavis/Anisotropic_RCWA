@@ -1,17 +1,21 @@
-#include "rcwa_material_models.hpp"
+#include "rcwa/material_models.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
 
-#include "rcwa_binding_utils.hpp"
-
-namespace rcwa_py {
+namespace rcwa {
 
 namespace {
 
-using rcwa::Complex;
-using rcwa::Real;
+std::string lowercase(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return text;
+}
 
 Real angular_frequency_from_wavelength_um(Real wavelength_um) {
     return Real{2.0} * rcwa::pi * Real{299792458.0} / (wavelength_um * Real{1e-6});
@@ -463,4 +467,4 @@ rcwa::Material builtin_material_model(
         });
 }
 
-} // namespace rcwa_py
+} // namespace rcwa

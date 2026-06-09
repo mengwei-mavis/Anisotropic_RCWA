@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "rcwa/material_models.hpp"
 #include "rcwa/rcwa_solver.hpp"
 
 namespace {
@@ -168,6 +169,54 @@ TEST_CASE("third-party numerical backends are active") {
     REQUIRE(std::abs(CD(0, 1) - Complex{2.625, 2.125}) == Catch::Approx(0.0).margin(1e-12));
     REQUIRE(std::abs(CD(1, 0) - Complex{0.875, -3.375}) == Catch::Approx(0.0).margin(1e-12));
     REQUIRE(std::abs(CD(1, 1) - Complex{-5.25, 2.75}) == Catch::Approx(0.0).margin(1e-12));
+}
+
+TEST_CASE("built-in material models are available from the core library") {
+    using namespace rcwa;
+
+    const Material air = builtin_material_model("incident", "Air");
+    REQUIRE(air.name() == "incident");
+    REQUIRE(std::abs(air.epsilon(1.0) - Complex{1.0, 0.0}) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    const Material silicon = builtin_material_model("Si", "silicon");
+    REQUIRE(std::real(silicon.refractive_index(1.0)) == Catch::Approx(3.48).margin(1e-12));
+    REQUIRE(std::imag(silicon.refractive_index(1.0)) == Catch::Approx(0.0).margin(1e-12));
+
+    DrudeModelParameters drude;
+    drude.plasma_frequency_rad_s = 1.37e16;
+    drude.damping_rate_rad_s = 8.5e13;
+    const Material metal = builtin_material_model("metal", "Drude", drude);
+    REQUIRE(metal.is_dispersive());
+    REQUIRE(std::isfinite(std::real(metal.epsilon(1.55))));
+    REQUIRE(std::isfinite(std::imag(metal.epsilon(1.55))));
+}
+
+TEST_CASE("pattern polygon helpers are available from the core library") {
+    using namespace rcwa;
+
+    const auto ellipse = regular_ellipse_vertices(0.2, 0.1, 8);
+    REQUIRE(ellipse.size() == 8);
+    REQUIRE(ellipse.front().x == Catch::Approx(0.2).margin(1e-12));
+    REQUIRE(ellipse.front().y == Catch::Approx(0.0).margin(1e-12));
+
+    const auto square = regular_polygon_vertices(4, 1.0);
+    REQUIRE(square.size() == 4);
+    REQUIRE(square.front().x == Catch::Approx(1.0).margin(1e-12));
+    REQUIRE(square.front().y == Catch::Approx(0.0).margin(1e-12));
+
+    const auto sharp_rectangle = rounded_rectangle_vertices(0.5, 0.25, 0.0, 4);
+    REQUIRE(sharp_rectangle.size() == 4);
+    const auto rounded_rectangle = rounded_rectangle_vertices(0.5, 0.25, 0.1, 4);
+    REQUIRE(rounded_rectangle.size() == 16);
+
+    const auto capsule = capsule_vertices(1.0, 0.2, 8);
+    REQUIRE(capsule.size() == 16);
+
+    REQUIRE_THROWS_AS(regular_ellipse_vertices(0.0, 0.1, 8), std::invalid_argument);
+    REQUIRE_THROWS_AS(regular_polygon_vertices(2, 1.0), std::invalid_argument);
+    REQUIRE_THROWS_AS(rounded_rectangle_vertices(0.5, 0.25, 0.3, 4), std::invalid_argument);
+    REQUIRE_THROWS_AS(capsule_vertices(0.3, 0.2, 8), std::invalid_argument);
 }
 
 TEST_CASE("matrix shape errors throw in release builds") {

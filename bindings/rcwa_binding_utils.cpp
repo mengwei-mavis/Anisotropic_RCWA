@@ -11,8 +11,7 @@
 
 #include <pybind11/complex.h>
 
-#include "rcwa_material_models.hpp"
-
+#include "rcwa/material_models.hpp"
 #include "rcwa/solver_internal.hpp"
 
 namespace py = pybind11;
@@ -23,6 +22,22 @@ namespace {
 
 using rcwa::Complex;
 using rcwa::Real;
+using rcwa::CdTeLorentzDrudeModelParameters;
+using rcwa::DrudeModelParameters;
+using rcwa::GrapheneModelParameters;
+using rcwa::InAsMagnetoModelParameters;
+using rcwa::WsmModelParameters;
+using rcwa::builtin_material_model;
+using rcwa::default_cdte_lorentz_drude_model_parameters;
+using rcwa::default_drude_model_parameters;
+using rcwa::default_graphene_model_parameters;
+using rcwa::default_inas_magneto_model_parameters;
+using rcwa::default_wsm_model_parameters;
+using rcwa::is_cdte_lorentz_drude_material_model;
+using rcwa::is_drude_material_model;
+using rcwa::is_graphene_material_model;
+using rcwa::is_inas_magneto_material_model;
+using rcwa::is_wsm_material_model;
 
 template <typename T>
 T get_or(const py::dict& dict, const char* key, T default_value) {

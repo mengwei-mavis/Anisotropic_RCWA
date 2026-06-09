@@ -1,10 +1,12 @@
 #include "rcwa/pattern.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "rcwa/matrix.hpp"
@@ -15,6 +17,22 @@ namespace {
 
 bool is_scalar_material(const Material& material, Real wavelength_um, Complex* epsilon = nullptr) {
     return tensor_is_scalar(material.tensors(wavelength_um).first, epsilon);
+}
+
+void require_positive_finite(Real value, const char* name) {
+    if (!(value > Real{0.0}) || !std::isfinite(value)) {
+        throw std::invalid_argument(std::string(name) + " must be positive and finite");
+    }
+}
+
+int checked_vertex_count(int count, int multiplier = 1) {
+    if (count < 3 || count > 4096) {
+        throw std::invalid_argument("polygon approximation vertex count must be in [3, 4096]");
+    }
+    if (multiplier > 1 && count > 4096 / multiplier) {
+        throw std::invalid_argument("polygon approximation has too many vertices");
+    }
+    return count;
 }
 
 Real polygon_signed_area(const std::vector<Vec2>& vertices) {
@@ -1293,6 +1311,114 @@ bool try_full_height_binary_lamellar_rectangles(const PatternedLayer2D& layer,
 }
 
 } // namespace
+
+std::vector<Vec2> regular_ellipse_vertices(Real radius_x_um,
+                                           Real radius_y_um,
+                                           int vertices) {
+    require_positive_finite(radius_x_um, "ellipse radius_x");
+    require_positive_finite(radius_y_um, "ellipse radius_y");
+    checked_vertex_count(vertices);
+    std::vector<Vec2> out;
+    out.reserve(static_cast<std::size_t>(vertices));
+    for (int i = 0; i < vertices; ++i) {
+        const Real t = two_pi * static_cast<Real>(i) / static_cast<Real>(vertices);
+        out.push_back({radius_x_um * std::cos(t), radius_y_um * std::sin(t)});
+    }
+    return out;
+}
+
+std::vector<Vec2> regular_polygon_vertices(int sides, Real radius_um) {
+    if (sides < 3 || sides > 4096) {
+        throw std::invalid_argument("regular polygon sides must be in [3, 4096]");
+    }
+    require_positive_finite(radius_um, "regular polygon radius");
+    std::vector<Vec2> out;
+    out.reserve(static_cast<std::size_t>(sides));
+    for (int i = 0; i < sides; ++i) {
+        const Real t = two_pi * static_cast<Real>(i) / static_cast<Real>(sides);
+        out.push_back({radius_um * std::cos(t), radius_um * std::sin(t)});
+    }
+    return out;
+}
+
+std::vector<Vec2> rounded_rectangle_vertices(Real halfwidth_x_um,
+                                             Real halfwidth_y_um,
+                                             Real corner_radius_um,
+                                             int vertices_per_corner) {
+    require_positive_finite(halfwidth_x_um, "rounded rectangle halfwidth_x");
+    require_positive_finite(halfwidth_y_um, "rounded rectangle halfwidth_y");
+    if (!(corner_radius_um >= Real{0.0}) || !std::isfinite(corner_radius_um)) {
+        throw std::invalid_argument(
+            "rounded rectangle corner_radius must be finite and non-negative");
+    }
+    const Real max_radius = std::min(halfwidth_x_um, halfwidth_y_um);
+    if (corner_radius_um > max_radius) {
+        throw std::invalid_argument("rounded rectangle corner_radius exceeds the smaller halfwidth");
+    }
+    checked_vertex_count(vertices_per_corner, 4);
+    if (corner_radius_um == Real{0.0}) {
+        return {
+            {halfwidth_x_um, halfwidth_y_um},
+            {-halfwidth_x_um, halfwidth_y_um},
+            {-halfwidth_x_um, -halfwidth_y_um},
+            {halfwidth_x_um, -halfwidth_y_um},
+        };
+    }
+
+    std::vector<Vec2> out;
+    out.reserve(static_cast<std::size_t>(4 * vertices_per_corner));
+    const std::array<Vec2, 4> centers = {{
+        {halfwidth_x_um - corner_radius_um, halfwidth_y_um - corner_radius_um},
+        {-halfwidth_x_um + corner_radius_um, halfwidth_y_um - corner_radius_um},
+        {-halfwidth_x_um + corner_radius_um, -halfwidth_y_um + corner_radius_um},
+        {halfwidth_x_um - corner_radius_um, -halfwidth_y_um + corner_radius_um},
+    }};
+    const std::array<Real, 4> start_angles = {{
+        Real{0.0},
+        Real{0.5} * pi,
+        pi,
+        Real{1.5} * pi,
+    }};
+    for (std::size_t corner = 0; corner < centers.size(); ++corner) {
+        for (int i = 0; i < vertices_per_corner; ++i) {
+            const Real t = start_angles[corner] +
+                Real{0.5} * pi * static_cast<Real>(i) /
+                    static_cast<Real>(std::max(vertices_per_corner - 1, 1));
+            out.push_back({
+                centers[corner].x + corner_radius_um * std::cos(t),
+                centers[corner].y + corner_radius_um * std::sin(t),
+            });
+        }
+    }
+    return out;
+}
+
+std::vector<Vec2> capsule_vertices(Real length_um,
+                                   Real radius_um,
+                                   int vertices_per_cap) {
+    require_positive_finite(length_um, "capsule length");
+    require_positive_finite(radius_um, "capsule radius");
+    if (length_um < Real{2.0} * radius_um) {
+        throw std::invalid_argument("capsule length must be at least 2 * radius");
+    }
+    checked_vertex_count(vertices_per_cap, 2);
+    const Real center = Real{0.5} * length_um - radius_um;
+    std::vector<Vec2> out;
+    out.reserve(static_cast<std::size_t>(2 * vertices_per_cap));
+    for (int i = 0; i < vertices_per_cap; ++i) {
+        const Real t = -Real{0.5} * pi +
+            pi * static_cast<Real>(i) /
+                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
+        out.push_back({center + radius_um * std::cos(t), radius_um * std::sin(t)});
+    }
+    for (int i = 0; i < vertices_per_cap; ++i) {
+        const Real t = Real{0.5} * pi +
+            pi * static_cast<Real>(i) /
+                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
+        out.push_back({-center + radius_um * std::cos(t), radius_um * std::sin(t)});
+    }
+    return out;
+}
 
 PatternRegion PatternRegion::circle(Material material, Vec2 center, Real radius_um) {
     PatternRegion out;

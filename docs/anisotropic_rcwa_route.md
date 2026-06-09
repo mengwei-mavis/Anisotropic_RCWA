@@ -70,7 +70,7 @@ ky_h = Re(n_inc) * sin(theta) * sin(phi) + n * lambda / period_y
 
 ## 材料路径
 
-实现位置：`src/rcwa/material.cpp`、`bindings/rcwa_material_models.cpp`、`bindings/rcwa_binding_utils.cpp`。
+实现位置：`src/rcwa/material.cpp`、`include/rcwa/material_models.hpp`、`src/rcwa/material_models.cpp`、`bindings/rcwa_binding_utils.cpp`。
 
 C++ 材料支持：
 
@@ -80,7 +80,7 @@ C++ 材料支持：
 - `Material::anisotropic(name, epsilon_tensor, mu_tensor)`
 - `Material::anisotropic_dispersive(name, fn)`
 
-Python 绑定支持 scalar、`3 x 3` NumPy tensor、材料字典和内置材料模型。内置模型按计算模型分组：
+内置材料模型属于 C++ 后端，Python 绑定只负责把 Python dict 参数解析成后端参数结构。Python 绑定支持 scalar、`3 x 3` NumPy tensor、材料字典和内置材料模型。内置模型按计算模型分组：
 
 | 模型 | 路径 | 特点 |
 | --- | --- | --- |
@@ -383,10 +383,10 @@ ctest --test-dir build -C Release --output-on-failure
 
 ## 扩展路径
 
-### 添加新的 Python 材料模型
+### 添加新的材料模型
 
-1. 在 `bindings/rcwa_material_models.hpp` 添加参数结构或复用现有结构。
-2. 在 `bindings/rcwa_material_models.cpp` 添加识别函数、默认参数、公式函数和 `builtin_material_model()` overload。
+1. 在 `include/rcwa/material_models.hpp` 添加参数结构或复用现有结构。
+2. 在 `src/rcwa/material_models.cpp` 添加识别函数、默认参数、公式函数和 `builtin_material_model()` overload。
 3. 在 `bindings/rcwa_binding_utils.cpp` 添加参数字典解析别名。
 4. 在 `docs/rcwa_api_reference.md` 更新模型名、参数和单位。
 5. 添加一个小测试或示例，确认模型能随 wavelength 更新。

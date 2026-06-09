@@ -22,6 +22,7 @@ rcwa_add_catch2()
 set(RCWA_CORE_SOURCES
     src/rcwa/fourier.cpp
     src/rcwa/material.cpp
+    src/rcwa/material_models.cpp
     src/rcwa/matrix.cpp
 )
 
@@ -158,7 +159,6 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
     pybind11_add_module(rcwa_cpp
         bindings/rcwa_cpp.cpp
         bindings/rcwa_binding_utils.cpp
-        bindings/rcwa_material_models.cpp
         bindings/rcwa_simulation.cpp
     )
     rcwa_enable_release_ipo(rcwa_cpp)
