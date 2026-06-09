@@ -18,6 +18,10 @@ from utils.spectrum import (
 )
 
 
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 7.7
 Ge_outer_width_um = 6.16
 Ge_inner_diameter_um = 3.08
@@ -88,7 +92,6 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Circular",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("SiO2", SiO2_refractive_index**2 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Ge", Ge_refractive_index**2 + 0.0j)
@@ -96,7 +99,7 @@ def build_simulation(rcwa: object) -> object:
     sim.SetMaterialModel("InAs", "InAsMagneto", InAs_parameters)
     sim.SetMaterialModel("Ag", "Drude", Ag_Drude_parameters)
 
-    sim.SetSuperstrate("Vacuum")
+    sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
     sim.AddLayer("Ge_hollow", Ge_height_um, "Frame")
     sim.SetRegionRectangle(

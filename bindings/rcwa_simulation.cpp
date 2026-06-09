@@ -1977,9 +1977,12 @@ private:
     Real theta_deg_{0.0};
     Real phi_deg_{0.0};
     Polarization polarization_{Polarization::TE};
-    std::map<std::string, rcwa::Material> materials_{{"Vacuum", rcwa::Material::vacuum()}};
-    std::string superstrate_name_{"Vacuum"};
-    std::string substrate_name_{"Vacuum"};
+    std::map<std::string, rcwa::Material> materials_{
+        {"Air", rcwa::Material::air()},
+        {"Vacuum", rcwa::Material::vacuum()},
+    };
+    std::string superstrate_name_{"Air"};
+    std::string substrate_name_{"Air"};
     std::vector<Layer> layers_;
 };
 

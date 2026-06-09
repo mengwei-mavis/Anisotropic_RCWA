@@ -20,6 +20,10 @@ from utils.spectrum import (
 
 # Parameters from Shi et al., "Graphene-tuned nonreciprocal thermal emitter
 # under near-normal illumination", Int. J. Heat Mass Transfer 244 (2025) 126966.
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 8.5
 Si_cross_width_um = 4.25
 Si_edge_margin_um = 2.125
@@ -116,7 +120,6 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Parallelogramic",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", Si_refractive_index**2 + 0.0j)
     sim.SetMaterial("SiO2", SiO2_refractive_index**2 + 0.0j)
@@ -124,7 +127,7 @@ def build_simulation(rcwa: object) -> object:
     sim.SetMaterialModel("InAs", InAs_model, InAs_parameters)
     sim.SetMaterialModel("Al", "Drude", Al_Drude_parameters)
 
-    sim.SetSuperstrate("Vacuum")
+    sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
     add_graphene_layer(sim)

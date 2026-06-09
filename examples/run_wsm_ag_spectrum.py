@@ -18,6 +18,10 @@ from utils.spectrum import (
 )
 
 
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 8.3
 hole_width_um = 2.4
 Si_height_um = 2.3
@@ -90,14 +94,13 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Circular",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", 3.48**2 + 0.0j)
     sim.SetMaterial("Ge", 4**2 + 0.0j)
     sim.SetMaterialModel("WSM", "WSM", WSM_parameters)
     sim.SetMaterialModel("Ag", "Drude", Ag_Drude_parameters)
-    sim.SetSuperstrate("Vacuum")
-    sim.SetSubstrate("Vacuum")
+    sim.SetSuperstrate("Air")
+    sim.SetSubstrate("Air")
 
     sim.AddLayer("Si_nanopore", Si_height_um, "Si")
     sim.SetRegionRectangle(

@@ -20,6 +20,10 @@ from utils.spectrum import (
 
 # Parameters from Fang et al., "Near-infrared multi-band small-angle
 # TE-polarization nonreciprocal thermal emitter", ICHMT 159 (2024) 108147.
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 1.2
 inner_width_ratio = 0.3
 outer_width_ratio = 0.7
@@ -109,13 +113,12 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Circular",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", Si_refractive_index**2 + 0.0j)
     sim.SetMaterial("CeYIG", ceyig_epsilon_tensor())
     sim.SetMaterialModel("Ag", "Drude", Ag_Drude_parameters)
 
-    sim.SetSuperstrate("Vacuum")
+    sim.SetSuperstrate("Air")
     sim.SetSubstrate("Si")
 
     sim.AddLayer("Si_square_ring", Si_ring_height_um, "Air")

@@ -79,8 +79,8 @@ struct SolverState {
     bool harmonic_count_mode{true};
     LatticeTruncation truncation{LatticeTruncation::Circular};
     Polarization pol{Polarization::TE};
-    Material superstrate{Material::vacuum()};
-    Material substrate{Material::vacuum()};
+    Material superstrate{Material::air()};
+    Material substrate{Material::air()};
     std::vector<LayerSpec> layers;
 };
 

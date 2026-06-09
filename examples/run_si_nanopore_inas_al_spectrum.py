@@ -21,6 +21,10 @@ from utils.spectrum import (
 # Parameters from Fang et al., "Dual-polarization strong nonreciprocal
 # thermal radiation under near-normal incidence", Int. Commun. Heat Mass
 # Transfer 148 (2023) 107031.
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 5.2
 hole_fill_ratio = 0.56
 hole_diameter_um = hole_fill_ratio * period_um
@@ -106,14 +110,13 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Circular",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", Si_refractive_index**2 + 0.0j)
     sim.SetMaterialModel("InAs", "InAsMagneto", InAs_parameters)
     sim.SetMaterialModel("Al", "Drude", Al_Drude_parameters)
 
-    sim.SetSuperstrate("Vacuum")
-    sim.SetSubstrate("Vacuum")
+    sim.SetSuperstrate("Air")
+    sim.SetSubstrate("Air")
 
     sim.AddLayer("Si_nanopore", Si_height_um, "Si")
     sim.SetRegionCircle(

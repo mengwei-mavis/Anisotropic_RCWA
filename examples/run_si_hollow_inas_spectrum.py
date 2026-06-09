@@ -20,6 +20,10 @@ from utils.spectrum import (
 
 # Parameters from Huang et al., "Silicon cylinders hollowed for
 # nonreciprocal thermal radiation under a magnetic field of 1 T".
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 8.8
 outer_diameter_um = 5.0
 inner_diameter_um = 1.5
@@ -95,14 +99,13 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Circular",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", Si_refractive_index**2 + 0.0j)
     sim.SetMaterial("SiO2", SiO2_refractive_index**2 + 0.0j)
     sim.SetMaterialModel("InAs", "InAsMagneto", InAs_parameters)
     sim.SetMaterialModel("Ag", "Drude", Ag_Drude_parameters)
 
-    sim.SetSuperstrate("Vacuum")
+    sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
     sim.AddLayer("Si_hollow_cylinders", Si_height_um, "Air")

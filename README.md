@@ -165,11 +165,10 @@ from utils.runtime import cRCWA
 rcwa = cRCWA()
 sim = rcwa.New(Lattice=(8.3, 8.3), Orders=(6, 6), LatticeTruncation="Circular")
 
-sim.SetMaterial("Vacuum", 1.0 + 0.0j)
 sim.SetMaterial("Air", 1.0 + 0.0j)
 sim.SetMaterial("Si", 3.48**2 + 0.0j)
-sim.SetSuperstrate("Vacuum")
-sim.SetSubstrate("Vacuum")
+sim.SetSuperstrate("Air")
+sim.SetSubstrate("Air")
 
 sim.AddLayer("Si_nanopore", 2.3, "Si")
 sim.SetRegionRectangle(

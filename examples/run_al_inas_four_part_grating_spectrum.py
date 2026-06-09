@@ -21,6 +21,10 @@ from utils.spectrum import (
 # Parameters from Wu et al., Optical Materials 120 (2021) 111476,
 # "Strong dual-band nonreciprocal radiation based on a four-part periodic
 # metal grating".
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 8.8
 Al_strip_1_width_um = 1.76
 Al_strip_gap_um = 3.168
@@ -99,7 +103,6 @@ def build_simulation(rcwa: object, magnetic_field_t: float = 3.0) -> object:
         Orders=orders,
         LatticeTruncation="Parallelogramic",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("SiO2", SiO2_refractive_index**2 + 0.0j)
     sim.SetMaterialModel("Al", "Drude", Al_Drude_parameters)
@@ -109,7 +112,7 @@ def build_simulation(rcwa: object, magnetic_field_t: float = 3.0) -> object:
         {**InAs_parameters, "magnetic_field_t": magnetic_field_t},
     )
 
-    sim.SetSuperstrate("Vacuum")
+    sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
     sim.AddLayer("Al_four_part_grating", Al_grating_height_um, "Air")

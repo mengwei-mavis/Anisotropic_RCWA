@@ -28,6 +28,11 @@ phi_deg = 0.0
 # along z, so the paper coordinates are mapped as x -> x, y -> z, z -> y.
 # The built-in WSM model with xz gyrotropy is therefore the mapped tensor.
 # This mapping also flips the sign convention for theta used in Fig. 1(d).
+# Solver-space convention after this mapping: Air is the incident superstrate
+# at solver z < 0. Finite layers start at solver z = 0 and are stacked in
+# AddLayer order toward +z; the substrate follows the last finite layer.
+# theta is measured from solver +z, and phi is the in-plane azimuth from
+# solver +x toward +y.
 WSM_model = "WSM"
 WSM_parameters = {
     "node_separation_m_inv": 2.0e9,
@@ -150,10 +155,9 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Parallelogramic",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterialModel("WSM", WSM_model, WSM_parameters)
-    sim.SetSuperstrate("Vacuum")
+    sim.SetSuperstrate("Air")
     sim.SetSubstrate("WSM")
     sim.AddGratingLayer(
         "WSM_grating",

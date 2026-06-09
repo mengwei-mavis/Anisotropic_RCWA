@@ -86,6 +86,8 @@ public:
 
     static Material vacuum() { return constant("vacuum", {1.0, 0.0}); }
 
+    static Material air() { return constant("Air", {1.0, 0.0}); }
+
     static Material pec(std::string name = "PEC") {
         return constant(std::move(name), {-1e10, 0.0});
     }

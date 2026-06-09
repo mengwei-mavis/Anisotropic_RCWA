@@ -43,14 +43,21 @@ rcwa::RcwaSolver solver;
 solver.set_wavelength(1.0);
 solver.set_incidence(5.0, 0.0);
 solver.set_harmonic_count(81, rcwa::LatticeTruncation::Circular);
-solver.set_superstrate(rcwa::Material::vacuum());
-solver.set_substrate(rcwa::Material::vacuum());
+solver.set_superstrate(rcwa::Material::air());
+solver.set_substrate(rcwa::Material::air());
 solver.set_polarization(rcwa::Polarization::TE);
 
 const rcwa::SpectrumResult spectrum = solver.solve_spectrum_only();
 ```
 
 `solve()` is a compatibility alias for `solve_spectrum_only()`.
+
+Space convention: finite layers are stacked along solver `+z`. The
+superstrate is the incident half-space at `z < 0`; by default this is `Air`,
+not `Vacuum`. The first finite layer starts at `z = 0`, additional layers
+follow in `AddLayer` order toward `+z`, and the substrate starts after the
+last finite layer. `theta` is measured from solver `+z`; `phi` is the in-plane
+azimuth from `+x` toward `+y`.
 
 ### Solver Configuration
 
@@ -321,12 +328,11 @@ raised to at least `max(16 * max(order_x, order_y) + 1, 129)`. Explicit
 ### Python Stack Setup
 
 ```python
-sim.SetMaterial("Vacuum", 1.0 + 0.0j)
 sim.SetMaterial("Air", 1.0 + 0.0j)
 sim.SetMaterial("Si", 3.48**2 + 0.0j)
 
-sim.SetSuperstrate("Vacuum")
-sim.SetSubstrate("Vacuum")
+sim.SetSuperstrate("Air")
+sim.SetSubstrate("Air")
 sim.AddLayer("Si_nanopore", 2.3, "Si")
 sim.SetRegionRectangle(
     "Si_nanopore",

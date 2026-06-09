@@ -21,6 +21,10 @@ from utils.spectrum import (
 # Parameters from Wang and Wang, "A graphene-sandwiched Al/Si/InAs
 # nonreciprocal emitter under transverse electric polarization adjusted by
 # azimuth angle", J. Mater. Chem. C 13 (2025) 13224-13234.
+# Solver-space convention for this reproduction: Air is the incident
+# superstrate at z < 0. Finite layers start at z = 0 and are stacked in
+# AddLayer order toward +z; the substrate begins after the last finite layer.
+# theta is measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 8.82
 Al_Si_ridge_1_width_um = 1.51
 ridge_gap_um = 2.78
@@ -102,14 +106,13 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
         LatticeTruncation="Parallelogramic",
     )
-    sim.SetMaterial("Vacuum", 1.0 + 0.0j)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", Si_refractive_index**2 + 0.0j)
     sim.SetMaterialModel("Graphene", graphene_model, graphene_parameters)
     sim.SetMaterialModel("Al", "Drude", Al_Drude_parameters)
     sim.SetMaterialModel("InAs", "InAsMagneto", InAs_parameters)
-    sim.SetSuperstrate("Vacuum")
-    sim.SetSubstrate("Vacuum")
+    sim.SetSuperstrate("Air")
+    sim.SetSubstrate("Air")
 
     # Graphene is placed only on the top surfaces of the two grating ridges.
     sim.AddLayer("Graphene_grating", graphene_height_um, "Air")

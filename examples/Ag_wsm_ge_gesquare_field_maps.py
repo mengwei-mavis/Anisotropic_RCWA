@@ -347,8 +347,8 @@ def draw_xz_cross_section(ax: plt.Axes) -> None:
     for x_um in (-half_patch, half_patch):
         ax.plot([x_um, x_um], [0.0, Ge_patch_height_um], color="white", linestyle="--", linewidth=0.8)
 
-    ax.text(-half_period, -0.3, "Vacuum superstrate", ha="left", va="center", fontsize=8)
-    ax.text(-half_period, stack_height_um + 0.38, "Vacuum substrate", ha="left", va="center", fontsize=8)
+    ax.text(-half_period, -0.3, "Air superstrate", ha="left", va="center", fontsize=8)
+    ax.text(-half_period, stack_height_um + 0.38, "Air substrate", ha="left", va="center", fontsize=8)
     ax.set_title("x-z cross-section through patch center")
     ax.set_xlabel("x (um)")
     ax.set_ylabel("z (um)")
