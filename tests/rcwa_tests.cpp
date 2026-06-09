@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "rcwa/material_models.hpp"
 #include "rcwa/rcwa_solver.hpp"
 
 namespace {

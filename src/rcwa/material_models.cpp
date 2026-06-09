@@ -1,4 +1,4 @@
-#include "rcwa/material_models.hpp"
+#include "rcwa/material.hpp"
 
 #include <algorithm>
 #include <cctype>

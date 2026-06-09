@@ -41,7 +41,7 @@ _API_SOURCE_PATHS = (
     ROOT / "bindings" / "rcwa_simulation.hpp",
     ROOT / "include" / "rcwa" / "layer.hpp",
     ROOT / "include" / "rcwa" / "rcwa_solver.hpp",
-    ROOT / "include" / "rcwa" / "material_models.hpp",
+    ROOT / "include" / "rcwa" / "material.hpp",
     ROOT / "include" / "rcwa" / "smatrix.hpp",
     ROOT / "include" / "rcwa" / "solver_internal.hpp",
     ROOT / "include" / "rcwa" / "spectrum.hpp",

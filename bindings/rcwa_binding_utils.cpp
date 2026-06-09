@@ -11,7 +11,6 @@
 
 #include <pybind11/complex.h>
 
-#include "rcwa/material_models.hpp"
 #include "rcwa/solver_internal.hpp"
 
 namespace py = pybind11;

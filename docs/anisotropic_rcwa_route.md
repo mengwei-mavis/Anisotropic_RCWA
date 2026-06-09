@@ -70,7 +70,7 @@ ky_h = Re(n_inc) * sin(theta) * sin(phi) + n * lambda / period_y
 
 ## 材料路径
 
-实现位置：`src/rcwa/material.cpp`、`include/rcwa/material_models.hpp`、`src/rcwa/material_models.cpp`、`bindings/rcwa_binding_utils.cpp`。
+实现位置：`src/rcwa/material.cpp`、`include/rcwa/material.hpp`、`src/rcwa/material_models.cpp`、`bindings/rcwa_binding_utils.cpp`。
 
 C++ 材料支持：
 
@@ -385,7 +385,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 ### 添加新的材料模型
 
-1. 在 `include/rcwa/material_models.hpp` 添加参数结构或复用现有结构。
+1. 在 `include/rcwa/material.hpp` 添加参数结构或复用现有结构。
 2. 在 `src/rcwa/material_models.cpp` 添加识别函数、默认参数、公式函数和 `builtin_material_model()` overload。
 3. 在 `bindings/rcwa_binding_utils.cpp` 添加参数字典解析别名。
 4. 在 `docs/rcwa_api_reference.md` 更新模型名、参数和单位。
