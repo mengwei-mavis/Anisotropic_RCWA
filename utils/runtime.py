@@ -23,7 +23,16 @@ MINGW_BIN = Path(os.environ.get("RCWA_MINGW_BIN", r"C:\mingw64\bin"))
 _DLL_DIRECTORY_HANDLES: list[object] = []
 _DLL_DIRECTORY_PATHS: set[str] = set()
 _EXTENSION_GLOBS = ("rcwa_cpp*.pyd", "rcwa_cpp*.so", "rcwa_cpp*.dylib")
-_REQUIRED_SIMULATION_METHODS = ("GetSpectrum",)
+_REQUIRED_SIMULATION_METHODS = (
+    "GetSpectrum",
+    "GetDiffractionOrders",
+    "GetSpectrumForAngles",
+    "GetDiffractionOrdersForAngles",
+    "GetSpectrumForAnglePolarizationPairs",
+    "GetDiffractionOrdersForAnglePolarizationPairs",
+    "GetSParameters",
+    "GetZeroOrderAmplitudes",
+)
 _API_SOURCE_PATHS = (
     ROOT / "bindings" / "rcwa_cpp.cpp",
     ROOT / "bindings" / "rcwa_binding_utils.cpp",

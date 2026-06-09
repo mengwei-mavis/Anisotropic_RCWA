@@ -30,6 +30,7 @@
 #include "rcwa/material.hpp"
 #include "rcwa/pattern.hpp"
 #include "rcwa/rcwa_solver.hpp"
+#include "rcwa/types.hpp"
 
 namespace py = pybind11;
 
@@ -44,6 +45,8 @@ using rcwa::LatticeTruncation;
 using rcwa::Polarization;
 using rcwa::Real;
 using rcwa::SParameterResult;
+using rcwa::checked_product;
+using rcwa::SpectrumResult;
 using rcwa::SpectrumAnglePolarization;
 using rcwa::ZeroOrderAmplitudeResult;
 
@@ -54,26 +57,12 @@ void write_unaligned(char* row, std::size_t offset, const T& value) {
     std::memcpy(row + offset, &value, sizeof(T));
 }
 
-void write_numpy_u4(char* row, std::size_t offset, Polarization pol) {
-    std::array<std::uint32_t, 4> text{};
-    switch (pol) {
-    case Polarization::TE:
-        text = {'T', 'E', 0, 0};
-        break;
-    case Polarization::TM:
-        text = {'T', 'M', 0, 0};
-        break;
-    case Polarization::Both:
-        text = {'B', 'o', 't', 'h'};
-        break;
-    case Polarization::LCP:
-        text = {'L', 'C', 'P', 0};
-        break;
-    case Polarization::RCP:
-        text = {'R', 'C', 'P', 0};
-        break;
+void write_numpy_text(char* row, std::size_t offset, std::string_view text, std::size_t width) {
+    for (std::size_t i = 0; i < width; ++i) {
+        const std::uint32_t codepoint =
+            i < text.size() ? static_cast<std::uint8_t>(text[i]) : 0;
+        write_unaligned(row, offset + i * sizeof(std::uint32_t), codepoint);
     }
-    std::memcpy(row + offset, text.data(), sizeof(std::uint32_t) * text.size());
 }
 
 struct Region {
@@ -109,6 +98,7 @@ struct Layer {
     Real fill_factor{1.0};
     Real grating_period_um{1.0};
     Real grating_period_y_um{1.0};
+    Real grating_ridge_offset_um{0.0};
     int sample_count_x{};
     int sample_count_y{};
     mutable std::shared_ptr<const rcwa::PrecomputedPeriodicLayer2D> cached_precomputed;
@@ -126,7 +116,8 @@ struct Layer {
                          std::string groove,
                          Real fill,
                          Real period,
-                         Real period_y) {
+                         Real period_y,
+                         Real ridge_offset) {
         Layer layer;
         layer.kind = Kind::Grating;
         layer.name = std::move(layer_name);
@@ -136,6 +127,7 @@ struct Layer {
         layer.fill_factor = fill;
         layer.grating_period_um = period;
         layer.grating_period_y_um = period_y;
+        layer.grating_ridge_offset_um = ridge_offset;
         return layer;
     }
 
@@ -149,6 +141,7 @@ struct Layer {
           fill_factor(other.fill_factor),
           grating_period_um(other.grating_period_um),
           grating_period_y_um(other.grating_period_y_um),
+          grating_ridge_offset_um(other.grating_ridge_offset_um),
           sample_count_x(other.sample_count_x),
           sample_count_y(other.sample_count_y),
           cached_precomputed(other.cached_precomputed),
@@ -168,6 +161,7 @@ struct Layer {
         fill_factor = other.fill_factor;
         grating_period_um = other.grating_period_um;
         grating_period_y_um = other.grating_period_y_um;
+        grating_ridge_offset_um = other.grating_ridge_offset_um;
         sample_count_x = other.sample_count_x;
         sample_count_y = other.sample_count_y;
         cached_precomputed = other.cached_precomputed;
@@ -185,6 +179,7 @@ struct Layer {
           fill_factor(other.fill_factor),
           grating_period_um(other.grating_period_um),
           grating_period_y_um(other.grating_period_y_um),
+          grating_ridge_offset_um(other.grating_ridge_offset_um),
           sample_count_x(other.sample_count_x),
           sample_count_y(other.sample_count_y),
           cached_precomputed(std::move(other.cached_precomputed)),
@@ -204,6 +199,7 @@ struct Layer {
         fill_factor = other.fill_factor;
         grating_period_um = other.grating_period_um;
         grating_period_y_um = other.grating_period_y_um;
+        grating_ridge_offset_um = other.grating_ridge_offset_um;
         sample_count_x = other.sample_count_x;
         sample_count_y = other.sample_count_y;
         cached_precomputed = std::move(other.cached_precomputed);
@@ -403,13 +399,17 @@ public:
                          const std::string& groove_material,
                          Real fill_factor,
                          py::object period,
-                         py::object period_y) {
+                         py::object period_y,
+                         Real ridge_offset_um) {
         require_material(ridge_material);
         require_material(groove_material);
         require_positive_finite(thickness_um, "grating layer thickness");
         if (fill_factor < Real{0.0} || fill_factor > Real{1.0} ||
             !std::isfinite(fill_factor)) {
             throw std::invalid_argument("grating fill factor must be finite and in [0, 1]");
+        }
+        if (!std::isfinite(ridge_offset_um)) {
+            throw std::invalid_argument("grating ridge offset must be finite");
         }
         const Real period_x_um = period.is_none() ? period_x_um_ : period.cast<Real>();
         const Real period_y_um = period_y.is_none() ? period_y_um_ : period_y.cast<Real>();
@@ -422,7 +422,108 @@ public:
             groove_material,
             fill_factor,
             period_x_um,
-            period_y_um));
+            period_y_um,
+            ridge_offset_um));
+    }
+
+    void AddAdaptiveTaperedGratingLayer(const std::string& name,
+                                        Real thickness_um,
+                                        const std::string& ridge_material,
+                                        const std::string& groove_material,
+                                        Real top_fill_factor,
+                                        Real bottom_fill_factor,
+                                        py::object period,
+                                        py::object period_y,
+                                        Real fill_step_tolerance,
+                                        int min_slices,
+                                        int max_slices,
+                                        Real ridge_offset_um) {
+        require_material(ridge_material);
+        require_material(groove_material);
+        require_positive_finite(thickness_um, "adaptive tapered grating thickness");
+        if (!std::isfinite(ridge_offset_um)) {
+            throw std::invalid_argument("adaptive tapered grating ridge offset must be finite");
+        }
+        const Real period_x_um = period.is_none() ? period_x_um_ : period.cast<Real>();
+        const Real period_y_um = period_y.is_none() ? period_y_um_ : period_y.cast<Real>();
+        require_positive_finite(period_x_um, "adaptive tapered grating period");
+        require_positive_finite(period_y_um, "adaptive tapered grating period_y");
+
+        rcwa::AdaptiveTaperedGratingLayer tapered;
+        tapered.material_ridge = require_material(ridge_material);
+        tapered.material_groove = require_material(groove_material);
+        tapered.top_fill_factor = top_fill_factor;
+        tapered.bottom_fill_factor = bottom_fill_factor;
+        tapered.period_um = period_x_um;
+        tapered.period_y_um = period_y_um;
+        tapered.ridge_offset_um = ridge_offset_um;
+        tapered.thickness_um = thickness_um;
+        tapered.fill_step_tolerance = fill_step_tolerance;
+        tapered.min_slices = min_slices;
+        tapered.max_slices = max_slices;
+
+        const auto slices = rcwa::expand_adaptive_tapered_grating_layer(tapered);
+        for (std::size_t i = 0; i < slices.size(); ++i) {
+            const auto& slice = slices[i];
+            layers_.push_back(Layer::grating(
+                name + "_" + std::to_string(i),
+                slice.thickness_um,
+                ridge_material,
+                groove_material,
+                slice.fill_factor,
+                slice.period_um,
+                slice.period_y_um,
+                slice.ridge_offset_um));
+        }
+    }
+
+    void AddAdaptiveProfiledGratingLayer(const std::string& name,
+                                         Real thickness_um,
+                                         const std::string& ridge_material,
+                                         const std::string& groove_material,
+                                         py::object fill_profile,
+                                         py::object period,
+                                         py::object period_y,
+                                         Real fill_step_tolerance,
+                                         int min_slices,
+                                         int max_slices,
+                                         Real ridge_offset_um) {
+        require_material(ridge_material);
+        require_material(groove_material);
+        require_positive_finite(thickness_um, "adaptive profiled grating thickness");
+        if (!std::isfinite(ridge_offset_um)) {
+            throw std::invalid_argument("adaptive profiled grating ridge offset must be finite");
+        }
+        const Real period_x_um = period.is_none() ? period_x_um_ : period.cast<Real>();
+        const Real period_y_um = period_y.is_none() ? period_y_um_ : period_y.cast<Real>();
+        require_positive_finite(period_x_um, "adaptive profiled grating period");
+        require_positive_finite(period_y_um, "adaptive profiled grating period_y");
+
+        rcwa::AdaptiveProfiledGratingLayer profiled;
+        profiled.material_ridge = require_material(ridge_material);
+        profiled.material_groove = require_material(groove_material);
+        profiled.fill_profile = fill_profile_from_object(std::move(fill_profile));
+        profiled.period_um = period_x_um;
+        profiled.period_y_um = period_y_um;
+        profiled.ridge_offset_um = ridge_offset_um;
+        profiled.thickness_um = thickness_um;
+        profiled.fill_step_tolerance = fill_step_tolerance;
+        profiled.min_slices = min_slices;
+        profiled.max_slices = max_slices;
+
+        const auto slices = rcwa::expand_adaptive_profiled_grating_layer(profiled);
+        for (std::size_t i = 0; i < slices.size(); ++i) {
+            const auto& slice = slices[i];
+            layers_.push_back(Layer::grating(
+                name + "_" + std::to_string(i),
+                slice.thickness_um,
+                ridge_material,
+                groove_material,
+                slice.fill_factor,
+                slice.period_um,
+                slice.period_y_um,
+                slice.ridge_offset_um));
+        }
     }
 
     void SetLayer(const std::string& name, Real thickness_um, const std::string& material) {
@@ -438,6 +539,33 @@ public:
         target.sample_count_y = sample_count_y;
         target.cached_precomputed.reset();
         target.cached_material_dependencies.clear();
+    }
+
+    void SetGratingLayerOffset(const std::string& layer, Real ridge_offset_um) {
+        if (!std::isfinite(ridge_offset_um)) {
+            throw std::invalid_argument("grating ridge offset must be finite");
+        }
+        bool updated = false;
+        bool matched_non_grating = false;
+        for (auto& target : layers_) {
+            if (target.name == layer || generated_slice_name_matches(target.name, layer)) {
+                if (target.kind != Layer::Kind::Grating) {
+                    matched_non_grating = true;
+                    continue;
+                }
+                target.grating_ridge_offset_um = ridge_offset_um;
+                updated = true;
+                if (target.name == layer) {
+                    break;
+                }
+            }
+        }
+        if (!updated) {
+            if (matched_non_grating) {
+                throw std::invalid_argument("SetGratingLayerOffset requires grating layer slices");
+            }
+            throw std::invalid_argument("unknown layer: " + layer);
+        }
     }
 
     void AddConicalFrustum(const std::string& name,
@@ -813,9 +941,7 @@ public:
 
         {
             py::gil_scoped_release release;
-            const Real reference_wavelength =
-                wavelength_values.empty() ? wavelength_um_ : wavelength_values.front();
-            auto solver = make_batch_solver(reference_wavelength, polarization_);
+            auto solver = make_batch_solver(wavelength_values.front(), polarization_);
             results = solver.solve_spectrum_batch_totals_only(
                 wavelength_values,
                 pols,
@@ -823,6 +949,29 @@ public:
         }
 
         return spectrum_totals_array(results, pols);
+    }
+
+    py::array GetDiffractionOrders(py::object wavelengths,
+                                   py::object polarizations,
+                                   int workers) const {
+        const auto wavelength_values = vector_from_array(wavelengths);
+        const auto pols = polarizations_from_object(polarizations, polarization_);
+        if (wavelength_values.empty() || pols.empty()) {
+            return diffraction_orders_array({}, pols, {});
+        }
+        const int worker_count = normalized_worker_count(workers, wavelength_values.size());
+        std::vector<SpectrumResult> results;
+
+        {
+            py::gil_scoped_release release;
+            auto solver = make_batch_solver(wavelength_values.front(), polarization_);
+            results = solver.solve_spectrum_batch_only(
+                wavelength_values,
+                pols,
+                worker_count);
+        }
+
+        return diffraction_orders_array(results, pols, harmonic_basis().orders);
     }
 
     py::array GetSpectrumForAngles(py::object wavelengths,
@@ -836,9 +985,12 @@ public:
         if (wavelength_values.empty() || theta_values.empty() || pols.empty()) {
             return spectrum_totals_array({}, pols);
         }
-        const std::size_t job_count = wavelength_values.size() * theta_values.size();
+        const std::size_t job_count = checked_product(
+            wavelength_values.size(),
+            theta_values.size(),
+            "angle spectrum job");
         const int worker_count = normalized_worker_count(workers, job_count);
-        std::vector<rcwa::SpectrumTotalsResult> results(job_count * pols.size());
+        std::vector<rcwa::SpectrumTotalsResult> results;
 
         {
             py::gil_scoped_release release;
@@ -855,6 +1007,38 @@ public:
         return spectrum_totals_array(results, pols);
     }
 
+    py::array GetDiffractionOrdersForAngles(py::object wavelengths,
+                                            py::object angles,
+                                            py::object polarizations,
+                                            Real phi_deg,
+                                            int workers) const {
+        const auto wavelength_values = vector_from_array(wavelengths);
+        const auto theta_values = vector_from_array(angles);
+        const auto pols = polarizations_from_object(polarizations, polarization_);
+        if (wavelength_values.empty() || theta_values.empty() || pols.empty()) {
+            return diffraction_orders_array({}, pols, {});
+        }
+        const std::size_t job_count = checked_product(
+            wavelength_values.size(),
+            theta_values.size(),
+            "angle diffraction-order job");
+        const int worker_count = normalized_worker_count(workers, job_count);
+        std::vector<SpectrumResult> results;
+
+        {
+            py::gil_scoped_release release;
+            auto solver = make_batch_solver(wavelength_values.front(), polarization_);
+            results = solver.solve_spectrum_batch_for_angles(
+                theta_values,
+                phi_deg,
+                wavelength_values,
+                pols,
+                worker_count);
+        }
+
+        return diffraction_orders_array(results, pols, harmonic_basis().orders);
+    }
+
     py::array GetSpectrumForAnglePolarizationPairs(py::object wavelengths,
                                                    py::object angles,
                                                    py::object polarizations,
@@ -866,23 +1050,13 @@ public:
         if (wavelength_values.empty() || theta_values.empty() || pols.empty()) {
             return spectrum_totals_array({}, pols);
         }
-        if (pols.size() != 1 && pols.size() != theta_values.size()) {
-            throw std::invalid_argument(
-                "GetSpectrumForAnglePolarizationPairs expects one polarization or one "
-                "polarization per angle");
-        }
+        auto [requests, request_polarizations] =
+            angle_polarization_requests(theta_values, pols, "GetSpectrumForAnglePolarizationPairs");
 
-        std::vector<SpectrumAnglePolarization> requests;
-        std::vector<Polarization> request_polarizations;
-        requests.reserve(theta_values.size());
-        request_polarizations.reserve(theta_values.size());
-        for (std::size_t i = 0; i < theta_values.size(); ++i) {
-            const Polarization pol = pols.size() == 1 ? pols.front() : pols[i];
-            requests.push_back({theta_values[i], pol});
-            request_polarizations.push_back(pol);
-        }
-
-        const std::size_t job_count = wavelength_values.size() * theta_values.size();
+        const std::size_t job_count = checked_product(
+            wavelength_values.size(),
+            theta_values.size(),
+            "angle/polarization spectrum job");
         const int worker_count = normalized_worker_count(workers, job_count);
         std::vector<rcwa::SpectrumTotalsResult> results;
 
@@ -900,6 +1074,46 @@ public:
             results,
             request_polarizations,
             wavelength_values.size());
+    }
+
+    py::array GetDiffractionOrdersForAnglePolarizationPairs(py::object wavelengths,
+                                                            py::object angles,
+                                                            py::object polarizations,
+                                                            Real phi_deg,
+                                                            int workers) const {
+        const auto wavelength_values = vector_from_array(wavelengths);
+        const auto theta_values = vector_from_array(angles);
+        const auto pols = polarizations_from_object(polarizations, polarization_);
+        if (wavelength_values.empty() || theta_values.empty() || pols.empty()) {
+            return diffraction_orders_array({}, pols, {});
+        }
+        auto [requests, request_polarizations] = angle_polarization_requests(
+            theta_values,
+            pols,
+            "GetDiffractionOrdersForAnglePolarizationPairs");
+
+        const std::size_t job_count = checked_product(
+            wavelength_values.size(),
+            theta_values.size(),
+            "angle/polarization diffraction-order job");
+        const int worker_count = normalized_worker_count(workers, job_count);
+        std::vector<SpectrumResult> results;
+
+        {
+            py::gil_scoped_release release;
+            auto solver = make_batch_solver(wavelength_values.front(), polarization_);
+            results = solver.solve_spectrum_batch_for_angle_polarizations(
+                requests,
+                phi_deg,
+                wavelength_values,
+                worker_count);
+        }
+
+        return diffraction_orders_array_for_angle_polarizations(
+            results,
+            request_polarizations,
+            wavelength_values.size(),
+            harmonic_basis().orders);
     }
 
     py::array GetSParameters(Real wavelength_um, py::object theta, py::object phi) const {
@@ -965,8 +1179,10 @@ public:
         request.fixed_um = fixed_um;
         request.workers = normalized_worker_count(
             workers,
-            static_cast<std::size_t>(std::max(u_points, 1)) *
-                static_cast<std::size_t>(std::max(v_points, 1)));
+            checked_product(
+                static_cast<std::size_t>(std::max(u_points, 1)),
+                static_cast<std::size_t>(std::max(v_points, 1)),
+                "field plane point"));
         request.components.clear();
         for (py::handle component : components) {
             request.components.push_back(parse_field_component(component.cast<std::string>()));
@@ -1018,13 +1234,32 @@ private:
         return {seq[0].cast<Real>(), seq[1].cast<Real>()};
     }
 
+    static std::vector<rcwa::FillFactorProfilePoint> fill_profile_from_object(py::object obj) {
+        py::sequence seq = py::reinterpret_borrow<py::sequence>(obj);
+        std::vector<rcwa::FillFactorProfilePoint> out;
+        out.reserve(static_cast<std::size_t>(seq.size()));
+        for (py::handle item : seq) {
+            const auto point = pair_from_object(
+                py::reinterpret_borrow<py::object>(item),
+                "FillProfile point");
+            out.push_back(rcwa::FillFactorProfilePoint{point.first, point.second});
+        }
+        return out;
+    }
+
     static std::vector<Real> vector_from_array(py::handle values) {
         py::array_t<Real, py::array::c_style | py::array::forcecast> arr(
             py::reinterpret_borrow<py::object>(values));
-        const auto view = arr.unchecked<1>();
-        std::vector<Real> out(static_cast<std::size_t>(view.shape(0)));
-        for (py::ssize_t i = 0; i < view.shape(0); ++i) {
-            out[static_cast<std::size_t>(i)] = view(i);
+        const py::buffer_info buffer = arr.request();
+        if (buffer.ndim != 1) {
+            throw std::invalid_argument("expected a one-dimensional real array");
+        }
+        std::vector<Real> out(static_cast<std::size_t>(buffer.shape[0]));
+        if (!out.empty()) {
+            std::memcpy(
+                out.data(),
+                buffer.ptr,
+                out.size() * sizeof(Real));
         }
         return out;
     }
@@ -1042,6 +1277,29 @@ private:
             out.push_back(parse_polarization(item.cast<std::string>()));
         }
         return out;
+    }
+
+    static std::pair<std::vector<SpectrumAnglePolarization>, std::vector<Polarization>>
+    angle_polarization_requests(const std::vector<Real>& theta_values,
+                                const std::vector<Polarization>& polarizations,
+                                const char* method_name) {
+        if (polarizations.size() != 1 && polarizations.size() != theta_values.size()) {
+            throw std::invalid_argument(
+                std::string(method_name) +
+                " expects one polarization or one polarization per angle");
+        }
+
+        std::vector<SpectrumAnglePolarization> requests;
+        std::vector<Polarization> request_polarizations;
+        requests.reserve(theta_values.size());
+        request_polarizations.reserve(theta_values.size());
+        for (std::size_t i = 0; i < theta_values.size(); ++i) {
+            const Polarization pol =
+                polarizations.size() == 1 ? polarizations.front() : polarizations[i];
+            requests.push_back({theta_values[i], pol});
+            request_polarizations.push_back(pol);
+        }
+        return {std::move(requests), std::move(request_polarizations)};
     }
 
     static bool real_close(Real a, Real b) {
@@ -1090,7 +1348,7 @@ private:
             const Polarization pol = polarization_at(i);
             char* row = data + i * stride;
             write_unaligned(row, 0, static_cast<double>(result.wavelength_um));
-            write_numpy_u4(row, 8, pol);
+            write_numpy_text(row, 8, rcwa::to_string(pol), 4);
             write_unaligned(row, 24, static_cast<double>(result.theta_deg));
             write_unaligned(row, 32, static_cast<double>(result.phi_deg));
             write_unaligned(row, 40, static_cast<std::int32_t>(result.N));
@@ -1138,6 +1396,94 @@ private:
         });
     }
 
+    template <typename PolarizationAt>
+    static py::array diffraction_orders_array_with(
+        const std::vector<SpectrumResult>& results,
+        const std::vector<rcwa::HarmonicIndex>& orders,
+        PolarizationAt polarization_at) {
+        std::size_t row_count = 0;
+        for (const auto& result : results) {
+            if (result.R_orders.size() != result.T_orders.size()) {
+                throw std::invalid_argument(
+                    "diffraction-order R/T result sizes are inconsistent");
+            }
+            if (result.R_orders.size() != orders.size()) {
+                throw std::invalid_argument(
+                    "diffraction-order result size does not match harmonic basis");
+            }
+            row_count += result.R_orders.size();
+        }
+
+        py::dtype dtype = make_dtype({
+            {"lambda_um", "f8"},
+            {"pol", "U4"},
+            {"theta_deg", "f8"},
+            {"phi_deg", "f8"},
+            {"harmonics", "i4"},
+            {"order_index", "i4"},
+            {"m", "i4"},
+            {"n", "i4"},
+            {"R", "f8"},
+            {"T", "f8"},
+        });
+        py::array out = make_structured_array(dtype, row_count);
+        py::buffer_info buffer = out.request();
+        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
+        char* data = static_cast<char*>(buffer.ptr);
+
+        std::size_t row = 0;
+        for (std::size_t result_index = 0; result_index < results.size(); ++result_index) {
+            const auto& result = results[result_index];
+            const Polarization pol = polarization_at(result_index);
+            for (std::size_t order_index = 0; order_index < result.R_orders.size();
+                 ++order_index) {
+                const rcwa::HarmonicIndex order = orders[order_index];
+                char* dst = data + row++ * stride;
+                write_unaligned(dst, 0, static_cast<double>(result.wavelength_um));
+                write_numpy_text(dst, 8, rcwa::to_string(pol), 4);
+                write_unaligned(dst, 24, static_cast<double>(result.theta_deg));
+                write_unaligned(dst, 32, static_cast<double>(result.phi_deg));
+                write_unaligned(dst, 40, static_cast<std::int32_t>(result.N));
+                write_unaligned(dst, 44, static_cast<std::int32_t>(order_index));
+                write_unaligned(dst, 48, static_cast<std::int32_t>(order.m));
+                write_unaligned(dst, 52, static_cast<std::int32_t>(order.n));
+                write_unaligned(dst, 56, static_cast<double>(result.R_orders[order_index]));
+                write_unaligned(dst, 64, static_cast<double>(result.T_orders[order_index]));
+            }
+        }
+        return out;
+    }
+
+    static py::array diffraction_orders_array(
+        const std::vector<SpectrumResult>& results,
+        const std::vector<Polarization>& polarizations,
+        const std::vector<rcwa::HarmonicIndex>& orders) {
+        const std::size_t pol_count = polarizations.empty() ? std::size_t{1} : polarizations.size();
+        return diffraction_orders_array_with(results, orders, [&](std::size_t i) {
+            return polarizations.empty() ? Polarization::TE : polarizations[i % pol_count];
+        });
+    }
+
+    static py::array diffraction_orders_array_for_angle_polarizations(
+        const std::vector<SpectrumResult>& results,
+        const std::vector<Polarization>& request_polarizations,
+        std::size_t wavelength_count,
+        const std::vector<rcwa::HarmonicIndex>& orders) {
+        if (results.empty()) {
+            return diffraction_orders_array_with(results, orders, [](std::size_t) {
+                return Polarization::TE;
+            });
+        }
+        if (wavelength_count == 0 ||
+            results.size() != request_polarizations.size() * wavelength_count) {
+            throw std::invalid_argument(
+                "angle/polarization diffraction-order result shape is inconsistent");
+        }
+        return diffraction_orders_array_with(results, orders, [&](std::size_t i) {
+            return request_polarizations[i / wavelength_count];
+        });
+    }
+
     static const rcwa::Matrix& zero_order_block(const ZeroOrderAmplitudeResult& result,
                                                 int block) {
         switch (block) {
@@ -1174,8 +1520,12 @@ private:
             {"magnitude", "f8"},
             {"phase_rad", "f8"},
         });
-        py::array out = make_structured_array(dtype, results.size() * 8);
-        py::object arr = py::reinterpret_borrow<py::object>(out);
+        py::array out = make_structured_array(
+            dtype,
+            checked_product(results.size(), std::size_t{8}, "zero-order amplitude row"));
+        py::buffer_info buffer = out.request();
+        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
+        char* data = static_cast<char*>(buffer.ptr);
         const std::array<Polarization, 2> pols{Polarization::TE, Polarization::TM};
 
         std::size_t row = 0;
@@ -1188,20 +1538,18 @@ private:
                 for (std::size_t out_pol = 0; out_pol < pols.size(); ++out_pol) {
                     for (std::size_t in_pol = 0; in_pol < pols.size(); ++in_pol) {
                         const Complex value = matrix(out_pol, in_pol);
-                        arr.attr("__setitem__")(
-                            row++,
-                            py::make_tuple(
-                                result.wavelength_um,
-                                result.theta_deg,
-                                result.phi_deg,
-                                result.N,
-                                zero_order_block_name(block),
-                                polarization_name(pols[out_pol]),
-                                polarization_name(pols[in_pol]),
-                                std::real(value),
-                                std::imag(value),
-                                std::abs(value),
-                                std::arg(value)));
+                        char* dst = data + row++ * stride;
+                        write_unaligned(dst, 0, static_cast<double>(result.wavelength_um));
+                        write_unaligned(dst, 8, static_cast<double>(result.theta_deg));
+                        write_unaligned(dst, 16, static_cast<double>(result.phi_deg));
+                        write_unaligned(dst, 24, static_cast<std::int32_t>(result.N));
+                        write_numpy_text(dst, 28, zero_order_block_name(block), 1);
+                        write_numpy_text(dst, 32, polarization_name(pols[out_pol]), 2);
+                        write_numpy_text(dst, 40, polarization_name(pols[in_pol]), 2);
+                        write_unaligned(dst, 48, static_cast<double>(std::real(value)));
+                        write_unaligned(dst, 56, static_cast<double>(std::imag(value)));
+                        write_unaligned(dst, 64, static_cast<double>(std::abs(value)));
+                        write_unaligned(dst, 72, static_cast<double>(std::arg(value)));
                     }
                 }
             }
@@ -1247,7 +1595,8 @@ private:
 
     static py::array sparameter_array(const SParameterResult& result) {
         const std::size_t harmonic_count = result.orders.size();
-        const std::size_t channel_count = 2 * harmonic_count;
+        const std::size_t channel_count =
+            checked_product(std::size_t{2}, harmonic_count, "S-parameter channel");
         for (int block = 0; block < 4; ++block) {
             const rcwa::Matrix& matrix = sparameter_block(result, block);
             if (matrix.rows() != channel_count || matrix.cols() != channel_count) {
@@ -1274,10 +1623,14 @@ private:
             {"magnitude", "f8"},
             {"phase_rad", "f8"},
         });
+        const std::size_t block_rows =
+            checked_product(channel_count, channel_count, "S-parameter block row");
         py::array out = make_structured_array(
             dtype,
-            4 * channel_count * channel_count);
-        py::object arr = py::reinterpret_borrow<py::object>(out);
+            checked_product(std::size_t{4}, block_rows, "S-parameter row"));
+        py::buffer_info buffer = out.request();
+        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
+        char* data = static_cast<char*>(buffer.ptr);
 
         std::size_t row = 0;
         for (int block = 0; block < 4; ++block) {
@@ -1296,26 +1649,24 @@ private:
                     const rcwa::HarmonicIndex in_order = result.orders[in_order_index];
                     const Polarization in_pol = in_is_te ? Polarization::TE : Polarization::TM;
                     const Complex value = matrix(out_channel, in_channel);
-                    arr.attr("__setitem__")(
-                        row++,
-                        py::make_tuple(
-                            result.wavelength_um,
-                            result.theta_deg,
-                            result.phi_deg,
-                            result.N,
-                            sparameter_block_name(block),
-                            sparameter_out_port(block),
-                            sparameter_in_port(block),
-                            out_order.m,
-                            out_order.n,
-                            polarization_name(out_pol),
-                            in_order.m,
-                            in_order.n,
-                            polarization_name(in_pol),
-                            std::real(value),
-                            std::imag(value),
-                            std::abs(value),
-                            std::arg(value)));
+                    char* dst = data + row++ * stride;
+                    write_unaligned(dst, 0, static_cast<double>(result.wavelength_um));
+                    write_unaligned(dst, 8, static_cast<double>(result.theta_deg));
+                    write_unaligned(dst, 16, static_cast<double>(result.phi_deg));
+                    write_unaligned(dst, 24, static_cast<std::int32_t>(result.N));
+                    write_numpy_text(dst, 28, sparameter_block_name(block), 3);
+                    write_unaligned(dst, 40, static_cast<std::int32_t>(sparameter_out_port(block)));
+                    write_unaligned(dst, 44, static_cast<std::int32_t>(sparameter_in_port(block)));
+                    write_unaligned(dst, 48, static_cast<std::int32_t>(out_order.m));
+                    write_unaligned(dst, 52, static_cast<std::int32_t>(out_order.n));
+                    write_numpy_text(dst, 56, polarization_name(out_pol), 2);
+                    write_unaligned(dst, 64, static_cast<std::int32_t>(in_order.m));
+                    write_unaligned(dst, 68, static_cast<std::int32_t>(in_order.n));
+                    write_numpy_text(dst, 72, polarization_name(in_pol), 2);
+                    write_unaligned(dst, 80, static_cast<double>(std::real(value)));
+                    write_unaligned(dst, 88, static_cast<double>(std::imag(value)));
+                    write_unaligned(dst, 96, static_cast<double>(std::abs(value)));
+                    write_unaligned(dst, 104, static_cast<double>(std::arg(value)));
                 }
             }
         }
@@ -1342,28 +1693,28 @@ private:
             {"magnitude", "f8"},
         });
         py::array out = make_structured_array(dtype, result.samples.size());
-        py::object arr = py::reinterpret_borrow<py::object>(out);
+        py::buffer_info buffer = out.request();
+        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
+        char* data = static_cast<char*>(buffer.ptr);
         for (std::size_t i = 0; i < result.samples.size(); ++i) {
             const auto& sample = result.samples[i];
-            arr.attr("__setitem__")(
-                i,
-                py::make_tuple(
-                    result.wavelength_um,
-                    pol,
-                    result.theta_deg,
-                    result.phi_deg,
-                    rcwa::field_plane_name(result.plane),
-                    rcwa::field_component_name(sample.component),
-                    sample.iu,
-                    sample.iv,
-                    sample.layer_index,
-                    sample.x_um,
-                    sample.y_um,
-                    sample.z_um,
-                    sample.z_local_um,
-                    std::real(sample.value),
-                    std::imag(sample.value),
-                    sample.magnitude));
+            char* row = data + i * stride;
+            write_unaligned(row, 0, static_cast<double>(result.wavelength_um));
+            write_numpy_text(row, 8, pol, 4);
+            write_unaligned(row, 24, static_cast<double>(result.theta_deg));
+            write_unaligned(row, 32, static_cast<double>(result.phi_deg));
+            write_numpy_text(row, 40, rcwa::field_plane_name(result.plane), 2);
+            write_numpy_text(row, 48, rcwa::field_component_name(sample.component), 4);
+            write_unaligned(row, 64, static_cast<std::int32_t>(sample.iu));
+            write_unaligned(row, 68, static_cast<std::int32_t>(sample.iv));
+            write_unaligned(row, 72, static_cast<std::int32_t>(sample.layer_index));
+            write_unaligned(row, 76, static_cast<double>(sample.x_um));
+            write_unaligned(row, 84, static_cast<double>(sample.y_um));
+            write_unaligned(row, 92, static_cast<double>(sample.z_um));
+            write_unaligned(row, 100, static_cast<double>(sample.z_local_um));
+            write_unaligned(row, 108, static_cast<double>(std::real(sample.value)));
+            write_unaligned(row, 116, static_cast<double>(std::imag(sample.value)));
+            write_unaligned(row, 124, static_cast<double>(sample.magnitude));
         }
         return out;
     }
@@ -1383,6 +1734,21 @@ private:
             }
         }
         throw std::invalid_argument("unknown layer: " + name);
+    }
+
+    static bool generated_slice_name_matches(const std::string& name,
+                                             const std::string& base) {
+        if (name.size() <= base.size() + 1 ||
+            name.compare(0, base.size(), base) != 0 ||
+            name[base.size()] != '_') {
+            return false;
+        }
+        for (std::size_t i = base.size() + 1; i < name.size(); ++i) {
+            if (name[i] < '0' || name[i] > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     void clear_cached_layers() {
@@ -1483,6 +1849,7 @@ private:
         out.fill_factor = layer.fill_factor;
         out.period_um = layer.grating_period_um;
         out.period_y_um = layer.grating_period_y_um;
+        out.ridge_offset_um = layer.grating_ridge_offset_um;
         out.thickness_um = layer.thickness_um;
         return out;
     }
@@ -1493,10 +1860,12 @@ private:
         out.period_x_um = period_x_um_;
         out.period_y_um = period_y_um_;
         out.thickness_um = layer.thickness_um;
+        const int default_sample_count =
+            (layer.sample_count_x > 0 && layer.sample_count_y > 0) ? 0 : sample_count_for_basis();
         out.sample_count_x = layer.sample_count_x > 0 ? layer.sample_count_x :
-            sample_count_for_basis();
+            default_sample_count;
         out.sample_count_y = layer.sample_count_y > 0 ? layer.sample_count_y :
-            sample_count_for_basis();
+            default_sample_count;
         out.prefer_analytic = true;
         out.regions.reserve(layer.regions.size());
         for (const auto& region : layer.regions) {
@@ -1672,7 +2041,35 @@ void bind_rcwa_cpp(py::module_& m) {
              py::arg("GrooveMaterial"),
              py::arg("FillFactor"),
              py::arg("Period") = py::none(),
-             py::arg("PeriodY") = py::none())
+             py::arg("PeriodY") = py::none(),
+             py::arg("RidgeOffset") = Real{0.0})
+        .def("AddAdaptiveTaperedGratingLayer",
+             &Simulation::AddAdaptiveTaperedGratingLayer,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("RidgeMaterial"),
+             py::arg("GrooveMaterial"),
+             py::arg("TopFillFactor"),
+             py::arg("BottomFillFactor"),
+             py::arg("Period") = py::none(),
+             py::arg("PeriodY") = py::none(),
+             py::arg("FillStepTolerance") = Real{0.02},
+             py::arg("MinSlices") = 1,
+             py::arg("MaxSlices") = 256,
+             py::arg("RidgeOffset") = Real{0.0})
+        .def("AddAdaptiveProfiledGratingLayer",
+             &Simulation::AddAdaptiveProfiledGratingLayer,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("RidgeMaterial"),
+             py::arg("GrooveMaterial"),
+             py::arg("FillProfile"),
+             py::arg("Period") = py::none(),
+             py::arg("PeriodY") = py::none(),
+             py::arg("FillStepTolerance") = Real{0.02},
+             py::arg("MinSlices") = 1,
+             py::arg("MaxSlices") = 256,
+             py::arg("RidgeOffset") = Real{0.0})
         .def("SetLayer",
              &Simulation::SetLayer,
              py::arg("Name"),
@@ -1683,6 +2080,10 @@ void bind_rcwa_cpp(py::module_& m) {
              py::arg("Layer"),
              py::arg("SampleCountX"),
              py::arg("SampleCountY"))
+        .def("SetGratingLayerOffset",
+             &Simulation::SetGratingLayerOffset,
+             py::arg("Layer"),
+             py::arg("RidgeOffset"))
         .def("AddConicalFrustum",
              &Simulation::AddConicalFrustum,
              py::arg("Name"),
@@ -1812,6 +2213,11 @@ void bind_rcwa_cpp(py::module_& m) {
              py::arg("Wavelengths"),
              py::arg("Polarizations") = py::none(),
              py::arg("Workers") = 1)
+        .def("GetDiffractionOrders",
+             &Simulation::GetDiffractionOrders,
+             py::arg("Wavelengths"),
+             py::arg("Polarizations") = py::none(),
+             py::arg("Workers") = 1)
         .def("GetSpectrumForAngles",
              &Simulation::GetSpectrumForAngles,
              py::arg("Wavelengths"),
@@ -1819,8 +2225,22 @@ void bind_rcwa_cpp(py::module_& m) {
              py::arg("Polarizations") = py::none(),
              py::arg("Phi") = 0.0,
              py::arg("Workers") = 1)
+        .def("GetDiffractionOrdersForAngles",
+             &Simulation::GetDiffractionOrdersForAngles,
+             py::arg("Wavelengths"),
+             py::arg("Angles"),
+             py::arg("Polarizations") = py::none(),
+             py::arg("Phi") = 0.0,
+             py::arg("Workers") = 1)
         .def("GetSpectrumForAnglePolarizationPairs",
              &Simulation::GetSpectrumForAnglePolarizationPairs,
+             py::arg("Wavelengths"),
+             py::arg("Angles"),
+             py::arg("Polarizations"),
+             py::arg("Phi") = 0.0,
+             py::arg("Workers") = 1)
+        .def("GetDiffractionOrdersForAnglePolarizationPairs",
+             &Simulation::GetDiffractionOrdersForAnglePolarizationPairs,
              py::arg("Wavelengths"),
              py::arg("Angles"),
              py::arg("Polarizations"),

@@ -243,6 +243,38 @@ Matrix multiply(const Matrix& a, const Matrix& b) {
     }
     const Complex alpha{1.0, 0.0};
     const Complex beta{0.0, 0.0};
+    if (b.cols() == 1) {
+#ifdef RCWA_SINGLE_PRECISION
+        cblas_cgemv(
+            CblasRowMajor,
+            CblasNoTrans,
+            static_cast<int>(a.rows()),
+            static_cast<int>(a.cols()),
+            &alpha,
+            a.data().data(),
+            static_cast<int>(a.cols()),
+            b.data().data(),
+            1,
+            &beta,
+            out.data().data(),
+            1);
+#else
+        cblas_zgemv(
+            CblasRowMajor,
+            CblasNoTrans,
+            static_cast<int>(a.rows()),
+            static_cast<int>(a.cols()),
+            &alpha,
+            a.data().data(),
+            static_cast<int>(a.cols()),
+            b.data().data(),
+            1,
+            &beta,
+            out.data().data(),
+            1);
+#endif
+        return out;
+    }
 #ifdef RCWA_SINGLE_PRECISION
     cblas_cgemm(
         CblasRowMajor,
@@ -269,6 +301,98 @@ Matrix multiply(const Matrix& a, const Matrix& b) {
         static_cast<int>(a.cols()),
         &alpha,
         a.data().data(),
+        static_cast<int>(a.cols()),
+        b.data().data(),
+        static_cast<int>(b.cols()),
+        &beta,
+        out.data().data(),
+        static_cast<int>(out.cols()));
+#endif
+    return out;
+}
+
+Matrix multiply_column_block(const Matrix& a,
+                             std::size_t column_offset,
+                             std::size_t column_count,
+                             const Matrix& b) {
+    if (column_offset > a.cols() || column_count > a.cols() - column_offset) {
+        throw std::invalid_argument("matrix column block lies outside lhs bounds");
+    }
+    if (column_count != b.rows()) {
+        throw std::invalid_argument(
+            "matrix column block multiplication expects rhs rows to match block width");
+    }
+    Matrix out(a.rows(), b.cols());
+    if (a.rows() == 0 || column_count == 0 || b.cols() == 0) {
+        return out;
+    }
+    if (a.rows() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        a.cols() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        column_count > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        b.cols() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
+    }
+    const Complex alpha{1.0, 0.0};
+    const Complex beta{0.0, 0.0};
+    const Complex* a_ptr = a.data().data() + column_offset;
+    if (b.cols() == 1) {
+#ifdef RCWA_SINGLE_PRECISION
+        cblas_cgemv(
+            CblasRowMajor,
+            CblasNoTrans,
+            static_cast<int>(a.rows()),
+            static_cast<int>(column_count),
+            &alpha,
+            a_ptr,
+            static_cast<int>(a.cols()),
+            b.data().data(),
+            1,
+            &beta,
+            out.data().data(),
+            1);
+#else
+        cblas_zgemv(
+            CblasRowMajor,
+            CblasNoTrans,
+            static_cast<int>(a.rows()),
+            static_cast<int>(column_count),
+            &alpha,
+            a_ptr,
+            static_cast<int>(a.cols()),
+            b.data().data(),
+            1,
+            &beta,
+            out.data().data(),
+            1);
+#endif
+        return out;
+    }
+#ifdef RCWA_SINGLE_PRECISION
+    cblas_cgemm(
+        CblasRowMajor,
+        CblasNoTrans,
+        CblasNoTrans,
+        static_cast<int>(a.rows()),
+        static_cast<int>(b.cols()),
+        static_cast<int>(column_count),
+        &alpha,
+        a_ptr,
+        static_cast<int>(a.cols()),
+        b.data().data(),
+        static_cast<int>(b.cols()),
+        &beta,
+        out.data().data(),
+        static_cast<int>(out.cols()));
+#else
+    cblas_zgemm(
+        CblasRowMajor,
+        CblasNoTrans,
+        CblasNoTrans,
+        static_cast<int>(a.rows()),
+        static_cast<int>(b.cols()),
+        static_cast<int>(column_count),
+        &alpha,
+        a_ptr,
         static_cast<int>(a.cols()),
         b.data().data(),
         static_cast<int>(b.cols()),
@@ -361,7 +485,8 @@ Real lapack_imag(LapackComplex z) {
 #endif
 }
 
-lapack_int lapack_gesv(lapack_int n,
+lapack_int lapack_gesv(int matrix_layout,
+                       lapack_int n,
                        lapack_int nrhs,
                        LapackComplex* a,
                        lapack_int lda,
@@ -369,9 +494,9 @@ lapack_int lapack_gesv(lapack_int n,
                        LapackComplex* b,
                        lapack_int ldb) {
 #ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgesv(LAPACK_COL_MAJOR, n, nrhs, a, lda, ipiv, b, ldb);
+    return LAPACKE_cgesv(matrix_layout, n, nrhs, a, lda, ipiv, b, ldb);
 #else
-    return LAPACKE_zgesv(LAPACK_COL_MAJOR, n, nrhs, a, lda, ipiv, b, ldb);
+    return LAPACKE_zgesv(matrix_layout, n, nrhs, a, lda, ipiv, b, ldb);
 #endif
 }
 
@@ -411,6 +536,27 @@ std::vector<LapackComplex> to_col_major_lapack(const Matrix& a) {
     return out;
 }
 
+Matrix from_row_major_lapack(const std::vector<LapackComplex>& data,
+                             std::size_t rows,
+                             std::size_t cols) {
+    Matrix out(rows, cols);
+    auto& dst = out.data();
+    for (std::size_t i = 0; i < dst.size(); ++i) {
+        const auto z = data[i];
+        dst[i] = Complex{lapack_real(z), lapack_imag(z)};
+    }
+    return out;
+}
+
+std::vector<LapackComplex> to_row_major_lapack(const Matrix& a) {
+    std::vector<LapackComplex> out(a.size());
+    const auto& src = a.data();
+    for (std::size_t i = 0; i < src.size(); ++i) {
+        out[i] = make_lapack_complex(std::real(src[i]), std::imag(src[i]));
+    }
+    return out;
+}
+
 bool all_finite(const Matrix& m) {
     for (const auto& z : m.data()) {
         if (!std::isfinite(std::real(z)) || !std::isfinite(std::imag(z))) {
@@ -433,13 +579,24 @@ Matrix solve_linear(const Matrix& A, const Matrix& B) {
     if (B.cols() == 0) {
         return Matrix(A.rows(), 0);
     }
+    if (!all_finite(A) || !all_finite(B)) {
+        throw std::runtime_error("linear solve failed: input matrix contains non-finite values");
+    }
 
     const auto n = static_cast<lapack_int>(A.rows());
     const auto nrhs = static_cast<lapack_int>(B.cols());
-    auto a = to_col_major_lapack(A);
-    auto b = to_col_major_lapack(B);
+    auto a = to_row_major_lapack(A);
+    auto b = to_row_major_lapack(B);
     std::vector<lapack_int> ipiv(static_cast<std::size_t>(n));
-    const lapack_int info = lapack_gesv(n, nrhs, a.data(), n, ipiv.data(), b.data(), n);
+    const lapack_int info = lapack_gesv(
+        LAPACK_ROW_MAJOR,
+        n,
+        nrhs,
+        a.data(),
+        n,
+        ipiv.data(),
+        b.data(),
+        nrhs);
     if (info < 0) {
         std::ostringstream message;
         message << "LAPACKE gesv received an invalid argument " << -info
@@ -450,7 +607,7 @@ Matrix solve_linear(const Matrix& A, const Matrix& B) {
     if (info > 0) {
         throw std::runtime_error("linear solve failed: matrix is singular");
     }
-    Matrix x = from_col_major_lapack(b, A.rows(), B.cols());
+    Matrix x = from_row_major_lapack(b, A.rows(), B.cols());
     if (!all_finite(x)) {
         throw std::runtime_error("linear solve failed: non-finite result");
     }

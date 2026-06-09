@@ -17,10 +17,6 @@ namespace rcwa {
 
 namespace {
 
-Real deg_to_rad(Real deg) {
-    return deg * pi / 180.0;
-}
-
 template <typename RunBatch>
 auto run_solver_spectrum_batch(
     int harmonic_count,
@@ -71,7 +67,322 @@ auto run_solver_spectrum_batch(
         workers);
 }
 
+void validate_adaptive_grating_controls(Real fill_step_tolerance,
+                                        int min_slices,
+                                        int max_slices,
+                                        const char* context) {
+    if (!(fill_step_tolerance > Real{0.0}) || !std::isfinite(fill_step_tolerance)) {
+        throw std::invalid_argument(std::string(context) +
+            " fill_step_tolerance must be positive and finite");
+    }
+    if (min_slices < 1) {
+        throw std::invalid_argument(std::string(context) +
+            " min_slices must be at least 1");
+    }
+    if (max_slices < min_slices) {
+        throw std::invalid_argument(std::string(context) +
+            " max_slices must be >= min_slices");
+    }
+    if (max_slices > 4096) {
+        throw std::invalid_argument(std::string(context) +
+            " max_slices must not exceed 4096");
+    }
+}
+
+void validate_fill_profile(const std::vector<FillFactorProfilePoint>& fill_profile) {
+    if (fill_profile.size() < 2) {
+        throw std::invalid_argument(
+            "adaptive profiled grating fill profile must contain at least two points");
+    }
+    for (const auto& point : fill_profile) {
+        if (!std::isfinite(point.z_fraction) || point.z_fraction < Real{0.0} ||
+            point.z_fraction > Real{1.0}) {
+            throw std::invalid_argument(
+                "adaptive profiled grating z fractions must be finite and in [0, 1]");
+        }
+        if (!std::isfinite(point.fill_factor) || point.fill_factor < Real{0.0} ||
+            point.fill_factor > Real{1.0}) {
+            throw std::invalid_argument(
+                "adaptive profiled grating fill factors must be finite and in [0, 1]");
+        }
+    }
+    if (std::abs(fill_profile.front().z_fraction) > Real{1e-12} ||
+        std::abs(fill_profile.back().z_fraction - Real{1.0}) > Real{1e-12}) {
+        throw std::invalid_argument(
+            "adaptive profiled grating fill profile must start at z_fraction 0 and end at 1");
+    }
+    for (std::size_t i = 1; i < fill_profile.size(); ++i) {
+        if (!(fill_profile[i].z_fraction > fill_profile[i - 1].z_fraction)) {
+            throw std::invalid_argument(
+                "adaptive profiled grating z fractions must be strictly increasing");
+        }
+    }
+}
+
+Real fill_at_validated_profile(const std::vector<FillFactorProfilePoint>& fill_profile,
+                               Real z_fraction) {
+    if (z_fraction <= fill_profile.front().z_fraction) {
+        return fill_profile.front().fill_factor;
+    }
+    if (z_fraction >= fill_profile.back().z_fraction) {
+        return fill_profile.back().fill_factor;
+    }
+    for (std::size_t i = 1; i < fill_profile.size(); ++i) {
+        const auto& upper = fill_profile[i];
+        if (z_fraction <= upper.z_fraction) {
+            const auto& lower = fill_profile[i - 1];
+            const Real t = (z_fraction - lower.z_fraction) /
+                (upper.z_fraction - lower.z_fraction);
+            return lower.fill_factor + (upper.fill_factor - lower.fill_factor) * t;
+        }
+    }
+    return fill_profile.back().fill_factor;
+}
+
+std::vector<int> profile_segment_slice_counts(
+    const std::vector<FillFactorProfilePoint>& fill_profile,
+    Real fill_step_tolerance,
+    int min_slices,
+    int max_slices) {
+    validate_fill_profile(fill_profile);
+    validate_adaptive_grating_controls(
+        fill_step_tolerance,
+        min_slices,
+        max_slices,
+        "adaptive profiled grating");
+
+    const std::size_t segment_count = fill_profile.size() - 1;
+    if (segment_count > static_cast<std::size_t>(max_slices)) {
+        throw std::invalid_argument(
+            "adaptive profiled grating max_slices must cover all profile segments");
+    }
+
+    std::vector<int> desired(segment_count, 1);
+    int desired_total = 0;
+    for (std::size_t i = 0; i < segment_count; ++i) {
+        const Real fill_delta =
+            std::abs(fill_profile[i + 1].fill_factor - fill_profile[i].fill_factor);
+        const Real raw_slices = std::ceil(fill_delta / fill_step_tolerance);
+        desired[i] = std::max(
+            1,
+            raw_slices > static_cast<Real>(max_slices)
+                ? max_slices
+                : static_cast<int>(raw_slices));
+        desired_total += desired[i];
+    }
+
+    const int mandatory = static_cast<int>(segment_count);
+    const int target_total = std::max(
+        mandatory,
+        std::min(std::max(desired_total, min_slices), max_slices));
+    if (target_total == desired_total) {
+        return desired;
+    }
+
+    if (target_total > desired_total) {
+        std::vector<int> counts = desired;
+        for (int extra = 0; extra < target_total - desired_total; ++extra) {
+            counts[static_cast<std::size_t>(extra) % segment_count] += 1;
+        }
+        return counts;
+    }
+
+    std::vector<int> counts(segment_count, 1);
+    const int extra_budget = target_total - mandatory;
+    int weight_sum = 0;
+    for (int count : desired) {
+        weight_sum += count - 1;
+    }
+    if (extra_budget == 0 || weight_sum == 0) {
+        return counts;
+    }
+
+    std::vector<Real> remainders(segment_count, Real{0.0});
+    int assigned = 0;
+    for (std::size_t i = 0; i < segment_count; ++i) {
+        const Real exact_extra =
+            static_cast<Real>(extra_budget) * static_cast<Real>(desired[i] - 1) /
+            static_cast<Real>(weight_sum);
+        const int whole_extra = static_cast<int>(std::floor(exact_extra));
+        counts[i] += whole_extra;
+        assigned += whole_extra;
+        remainders[i] = exact_extra - static_cast<Real>(whole_extra);
+    }
+    for (int left = extra_budget - assigned; left > 0; --left) {
+        std::size_t best = 0;
+        for (std::size_t i = 1; i < segment_count; ++i) {
+            if (remainders[i] > remainders[best]) {
+                best = i;
+            }
+        }
+        counts[best] += 1;
+        remainders[best] = Real{-1.0};
+    }
+    return counts;
+}
+
 } // namespace
+
+int adaptive_tapered_grating_slice_count(Real top_fill_factor,
+                                         Real bottom_fill_factor,
+                                         Real fill_step_tolerance,
+                                         int min_slices,
+                                         int max_slices) {
+    if (top_fill_factor < Real{0.0} || top_fill_factor > Real{1.0} ||
+        bottom_fill_factor < Real{0.0} || bottom_fill_factor > Real{1.0} ||
+        !std::isfinite(top_fill_factor) || !std::isfinite(bottom_fill_factor)) {
+        throw std::invalid_argument("adaptive tapered grating fill factors must be finite and in [0, 1]");
+    }
+    validate_adaptive_grating_controls(
+        fill_step_tolerance,
+        min_slices,
+        max_slices,
+        "adaptive tapered grating");
+
+    const Real fill_span = std::abs(bottom_fill_factor - top_fill_factor);
+    const Real raw_slices = std::ceil(fill_span / fill_step_tolerance);
+    const int adaptive_slices =
+        raw_slices > static_cast<Real>(max_slices)
+            ? max_slices
+            : static_cast<int>(raw_slices);
+    const int requested = std::max(
+        min_slices,
+        adaptive_slices);
+    return std::min(requested, max_slices);
+}
+
+Real adaptive_tapered_grating_midpoint_fill(Real top_fill_factor,
+                                            Real bottom_fill_factor,
+                                            int slice,
+                                            int slices) {
+    if (slices < 1 || slice < 0 || slice >= slices) {
+        throw std::invalid_argument("adaptive tapered grating slice index is outside the slice count");
+    }
+    const Real z_fraction =
+        (static_cast<Real>(slice) + Real{0.5}) / static_cast<Real>(slices);
+    return top_fill_factor + (bottom_fill_factor - top_fill_factor) * z_fraction;
+}
+
+std::vector<GratingLayer> expand_adaptive_tapered_grating_layer(
+    const AdaptiveTaperedGratingLayer& layer) {
+    if (!(layer.thickness_um >= Real{0.0}) || !std::isfinite(layer.thickness_um)) {
+        throw std::invalid_argument("adaptive tapered grating thickness must be finite and non-negative");
+    }
+    if (!(layer.period_um > Real{0.0}) || !(layer.period_y_um > Real{0.0}) ||
+        !std::isfinite(layer.period_um) || !std::isfinite(layer.period_y_um)) {
+        throw std::invalid_argument("adaptive tapered grating periods must be positive and finite");
+    }
+    if (!std::isfinite(layer.ridge_offset_um)) {
+        throw std::invalid_argument(
+            "adaptive tapered grating ridge_offset_um must be finite");
+    }
+    const int slices = adaptive_tapered_grating_slice_count(
+        layer.top_fill_factor,
+        layer.bottom_fill_factor,
+        layer.fill_step_tolerance,
+        layer.min_slices,
+        layer.max_slices);
+    const Real slice_thickness = layer.thickness_um / static_cast<Real>(slices);
+
+    std::vector<GratingLayer> out;
+    out.reserve(static_cast<std::size_t>(slices));
+    for (int i = 0; i < slices; ++i) {
+        GratingLayer slice;
+        slice.material_ridge = layer.material_ridge;
+        slice.material_groove = layer.material_groove;
+        slice.fill_factor = adaptive_tapered_grating_midpoint_fill(
+            layer.top_fill_factor,
+            layer.bottom_fill_factor,
+            i,
+            slices);
+        slice.period_um = layer.period_um;
+        slice.period_y_um = layer.period_y_um;
+        slice.ridge_offset_um = layer.ridge_offset_um;
+        slice.thickness_um = slice_thickness;
+        out.push_back(std::move(slice));
+    }
+    return out;
+}
+
+int adaptive_profiled_grating_slice_count(
+    const std::vector<FillFactorProfilePoint>& fill_profile,
+    Real fill_step_tolerance,
+    int min_slices,
+    int max_slices) {
+    int total = 0;
+    for (int count : profile_segment_slice_counts(
+             fill_profile,
+             fill_step_tolerance,
+             min_slices,
+             max_slices)) {
+        total += count;
+    }
+    return total;
+}
+
+Real adaptive_profiled_grating_fill_at(
+    const std::vector<FillFactorProfilePoint>& fill_profile,
+    Real z_fraction) {
+    validate_fill_profile(fill_profile);
+    if (!std::isfinite(z_fraction) || z_fraction < Real{0.0} || z_fraction > Real{1.0}) {
+        throw std::invalid_argument(
+            "adaptive profiled grating query z_fraction must be finite and in [0, 1]");
+    }
+    return fill_at_validated_profile(fill_profile, z_fraction);
+}
+
+std::vector<GratingLayer> expand_adaptive_profiled_grating_layer(
+    const AdaptiveProfiledGratingLayer& layer) {
+    if (!(layer.thickness_um >= Real{0.0}) || !std::isfinite(layer.thickness_um)) {
+        throw std::invalid_argument(
+            "adaptive profiled grating thickness must be finite and non-negative");
+    }
+    if (!(layer.period_um > Real{0.0}) || !(layer.period_y_um > Real{0.0}) ||
+        !std::isfinite(layer.period_um) || !std::isfinite(layer.period_y_um)) {
+        throw std::invalid_argument(
+            "adaptive profiled grating periods must be positive and finite");
+    }
+    if (!std::isfinite(layer.ridge_offset_um)) {
+        throw std::invalid_argument(
+            "adaptive profiled grating ridge_offset_um must be finite");
+    }
+    const auto segment_counts = profile_segment_slice_counts(
+        layer.fill_profile,
+        layer.fill_step_tolerance,
+        layer.min_slices,
+        layer.max_slices);
+
+    int total_slices = 0;
+    for (int count : segment_counts) {
+        total_slices += count;
+    }
+
+    std::vector<GratingLayer> out;
+    out.reserve(static_cast<std::size_t>(total_slices));
+    for (std::size_t segment = 0; segment < segment_counts.size(); ++segment) {
+        const auto& lower = layer.fill_profile[segment];
+        const auto& upper = layer.fill_profile[segment + 1];
+        const Real segment_z_span = upper.z_fraction - lower.z_fraction;
+        const int count = segment_counts[segment];
+        const Real slice_thickness =
+            layer.thickness_um * segment_z_span / static_cast<Real>(count);
+        for (int i = 0; i < count; ++i) {
+            const Real z_fraction = lower.z_fraction +
+                segment_z_span * (static_cast<Real>(i) + Real{0.5}) /
+                    static_cast<Real>(count);
+            GratingLayer slice;
+            slice.material_ridge = layer.material_ridge;
+            slice.material_groove = layer.material_groove;
+            slice.fill_factor = fill_at_validated_profile(layer.fill_profile, z_fraction);
+            slice.period_um = layer.period_um;
+            slice.period_y_um = layer.period_y_um;
+            slice.ridge_offset_um = layer.ridge_offset_um;
+            slice.thickness_um = slice_thickness;
+            out.push_back(std::move(slice));
+        }
+    }
+    return out;
+}
 
 RcwaSolver::RcwaSolver()
     : state_(std::make_unique<SolverState>()) {}
@@ -185,6 +496,18 @@ void RcwaSolver::add_grating_layer(GratingLayer g) {
     state().layers.push_back(std::move(g));
 }
 
+void RcwaSolver::add_adaptive_tapered_grating_layer(AdaptiveTaperedGratingLayer layer) {
+    for (auto& slice : expand_adaptive_tapered_grating_layer(layer)) {
+        state().layers.push_back(std::move(slice));
+    }
+}
+
+void RcwaSolver::add_adaptive_profiled_grating_layer(AdaptiveProfiledGratingLayer layer) {
+    for (auto& slice : expand_adaptive_profiled_grating_layer(layer)) {
+        state().layers.push_back(std::move(slice));
+    }
+}
+
 void RcwaSolver::add_periodic_layer_2d(PeriodicLayer2D layer) {
     state().layers.push_back(std::move(layer));
 }
@@ -204,18 +527,6 @@ void RcwaSolver::add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2DPtr
 
 void RcwaSolver::clear_layers() {
     state().layers.clear();
-}
-
-void require_positive(Real value, const char* name) {
-    if (!(value > 0.0) || !std::isfinite(value)) {
-        throw std::invalid_argument(std::string(name) + " must be a positive finite value");
-    }
-}
-
-void require_finite(Real value, const char* name) {
-    if (!std::isfinite(value)) {
-        throw std::invalid_argument(std::string(name) + " must be finite");
-    }
 }
 
 std::size_t checked_sample_size(int sample_count_x, int sample_count_y) {
@@ -297,23 +608,6 @@ StackLattice infer_stack_lattice(const std::vector<LayerSpec>& layers) {
     return lattice;
 }
 
-void validate_common_scalar_mu(const Material& a,
-                               const Material& b,
-                               Real wavelength_um,
-                               const char* context) {
-    Complex ma{};
-    Complex mb{};
-    if (!tensor_is_scalar(a.mu_tensor(wavelength_um), &ma) ||
-        !tensor_is_scalar(b.mu_tensor(wavelength_um), &mb)) {
-        throw std::runtime_error(std::string(context) +
-            " supports tensor epsilon with scalar permeability only");
-    }
-    if (std::abs(ma - mb) > 1e-12) {
-        throw std::runtime_error(std::string(context) +
-            " requires one common scalar permeability");
-    }
-}
-
 void validate_thickness(Real thickness_um, const char* context) {
     if (thickness_um < 0.0 || !std::isfinite(thickness_um)) {
         throw std::invalid_argument(std::string(context) +
@@ -321,38 +615,17 @@ void validate_thickness(Real thickness_um, const char* context) {
     }
 }
 
-void validate_grating_layer(const GratingLayer& g, Real wavelength_um) {
+void validate_grating_layer(const GratingLayer& g) {
     validate_thickness(g.thickness_um, "grating layer");
     require_positive(g.period_um, "grating period_x");
     require_positive(g.period_y_um, "grating period_y");
+    require_finite(g.ridge_offset_um, "grating ridge_offset_um");
     if (g.fill_factor < 0.0 || g.fill_factor > 1.0 || !std::isfinite(g.fill_factor)) {
         throw std::invalid_argument("grating fill_factor must be in [0, 1]");
     }
-    validate_common_scalar_mu(
-        g.material_ridge, g.material_groove, wavelength_um, "1D grating layer");
 }
 
-void validate_sample_mu(const PeriodicLayer2D& layer, Real wavelength_um) {
-    if (layer.cells.empty()) {
-        throw std::invalid_argument("2D periodic layer cells must not be empty");
-    }
-    Complex mu0{};
-    for (std::size_t i = 0; i < layer.cells.size(); ++i) {
-        Complex mu{};
-        if (!tensor_is_scalar(layer.cells[i].mu_tensor(wavelength_um), &mu)) {
-            throw std::runtime_error(
-                "2D periodic layer supports tensor epsilon with scalar permeability only");
-        }
-        if (i == 0) {
-            mu0 = mu;
-        } else if (std::abs(mu - mu0) > 1e-12) {
-            throw std::runtime_error(
-                "2D periodic layer requires one common scalar permeability");
-        }
-    }
-}
-
-void validate_periodic_layer_2d(const PeriodicLayer2D& layer, Real wavelength_um) {
+void validate_periodic_layer_2d(const PeriodicLayer2D& layer) {
     validate_thickness(layer.thickness_um, "2D periodic layer");
     const std::size_t expected = checked_sample_size(
         layer.sample_count_x, layer.sample_count_y);
@@ -362,7 +635,6 @@ void validate_periodic_layer_2d(const PeriodicLayer2D& layer, Real wavelength_um
     }
     require_positive(layer.period_x_um, "2D layer period_x");
     require_positive(layer.period_y_um, "2D layer period_y");
-    validate_sample_mu(layer, wavelength_um);
 }
 
 void validate_periodic_sampling(const PeriodicLayer2D& layer, const HarmonicBasis& basis) {
@@ -419,7 +691,8 @@ TensorFourierMatrices tensor_matrices_for_layer(const LayerSpec& spec,
             eps_groove,
             mu_ridge,
             mu_groove,
-            basis);
+            basis,
+            g->ridge_offset_um / g->period_um);
     }
     if (const auto* p = std::get_if<PeriodicLayer2D>(&spec)) {
         validate_periodic_sampling(*p, basis);
@@ -472,7 +745,7 @@ LayerModes compute_grating_layer_modes(const GratingLayer& layer,
                                        const Matrix& Ky,
                                        const HarmonicBasis& basis,
                                        Real wavelength_um) {
-    validate_grating_layer(layer, wavelength_um);
+    validate_grating_layer(layer);
     const auto [eps_ridge, mu_ridge] = layer.material_ridge.tensors(wavelength_um);
     const auto [eps_groove, mu_groove] = layer.material_groove.tensors(wavelength_um);
     TensorFourierMatrices tensors = tensor_fourier_matrices_binary_grating(
@@ -481,7 +754,8 @@ LayerModes compute_grating_layer_modes(const GratingLayer& layer,
         eps_groove,
         mu_ridge,
         mu_groove,
-        basis);
+        basis,
+        layer.ridge_offset_um / layer.period_um);
     return compute_periodic_modes(tensors, Kx, Ky, layer.thickness_um, wavelength_um);
 }
 
@@ -490,7 +764,7 @@ LayerModes compute_periodic_layer_modes(const PeriodicLayer2D& layer,
                                         const Matrix& Ky,
                                         const HarmonicBasis& basis,
                                         Real wavelength_um) {
-    validate_periodic_layer_2d(layer, wavelength_um);
+    validate_periodic_layer_2d(layer);
     validate_periodic_sampling(layer, basis);
     const auto tensors = tensor_periodic_matrices_2d(layer, basis, wavelength_um);
     return compute_periodic_modes(tensors, Kx, Ky, layer.thickness_um, wavelength_um);
@@ -525,7 +799,7 @@ std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
     const HarmonicBasis& basis,
     Real wavelength_um) {
     if (const auto* g = std::get_if<GratingLayer>(&spec)) {
-        validate_grating_layer(*g, wavelength_um);
+        validate_grating_layer(*g);
         const auto [eps_ridge, mu_ridge] = g->material_ridge.tensors(wavelength_um);
         const auto [eps_groove, mu_groove] = g->material_groove.tensors(wavelength_um);
         return std::make_shared<const TensorFourierMatrices>(
@@ -535,7 +809,8 @@ std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
                 eps_groove,
                 mu_ridge,
                 mu_groove,
-                basis));
+                basis,
+                g->ridge_offset_um / g->period_um));
     }
     if (const auto* p = std::get_if<PeriodicLayer2D>(&spec)) {
         return std::make_shared<const TensorFourierMatrices>(
@@ -816,13 +1091,20 @@ Matrix StackAmplitudeSolver::mode_block_product(const LayerModes& modes,
     }
     const std::size_t source_offset = down ? 0 : mode_count_;
     Matrix out(state_size_, rhs.cols());
+    const auto& modes_data = modes.W.data();
+    const auto& rhs_data = rhs.data();
+    auto& out_data = out.data();
+    const std::size_t modes_cols = modes.W.cols();
+    const std::size_t rhs_cols = rhs.cols();
     for (std::size_t r = 0; r < state_size_; ++r) {
-        for (std::size_t c = 0; c < rhs.cols(); ++c) {
+        const std::size_t modes_base = r * modes_cols + source_offset;
+        const std::size_t out_base = r * rhs_cols;
+        for (std::size_t c = 0; c < rhs_cols; ++c) {
             Complex sum{};
             for (std::size_t k = 0; k < mode_count_; ++k) {
-                sum += modes.W(r, source_offset + k) * rhs(k, c);
+                sum += modes_data[modes_base + k] * rhs_data[k * rhs_cols + c];
             }
-            out(r, c) = scale * sum;
+            out_data[out_base + c] = scale * sum;
         }
     }
     return out;
@@ -843,9 +1125,15 @@ void StackAmplitudeSolver::set_mode_block(Matrix& target,
                                           bool down,
                                           Complex scale) const {
     const std::size_t source_offset = down ? 0 : mode_count_;
+    const std::size_t target_cols = target.cols();
+    const std::size_t source_cols = modes.W.cols();
+    const auto& source = modes.W.data();
+    auto& dst = target.data();
     for (std::size_t r = 0; r < state_size_; ++r) {
+        const std::size_t target_base = (row + r) * target_cols + col;
+        const std::size_t source_base = r * source_cols + source_offset;
         for (std::size_t c = 0; c < mode_count_; ++c) {
-            target(row + r, col + c) = scale * modes.W(r, source_offset + c);
+            dst[target_base + c] = scale * source[source_base + c];
         }
     }
 }
@@ -861,10 +1149,16 @@ void StackAmplitudeSolver::set_propagated_mode_block(Matrix& target,
     if (source_offset + mode_count_ > phase.size()) {
         throw std::invalid_argument("propagation phase block is outside layer mode storage");
     }
+    const std::size_t target_cols = target.cols();
+    const std::size_t source_cols = modes.W.cols();
+    const auto& source = modes.W.data();
+    auto& dst = target.data();
     for (std::size_t r = 0; r < state_size_; ++r) {
+        const std::size_t target_base = (row + r) * target_cols + col;
+        const std::size_t source_base = r * source_cols + source_offset;
         for (std::size_t c = 0; c < mode_count_; ++c) {
-            target(row + r, col + c) =
-                scale * modes.W(r, source_offset + c) * phase[source_offset + c];
+            dst[target_base + c] =
+                scale * source[source_base + c] * phase[source_offset + c];
         }
     }
 }
@@ -947,8 +1241,10 @@ StackAmplitudes solve_stack_amplitudes(const PreparedStack& stack, Polarization 
 std::vector<Complex> diagonal_entries(const Matrix& m) {
     const std::size_t n = std::min(m.rows(), m.cols());
     std::vector<Complex> out(n);
+    const auto& data = m.data();
+    const std::size_t cols = m.cols();
     for (std::size_t i = 0; i < n; ++i) {
-        out[i] = m(i, i);
+        out[i] = data[i * cols + i];
     }
     return out;
 }

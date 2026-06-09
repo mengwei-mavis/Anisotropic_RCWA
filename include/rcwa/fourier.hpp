@@ -29,7 +29,8 @@ std::vector<Complex> fourier_coeffs_binary_grating(
     Real fill_factor,
     Complex ridge_value,
     Complex groove_value,
-    int harmonic_count
+    int harmonic_count,
+    Real center_offset_fraction = 0.0
 );
 
 std::vector<Complex> fourier_coeffs_from_samples(
@@ -78,13 +79,15 @@ struct TensorFourierMatrices {
     std::array<std::array<Matrix, 3>, 3> eps{};
     std::array<std::array<Matrix, 3>, 3> mu{};
 
-    // Fourier-factorized epsilon blocks used by the modal layer solver.
+    // Fourier-factorized material blocks used by the modal layer solver.
     // For lamellar 1D gratings this contains the Li inverse-rule Q tensor,
     // including when an x-only grating is lifted into a 2D harmonic grid.
     // For crossed 2D sampled layers and scalar analytic 2D shapes it stores
     // the direct convolution blocks.
     std::array<std::array<Matrix, 3>, 3> li_eps_q{};
     Matrix li_eps_q_zz_inverse{};
+    std::array<std::array<Matrix, 3>, 3> li_mu_q{};
+    Matrix li_mu_q_zz_inverse{};
 };
 
 TensorFourierMatrices tensor_fourier_matrices_uniform(
@@ -105,7 +108,8 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating(
     const Tensor3& eps_groove,
     const Tensor3& mu_ridge,
     const Tensor3& mu_groove,
-    int harmonic_count
+    int harmonic_count,
+    Real center_offset_fraction = 0.0
 );
 
 TensorFourierMatrices tensor_fourier_matrices_binary_grating_2d(
@@ -115,7 +119,8 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating_2d(
     const Tensor3& mu_ridge,
     const Tensor3& mu_groove,
     int retained_count_x,
-    int retained_count_y
+    int retained_count_y,
+    Real center_offset_fraction = 0.0
 );
 
 TensorFourierMatrices tensor_fourier_matrices_binary_grating(
@@ -124,7 +129,8 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating(
     const Tensor3& eps_groove,
     const Tensor3& mu_ridge,
     const Tensor3& mu_groove,
-    const HarmonicBasis& basis
+    const HarmonicBasis& basis,
+    Real center_offset_fraction = 0.0
 );
 
 TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(

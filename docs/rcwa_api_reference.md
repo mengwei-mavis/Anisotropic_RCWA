@@ -67,6 +67,8 @@ const rcwa::SpectrumResult spectrum = solver.solve_spectrum_only();
 | `set_substrate(material)` | Sets the transmission half space. |
 | `add_uniform_layer(material, thickness_um)` | Adds a finite uniform layer. |
 | `add_grating_layer(grating)` | Adds a 1D binary lamellar grating layer. |
+| `add_adaptive_tapered_grating_layer(layer)` | Expands a z-tapered 1D grating into adaptive lamellar midpoint slices. |
+| `add_adaptive_profiled_grating_layer(layer)` | Expands an arbitrary piecewise-linear fill-factor profile into adaptive lamellar slices. |
 | `add_periodic_layer_2d(layer)` | Adds a sampled 2D periodic layer. |
 | `add_patterned_layer_2d(layer)` | Adds a shape-based 2D patterned layer. |
 | `add_precomputed_periodic_layer_2d(layer)` | Adds a precomputed Fourier-block 2D periodic layer. |
@@ -112,7 +114,9 @@ Finite layers are stacked along `z`. Periodicity is in the `x/y` plane.
 | Type | Use |
 | --- | --- |
 | `UniformLayer` | Uniform isotropic or anisotropic finite layer. |
-| `GratingLayer` | 1D binary grating with ridge/groove materials, fill factor, period, and thickness. |
+| `GratingLayer` | 1D binary grating with ridge/groove materials, fill factor, period, optional `ridge_offset_um`, and thickness. |
+| `AdaptiveTaperedGratingLayer` | VarRCWA-inspired helper for sidewall-sloped or trapezoidal 1D gratings; expands to `GratingLayer` slices and preserves `ridge_offset_um`. |
+| `AdaptiveProfiledGratingLayer` | Generalized VarRCWA-inspired helper for measured or nonlinear sidewall profiles; expands to `GratingLayer` slices and preserves `ridge_offset_um`. |
 | `PeriodicLayer2D` | Explicit sampled material cells on one `period_x_um` by `period_y_um` lattice. |
 | `PatternedLayer2D` | Background plus circle, rectangle, or polygon regions. |
 | `PrecomputedPeriodicLayer2D` | Cached tensor Fourier matrices for repeated solves. |
@@ -123,11 +127,14 @@ periods are rejected.
 For `PatternedLayer2D`, later regions override earlier regions at overlapping
 sample points.
 
-Analytic Fourier blocks are used for scalar circle, scalar rectangle,
-same-material axis-aligned two-rectangle unions, rectangle-with-rectangle,
-circle-with-circle, and rectangle-with-circle compositions when the inner
-shape is fully contained by the outer shape. Circle-with-circle supports
-eccentric rings. Other shape compositions fall back to sampled Fourier blocks.
+Analytic Fourier blocks are used for scalar single circle, rectangle, and
+simple polygon regions. Scalar circle/rectangle/simple-polygon compositions
+also use analytic coefficients when every pair of regions is either disjoint
+or fully nested, preserving the "later region overrides earlier region"
+semantics exactly. Same-material axis-aligned two-rectangle unions and the
+special lamellar full-height route remain analytic. Partial overlaps,
+self-intersecting polygons, tensor-epsilon patterning, or unsupported
+cross-cell shapes fall back to sampled Fourier blocks.
 
 ### Batch Spectra
 
@@ -305,6 +312,12 @@ Configuration methods can be called after construction:
 | `SetHarmonicOrders(OrderX, OrderY)` | Switches to explicit order limits. |
 | `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | Overrides the sampled Fourier grid for one patterned layer. |
 
+When no analytic 2D pattern route applies, the default sampled grid is
+conservative: at least `max(8 * order_x + 1, 8 * order_y + 1, 65)`. If the
+sampled boundary contains tensor epsilon or tensor mu material, the default is
+raised to at least `max(16 * max(order_x, order_y) + 1, 129)`. Explicit
+`SetLayerSampleGrid` values always take precedence.
+
 ### Python Stack Setup
 
 ```python
@@ -349,11 +362,73 @@ sim.AddGratingLayer(
     GrooveMaterial="Air",
     FillFactor=3.355 / 5.5,
     Period=5.5,
+    RidgeOffset=0.0,
 )
 ```
 
 `FillFactor=0` and `FillFactor=1` are simplified internally to uniform layers.
 If `Period` or `PeriodY` is omitted, the simulation lattice period is used.
+`RidgeOffset` is the x-position of the ridge center relative to the unit-cell
+center, in microns. A nonzero value follows the modified-RCWA deformable-layer
+model by applying the translation phase directly to the grating Fourier
+coefficients, so displacement sweeps do not need a sampled geometry rebuild.
+After a layer has been added, `SetGratingLayerOffset("Si_grating", offset_um)`
+updates that center displacement.
+
+Use `AddAdaptiveTaperedGratingLayer` for a 1D grating whose ridge fill factor
+changes linearly through the layer thickness, such as a sidewall-sloped or
+trapezoidal lamellar grating. This is a practical VarRCWA-inspired path: the
+continuous taper is expanded into midpoint `GratingLayer` slices, and the slice
+count is selected from the requested maximum fill-factor change per slice. It
+does not yet implement the full high-order perturbative varRCWA scattering
+operator.
+
+```python
+sim.AddAdaptiveTaperedGratingLayer(
+    "Si_trapezoid",
+    Thickness=0.65,
+    RidgeMaterial="Si",
+    GrooveMaterial="Air",
+    TopFillFactor=0.42,
+    BottomFillFactor=0.62,
+    Period=0.7,
+    FillStepTolerance=0.02,
+    MinSlices=4,
+    MaxSlices=128,
+    RidgeOffset=0.0,
+)
+```
+
+`TopFillFactor` is sampled at the incident side of the layer, and
+`BottomFillFactor` is sampled at the substrate side. The generated internal
+layers are named `name_0`, `name_1`, and so on in top-to-bottom order.
+
+Use `AddAdaptiveProfiledGratingLayer` when the sidewall or process profile is
+not linear. `FillProfile` is a top-to-bottom sequence of
+`(z_fraction, fill_factor)` pairs. The profile must start at `z_fraction=0`,
+end at `z_fraction=1`, and be strictly increasing in between. Each interval is
+treated as linear, and intervals with larger fill-factor changes receive more
+slices before `MaxSlices` clamps the total.
+
+```python
+sim.AddAdaptiveProfiledGratingLayer(
+    "etched_profile",
+    Thickness=0.65,
+    RidgeMaterial="Si",
+    GrooveMaterial="Air",
+    FillProfile=[
+        (0.0, 0.40),
+        (0.18, 0.47),
+        (0.55, 0.61),
+        (1.0, 0.58),
+    ],
+    Period=0.7,
+    FillStepTolerance=0.015,
+    MinSlices=6,
+    MaxSlices=160,
+    RidgeOffset=0.0,
+)
+```
 
 `SetLayer(Name, Thickness, Material)` is currently an alias for `AddLayer`.
 `AddConicalFrustum` and `AddCone` are convenience stack builders: they expand a
@@ -590,8 +665,21 @@ Stack-builder methods:
 
 | Method | Main parameters |
 | --- | --- |
+| `AddAdaptiveTaperedGratingLayer` | `Thickness`, `RidgeMaterial`, `GrooveMaterial`, `TopFillFactor`, `BottomFillFactor`, `Period=None`, `PeriodY=None`, `FillStepTolerance=0.02`, `MinSlices=1`, `MaxSlices=256`, `RidgeOffset=0.0` |
+| `AddAdaptiveProfiledGratingLayer` | `Thickness`, `RidgeMaterial`, `GrooveMaterial`, `FillProfile`, `Period=None`, `PeriodY=None`, `FillStepTolerance=0.02`, `MinSlices=1`, `MaxSlices=256`, `RidgeOffset=0.0` |
 | `AddConicalFrustum` | `Thickness`, `Background`, `Material`, `Center`, `BottomRadius`, `TopRadius`, `Slices=32` |
 | `AddCone` | `Thickness`, `Background`, `Material`, `Center`, `BaseRadius`, `Slices=32`, `ApexOnTop=True` |
+
+`AddAdaptiveTaperedGratingLayer("name", ...)` creates 1D grating slices named
+`name_0`, `name_1`, and so on. `FillStepTolerance` controls the largest
+top-to-bottom fill-factor change represented by each slice before clamping to
+`MinSlices` and `MaxSlices`.
+
+`AddAdaptiveProfiledGratingLayer("name", ...)` uses the same slice naming and
+adaptive controls, but distributes slices per profile interval. It is the
+preferred entry point for SEM-derived profiles, rounded etch profiles, or any
+nonlinear taper that is still describable as a 1D binary grating at each
+`z_fraction`.
 
 `AddConicalFrustum("name", ...)` creates layers named `name_0`, `name_1`, and
 so on in top-to-bottom stack order. `TopRadius` is used at the incident side
@@ -599,10 +687,14 @@ and `BottomRadius` at the substrate side. The radius of each slice is sampled
 at the slice mid-plane, so increasing `Slices` improves the z-direction taper
 resolution.
 
-Arbitrary polygon-style regions use sampled Fourier blocks when no analytic
-route applies. The default sampled grid is conservative for the retained
-harmonics; use `SetLayerSampleGrid` to raise the grid for sharper boundaries or
-lower it for quick exploratory runs.
+Simple polygon-style regions use analytic boundary-integral Fourier blocks
+when they fit inside the period cell. Disjoint or fully nested scalar
+circle/rectangle/polygon combinations are also analytic. The default sampled
+grid is used only when no analytic route applies; use `SetLayerSampleGrid` to
+raise the grid for unsupported sharper boundaries or lower it for quick
+exploratory runs. Tensor-material sampled boundaries use the higher default
+grid described above because direct full-tensor convolution needs a convergence
+check for discontinuities.
 
 ### Python Spectrum API
 
@@ -702,6 +794,35 @@ cd = rows[rows["pol"] == "LCP"]["A"] - rows[rows["pol"] == "RCP"]["A"]
 For angle-resolved circular dichroism where LCP and RCP are sampled at
 different angle sets, prefer `GetSpectrumForAnglePolarizationPairs` so shared
 angles reuse one S-matrix solve.
+
+For diffraction-order-resolved output, use the matching order APIs:
+
+```python
+orders = sim.GetDiffractionOrders(wavelengths, ["TE", "TM"], Workers=20)
+orders_by_angle = sim.GetDiffractionOrdersForAngles(
+    wavelengths,
+    angles,
+    ["TE"],
+    Phi=0.0,
+    Workers=20,
+)
+orders_by_pair = sim.GetDiffractionOrdersForAnglePolarizationPairs(
+    wavelengths,
+    angles,
+    polarizations,
+    Phi=0.0,
+    Workers=20,
+)
+```
+
+These methods use the same solve ordering as the corresponding total-spectrum
+methods, but expand each solve row into one row per retained diffraction order.
+Returned fields are `lambda_um`, `pol`, `theta_deg`, `phi_deg`, `harmonics`,
+`order_index`, `m`, `n`, `R`, and `T`.
+
+For a compact local script that exercises totals, diffraction orders,
+angle/polarization batches, S-parameters, and zero-order amplitudes together,
+run `examples/run_python_api_interfaces.py`.
 
 ### Python S-Parameter API
 
@@ -855,13 +976,14 @@ NumPy array. `points` must be positive.
 
 Current material and patterning support:
 
-- Uniform layers support isotropic epsilon/mu and anisotropic epsilon.
-- 1D and 2D patterned layers support isotropic or anisotropic epsilon tensors
-  with one common scalar permeability across the patterned layer.
-- Tensor permeability in patterned layers is rejected.
+- Uniform layers support isotropic and anisotropic epsilon/mu tensors.
+- 1D and 2D patterned layers support isotropic or anisotropic epsilon/mu
+  tensors. Tensor permeability is Fourier-factorized and solved by the full
+  periodic tensor eigenproblem when the scalar-mu fast path is not valid.
 - Fully 2D sampled anisotropic patterned layers use direct full-tensor Fourier
-  convolution. This route is valid for scalar permeability; high-contrast
-  discontinuous tensor boundaries may require finer sampling.
+  convolution. Tensor-material sampled boundaries get a higher default sample
+  grid, but high-contrast discontinuities should still be checked by increasing
+  `SetLayerSampleGrid` and harmonic order together.
 - Sampled 2D layers require enough samples to cover the retained
   order-difference range.
 

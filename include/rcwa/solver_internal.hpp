@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -105,11 +106,14 @@ inline bool matrix_is_scalar_identity(const Matrix& m,
     if (m.rows() != m.cols()) {
         return false;
     }
-    const Complex v = m.rows() == 0 ? Complex{} : m(0, 0);
-    for (std::size_t r = 0; r < m.rows(); ++r) {
-        for (std::size_t c = 0; c < m.cols(); ++c) {
+    const std::size_t n = m.rows();
+    const Complex v = n == 0 ? Complex{} : m.data().front();
+    const auto& data = m.data();
+    for (std::size_t r = 0; r < n; ++r) {
+        const std::size_t base = r * n;
+        for (std::size_t c = 0; c < n; ++c) {
             const Complex expected = (r == c) ? v : Complex{};
-            if (std::abs(m(r, c) - expected) > tol) {
+            if (std::abs(data[base + c] - expected) > tol) {
                 return false;
             }
         }
@@ -124,18 +128,16 @@ inline Complex scalar_mu_from_tensor_blocks(const TensorFourierMatrices& tensors
                                             const char* scalar_error,
                                             const char* common_error,
                                             const char* diagonal_error) {
-    Complex mu{};
-    if (!matrix_is_scalar_identity(tensors.mu[0][0], &mu) ||
-        !matrix_is_scalar_identity(tensors.mu[1][1], nullptr) ||
-        !matrix_is_scalar_identity(tensors.mu[2][2], nullptr)) {
-        throw std::runtime_error(scalar_error);
-    }
+    Complex mu_x{};
     Complex mu_y{};
     Complex mu_z{};
-    matrix_is_scalar_identity(tensors.mu[1][1], &mu_y);
-    matrix_is_scalar_identity(tensors.mu[2][2], &mu_z);
-    if (std::abs(mu - mu_y) > matrix_scalar_check_tol ||
-        std::abs(mu - mu_z) > matrix_scalar_check_tol) {
+    if (!matrix_is_scalar_identity(tensors.mu[0][0], &mu_x) ||
+        !matrix_is_scalar_identity(tensors.mu[1][1], &mu_y) ||
+        !matrix_is_scalar_identity(tensors.mu[2][2], &mu_z)) {
+        throw std::runtime_error(scalar_error);
+    }
+    if (std::abs(mu_x - mu_y) > matrix_scalar_check_tol ||
+        std::abs(mu_x - mu_z) > matrix_scalar_check_tol) {
         throw std::runtime_error(common_error);
     }
     for (std::size_t r = 0; r < 3; ++r) {
@@ -145,7 +147,7 @@ inline Complex scalar_mu_from_tensor_blocks(const TensorFourierMatrices& tensors
             }
         }
     }
-    return mu;
+    return mu_x;
 }
 
 inline int bounded_worker_count(int workers, std::size_t jobs) {
@@ -165,7 +167,12 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (!first_error_) {
             first_error_ = std::current_exception();
+            has_error_.store(true, std::memory_order_release);
         }
+    }
+
+    [[nodiscard]] bool has_error() const noexcept {
+        return has_error_.load(std::memory_order_acquire);
     }
 
     void rethrow_if_set() const {
@@ -176,6 +183,7 @@ public:
 
 private:
     std::exception_ptr first_error_;
+    std::atomic<bool> has_error_{false};
     mutable std::mutex mutex_;
 };
 
@@ -185,13 +193,19 @@ void run_indexed_jobs(std::size_t job_count, int workers, JobFn&& job_fn) {
         return;
     }
 
-    std::atomic<std::size_t> next{0};
-    WorkerErrorState errors;
     const int worker_count = bounded_worker_count(workers, job_count);
     auto&& fn = job_fn;
+    if (worker_count == 1) {
+        for (std::size_t index = 0; index < job_count; ++index) {
+            fn(index);
+        }
+        return;
+    }
 
+    WorkerErrorState errors;
+    std::atomic<std::size_t> next{0};
     const auto work = [&] {
-        while (true) {
+        while (!errors.has_error()) {
             const std::size_t index = next.fetch_add(1, std::memory_order_relaxed);
             if (index >= job_count) {
                 break;
@@ -301,9 +315,6 @@ private:
 [[nodiscard]] Matrix make_incident_amplitudes(std::size_t total_harmonics,
                                               int center_idx,
                                               Polarization pol);
-
-void require_finite(Real value, const char* name);
-void require_positive(Real value, const char* name);
 
 [[nodiscard]] SpectrumResult make_spectrum_result(const PreparedStack& stack,
                                                   DiffractionResult d,

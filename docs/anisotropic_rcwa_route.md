@@ -34,7 +34,7 @@ Python examples / C++ caller
 | `Material`, `Tensor3` | `include/rcwa/material.hpp` | 常数、色散、各向异性和张量材料。 |
 | `Matrix` | `include/rcwa/matrix.hpp` | 行主序复矩阵包装；矩阵乘、线性方程和本征值调用 MKL。 |
 | `HarmonicBasis` | `include/rcwa/fourier.hpp` | 保留衍射级次和截断方式。 |
-| `TensorFourierMatrices` | `include/rcwa/fourier.hpp` | epsilon/mu Fourier convolution blocks 以及 Li-style `li_eps_q` blocks。 |
+| `TensorFourierMatrices` | `include/rcwa/fourier.hpp` | epsilon/mu Fourier convolution blocks 以及 Li-style `li_eps_q` / `li_mu_q` blocks。 |
 | `LayerModes` | `include/rcwa/layer.hpp` | 每层的 `[Ex,Ey,Hx,Hy]^T` 模态矩阵、传播相位和 `gamma`。 |
 | `LayerSpec` | `include/rcwa/rcwa_solver.hpp` | `UniformLayer`、`GratingLayer`、`PeriodicLayer2D`、`PatternedLayer2D`、`PrecomputedPeriodicLayer2DPtr` 的 variant。 |
 | `PreparedStack` | `include/rcwa/solver_internal.hpp` | 已准备好的 `Kx/Ky`、层模式、谐波基和晶格信息。 |
@@ -118,6 +118,10 @@ fill_li_eps_q_uniform()
 fill_li_eps_q_binary()
 fill_li_eps_q_binary_2d()
 fill_li_eps_q_from_convolution()
+fill_li_mu_q_uniform()
+fill_li_mu_q_binary()
+fill_li_mu_q_binary_2d()
+fill_li_mu_q_from_convolution()
 ```
 
 ### 2D 采样层
@@ -176,7 +180,7 @@ gamma = sqrt(epsilon * mu - kx^2 - ky^2)
 
 ### 均匀 anisotropic 层
 
-`anisotropic_uniform_modes()` 对每个 retained order 解一个独立 `4 x 4` 一阶 Maxwell 本征问题。矩阵由 `anisotropic_order_matrix()` 构造。它支持 tensor epsilon，但要求 scalar permeability。
+`anisotropic_uniform_modes()` 对每个 retained order 解一个独立 `4 x 4` 一阶 Maxwell 本征问题。矩阵由 `anisotropic_order_matrix()` 构造，支持 tensor epsilon 和 tensor mu。
 
 这样做的优点是均匀各向异性层不需要构造完整 Fourier convolution matrix，也不会把不同 order 人为耦合。
 
@@ -188,7 +192,7 @@ gamma = sqrt(epsilon * mu - kx^2 - ky^2)
 
 ### 周期 anisotropic 层
 
-`compute_anisotropic_tensor_periodic_modes_impl()` 用完整 tensor epsilon blocks 构造 `4N x 4N` 一阶 Maxwell operator，然后调用 `modes_from_state_matrix()` 做本征分解。它支持 spatially varying tensor epsilon，但仍要求 scalar permeability。
+`compute_anisotropic_tensor_periodic_modes_impl()` 用完整 tensor epsilon/mu blocks 构造 `4N x 4N` 一阶 Maxwell operator，然后调用 `modes_from_state_matrix()` 做本征分解。它支持 spatially varying tensor epsilon 和 tensor mu。
 
 ### 数值后端
 
@@ -198,7 +202,7 @@ gamma = sqrt(epsilon * mu - kx^2 - ky^2)
 - `solve_linear()` 调用 MKL LAPACKE `zgesv` / `cgesv`。
 - `eig()` 调用 MKL LAPACKE `zgeev` / `cgeev`。
 
-没有 Eigen、OpenBLAS、Reference LAPACK、CUDA 或手写 fallback route。`matrix.hpp` 中保留了 backend 枚举接口，但当前 CMake 只允许 MKL 路线。
+没有 Eigen、OpenBLAS、Reference LAPACK 或手写 fallback route。`matrix.hpp` 只保留 CPU 后端；当前 CMake 只允许 MKL 路线。
 
 ## S 矩阵级联
 
@@ -331,11 +335,11 @@ NumPy 输出由 `make_structured_array()` 和 dtype 字段手动组装。谱输�
 材料和结构支持：
 
 - 均匀层支持 isotropic epsilon/mu 和 anisotropic epsilon。
-- 1D/2D patterned layer 支持 isotropic 或 anisotropic epsilon tensor。
-- patterned layer 要求整层只有一个 common scalar permeability。
-- tensor permeability in patterned layer 会显式拒绝。
+- 1D/2D patterned layer 支持 isotropic 或 anisotropic epsilon/mu tensor。
+- patterned layer 不再要求整层只有一个 common scalar permeability；非标量或空间变化的 mu 会进入完整 tensor periodic eigenproblem。
 - fully 2D sampled anisotropic patterned layer 走 direct sampled full-tensor route。
-- 高反差或尖角图案可能需要更高 sample grid 和 harmonic convergence check。
+- tensor-material sampled boundary 的默认 sample grid 会提升到至少 `max(16 * max(order_x, order_y) + 1, 129)`；用户显式 sample grid 优先。
+- 高反差或尖角图案需要同时做 sample grid 和 harmonic convergence check。
 
 几何约束：
 

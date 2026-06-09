@@ -25,8 +25,63 @@ struct GratingLayer {
     Real fill_factor{0.5};
     Real period_um{1.0};
     Real period_y_um{1.0};
+    Real ridge_offset_um{0.0};
     Real thickness_um{0.3};
 };
+
+struct AdaptiveTaperedGratingLayer {
+    Material material_ridge;
+    Material material_groove;
+    Real top_fill_factor{0.5};
+    Real bottom_fill_factor{0.5};
+    Real period_um{1.0};
+    Real period_y_um{1.0};
+    Real ridge_offset_um{0.0};
+    Real thickness_um{0.3};
+    Real fill_step_tolerance{0.02};
+    int min_slices{1};
+    int max_slices{256};
+};
+
+struct FillFactorProfilePoint {
+    Real z_fraction{};
+    Real fill_factor{};
+};
+
+struct AdaptiveProfiledGratingLayer {
+    Material material_ridge;
+    Material material_groove;
+    std::vector<FillFactorProfilePoint> fill_profile;
+    Real period_um{1.0};
+    Real period_y_um{1.0};
+    Real ridge_offset_um{0.0};
+    Real thickness_um{0.3};
+    Real fill_step_tolerance{0.02};
+    int min_slices{1};
+    int max_slices{256};
+};
+
+[[nodiscard]] int adaptive_tapered_grating_slice_count(Real top_fill_factor,
+                                                       Real bottom_fill_factor,
+                                                       Real fill_step_tolerance,
+                                                       int min_slices,
+                                                       int max_slices);
+[[nodiscard]] Real adaptive_tapered_grating_midpoint_fill(Real top_fill_factor,
+                                                         Real bottom_fill_factor,
+                                                         int slice,
+                                                         int slices);
+[[nodiscard]] std::vector<GratingLayer> expand_adaptive_tapered_grating_layer(
+    const AdaptiveTaperedGratingLayer& layer);
+[[nodiscard]] int adaptive_profiled_grating_slice_count(
+    const std::vector<FillFactorProfilePoint>& fill_profile,
+    Real fill_step_tolerance,
+    int min_slices,
+    int max_slices);
+[[nodiscard]] Real adaptive_profiled_grating_fill_at(
+    const std::vector<FillFactorProfilePoint>& fill_profile,
+    Real z_fraction);
+[[nodiscard]] std::vector<GratingLayer> expand_adaptive_profiled_grating_layer(
+    const AdaptiveProfiledGratingLayer& layer);
 
 using LayerSpec = std::variant<
     UniformLayer,
@@ -123,6 +178,8 @@ public:
     void add_layer(LayerSpec layer);
     void add_uniform_layer(Material mat, Real thickness_um);
     void add_grating_layer(GratingLayer g);
+    void add_adaptive_tapered_grating_layer(AdaptiveTaperedGratingLayer layer);
+    void add_adaptive_profiled_grating_layer(AdaptiveProfiledGratingLayer layer);
     void add_periodic_layer_2d(PeriodicLayer2D layer);
     void add_patterned_layer_2d(PatternedLayer2D layer);
     void add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2D layer);

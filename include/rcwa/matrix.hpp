@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <iosfwd>
-#include <string>
 #include <vector>
 
 #include "rcwa/types.hpp"
@@ -14,16 +13,7 @@ namespace rcwa {
 
 enum class LinearAlgebraBackend {
     Cpu,
-    Cuda,
-    Auto,
 };
-
-void set_linear_algebra_backend(LinearAlgebraBackend backend);
-void set_linear_algebra_backend_from_string(const std::string& backend);
-[[nodiscard]] LinearAlgebraBackend linear_algebra_backend();
-[[nodiscard]] const char* linear_algebra_backend_name();
-[[nodiscard]] bool cuda_backend_available();
-[[nodiscard]] const char* cuda_backend_detail();
 
 class Matrix {
 public:
@@ -67,6 +57,10 @@ private:
 [[nodiscard]] Matrix negate(const Matrix& a);
 [[nodiscard]] Matrix scale(Complex s, const Matrix& a);
 [[nodiscard]] Matrix multiply(const Matrix& a, const Matrix& b);
+[[nodiscard]] Matrix multiply_column_block(const Matrix& a,
+                                           std::size_t column_offset,
+                                           std::size_t column_count,
+                                           const Matrix& b);
 
 [[nodiscard]] Matrix transpose(const Matrix& a);
 [[nodiscard]] Matrix conjugate_transpose(const Matrix& a);

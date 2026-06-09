@@ -31,6 +31,8 @@ struct LayerModes {
 [[nodiscard]] Matrix propagation_matrix_block(const LayerModes& modes,
                                               std::size_t offset,
                                               std::size_t count);
+[[nodiscard]] Real state_flux_z(const Matrix& state, std::size_t column);
+[[nodiscard]] Real propagating_flux_weight(const LayerModes& modes, std::size_t column);
 
 LayerModes compute_uniform_modes(
     const Tensor3& eps,

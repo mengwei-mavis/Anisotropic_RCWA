@@ -2,6 +2,9 @@
 
 #include <complex>
 #include <cstddef>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace rcwa {
@@ -17,6 +20,41 @@ inline constexpr Complex iu{Real{0.0}, Real{1.0}};
 inline constexpr Real pi = static_cast<Real>(3.141592653589793238462643383279502884);
 inline constexpr Real two_pi = Real{2.0} * pi;
 inline constexpr Real eta0 = static_cast<Real>(376.730313668);
+
+inline constexpr Real deg_to_rad(Real deg) {
+    return deg * pi / Real{180.0};
+}
+
+inline Complex bounded_exp(Complex exponent) {
+    const Real real = std::real(exponent);
+    const Real imag = std::imag(exponent);
+    if (real > Real{0.0}) {
+        return {std::cos(imag), std::sin(imag)};
+    }
+    if (real < std::log(std::numeric_limits<Real>::min())) {
+        return {};
+    }
+    return std::exp(exponent);
+}
+
+inline void require_positive(Real value, const char* name) {
+    if (!(value > Real{0.0}) || !std::isfinite(value)) {
+        throw std::invalid_argument(std::string(name) + " must be a positive finite value");
+    }
+}
+
+inline void require_finite(Real value, const char* name) {
+    if (!std::isfinite(value)) {
+        throw std::invalid_argument(std::string(name) + " must be finite");
+    }
+}
+
+inline std::size_t checked_product(std::size_t a, std::size_t b, const char* context) {
+    if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
+        throw std::overflow_error(std::string(context) + " count is too large");
+    }
+    return a * b;
+}
 
 struct Vec2 {
     Real x{};

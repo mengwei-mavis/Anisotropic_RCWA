@@ -1,20 +1,10 @@
 #include "rcwa/solver_internal.hpp"
 
 #include <cstddef>
-#include <limits>
-#include <stdexcept>
-#include <string>
 #include <utility>
 
 namespace rcwa {
 namespace {
-
-std::size_t checked_product(std::size_t a, std::size_t b, const char* context) {
-    if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
-        throw std::overflow_error(std::string(context) + " count is too large");
-    }
-    return a * b;
-}
 
 template <bool TotalsOnly>
 struct SpectrumBatchTraits;
@@ -104,6 +94,10 @@ public:
             checked_product(jobs, polarizations_.size(), "spectrum result"));
 
         if (should_group_by_wavelength()) {
+            if (should_precompute_caches_for_parallelism(workers)) {
+                run_cached_flat_jobs(workers, out);
+                return out;
+            }
             run_wavelength_grouped_jobs(workers, out);
             return out;
         }
@@ -119,6 +113,11 @@ private:
 
     [[nodiscard]] bool should_group_by_wavelength() const {
         return theta_degs_.size() > 1 && builder_.has_cacheable_periodic_layers();
+    }
+
+    [[nodiscard]] bool should_precompute_caches_for_parallelism(int workers) const {
+        return bounded_worker_count(workers, job_count()) >
+               bounded_worker_count(workers, wavelengths_um_.size());
     }
 
     void solve_job(std::size_t angle_index,
@@ -153,6 +152,24 @@ private:
             const std::size_t angle_index = index / wavelengths_um_.size();
             const std::size_t wavelength_index = index % wavelengths_um_.size();
             solve_job(angle_index, wavelength_index, nullptr, index, out);
+        });
+    }
+
+    void run_cached_flat_jobs(
+        int workers,
+        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
+        std::vector<PeriodicTensorCache> caches(wavelengths_um_.size());
+        run_indexed_jobs(wavelengths_um_.size(), workers, [&](std::size_t wavelength_index) {
+            caches[wavelength_index] =
+                builder_.make_periodic_tensor_cache(wavelengths_um_[wavelength_index]);
+        });
+        run_indexed_jobs(job_count(), workers, [&](std::size_t index) {
+            const std::size_t angle_index = index / wavelengths_um_.size();
+            const std::size_t wavelength_index = index % wavelengths_um_.size();
+            const PeriodicTensorCache* cache_ptr = caches[wavelength_index].empty()
+                ? nullptr
+                : &caches[wavelength_index];
+            solve_job(angle_index, wavelength_index, cache_ptr, index, out);
         });
     }
 
@@ -208,6 +225,10 @@ public:
             checked_product(request_count_, wavelengths_um_.size(), "spectrum pair result"));
 
         if (should_group_by_wavelength()) {
+            if (should_precompute_caches_for_parallelism(workers)) {
+                run_cached_flat_jobs(workers, out);
+                return out;
+            }
             run_wavelength_grouped_jobs(workers, out);
             return out;
         }
@@ -275,6 +296,11 @@ private:
         return groups_.size() > 1 && builder_.has_cacheable_periodic_layers();
     }
 
+    [[nodiscard]] bool should_precompute_caches_for_parallelism(int workers) const {
+        return bounded_worker_count(workers, job_count()) >
+               bounded_worker_count(workers, wavelengths_um_.size());
+    }
+
     void solve_job(std::size_t group_index,
                    std::size_t wavelength_index,
                    const PeriodicTensorCache* periodic_cache,
@@ -309,6 +335,24 @@ private:
             const std::size_t group_index = index / wavelengths_um_.size();
             const std::size_t wavelength_index = index % wavelengths_um_.size();
             solve_job(group_index, wavelength_index, nullptr, out);
+        });
+    }
+
+    void run_cached_flat_jobs(
+        int workers,
+        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
+        std::vector<PeriodicTensorCache> caches(wavelengths_um_.size());
+        run_indexed_jobs(wavelengths_um_.size(), workers, [&](std::size_t wavelength_index) {
+            caches[wavelength_index] =
+                builder_.make_periodic_tensor_cache(wavelengths_um_[wavelength_index]);
+        });
+        run_indexed_jobs(job_count(), workers, [&](std::size_t index) {
+            const std::size_t group_index = index / wavelengths_um_.size();
+            const std::size_t wavelength_index = index % wavelengths_um_.size();
+            const PeriodicTensorCache* cache_ptr = caches[wavelength_index].empty()
+                ? nullptr
+                : &caches[wavelength_index];
+            solve_job(group_index, wavelength_index, cache_ptr, out);
         });
     }
 

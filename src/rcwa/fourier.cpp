@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -10,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 
 #ifdef RCWA_HAS_FFTW
 #include <fftw3.h>
@@ -81,12 +83,43 @@ std::size_t checked_square_size(std::size_t n, const char* context) {
     return n * n;
 }
 
+Matrix scalar_identity_matrix(Complex value, std::size_t n) {
+    Matrix out(n, n);
+    for (std::size_t i = 0; i < n; ++i) {
+        out.data()[i * n + i] = value;
+    }
+    return out;
+}
+
+Matrix reciprocal_scalar_identity_matrix(Complex value,
+                                         std::size_t n,
+                                         const char* context) {
+    if (std::abs(value) == Real{0.0}) {
+        throw std::runtime_error(std::string(context) + " is singular");
+    }
+    return scalar_identity_matrix(Complex{1.0, 0.0} / value, n);
+}
+
+void fill_uniform_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& blocks,
+                                const Tensor3& tensor,
+                                std::size_t n) {
+    for (std::size_t r = 0; r < 3; ++r) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            blocks[r][c] = scalar_identity_matrix(tensor(r, c), n);
+        }
+    }
+}
+
 std::vector<Complex> coeffs_for_binary(Real fill_factor,
                                        Complex ridge,
                                        Complex groove,
-                                       int N) {
+                                       int N,
+                                       Real center_offset_fraction) {
     if (fill_factor < 0.0 || fill_factor > 1.0) {
         throw std::invalid_argument("fill_factor must be in [0, 1]");
+    }
+    if (!std::isfinite(center_offset_fraction)) {
+        throw std::invalid_argument("binary grating center offset must be finite");
     }
     const int M = half_order(N);
     std::vector<Complex> coeffs(static_cast<std::size_t>(N));
@@ -98,44 +131,51 @@ std::vector<Complex> coeffs_for_binary(Real fill_factor,
             const Real x = pi * static_cast<Real>(p) * fill_factor;
             const Real sinc = std::sin(x) / (pi * static_cast<Real>(p));
             value = (ridge - groove) * sinc;
+            const Real phase = -two_pi * static_cast<Real>(p) * center_offset_fraction;
+            value *= std::exp(Complex{0.0, phase});
         }
         coeffs[static_cast<std::size_t>(p + M)] = value;
     }
     return coeffs;
 }
 
+void fill_li_q_uniform(std::array<std::array<Matrix, 3>, 3>& q,
+                       Matrix& zz_inverse,
+                       const Tensor3& tensor,
+                       std::size_t n,
+                       const char* zz_name) {
+    fill_uniform_tensor_blocks(q, tensor, n);
+    zz_inverse = reciprocal_scalar_identity_matrix(tensor(2, 2), n, zz_name);
+}
+
 void fill_li_eps_q_uniform(TensorFourierMatrices& out, const Tensor3& eps, int N) {
-    const auto c = [&](Complex value) {
-        return toeplitz_conv_matrix(fourier_coeffs_uniform(value, N));
-    };
-    out.li_eps_q[0][0] = c(eps(0, 0));
-    out.li_eps_q[0][1] = c(eps(0, 1));
-    out.li_eps_q[0][2] = c(eps(0, 2));
-    out.li_eps_q[1][0] = c(eps(1, 0));
-    out.li_eps_q[1][1] = c(eps(1, 1));
-    out.li_eps_q[1][2] = c(eps(1, 2));
-    out.li_eps_q[2][0] = c(eps(2, 0));
-    out.li_eps_q[2][1] = c(eps(2, 1));
-    out.li_eps_q[2][2] = c(eps(2, 2));
-    out.li_eps_q_zz_inverse = inverse(out.li_eps_q[2][2]);
+    fill_li_q_uniform(
+        out.li_eps_q,
+        out.li_eps_q_zz_inverse,
+        eps,
+        static_cast<std::size_t>(N),
+        "epsilon_zz");
 }
 
 void fill_li_eps_q_uniform(TensorFourierMatrices& out,
                            const Tensor3& eps,
                            const HarmonicBasis& basis) {
-    const auto c = [&](Complex value) {
-        return conv_matrix_2d(fourier_coeffs_uniform(value, 1), 1, 1, basis);
-    };
-    out.li_eps_q[0][0] = c(eps(0, 0));
-    out.li_eps_q[0][1] = c(eps(0, 1));
-    out.li_eps_q[0][2] = c(eps(0, 2));
-    out.li_eps_q[1][0] = c(eps(1, 0));
-    out.li_eps_q[1][1] = c(eps(1, 1));
-    out.li_eps_q[1][2] = c(eps(1, 2));
-    out.li_eps_q[2][0] = c(eps(2, 0));
-    out.li_eps_q[2][1] = c(eps(2, 1));
-    out.li_eps_q[2][2] = c(eps(2, 2));
-    out.li_eps_q_zz_inverse = inverse(out.li_eps_q[2][2]);
+    fill_li_q_uniform(out.li_eps_q, out.li_eps_q_zz_inverse, eps, basis.size(), "epsilon_zz");
+}
+
+void fill_li_mu_q_uniform(TensorFourierMatrices& out, const Tensor3& mu, int N) {
+    fill_li_q_uniform(
+        out.li_mu_q,
+        out.li_mu_q_zz_inverse,
+        mu,
+        static_cast<std::size_t>(N),
+        "mu_zz");
+}
+
+void fill_li_mu_q_uniform(TensorFourierMatrices& out,
+                          const Tensor3& mu,
+                          const HarmonicBasis& basis) {
+    fill_li_q_uniform(out.li_mu_q, out.li_mu_q_zz_inverse, mu, basis.size(), "mu_zz");
 }
 
 int convolution_coeff_count(int retained_count) {
@@ -163,8 +203,10 @@ std::vector<Complex> binary_composite(Real fill_factor,
                                       const Tensor3& a,
                                       const Tensor3& b,
                                       Complex (*fn)(const Tensor3&),
-                                      int N) {
-    return fourier_coeffs_binary_grating(fill_factor, fn(a), fn(b), N);
+                                      int N,
+                                      Real center_offset_fraction) {
+    return fourier_coeffs_binary_grating(
+        fill_factor, fn(a), fn(b), N, center_offset_fraction);
 }
 
 std::vector<Complex> lift_1d_coeffs_to_2d(const std::vector<Complex>& coeffs_1d,
@@ -193,10 +235,15 @@ Matrix lifted_binary_conv_matrix(Real fill_factor,
                                  int coeff_count_x,
                                  int coeff_count_y,
                                  int retained_count_x,
-                                 int retained_count_y) {
+                                 int retained_count_y,
+                                 Real center_offset_fraction) {
     const auto coeffs = lift_1d_coeffs_to_2d(
         fourier_coeffs_binary_grating(
-            fill_factor, component(ridge), component(groove), coeff_count_x),
+            fill_factor,
+            component(ridge),
+            component(groove),
+            coeff_count_x,
+            center_offset_fraction),
         coeff_count_x,
         coeff_count_y);
     return conv_matrix_2d(
@@ -204,54 +251,81 @@ Matrix lifted_binary_conv_matrix(Real fill_factor,
 }
 
 template <typename Conv>
-void fill_li_eps_q_from_convolution(TensorFourierMatrices& out, Conv&& conv) {
-    out.li_eps_q[0][0] = inverse(conv([](const Tensor3& e) {
+void fill_li_q_from_convolution(std::array<std::array<Matrix, 3>, 3>& q,
+                                Matrix& zz_inverse,
+                                Conv&& conv) {
+    q[0][0] = inverse(conv([](const Tensor3& e) {
         return Complex{1.0, 0.0} / e(0, 0);
     }));
-    out.li_eps_q[0][1] = out.li_eps_q[0][0] * conv([](const Tensor3& e) {
+    q[0][1] = q[0][0] * conv([](const Tensor3& e) {
         return e(0, 1) / e(0, 0);
     });
-    out.li_eps_q[0][2] = out.li_eps_q[0][0] * conv([](const Tensor3& e) {
+    q[0][2] = q[0][0] * conv([](const Tensor3& e) {
         return e(0, 2) / e(0, 0);
     });
-    out.li_eps_q[1][0] = conv([](const Tensor3& e) {
+    q[1][0] = conv([](const Tensor3& e) {
         return e(1, 0) / e(0, 0);
-    }) * out.li_eps_q[0][0];
-    out.li_eps_q[2][0] = conv([](const Tensor3& e) {
+    }) * q[0][0];
+    q[2][0] = conv([](const Tensor3& e) {
         return e(2, 0) / e(0, 0);
-    }) * out.li_eps_q[0][0];
+    }) * q[0][0];
 
     const Matrix c21 = conv([](const Tensor3& e) { return e(1, 0) / e(0, 0); });
     const Matrix c31 = conv([](const Tensor3& e) { return e(2, 0) / e(0, 0); });
     const Matrix c12 = conv([](const Tensor3& e) { return e(0, 1) / e(0, 0); });
     const Matrix c13 = conv([](const Tensor3& e) { return e(0, 2) / e(0, 0); });
 
-    out.li_eps_q[1][1] = c21 * out.li_eps_q[0][0] * c12 + conv([](const Tensor3& e) {
+    q[1][1] = c21 * q[0][0] * c12 + conv([](const Tensor3& e) {
         return e(1, 1) - e(1, 0) * e(0, 1) / e(0, 0);
     });
-    out.li_eps_q[1][2] = c21 * out.li_eps_q[0][0] * c13 + conv([](const Tensor3& e) {
+    q[1][2] = c21 * q[0][0] * c13 + conv([](const Tensor3& e) {
         return e(1, 2) - e(1, 0) * e(0, 2) / e(0, 0);
     });
-    out.li_eps_q[2][1] = c31 * out.li_eps_q[0][0] * c12 + conv([](const Tensor3& e) {
+    q[2][1] = c31 * q[0][0] * c12 + conv([](const Tensor3& e) {
         return e(2, 1) - e(2, 0) * e(0, 1) / e(0, 0);
     });
-    out.li_eps_q[2][2] = c31 * out.li_eps_q[0][0] * c13 + conv([](const Tensor3& e) {
+    q[2][2] = c31 * q[0][0] * c13 + conv([](const Tensor3& e) {
         return e(2, 2) - e(2, 0) * e(0, 2) / e(0, 0);
     });
-    out.li_eps_q_zz_inverse = inverse(out.li_eps_q[2][2]);
+    zz_inverse = inverse(q[2][2]);
+}
+
+template <typename Conv>
+void fill_li_eps_q_from_convolution(TensorFourierMatrices& out, Conv&& conv) {
+    fill_li_q_from_convolution(out.li_eps_q, out.li_eps_q_zz_inverse, std::forward<Conv>(conv));
+}
+
+template <typename Conv>
+void fill_li_mu_q_from_convolution(TensorFourierMatrices& out, Conv&& conv) {
+    fill_li_q_from_convolution(out.li_mu_q, out.li_mu_q_zz_inverse, std::forward<Conv>(conv));
 }
 
 void fill_li_eps_q_binary(TensorFourierMatrices& out,
                           Real fill_factor,
                           const Tensor3& ridge,
                           const Tensor3& groove,
-                          int N) {
+                          int N,
+                          Real center_offset_fraction) {
     const int Nc = convolution_coeff_count(N);
     auto conv = [&](Complex (*fn)(const Tensor3&)) {
         return toeplitz_conv_matrix(
-            binary_composite(fill_factor, ridge, groove, fn, Nc), N);
+            binary_composite(fill_factor, ridge, groove, fn, Nc, center_offset_fraction), N);
     };
     fill_li_eps_q_from_convolution(out, conv);
+}
+
+void fill_li_mu_q_binary(TensorFourierMatrices& out,
+                         Real fill_factor,
+                         const Tensor3& ridge,
+                         const Tensor3& groove,
+                         int N,
+                         Real center_offset_fraction) {
+    const int Nc = convolution_coeff_count(N);
+    auto conv = [&](Complex (*fn)(const Tensor3&)) {
+        return toeplitz_conv_matrix(
+            binary_composite(fill_factor, ridge, groove, fn, Nc, center_offset_fraction), N);
+    };
+    fill_li_mu_q_from_convolution(out, conv);
 }
 
 void fill_li_eps_q_binary_2d(TensorFourierMatrices& out,
@@ -259,7 +333,8 @@ void fill_li_eps_q_binary_2d(TensorFourierMatrices& out,
                              const Tensor3& ridge,
                              const Tensor3& groove,
                              int retained_count_x,
-                             int retained_count_y) {
+                             int retained_count_y,
+                             Real center_offset_fraction) {
     const int coeff_count_x = convolution_coeff_count(retained_count_x);
     const int coeff_count_y = convolution_coeff_count(retained_count_y);
     auto conv = [&](Complex (*component)(const Tensor3&)) {
@@ -271,9 +346,34 @@ void fill_li_eps_q_binary_2d(TensorFourierMatrices& out,
             coeff_count_x,
             coeff_count_y,
             retained_count_x,
-            retained_count_y);
+            retained_count_y,
+            center_offset_fraction);
     };
     fill_li_eps_q_from_convolution(out, conv);
+}
+
+void fill_li_mu_q_binary_2d(TensorFourierMatrices& out,
+                            Real fill_factor,
+                            const Tensor3& ridge,
+                            const Tensor3& groove,
+                            int retained_count_x,
+                            int retained_count_y,
+                            Real center_offset_fraction) {
+    const int coeff_count_x = convolution_coeff_count(retained_count_x);
+    const int coeff_count_y = convolution_coeff_count(retained_count_y);
+    auto conv = [&](Complex (*component)(const Tensor3&)) {
+        return lifted_binary_conv_matrix(
+            fill_factor,
+            ridge,
+            groove,
+            component,
+            coeff_count_x,
+            coeff_count_y,
+            retained_count_x,
+            retained_count_y,
+            center_offset_fraction);
+    };
+    fill_li_mu_q_from_convolution(out, conv);
 }
 
 std::vector<Complex> tensor_component_samples(const std::vector<Tensor3>& samples,
@@ -301,6 +401,22 @@ bool all_scalar_tensors(const std::vector<Tensor3>& samples,
         if (values != nullptr) {
             values->push_back(value);
         }
+    }
+    return true;
+}
+
+bool tensor_samples_are_constant(const std::vector<Tensor3>& samples, Tensor3* value) {
+    if (samples.empty()) {
+        return false;
+    }
+    const Tensor3 first = samples.front();
+    for (const auto& sample : samples) {
+        if (sample.v != first.v) {
+            return false;
+        }
+    }
+    if (value != nullptr) {
+        *value = first;
     }
     return true;
 }
@@ -339,6 +455,20 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
             "2D tensor sample sizes must equal sample_count_x * sample_count_y");
     }
 
+    Tensor3 eps_uniform;
+    Tensor3 mu_uniform;
+    if (tensor_samples_are_constant(eps_samples, &eps_uniform) &&
+        tensor_samples_are_constant(mu_samples, &mu_uniform)) {
+        TensorFourierMatrices out;
+        fill_uniform_tensor_blocks(out.eps, eps_uniform, retained_size);
+        fill_uniform_tensor_blocks(out.mu, mu_uniform, retained_size);
+        fill_li_q_uniform(
+            out.li_eps_q, out.li_eps_q_zz_inverse, eps_uniform, retained_size, "epsilon_zz");
+        fill_li_q_uniform(
+            out.li_mu_q, out.li_mu_q_zz_inverse, mu_uniform, retained_size, "mu_zz");
+        return out;
+    }
+
     std::vector<Complex> eps_scalar_samples;
     std::vector<Complex> mu_scalar_samples;
     if (all_scalar_tensors(eps_samples, &eps_scalar_samples) &&
@@ -362,6 +492,8 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
         fill_isotropic_tensor_blocks(out.mu, mu_conv, retained_size);
         fill_isotropic_tensor_blocks(out.li_eps_q, eps_conv, retained_size);
         out.li_eps_q_zz_inverse = inverse(eps_conv);
+        fill_isotropic_tensor_blocks(out.li_mu_q, mu_conv, retained_size);
+        out.li_mu_q_zz_inverse = inverse(mu_conv);
         return out;
     }
 
@@ -383,9 +515,11 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
             out.eps[r][c] = conv_matrix(eps_coeffs);
             out.mu[r][c] = conv_matrix(mu_coeffs);
             out.li_eps_q[r][c] = out.eps[r][c];
+            out.li_mu_q[r][c] = out.mu[r][c];
         }
     }
     out.li_eps_q_zz_inverse = inverse(out.li_eps_q[2][2]);
+    out.li_mu_q_zz_inverse = inverse(out.li_mu_q[2][2]);
     return out;
 }
 
@@ -695,8 +829,14 @@ std::vector<Complex> fourier_coeffs_binary_grating(
     Real fill_factor,
     Complex eps_ridge,
     Complex eps_groove,
-    int num_harmonics) {
-    return coeffs_for_binary(fill_factor, eps_ridge, eps_groove, num_harmonics);
+    int num_harmonics,
+    Real center_offset_fraction) {
+    return coeffs_for_binary(
+        fill_factor,
+        eps_ridge,
+        eps_groove,
+        num_harmonics,
+        center_offset_fraction);
 }
 
 std::vector<Complex> fourier_coeffs_from_samples(
@@ -999,13 +1139,11 @@ TensorFourierMatrices tensor_fourier_matrices_uniform(
     const Tensor3& mu,
     int N) {
     TensorFourierMatrices out;
-    for (std::size_t r = 0; r < 3; ++r) {
-        for (std::size_t c = 0; c < 3; ++c) {
-            out.eps[r][c] = toeplitz_conv_matrix(fourier_coeffs_uniform(eps(r, c), N));
-            out.mu[r][c] = toeplitz_conv_matrix(fourier_coeffs_uniform(mu(r, c), N));
-        }
-    }
+    const auto size = static_cast<std::size_t>(N);
+    fill_uniform_tensor_blocks(out.eps, eps, size);
+    fill_uniform_tensor_blocks(out.mu, mu, size);
     fill_li_eps_q_uniform(out, eps, N);
+    fill_li_mu_q_uniform(out, mu, N);
     return out;
 }
 
@@ -1014,16 +1152,10 @@ TensorFourierMatrices tensor_fourier_matrices_uniform(
     const Tensor3& mu,
     const HarmonicBasis& basis) {
     TensorFourierMatrices out;
-    const auto conv_uniform = [&](Complex value) {
-        return conv_matrix_2d(fourier_coeffs_uniform(value, 1), 1, 1, basis);
-    };
-    for (std::size_t r = 0; r < 3; ++r) {
-        for (std::size_t c = 0; c < 3; ++c) {
-            out.eps[r][c] = conv_uniform(eps(r, c));
-            out.mu[r][c] = conv_uniform(mu(r, c));
-        }
-    }
+    fill_uniform_tensor_blocks(out.eps, eps, basis.size());
+    fill_uniform_tensor_blocks(out.mu, mu, basis.size());
     fill_li_eps_q_uniform(out, eps, basis);
+    fill_li_mu_q_uniform(out, mu, basis);
     return out;
 }
 
@@ -1033,20 +1165,32 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating(
     const Tensor3& eps_groove,
     const Tensor3& mu_ridge,
     const Tensor3& mu_groove,
-    int N) {
+    int N,
+    Real center_offset_fraction) {
     TensorFourierMatrices out;
     const int Nc = convolution_coeff_count(N);
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
             out.eps[r][c] = toeplitz_conv_matrix(
-                fourier_coeffs_binary_grating(fill_factor, eps_ridge(r, c), eps_groove(r, c), Nc),
+                fourier_coeffs_binary_grating(
+                    fill_factor,
+                    eps_ridge(r, c),
+                    eps_groove(r, c),
+                    Nc,
+                    center_offset_fraction),
                 N);
             out.mu[r][c] = toeplitz_conv_matrix(
-                fourier_coeffs_binary_grating(fill_factor, mu_ridge(r, c), mu_groove(r, c), Nc),
+                fourier_coeffs_binary_grating(
+                    fill_factor,
+                    mu_ridge(r, c),
+                    mu_groove(r, c),
+                    Nc,
+                    center_offset_fraction),
                 N);
         }
     }
-    fill_li_eps_q_binary(out, fill_factor, eps_ridge, eps_groove, N);
+    fill_li_eps_q_binary(out, fill_factor, eps_ridge, eps_groove, N, center_offset_fraction);
+    fill_li_mu_q_binary(out, fill_factor, mu_ridge, mu_groove, N, center_offset_fraction);
     return out;
 }
 
@@ -1057,7 +1201,8 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating_2d(
     const Tensor3& mu_ridge,
     const Tensor3& mu_groove,
     int retained_count_x,
-    int retained_count_y) {
+    int retained_count_y,
+    Real center_offset_fraction) {
     const int coeff_count_x = convolution_coeff_count(retained_count_x);
     const int coeff_count_y = convolution_coeff_count(retained_count_y);
 
@@ -1066,12 +1211,20 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating_2d(
         for (std::size_t c = 0; c < 3; ++c) {
             const auto eps_coeffs = lift_1d_coeffs_to_2d(
                 fourier_coeffs_binary_grating(
-                    fill_factor, eps_ridge(r, c), eps_groove(r, c), coeff_count_x),
+                    fill_factor,
+                    eps_ridge(r, c),
+                    eps_groove(r, c),
+                    coeff_count_x,
+                    center_offset_fraction),
                 coeff_count_x,
                 coeff_count_y);
             const auto mu_coeffs = lift_1d_coeffs_to_2d(
                 fourier_coeffs_binary_grating(
-                    fill_factor, mu_ridge(r, c), mu_groove(r, c), coeff_count_x),
+                    fill_factor,
+                    mu_ridge(r, c),
+                    mu_groove(r, c),
+                    coeff_count_x,
+                    center_offset_fraction),
                 coeff_count_x,
                 coeff_count_y);
             out.eps[r][c] = conv_matrix_2d(
@@ -1087,10 +1240,25 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating_2d(
                 retained_count_x,
                 retained_count_y);
             out.li_eps_q[r][c] = out.eps[r][c];
+            out.li_mu_q[r][c] = out.mu[r][c];
         }
     }
     fill_li_eps_q_binary_2d(
-        out, fill_factor, eps_ridge, eps_groove, retained_count_x, retained_count_y);
+        out,
+        fill_factor,
+        eps_ridge,
+        eps_groove,
+        retained_count_x,
+        retained_count_y,
+        center_offset_fraction);
+    fill_li_mu_q_binary_2d(
+        out,
+        fill_factor,
+        mu_ridge,
+        mu_groove,
+        retained_count_x,
+        retained_count_y,
+        center_offset_fraction);
     return out;
 }
 
@@ -1098,18 +1266,46 @@ void fill_li_eps_q_binary(TensorFourierMatrices& out,
                           Real fill_factor,
                           const Tensor3& ridge,
                           const Tensor3& groove,
-                          const HarmonicBasis& basis) {
+                          const HarmonicBasis& basis,
+                          Real center_offset_fraction) {
     const int coeff_count_x = coeff_count_for_span(2 * basis.order_x);
     const int coeff_count_y = coeff_count_for_span(2 * basis.order_y);
     auto conv = [&](Complex (*component)(const Tensor3&)) {
         const auto coeffs = lift_1d_coeffs_to_2d(
             fourier_coeffs_binary_grating(
-                fill_factor, component(ridge), component(groove), coeff_count_x),
+                fill_factor,
+                component(ridge),
+                component(groove),
+                coeff_count_x,
+                center_offset_fraction),
             coeff_count_x,
             coeff_count_y);
         return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
     };
     fill_li_eps_q_from_convolution(out, conv);
+}
+
+void fill_li_mu_q_binary(TensorFourierMatrices& out,
+                         Real fill_factor,
+                         const Tensor3& ridge,
+                         const Tensor3& groove,
+                         const HarmonicBasis& basis,
+                         Real center_offset_fraction) {
+    const int coeff_count_x = coeff_count_for_span(2 * basis.order_x);
+    const int coeff_count_y = coeff_count_for_span(2 * basis.order_y);
+    auto conv = [&](Complex (*component)(const Tensor3&)) {
+        const auto coeffs = lift_1d_coeffs_to_2d(
+            fourier_coeffs_binary_grating(
+                fill_factor,
+                component(ridge),
+                component(groove),
+                coeff_count_x,
+                center_offset_fraction),
+            coeff_count_x,
+            coeff_count_y);
+        return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
+    };
+    fill_li_mu_q_from_convolution(out, conv);
 }
 
 TensorFourierMatrices tensor_fourier_matrices_binary_grating(
@@ -1118,7 +1314,8 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating(
     const Tensor3& eps_groove,
     const Tensor3& mu_ridge,
     const Tensor3& mu_groove,
-    const HarmonicBasis& basis) {
+    const HarmonicBasis& basis,
+    Real center_offset_fraction) {
     const int coeff_count_x = coeff_count_for_span(2 * basis.order_x);
     const int coeff_count_y = coeff_count_for_span(2 * basis.order_y);
 
@@ -1127,20 +1324,32 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating(
         for (std::size_t c = 0; c < 3; ++c) {
             const auto eps_coeffs = lift_1d_coeffs_to_2d(
                 fourier_coeffs_binary_grating(
-                    fill_factor, eps_ridge(r, c), eps_groove(r, c), coeff_count_x),
+                    fill_factor,
+                    eps_ridge(r, c),
+                    eps_groove(r, c),
+                    coeff_count_x,
+                    center_offset_fraction),
                 coeff_count_x,
                 coeff_count_y);
             const auto mu_coeffs = lift_1d_coeffs_to_2d(
                 fourier_coeffs_binary_grating(
-                    fill_factor, mu_ridge(r, c), mu_groove(r, c), coeff_count_x),
+                    fill_factor,
+                    mu_ridge(r, c),
+                    mu_groove(r, c),
+                    coeff_count_x,
+                    center_offset_fraction),
                 coeff_count_x,
                 coeff_count_y);
             out.eps[r][c] = conv_matrix_2d(eps_coeffs, coeff_count_x, coeff_count_y, basis);
             out.mu[r][c] = conv_matrix_2d(mu_coeffs, coeff_count_x, coeff_count_y, basis);
             out.li_eps_q[r][c] = out.eps[r][c];
+            out.li_mu_q[r][c] = out.mu[r][c];
         }
     }
-    fill_li_eps_q_binary(out, fill_factor, eps_ridge, eps_groove, basis);
+    fill_li_eps_q_binary(
+        out, fill_factor, eps_ridge, eps_groove, basis, center_offset_fraction);
+    fill_li_mu_q_binary(
+        out, fill_factor, mu_ridge, mu_groove, basis, center_offset_fraction);
     return out;
 }
 

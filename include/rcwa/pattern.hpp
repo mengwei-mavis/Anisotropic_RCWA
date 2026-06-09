@@ -71,8 +71,14 @@ using PrecomputedPeriodicLayer2DPtr = std::shared_ptr<const PrecomputedPeriodicL
 
 [[nodiscard]] bool point_inside_region(const PatternRegion& region, Real x_um, Real y_um);
 [[nodiscard]] int recommended_pattern_sample_count(const HarmonicBasis& basis);
+[[nodiscard]] int recommended_pattern_sample_count(const PatternedLayer2D& layer,
+                                                   const HarmonicBasis& basis,
+                                                   Real wavelength_um);
 [[nodiscard]] PeriodicLayer2D sample_patterned_layer_2d(const PatternedLayer2D& layer,
                                                         const HarmonicBasis& basis);
+[[nodiscard]] PeriodicLayer2D sample_patterned_layer_2d(const PatternedLayer2D& layer,
+                                                        const HarmonicBasis& basis,
+                                                        Real wavelength_um);
 [[nodiscard]] TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
