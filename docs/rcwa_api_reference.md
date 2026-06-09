@@ -325,6 +325,12 @@ sampled boundary contains tensor epsilon or tensor mu material, the default is
 raised to at least `max(16 * max(order_x, order_y) + 1, 129)`. Explicit
 `SetLayerSampleGrid` values always take precedence.
 
+Fourier factorization is selected in the backend from the retained harmonic
+basis and material tensors. The Python-facing setup still asks for
+`Harmonics=N` or `Orders=(Nx, Ny)`; non-magnetic scalar patterned layers keep a
+uniform `mu` factorization block internally instead of rebuilding redundant
+`mu` Fourier matrices.
+
 ### Python Stack Setup
 
 ```python

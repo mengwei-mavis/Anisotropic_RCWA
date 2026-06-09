@@ -86,6 +86,18 @@ void require_matrix_close(const rcwa::Matrix& a,
     }
 }
 
+void require_scalar_identity_matrix(const rcwa::Matrix& m,
+                                    rcwa::Complex value,
+                                    double margin) {
+    REQUIRE(m.rows() == m.cols());
+    for (std::size_t r = 0; r < m.rows(); ++r) {
+        for (std::size_t c = 0; c < m.cols(); ++c) {
+            const rcwa::Complex expected = r == c ? value : rcwa::Complex{};
+            REQUIRE(std::abs(m(r, c) - expected) <= margin);
+        }
+    }
+}
+
 std::pair<double, double> circular_zero_order_totals(const rcwa::SParameterResult& s,
                                                      bool left_handed) {
     using C = std::complex<double>;
@@ -1966,6 +1978,45 @@ TEST_CASE("sampled 2D periodic layers are finite and match uniform limit") {
     REQUIRE(rpre.T_total == Catch::Approx(rp.T_total).margin(1e-10));
 }
 
+TEST_CASE("non-magnetic sampled layers keep uniform mu factorization blocks") {
+    using namespace rcwa;
+
+    const auto basis = make_harmonic_basis_orders(2, 2, LatticeTruncation::Parallelogramic);
+    PeriodicLayer2D sampled;
+    sampled.sample_count_x = 9;
+    sampled.sample_count_y = 9;
+    sampled.period_x_um = 1.0;
+    sampled.period_y_um = 1.0;
+    sampled.thickness_um = 0.2;
+    sampled.cells.reserve(81);
+    for (int iy = 0; iy < sampled.sample_count_y; ++iy) {
+        for (int ix = 0; ix < sampled.sample_count_x; ++ix) {
+            sampled.cells.push_back((ix == iy || ix + iy == 8)
+                ? Material::constant("hi", {3.61, 0.0})
+                : Material::vacuum());
+        }
+    }
+
+    std::vector<Tensor3> eps_samples(sampled.cells.size());
+    std::vector<Tensor3> mu_samples(sampled.cells.size());
+    for (std::size_t i = 0; i < sampled.cells.size(); ++i) {
+        const auto [eps, mu] = sampled.cells[i].tensors(0.9);
+        eps_samples[i] = eps;
+        mu_samples[i] = mu;
+    }
+    const TensorFourierMatrices tensors = tensor_fourier_matrices_from_samples_2d(
+        eps_samples,
+        mu_samples,
+        sampled.sample_count_x,
+        sampled.sample_count_y,
+        basis);
+
+    REQUIRE(max_abs(tensors.eps[0][0] - tensors.mu[0][0]) > 1e-3);
+    require_scalar_identity_matrix(tensors.mu[0][0], {1.0, 0.0}, 1e-12);
+    require_scalar_identity_matrix(tensors.li_mu_q[0][0], {1.0, 0.0}, 1e-12);
+    require_scalar_identity_matrix(tensors.li_mu_q_zz_inverse, {1.0, 0.0}, 1e-12);
+}
+
 TEST_CASE("library patterned 2D layers parse simple regions") {
     using namespace rcwa;
 
@@ -1991,6 +2042,8 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
     const double expected_rectangle_average_eps = 1.0 + (2.25 - 1.0) * rectangle_fill;
     REQUIRE(std::real(precomputed.tensors.eps[0][0](zero_order, zero_order)) ==
             Catch::Approx(expected_rectangle_average_eps).margin(1e-12));
+    require_scalar_identity_matrix(precomputed.tensors.mu[0][0], {1.0, 0.0}, 1e-12);
+    require_scalar_identity_matrix(precomputed.tensors.li_mu_q_zz_inverse, {1.0, 0.0}, 1e-12);
 
     RcwaSolver solver;
     solver.set_wavelength(0.8);

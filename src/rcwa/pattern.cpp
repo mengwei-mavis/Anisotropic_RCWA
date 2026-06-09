@@ -374,6 +374,37 @@ std::size_t local_coeff_index_2d(int p, int q, int coeff_count_x, int coeff_coun
     return static_cast<std::size_t>((q + span_y) * coeff_count_x + (p + span_x));
 }
 
+Matrix scalar_identity_matrix(Complex value, std::size_t n) {
+    Matrix out(n, n);
+    for (std::size_t i = 0; i < n; ++i) {
+        out(i, i) = value;
+    }
+    return out;
+}
+
+bool complex_close(Complex a, Complex b, Real tol = Real{1e-12}) {
+    const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
+    return std::abs(a - b) <= tol * scale;
+}
+
+template <typename CoeffFn>
+Matrix scalar_convolution_from_coefficients(const HarmonicBasis& basis, CoeffFn&& coeff_fn) {
+    const int coeff_count_x = 4 * basis.order_x + 1;
+    const int coeff_count_y = 4 * basis.order_y + 1;
+    const int span_x = (coeff_count_x - 1) / 2;
+    const int span_y = (coeff_count_y - 1) / 2;
+    std::vector<Complex> coeffs(
+        static_cast<std::size_t>(coeff_count_x * coeff_count_y),
+        Complex{});
+    for (int q = -span_y; q <= span_y; ++q) {
+        for (int p = -span_x; p <= span_x; ++p) {
+            coeffs[local_coeff_index_2d(p, q, coeff_count_x, coeff_count_y)] =
+                coeff_fn(p, q);
+        }
+    }
+    return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
+}
+
 struct ScalarRegionValue {
     const PatternRegion* region{};
     Complex value{};
@@ -876,16 +907,12 @@ Matrix scalar_rectangle_with_rectangle_convolution(const HarmonicBasis& basis,
                                                    Complex background,
                                                    Complex outer_value,
                                                    Complex inner_value) {
-    Matrix out(basis.size(), basis.size());
-    for (std::size_t r = 0; r < basis.orders.size(); ++r) {
-        for (std::size_t c = 0; c < basis.orders.size(); ++c) {
-            const int dm = basis.orders[r].m - basis.orders[c].m;
-            const int dn = basis.orders[r].n - basis.orders[c].n;
-            Complex value{};
-            if (dm == 0 && dn == 0) {
-                value = background;
-            }
-            value += (outer_value - background) * rectangle_indicator_coefficient(
+    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+        Complex value{};
+        if (dm == 0 && dn == 0) {
+            value = background;
+        }
+        value += (outer_value - background) * rectangle_indicator_coefficient(
                 dm,
                 dn,
                 period_x_um,
@@ -895,7 +922,7 @@ Matrix scalar_rectangle_with_rectangle_convolution(const HarmonicBasis& basis,
                 outer_rectangle.angle_deg,
                 outer_rectangle.halfwidth_x_um,
                 outer_rectangle.halfwidth_y_um);
-            value += (inner_value - outer_value) * rectangle_indicator_coefficient(
+        value += (inner_value - outer_value) * rectangle_indicator_coefficient(
                 dm,
                 dn,
                 period_x_um,
@@ -905,10 +932,8 @@ Matrix scalar_rectangle_with_rectangle_convolution(const HarmonicBasis& basis,
                 inner_rectangle.angle_deg,
                 inner_rectangle.halfwidth_x_um,
                 inner_rectangle.halfwidth_y_um);
-            out(r, c) = value;
-        }
-    }
-    return out;
+        return value;
+    });
 }
 
 bool axis_aligned_rectangle_intersection(const PatternRegion& a,
@@ -954,13 +979,9 @@ Matrix scalar_same_value_rectangle_union_convolution(const HarmonicBasis& basis,
                                                      const PatternRegion* intersection,
                                                      Complex background,
                                                      Complex inclusion) {
-    Matrix out(basis.size(), basis.size());
-    for (std::size_t r = 0; r < basis.orders.size(); ++r) {
-        for (std::size_t c = 0; c < basis.orders.size(); ++c) {
-            const int dm = basis.orders[r].m - basis.orders[c].m;
-            const int dn = basis.orders[r].n - basis.orders[c].n;
-            Complex indicator =
-                rectangle_indicator_coefficient(
+    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+        Complex indicator =
+            rectangle_indicator_coefficient(
                     dm,
                     dn,
                     period_x_um,
@@ -970,7 +991,7 @@ Matrix scalar_same_value_rectangle_union_convolution(const HarmonicBasis& basis,
                     first.angle_deg,
                     first.halfwidth_x_um,
                     first.halfwidth_y_um) +
-                rectangle_indicator_coefficient(
+            rectangle_indicator_coefficient(
                     dm,
                     dn,
                     period_x_um,
@@ -980,8 +1001,8 @@ Matrix scalar_same_value_rectangle_union_convolution(const HarmonicBasis& basis,
                     second.angle_deg,
                     second.halfwidth_x_um,
                     second.halfwidth_y_um);
-            if (intersection != nullptr) {
-                indicator -= rectangle_indicator_coefficient(
+        if (intersection != nullptr) {
+            indicator -= rectangle_indicator_coefficient(
                     dm,
                     dn,
                     period_x_um,
@@ -991,17 +1012,15 @@ Matrix scalar_same_value_rectangle_union_convolution(const HarmonicBasis& basis,
                     intersection->angle_deg,
                     intersection->halfwidth_x_um,
                     intersection->halfwidth_y_um);
-            }
-
-            Complex value{};
-            if (dm == 0 && dn == 0) {
-                value = background;
-            }
-            value += (inclusion - background) * indicator;
-            out(r, c) = value;
         }
-    }
-    return out;
+
+        Complex value{};
+        if (dm == 0 && dn == 0) {
+            value = background;
+        }
+        value += (inclusion - background) * indicator;
+        return value;
+    });
 }
 
 Matrix scalar_same_value_disjoint_rectangles_convolution(
@@ -1011,14 +1030,10 @@ Matrix scalar_same_value_disjoint_rectangles_convolution(
     const std::vector<const PatternRegion*>& rectangles,
     Complex background,
     Complex inclusion) {
-    Matrix out(basis.size(), basis.size());
-    for (std::size_t r = 0; r < basis.orders.size(); ++r) {
-        for (std::size_t c = 0; c < basis.orders.size(); ++c) {
-            const int dm = basis.orders[r].m - basis.orders[c].m;
-            const int dn = basis.orders[r].n - basis.orders[c].n;
-            Complex indicator{};
-            for (const PatternRegion* rectangle : rectangles) {
-                indicator += rectangle_indicator_coefficient(
+    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+        Complex indicator{};
+        for (const PatternRegion* rectangle : rectangles) {
+            indicator += rectangle_indicator_coefficient(
                     dm,
                     dn,
                     period_x_um,
@@ -1028,17 +1043,15 @@ Matrix scalar_same_value_disjoint_rectangles_convolution(
                     rectangle->angle_deg,
                     rectangle->halfwidth_x_um,
                     rectangle->halfwidth_y_um);
-            }
-
-            Complex value{};
-            if (dm == 0 && dn == 0) {
-                value = background;
-            }
-            value += (inclusion - background) * indicator;
-            out(r, c) = value;
         }
-    }
-    return out;
+
+        Complex value{};
+        if (dm == 0 && dn == 0) {
+            value = background;
+        }
+        value += (inclusion - background) * indicator;
+        return value;
+    });
 }
 
 Matrix scalar_circle_with_circle_convolution(const HarmonicBasis& basis,
@@ -1049,16 +1062,12 @@ Matrix scalar_circle_with_circle_convolution(const HarmonicBasis& basis,
                                              Complex background,
                                              Complex outer_value,
                                              Complex inner_value) {
-    Matrix out(basis.size(), basis.size());
-    for (std::size_t r = 0; r < basis.orders.size(); ++r) {
-        for (std::size_t c = 0; c < basis.orders.size(); ++c) {
-            const int dm = basis.orders[r].m - basis.orders[c].m;
-            const int dn = basis.orders[r].n - basis.orders[c].n;
-            Complex value{};
-            if (dm == 0 && dn == 0) {
-                value = background;
-            }
-            value += (outer_value - background) * disk_indicator_coefficient(
+    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+        Complex value{};
+        if (dm == 0 && dn == 0) {
+            value = background;
+        }
+        value += (outer_value - background) * disk_indicator_coefficient(
                 dm,
                 dn,
                 period_x_um,
@@ -1066,7 +1075,7 @@ Matrix scalar_circle_with_circle_convolution(const HarmonicBasis& basis,
                 outer_circle.radius_um,
                 outer_circle.center.x,
                 outer_circle.center.y);
-            value += (inner_value - outer_value) * disk_indicator_coefficient(
+        value += (inner_value - outer_value) * disk_indicator_coefficient(
                 dm,
                 dn,
                 period_x_um,
@@ -1074,10 +1083,8 @@ Matrix scalar_circle_with_circle_convolution(const HarmonicBasis& basis,
                 inner_circle.radius_um,
                 inner_circle.center.x,
                 inner_circle.center.y);
-            out(r, c) = value;
-        }
-    }
-    return out;
+        return value;
+    });
 }
 
 Matrix scalar_rectangle_with_circle_convolution(const HarmonicBasis& basis,
@@ -1088,16 +1095,12 @@ Matrix scalar_rectangle_with_circle_convolution(const HarmonicBasis& basis,
                                                 Complex background,
                                                 Complex rectangle_value,
                                                 Complex circle_value) {
-    Matrix out(basis.size(), basis.size());
-    for (std::size_t r = 0; r < basis.orders.size(); ++r) {
-        for (std::size_t c = 0; c < basis.orders.size(); ++c) {
-            const int dm = basis.orders[r].m - basis.orders[c].m;
-            const int dn = basis.orders[r].n - basis.orders[c].n;
-            Complex value{};
-            if (dm == 0 && dn == 0) {
-                value = background;
-            }
-            value += (rectangle_value - background) * rectangle_indicator_coefficient(
+    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+        Complex value{};
+        if (dm == 0 && dn == 0) {
+            value = background;
+        }
+        value += (rectangle_value - background) * rectangle_indicator_coefficient(
                 dm,
                 dn,
                 period_x_um,
@@ -1107,7 +1110,7 @@ Matrix scalar_rectangle_with_circle_convolution(const HarmonicBasis& basis,
                 rectangle.angle_deg,
                 rectangle.halfwidth_x_um,
                 rectangle.halfwidth_y_um);
-            value += (circle_value - rectangle_value) * disk_indicator_coefficient(
+        value += (circle_value - rectangle_value) * disk_indicator_coefficient(
                 dm,
                 dn,
                 period_x_um,
@@ -1115,10 +1118,8 @@ Matrix scalar_rectangle_with_circle_convolution(const HarmonicBasis& basis,
                 circle.radius_um,
                 circle.center.x,
                 circle.center.y);
-            out(r, c) = value;
-        }
-    }
-    return out;
+        return value;
+    });
 }
 
 void fill_isotropic_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& blocks,
@@ -1141,6 +1142,37 @@ void fill_tensor_blocks_from_scalar_shapes(TensorFourierMatrices& tensors,
     tensors.li_eps_q_zz_inverse = inverse(eps_conv);
     fill_isotropic_tensor_blocks(tensors.li_mu_q, mu_conv, mu_conv.rows());
     tensors.li_mu_q_zz_inverse = inverse(mu_conv);
+}
+
+void fill_tensor_blocks_from_scalar_shapes_uniform_mu(TensorFourierMatrices& tensors,
+                                                      const Matrix& eps_conv,
+                                                      Complex mu) {
+    if (std::abs(mu) == Real{0.0}) {
+        throw std::runtime_error("uniform scalar mu block is singular");
+    }
+    const std::size_t n = eps_conv.rows();
+    const Matrix mu_identity = scalar_identity_matrix(mu, n);
+    const Matrix inv_mu_identity = scalar_identity_matrix(Complex{1.0, 0.0} / mu, n);
+    fill_isotropic_tensor_blocks(tensors.eps, eps_conv, n);
+    fill_isotropic_tensor_blocks(tensors.mu, mu_identity, n);
+    fill_isotropic_tensor_blocks(tensors.li_eps_q, eps_conv, n);
+    tensors.li_eps_q_zz_inverse = inverse(eps_conv);
+    fill_isotropic_tensor_blocks(tensors.li_mu_q, mu_identity, n);
+    tensors.li_mu_q_zz_inverse = inv_mu_identity;
+}
+
+template <typename MuConvFn>
+TensorFourierMatrices scalar_shape_tensors(const Matrix& eps_conv,
+                                           bool has_uniform_mu,
+                                           Complex uniform_mu,
+                                           MuConvFn&& mu_conv_fn) {
+    TensorFourierMatrices tensors;
+    if (has_uniform_mu) {
+        fill_tensor_blocks_from_scalar_shapes_uniform_mu(tensors, eps_conv, uniform_mu);
+    } else {
+        fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv_fn());
+    }
+    return tensors;
 }
 
 struct Interval1D {
@@ -1266,8 +1298,6 @@ bool try_full_height_binary_lamellar_rectangles(const PatternedLayer2D& layer,
     const int coeff_count_y = 4 * basis.order_y + 1;
     const auto eps_coeffs = interval_coefficients_2d(
         intervals, layer.period_x_um, coeff_count_x, coeff_count_y, eps_background, eps_inclusion);
-    const auto mu_coeffs = interval_coefficients_2d(
-        intervals, layer.period_x_um, coeff_count_x, coeff_count_y, mu_background, mu_inclusion);
     const auto inv_eps_coeffs = interval_coefficients_2d(
         intervals,
         layer.period_x_um,
@@ -1275,23 +1305,12 @@ bool try_full_height_binary_lamellar_rectangles(const PatternedLayer2D& layer,
         coeff_count_y,
         Complex{1.0, 0.0} / eps_background,
         Complex{1.0, 0.0} / eps_inclusion);
-    const auto inv_mu_coeffs = interval_coefficients_2d(
-        intervals,
-        layer.period_x_um,
-        coeff_count_x,
-        coeff_count_y,
-        Complex{1.0, 0.0} / mu_background,
-        Complex{1.0, 0.0} / mu_inclusion);
 
     const Matrix eps_conv = conv_matrix_2d(eps_coeffs, coeff_count_x, coeff_count_y, basis);
-    const Matrix mu_conv = conv_matrix_2d(mu_coeffs, coeff_count_x, coeff_count_y, basis);
     const Matrix inv_eps_conv =
         conv_matrix_2d(inv_eps_coeffs, coeff_count_x, coeff_count_y, basis);
-    const Matrix inv_mu_conv =
-        conv_matrix_2d(inv_mu_coeffs, coeff_count_x, coeff_count_y, basis);
 
     fill_isotropic_tensor_blocks(out->eps, eps_conv, basis.size());
-    fill_isotropic_tensor_blocks(out->mu, mu_conv, basis.size());
     const Matrix zero(basis.size(), basis.size());
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
@@ -1303,10 +1322,40 @@ bool try_full_height_binary_lamellar_rectangles(const PatternedLayer2D& layer,
     out->li_eps_q[1][1] = eps_conv;
     out->li_eps_q[2][2] = eps_conv;
     out->li_eps_q_zz_inverse = inverse(eps_conv);
-    out->li_mu_q[0][0] = inverse(inv_mu_conv);
-    out->li_mu_q[1][1] = mu_conv;
-    out->li_mu_q[2][2] = mu_conv;
-    out->li_mu_q_zz_inverse = inverse(mu_conv);
+
+    if (complex_close(mu_background, mu_inclusion)) {
+        const Matrix mu_identity = scalar_identity_matrix(mu_background, basis.size());
+        const Matrix inv_mu_identity =
+            scalar_identity_matrix(Complex{1.0, 0.0} / mu_background, basis.size());
+        fill_isotropic_tensor_blocks(out->mu, mu_identity, basis.size());
+        out->li_mu_q[0][0] = mu_identity;
+        out->li_mu_q[1][1] = mu_identity;
+        out->li_mu_q[2][2] = mu_identity;
+        out->li_mu_q_zz_inverse = inv_mu_identity;
+    } else {
+        const auto mu_coeffs = interval_coefficients_2d(
+            intervals,
+            layer.period_x_um,
+            coeff_count_x,
+            coeff_count_y,
+            mu_background,
+            mu_inclusion);
+        const auto inv_mu_coeffs = interval_coefficients_2d(
+            intervals,
+            layer.period_x_um,
+            coeff_count_x,
+            coeff_count_y,
+            Complex{1.0, 0.0} / mu_background,
+            Complex{1.0, 0.0} / mu_inclusion);
+        const Matrix mu_conv = conv_matrix_2d(mu_coeffs, coeff_count_x, coeff_count_y, basis);
+        const Matrix inv_mu_conv =
+            conv_matrix_2d(inv_mu_coeffs, coeff_count_x, coeff_count_y, basis);
+        fill_isotropic_tensor_blocks(out->mu, mu_conv, basis.size());
+        out->li_mu_q[0][0] = inverse(inv_mu_conv);
+        out->li_mu_q[1][1] = mu_conv;
+        out->li_mu_q[2][2] = mu_conv;
+        out->li_mu_q_zz_inverse = inverse(mu_conv);
+    }
     return true;
 }
 
@@ -1627,16 +1676,19 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     region,
                     eps_background,
                     eps_inclusion);
-                const Matrix mu_conv = scalar_region_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    region,
+                return scalar_shape_tensors(
+                    eps_conv,
+                    complex_close(mu_background, mu_inclusion),
                     mu_background,
-                    mu_inclusion);
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                    [&] {
+                        return scalar_region_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            region,
+                            mu_background,
+                            mu_inclusion);
+                    });
             }
         }
 
@@ -1682,19 +1734,21 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     has_intersection ? &intersection : nullptr,
                     eps_background,
                     eps_first);
-                const Matrix mu_conv = scalar_same_value_rectangle_union_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    first_rectangle,
-                    second_rectangle,
-                    has_intersection ? &intersection : nullptr,
+                return scalar_shape_tensors(
+                    eps_conv,
+                    complex_close(mu_background, mu_first),
                     mu_background,
-                    mu_first);
-
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                    [&] {
+                        return scalar_same_value_rectangle_union_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            first_rectangle,
+                            second_rectangle,
+                            has_intersection ? &intersection : nullptr,
+                            mu_background,
+                            mu_first);
+                    });
             }
         }
 
@@ -1770,17 +1824,19 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     rectangles,
                     eps_background,
                     eps_inclusion);
-                const Matrix mu_conv = scalar_same_value_disjoint_rectangles_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    rectangles,
+                return scalar_shape_tensors(
+                    eps_conv,
+                    complex_close(mu_background, mu_inclusion),
                     mu_background,
-                    mu_inclusion);
-
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                    [&] {
+                        return scalar_same_value_disjoint_rectangles_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            rectangles,
+                            mu_background,
+                            mu_inclusion);
+                    });
             }
         }
 
@@ -1811,22 +1867,31 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                 }
             }
             if (scalar_regions) {
+                bool has_uniform_mu = true;
+                for (const auto& region : mu_regions) {
+                    if (!complex_close(region.value, mu_background)) {
+                        has_uniform_mu = false;
+                        break;
+                    }
+                }
                 const Matrix eps_conv = scalar_regions_convolution(
                     basis,
                     layer.period_x_um,
                     layer.period_y_um,
                     eps_regions,
                     eps_background);
-                const Matrix mu_conv = scalar_regions_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    mu_regions,
-                    mu_background);
-
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                return scalar_shape_tensors(
+                    eps_conv,
+                    has_uniform_mu,
+                    mu_background,
+                    [&] {
+                        return scalar_regions_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            mu_regions,
+                            mu_background);
+                    });
             }
         }
 
@@ -1842,22 +1907,31 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     &mu_background,
                     &eps_terms,
                     &mu_terms)) {
+                bool has_uniform_mu = true;
+                for (const auto& term : mu_terms) {
+                    if (!complex_close(term.delta, Complex{})) {
+                        has_uniform_mu = false;
+                        break;
+                    }
+                }
                 const Matrix eps_conv = scalar_region_deltas_convolution(
                     basis,
                     layer.period_x_um,
                     layer.period_y_um,
                     eps_terms,
                     eps_background);
-                const Matrix mu_conv = scalar_region_deltas_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    mu_terms,
-                    mu_background);
-
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                return scalar_shape_tensors(
+                    eps_conv,
+                    has_uniform_mu,
+                    mu_background,
+                    [&] {
+                        return scalar_region_deltas_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            mu_terms,
+                            mu_background);
+                    });
             }
         }
 
@@ -1895,19 +1969,22 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     eps_background,
                     eps_outer,
                     eps_inner);
-                const Matrix mu_conv = scalar_rectangle_with_rectangle_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    outer_rectangle,
-                    inner_rectangle,
+                return scalar_shape_tensors(
+                    eps_conv,
+                    complex_close(mu_background, mu_outer) &&
+                        complex_close(mu_background, mu_inner),
                     mu_background,
-                    mu_outer,
-                    mu_inner);
-
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                    [&] {
+                        return scalar_rectangle_with_rectangle_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            outer_rectangle,
+                            inner_rectangle,
+                            mu_background,
+                            mu_outer,
+                            mu_inner);
+                    });
             }
         }
 
@@ -1945,19 +2022,22 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     eps_background,
                     eps_outer,
                     eps_inner);
-                const Matrix mu_conv = scalar_circle_with_circle_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    outer_circle,
-                    inner_circle,
+                return scalar_shape_tensors(
+                    eps_conv,
+                    complex_close(mu_background, mu_outer) &&
+                        complex_close(mu_background, mu_inner),
                     mu_background,
-                    mu_outer,
-                    mu_inner);
-
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                    [&] {
+                        return scalar_circle_with_circle_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            outer_circle,
+                            inner_circle,
+                            mu_background,
+                            mu_outer,
+                            mu_inner);
+                    });
             }
         }
 
@@ -1995,19 +2075,22 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
                     eps_background,
                     eps_rectangle,
                     eps_circle);
-                const Matrix mu_conv = scalar_rectangle_with_circle_convolution(
-                    basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    rectangle,
-                    circle,
+                return scalar_shape_tensors(
+                    eps_conv,
+                    complex_close(mu_background, mu_rectangle) &&
+                        complex_close(mu_background, mu_circle),
                     mu_background,
-                    mu_rectangle,
-                    mu_circle);
-
-                TensorFourierMatrices tensors;
-                fill_tensor_blocks_from_scalar_shapes(tensors, eps_conv, mu_conv);
-                return tensors;
+                    [&] {
+                        return scalar_rectangle_with_circle_convolution(
+                            basis,
+                            layer.period_x_um,
+                            layer.period_y_um,
+                            rectangle,
+                            circle,
+                            mu_background,
+                            mu_rectangle,
+                            mu_circle);
+                    });
             }
         }
     }

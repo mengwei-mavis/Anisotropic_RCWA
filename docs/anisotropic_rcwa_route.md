@@ -124,6 +124,11 @@ fill_li_mu_q_binary_2d()
 fill_li_mu_q_from_convolution()
 ```
 
+Python/API 侧仍只暴露 `Harmonics=N` 或 `Orders=(Nx, Ny)` 作为截断输入；
+factorization route 由后端根据保留谐波和材料张量自动选择。对于常见的非磁性
+scalar 图案层，`mu` 会保持 uniform factorization block，不再重复生成 `mu`
+Fourier convolution 和 dense inverse。
+
 ### 2D 采样层
 
 `tensor_fourier_matrices_from_samples_2d()` 从 sample grid 生成张量 Fourier blocks。采样 Fourier 系数使用 FFTW3，并缓存 FFTW plan。

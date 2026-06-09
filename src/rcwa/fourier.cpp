@@ -421,6 +421,22 @@ bool tensor_samples_are_constant(const std::vector<Tensor3>& samples, Tensor3* v
     return true;
 }
 
+bool scalar_samples_are_constant(const std::vector<Complex>& samples, Complex* value) {
+    if (samples.empty()) {
+        return false;
+    }
+    const Complex first = samples.front();
+    for (const auto& sample : samples) {
+        if (sample != first) {
+            return false;
+        }
+    }
+    if (value != nullptr) {
+        *value = first;
+    }
+    return true;
+}
+
 void fill_isotropic_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& blocks,
                                   const Matrix& scalar,
                                   std::size_t n) {
@@ -473,31 +489,48 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
     std::vector<Complex> mu_scalar_samples;
     if (all_scalar_tensors(eps_samples, &eps_scalar_samples) &&
         all_scalar_tensors(mu_samples, &mu_scalar_samples)) {
+        Complex mu_uniform{};
+        const bool has_uniform_mu = scalar_samples_are_constant(mu_scalar_samples, &mu_uniform);
         const auto eps_coeffs = fourier_coeffs_from_samples_2d(
             eps_scalar_samples,
             sample_count_x,
             sample_count_y,
             coeff_count_x,
             coeff_count_y);
-        const auto mu_coeffs = fourier_coeffs_from_samples_2d(
-            mu_scalar_samples,
-            sample_count_x,
-            sample_count_y,
-            coeff_count_x,
-            coeff_count_y);
         const Matrix eps_conv = conv_matrix(eps_coeffs);
-        const Matrix mu_conv = conv_matrix(mu_coeffs);
         TensorFourierMatrices out;
         fill_isotropic_tensor_blocks(out.eps, eps_conv, retained_size);
-        fill_isotropic_tensor_blocks(out.mu, mu_conv, retained_size);
         fill_isotropic_tensor_blocks(out.li_eps_q, eps_conv, retained_size);
         out.li_eps_q_zz_inverse = inverse(eps_conv);
-        fill_isotropic_tensor_blocks(out.li_mu_q, mu_conv, retained_size);
-        out.li_mu_q_zz_inverse = inverse(mu_conv);
+        if (has_uniform_mu) {
+            const Matrix mu_identity = scalar_identity_matrix(mu_uniform, retained_size);
+            fill_isotropic_tensor_blocks(out.mu, mu_identity, retained_size);
+            fill_isotropic_tensor_blocks(out.li_mu_q, mu_identity, retained_size);
+            out.li_mu_q_zz_inverse =
+                reciprocal_scalar_identity_matrix(mu_uniform, retained_size, "mu_zz");
+        } else {
+            const auto mu_coeffs = fourier_coeffs_from_samples_2d(
+                mu_scalar_samples,
+                sample_count_x,
+                sample_count_y,
+                coeff_count_x,
+                coeff_count_y);
+            const Matrix mu_conv = conv_matrix(mu_coeffs);
+            fill_isotropic_tensor_blocks(out.mu, mu_conv, retained_size);
+            fill_isotropic_tensor_blocks(out.li_mu_q, mu_conv, retained_size);
+            out.li_mu_q_zz_inverse = inverse(mu_conv);
+        }
         return out;
     }
 
     TensorFourierMatrices out;
+    Tensor3 sampled_mu_uniform;
+    const bool has_uniform_mu = tensor_samples_are_constant(mu_samples, &sampled_mu_uniform);
+    if (has_uniform_mu) {
+        fill_uniform_tensor_blocks(out.mu, sampled_mu_uniform, retained_size);
+        fill_li_q_uniform(
+            out.li_mu_q, out.li_mu_q_zz_inverse, sampled_mu_uniform, retained_size, "mu_zz");
+    }
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
             const auto eps_coeffs = fourier_coeffs_from_samples_2d(
@@ -506,20 +539,24 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
                 sample_count_y,
                 coeff_count_x,
                 coeff_count_y);
-            const auto mu_coeffs = fourier_coeffs_from_samples_2d(
-                tensor_component_samples(mu_samples, r, c),
-                sample_count_x,
-                sample_count_y,
-                coeff_count_x,
-                coeff_count_y);
             out.eps[r][c] = conv_matrix(eps_coeffs);
-            out.mu[r][c] = conv_matrix(mu_coeffs);
             out.li_eps_q[r][c] = out.eps[r][c];
-            out.li_mu_q[r][c] = out.mu[r][c];
+            if (!has_uniform_mu) {
+                const auto mu_coeffs = fourier_coeffs_from_samples_2d(
+                    tensor_component_samples(mu_samples, r, c),
+                    sample_count_x,
+                    sample_count_y,
+                    coeff_count_x,
+                    coeff_count_y);
+                out.mu[r][c] = conv_matrix(mu_coeffs);
+                out.li_mu_q[r][c] = out.mu[r][c];
+            }
         }
     }
     out.li_eps_q_zz_inverse = inverse(out.li_eps_q[2][2]);
-    out.li_mu_q_zz_inverse = inverse(out.li_mu_q[2][2]);
+    if (!has_uniform_mu) {
+        out.li_mu_q_zz_inverse = inverse(out.li_mu_q[2][2]);
+    }
     return out;
 }
 
