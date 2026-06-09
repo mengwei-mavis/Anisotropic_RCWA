@@ -241,8 +241,13 @@ public:
                  const std::vector<LayerSpec>& layers);
 
     [[nodiscard]] const StackGeometry& geometry() const noexcept { return geometry_; }
-    [[nodiscard]] bool has_cacheable_periodic_layers() const;
+    [[nodiscard]] bool has_periodic_layers() const;
     [[nodiscard]] PeriodicTensorCache make_periodic_tensor_cache(Real wavelength_um) const;
+    [[nodiscard]] PeriodicTensorCache make_periodic_tensor_cache(
+        Real wavelength_um,
+        const PeriodicTensorCache* static_cache) const;
+    [[nodiscard]] PeriodicTensorCache make_static_periodic_cache(
+        Real reference_wavelength_um) const;
     [[nodiscard]] PreparedStack prepare(Real wavelength_um,
                                         Real theta_deg,
                                         Real phi_deg,
@@ -337,7 +342,7 @@ private:
     std::vector<Polarization> polarizations,
     int workers);
 
-[[nodiscard]] std::vector<SpectrumResult> run_spectrum_angle_polarization_batch(
+[[nodiscard]] std::vector<SpectrumResult> run_angle_pol_batch(
     const StackBuilder& builder,
     const Material& superstrate,
     const Material& substrate,
@@ -356,7 +361,7 @@ private:
     std::vector<Polarization> polarizations,
     int workers);
 
-[[nodiscard]] std::vector<SpectrumTotalsResult> run_spectrum_totals_angle_polarization_batch(
+[[nodiscard]] std::vector<SpectrumTotalsResult> run_angle_pol_totals_batch(
     const StackBuilder& builder,
     const Material& superstrate,
     const Material& substrate,

@@ -926,12 +926,47 @@ LocatedDepth locate_depth_in_finite_stack(const std::vector<Real>& thicknesses, 
 
 namespace {
 
-bool stack_has_cacheable_periodic_layers(const std::vector<LayerSpec>& layers) {
+bool stack_has_periodic_layers(const std::vector<LayerSpec>& layers) {
     for (const auto& layer : layers) {
         if (std::holds_alternative<GratingLayer>(layer) ||
             std::holds_alternative<PeriodicLayer2D>(layer) ||
             std::holds_alternative<PatternedLayer2D>(layer) ||
             std::holds_alternative<PrecomputedPeriodicLayer2DPtr>(layer)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool layer_tensors_static(const LayerSpec& layer) {
+    if (const auto* g = std::get_if<GratingLayer>(&layer)) {
+        return !g->material_ridge.is_dispersive() && !g->material_groove.is_dispersive();
+    }
+    if (const auto* p = std::get_if<PeriodicLayer2D>(&layer)) {
+        for (const auto& material : p->cells) {
+            if (material.is_dispersive()) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (const auto* p = std::get_if<PatternedLayer2D>(&layer)) {
+        if (p->background.is_dispersive()) {
+            return false;
+        }
+        for (const auto& region : p->regions) {
+            if (region.material.is_dispersive()) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return std::holds_alternative<PrecomputedPeriodicLayer2DPtr>(layer);
+}
+
+bool has_cache_entries(const PeriodicTensorCache& cache) {
+    for (const auto& entry : cache) {
+        if (entry) {
             return true;
         }
     }
@@ -971,17 +1006,45 @@ StackBuilder::StackBuilder(int harmonic_count,
           truncation,
           layers)) {}
 
-bool StackBuilder::has_cacheable_periodic_layers() const {
-    return stack_has_cacheable_periodic_layers(layers_);
+bool StackBuilder::has_periodic_layers() const {
+    return stack_has_periodic_layers(layers_);
 }
 
 PeriodicTensorCache StackBuilder::make_periodic_tensor_cache(Real wavelength_um) const {
+    return make_periodic_tensor_cache(wavelength_um, nullptr);
+}
+
+PeriodicTensorCache StackBuilder::make_periodic_tensor_cache(
+    Real wavelength_um,
+    const PeriodicTensorCache* static_cache) const {
+    if (static_cache != nullptr && !static_cache->empty() &&
+        static_cache->size() != layers_.size()) {
+        throw std::invalid_argument("reusable periodic tensor cache must match layer count");
+    }
+    PeriodicTensorCache cache;
+    cache.reserve(layers_.size());
+    for (std::size_t layer_index = 0; layer_index < layers_.size(); ++layer_index) {
+        if (static_cache != nullptr && !static_cache->empty() &&
+            static_cache->at(layer_index)) {
+            cache.push_back(static_cache->at(layer_index));
+            continue;
+        }
+        cache.push_back(
+            periodic_tensor_cache_for_layer(layers_[layer_index], geometry_.basis, wavelength_um));
+    }
+    return cache;
+}
+
+PeriodicTensorCache StackBuilder::make_static_periodic_cache(
+    Real reference_wavelength_um) const {
     PeriodicTensorCache cache;
     cache.reserve(layers_.size());
     for (const auto& layer : layers_) {
-        cache.push_back(periodic_tensor_cache_for_layer(layer, geometry_.basis, wavelength_um));
+        cache.push_back(layer_tensors_static(layer)
+            ? periodic_tensor_cache_for_layer(layer, geometry_.basis, reference_wavelength_um)
+            : std::shared_ptr<const TensorFourierMatrices>{});
     }
-    return cache;
+    return has_cache_entries(cache) ? cache : PeriodicTensorCache{};
 }
 
 PreparedStack StackBuilder::prepare(Real wavelength_um,
@@ -1461,7 +1524,7 @@ std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angle_polarizat
         s.harmonic_count_mode,
         s.truncation,
         s.layers);
-    return run_spectrum_angle_polarization_batch(
+    return run_angle_pol_batch(
         builder,
         s.superstrate,
         s.substrate,
@@ -1547,7 +1610,7 @@ RcwaSolver::solve_spectrum_batch_totals_for_angle_polarizations(
         s.harmonic_count_mode,
         s.truncation,
         s.layers);
-    return run_spectrum_totals_angle_polarization_batch(
+    return run_angle_pol_totals_batch(
         builder,
         s.superstrate,
         s.substrate,

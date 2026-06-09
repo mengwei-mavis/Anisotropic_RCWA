@@ -1220,6 +1220,79 @@ TEST_CASE("batch spectra with periodic layers reuse wavelength caches consistent
     }
 }
 
+TEST_CASE("single-angle periodic spectrum batches reuse wavelength caches consistently") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material dielectric = Material::constant("dielectric", {2.25, 0.0});
+
+    PatternedLayer2D layer;
+    layer.background = air;
+    layer.period_x_um = 1.0;
+    layer.period_y_um = 1.0;
+    layer.thickness_um = 0.25;
+    layer.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.18, 0.28}));
+
+    RcwaSolver solver;
+    solver.set_harmonic_orders(1, 1, LatticeTruncation::Circular);
+    solver.set_superstrate(air);
+    solver.set_substrate(air);
+    solver.set_polarization(Polarization::TE);
+    solver.add_patterned_layer_2d(layer);
+
+    const std::vector<double> wavelengths{0.9, 1.0};
+    const auto batch = solver.solve_spectrum_batch_only(
+        wavelengths,
+        {Polarization::TE, Polarization::TM},
+        2);
+    REQUIRE(batch.size() == 4);
+
+    for (std::size_t iw = 0; iw < wavelengths.size(); ++iw) {
+        RcwaSolver point_solver = solver;
+        point_solver.set_wavelength(wavelengths[iw]);
+        const auto point_results = point_solver.solve_spectrum_only_for_polarizations(
+            {Polarization::TE, Polarization::TM});
+        REQUIRE(batch[2 * iw].R_total ==
+                Catch::Approx(point_results[0].R_total).margin(1e-12));
+        REQUIRE(batch[2 * iw].T_total ==
+                Catch::Approx(point_results[0].T_total).margin(1e-12));
+        REQUIRE(batch[2 * iw + 1].R_total ==
+                Catch::Approx(point_results[1].R_total).margin(1e-12));
+        REQUIRE(batch[2 * iw + 1].T_total ==
+                Catch::Approx(point_results[1].T_total).margin(1e-12));
+    }
+
+    const std::vector<SpectrumAnglePolarization> requests{
+        {12.0, Polarization::TE},
+        {12.0, Polarization::TM},
+    };
+    const auto angle_batch = solver.solve_spectrum_batch_for_angle_polarizations(
+        requests,
+        0.0,
+        wavelengths,
+        2);
+    REQUIRE(angle_batch.size() == requests.size() * wavelengths.size());
+
+    for (std::size_t iw = 0; iw < wavelengths.size(); ++iw) {
+        RcwaSolver point_solver = solver;
+        point_solver.set_incidence(12.0, 0.0);
+        point_solver.set_wavelength(wavelengths[iw]);
+        const auto point_results = point_solver.solve_spectrum_only_for_polarizations(
+            {Polarization::TE, Polarization::TM});
+        for (std::size_t request_index = 0; request_index < requests.size(); ++request_index) {
+            const auto& row = angle_batch[request_index * wavelengths.size() + iw];
+            REQUIRE(row.R_total ==
+                    Catch::Approx(point_results[request_index].R_total).margin(1e-12));
+            REQUIRE(row.T_total ==
+                    Catch::Approx(point_results[request_index].T_total).margin(1e-12));
+        }
+    }
+}
+
 TEST_CASE("uniform limit of patterned grating matches uniform tensor layer") {
     using namespace rcwa;
 

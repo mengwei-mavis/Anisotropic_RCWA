@@ -604,7 +604,7 @@ FieldPlaneResult RcwaSolver::solve_field_plane(const FieldPlaneRequest& request)
         s.harmonic_count_mode,
         s.truncation,
         s.layers);
-    PeriodicTensorCache periodic_cache = builder.has_cacheable_periodic_layers()
+    PeriodicTensorCache periodic_cache = builder.has_periodic_layers()
         ? builder.make_periodic_tensor_cache(s.wavelength_um)
         : PeriodicTensorCache{};
     const PeriodicTensorCache* periodic_cache_ptr = periodic_cache.empty()

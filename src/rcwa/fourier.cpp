@@ -257,23 +257,15 @@ void fill_li_q_from_convolution(std::array<std::array<Matrix, 3>, 3>& q,
     q[0][0] = inverse(conv([](const Tensor3& e) {
         return Complex{1.0, 0.0} / e(0, 0);
     }));
-    q[0][1] = q[0][0] * conv([](const Tensor3& e) {
-        return e(0, 1) / e(0, 0);
-    });
-    q[0][2] = q[0][0] * conv([](const Tensor3& e) {
-        return e(0, 2) / e(0, 0);
-    });
-    q[1][0] = conv([](const Tensor3& e) {
-        return e(1, 0) / e(0, 0);
-    }) * q[0][0];
-    q[2][0] = conv([](const Tensor3& e) {
-        return e(2, 0) / e(0, 0);
-    }) * q[0][0];
-
-    const Matrix c21 = conv([](const Tensor3& e) { return e(1, 0) / e(0, 0); });
-    const Matrix c31 = conv([](const Tensor3& e) { return e(2, 0) / e(0, 0); });
     const Matrix c12 = conv([](const Tensor3& e) { return e(0, 1) / e(0, 0); });
     const Matrix c13 = conv([](const Tensor3& e) { return e(0, 2) / e(0, 0); });
+    const Matrix c21 = conv([](const Tensor3& e) { return e(1, 0) / e(0, 0); });
+    const Matrix c31 = conv([](const Tensor3& e) { return e(2, 0) / e(0, 0); });
+
+    q[0][1] = q[0][0] * c12;
+    q[0][2] = q[0][0] * c13;
+    q[1][0] = c21 * q[0][0];
+    q[2][0] = c31 * q[0][0];
 
     q[1][1] = c21 * q[0][0] * c12 + conv([](const Tensor3& e) {
         return e(1, 1) - e(1, 0) * e(0, 1) / e(0, 0);
