@@ -10,11 +10,56 @@ namespace rcwa {
 
 namespace {
 
+enum class MaterialModelKind {
+    Air,
+    Silicon,
+    Germanium,
+    GrapheneKubo,
+    Drude,
+    Wsm,
+    InAsMagneto,
+    CdTeLorentzDrude,
+    Unknown,
+};
+
 std::string lowercase(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
     });
     return text;
+}
+
+MaterialModelKind material_model_kind_from_key(const std::string& key) {
+    if (key == "vacuum" || key == "air") {
+        return MaterialModelKind::Air;
+    }
+    if (key == "si" || key == "silicon") {
+        return MaterialModelKind::Silicon;
+    }
+    if (key == "ge" || key == "germanium") {
+        return MaterialModelKind::Germanium;
+    }
+    if (key == "graphene_kubo" || key == "graphenekubo") {
+        return MaterialModelKind::GrapheneKubo;
+    }
+    if (key == "drude" || key == "metal_drude" || key == "metaldrude") {
+        return MaterialModelKind::Drude;
+    }
+    if (key == "wsm" || key == "weyl_semimetal" || key == "weyl-semimetal") {
+        return MaterialModelKind::Wsm;
+    }
+    if (key == "inas_magneto" || key == "inasmagneto" || key == "inas") {
+        return MaterialModelKind::InAsMagneto;
+    }
+    if (key == "cdte_lorentz_drude" || key == "cdtelorentzdrude" ||
+        key == "cdte_magneto" || key == "cdtemagneto" || key == "cdte") {
+        return MaterialModelKind::CdTeLorentzDrude;
+    }
+    return MaterialModelKind::Unknown;
+}
+
+MaterialModelKind material_model_kind(const std::string& model) {
+    return material_model_kind_from_key(lowercase(model));
 }
 
 Real angular_frequency_from_wavelength_um(Real wavelength_um) {
@@ -295,29 +340,23 @@ rcwa::Tensor3 cdte_lorentz_drude_epsilon_tensor(
 } // namespace
 
 bool is_graphene_material_model(const std::string& model) {
-    const std::string key = lowercase(model);
-    return key == "graphene_kubo" || key == "graphenekubo";
+    return material_model_kind(model) == MaterialModelKind::GrapheneKubo;
 }
 
 bool is_drude_material_model(const std::string& model) {
-    const std::string key = lowercase(model);
-    return key == "drude" || key == "metal_drude" || key == "metaldrude";
+    return material_model_kind(model) == MaterialModelKind::Drude;
 }
 
 bool is_wsm_material_model(const std::string& model) {
-    const std::string key = lowercase(model);
-    return key == "wsm" || key == "weyl_semimetal" || key == "weyl-semimetal";
+    return material_model_kind(model) == MaterialModelKind::Wsm;
 }
 
 bool is_inas_magneto_material_model(const std::string& model) {
-    const std::string key = lowercase(model);
-    return key == "inas_magneto" || key == "inasmagneto" || key == "inas";
+    return material_model_kind(model) == MaterialModelKind::InAsMagneto;
 }
 
 bool is_cdte_lorentz_drude_material_model(const std::string& model) {
-    const std::string key = lowercase(model);
-    return key == "cdte_lorentz_drude" || key == "cdtelorentzdrude" ||
-           key == "cdte_magneto" || key == "cdtemagneto" || key == "cdte";
+    return material_model_kind(model) == MaterialModelKind::CdTeLorentzDrude;
 }
 
 GrapheneModelParameters default_graphene_model_parameters(const std::string& model) {
@@ -344,33 +383,28 @@ CdTeLorentzDrudeModelParameters default_cdte_lorentz_drude_model_parameters(
 }
 
 rcwa::Material builtin_material_model(const std::string& name, const std::string& model) {
-    const std::string key = lowercase(model);
-    if (key == "vacuum" || key == "air") {
+    switch (material_model_kind(model)) {
+    case MaterialModelKind::Air:
         return rcwa::Material::constant(name, Complex{1.0, 0.0});
-    }
-    if (key == "si" || key == "silicon") {
+    case MaterialModelKind::Silicon:
         return rcwa::Material::from_index(name, Complex{3.48, 0.0});
-    }
-    if (key == "ge" || key == "germanium") {
+    case MaterialModelKind::Germanium:
         return rcwa::Material::from_index(name, Complex{4.0, 0.0});
-    }
-    if (is_graphene_material_model(model)) {
+    case MaterialModelKind::GrapheneKubo:
         return builtin_material_model(name, model, default_graphene_model_parameters(model));
-    }
-    if (is_drude_material_model(model)) {
+    case MaterialModelKind::Drude:
         return builtin_material_model(name, model, default_drude_model_parameters(model));
-    }
-    if (is_wsm_material_model(model)) {
+    case MaterialModelKind::Wsm:
         return builtin_material_model(name, model, default_wsm_model_parameters(model));
-    }
-    if (is_inas_magneto_material_model(model)) {
+    case MaterialModelKind::InAsMagneto:
         return builtin_material_model(name, model, default_inas_magneto_model_parameters(model));
-    }
-    if (is_cdte_lorentz_drude_material_model(model)) {
+    case MaterialModelKind::CdTeLorentzDrude:
         return builtin_material_model(
             name,
             model,
             default_cdte_lorentz_drude_model_parameters(model));
+    case MaterialModelKind::Unknown:
+        break;
     }
     throw std::invalid_argument(
         "built-in material model must be Air, Si, Ge, WSM, Drude, GrapheneKubo, "
