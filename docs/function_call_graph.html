@@ -1,0 +1,2374 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RCWA Function Call Flow</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #040713;
+      --panel: rgba(8, 14, 29, 0.86);
+      --ink: #f2fbff;
+      --muted: #8da8bb;
+      --line: rgba(103, 232, 249, 0.32);
+      --grid: rgba(126, 216, 255, 0.16);
+      --accent: #38dfff;
+      --accent-2: #a78bfa;
+      --accent-3: #ff4d8d;
+      --accent-4: #4dffb5;
+      --warn: #ffd166;
+      --shadow: 0 22px 60px rgba(0, 0, 0, 0.44), 0 0 36px rgba(56, 223, 255, 0.10);
+      --soft-shadow: 0 12px 34px rgba(0, 0, 0, 0.28), 0 0 22px rgba(56, 223, 255, 0.08);
+      --radius: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      position: relative;
+      overflow-x: hidden;
+      background:
+        linear-gradient(135deg, #03050d 0%, #071326 38%, #180d26 70%, #161008 100%);
+      color: var(--ink);
+      font-family:
+        Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+        "Segoe UI", sans-serif;
+      letter-spacing: 0;
+    }
+
+    body::before,
+    body::after {
+      content: "";
+      position: fixed;
+      inset: -10%;
+      pointer-events: none;
+      z-index: 0;
+      background-repeat: repeat;
+    }
+
+    body::before {
+      opacity: 0.74;
+      background-image:
+        radial-gradient(circle at 6% 18%, rgba(255, 255, 255, 0.95) 0 1px, transparent 2px),
+        radial-gradient(circle at 14% 72%, rgba(103, 232, 249, 0.72) 0 1.2px, transparent 2.6px),
+        radial-gradient(circle at 23% 34%, rgba(255, 255, 255, 0.62) 0 1px, transparent 2px),
+        radial-gradient(circle at 31% 86%, rgba(167, 139, 250, 0.76) 0 1.1px, transparent 2.4px),
+        radial-gradient(circle at 44% 21%, rgba(255, 255, 255, 0.82) 0 1px, transparent 2.2px),
+        radial-gradient(circle at 55% 64%, rgba(77, 255, 181, 0.70) 0 1.2px, transparent 2.7px),
+        radial-gradient(circle at 66% 13%, rgba(255, 255, 255, 0.74) 0 1px, transparent 2px),
+        radial-gradient(circle at 72% 82%, rgba(103, 232, 249, 0.78) 0 1px, transparent 2.4px),
+        radial-gradient(circle at 86% 30%, rgba(255, 255, 255, 0.86) 0 1.2px, transparent 2.6px),
+        radial-gradient(circle at 94% 68%, rgba(255, 77, 141, 0.62) 0 1px, transparent 2.3px),
+        radial-gradient(circle at 4% 91%, rgba(255, 255, 255, 0.44) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 19% 49%, rgba(103, 232, 249, 0.52) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 36% 8%, rgba(255, 255, 255, 0.48) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 51% 30%, rgba(167, 139, 250, 0.48) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 63% 93%, rgba(255, 255, 255, 0.46) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 79% 55%, rgba(77, 255, 181, 0.48) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 91% 7%, rgba(255, 255, 255, 0.50) 0 0.8px, transparent 1.8px);
+      background-size: 760px 540px;
+      animation: starDrift 70s linear infinite, starTwinkle 5.5s ease-in-out infinite alternate;
+    }
+
+    body::after {
+      opacity: 0.38;
+      filter: blur(0.2px);
+      background-image:
+        radial-gradient(circle at 10% 42%, rgba(255, 255, 255, 0.52) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 18% 12%, rgba(103, 232, 249, 0.44) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 28% 58%, rgba(255, 255, 255, 0.50) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 38% 76%, rgba(255, 255, 255, 0.42) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 48% 39%, rgba(167, 139, 250, 0.50) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 59% 88%, rgba(255, 255, 255, 0.46) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 70% 50%, rgba(77, 255, 181, 0.44) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 81% 17%, rgba(255, 255, 255, 0.48) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 89% 78%, rgba(103, 232, 249, 0.46) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 97% 44%, rgba(255, 255, 255, 0.44) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 3% 64%, rgba(255, 255, 255, 0.36) 0 0.7px, transparent 1.6px),
+        radial-gradient(circle at 24% 6%, rgba(77, 255, 181, 0.34) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 33% 93%, rgba(255, 255, 255, 0.34) 0 0.7px, transparent 1.6px),
+        radial-gradient(circle at 62% 7%, rgba(103, 232, 249, 0.36) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 74% 35%, rgba(255, 255, 255, 0.34) 0 0.7px, transparent 1.6px),
+        radial-gradient(circle at 92% 95%, rgba(167, 139, 250, 0.36) 0 0.8px, transparent 1.8px);
+      background-size: 980px 640px;
+      animation: starDriftReverse 95s linear infinite, starTwinkle 7s ease-in-out infinite alternate;
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+    }
+
+    .app {
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto auto auto;
+      position: relative;
+      z-index: 1;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 18px 22px 12px;
+      border-bottom: 1px solid var(--grid);
+      background: linear-gradient(180deg, rgba(7, 13, 28, 0.92), rgba(7, 13, 28, 0.78));
+      backdrop-filter: blur(16px);
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      box-shadow: 0 10px 38px rgba(0, 0, 0, 0.30), inset 0 -1px 0 rgba(56, 223, 255, 0.08);
+    }
+
+    .title {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(20px, 3vw, 28px);
+      line-height: 1.1;
+      font-weight: 760;
+      letter-spacing: 0;
+      white-space: nowrap;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .metrics {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .metric {
+      border: 1px solid var(--grid);
+      background: linear-gradient(180deg, rgba(12, 23, 43, 0.92), rgba(5, 11, 24, 0.92));
+      border-radius: var(--radius);
+      padding: 7px 10px;
+      min-width: 78px;
+      text-align: center;
+      box-shadow: var(--soft-shadow);
+    }
+
+    .metric strong {
+      display: block;
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .metric span {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 22px;
+      background: linear-gradient(180deg, rgba(4, 9, 20, 0.82), rgba(5, 11, 24, 0.94));
+      border-bottom: 1px solid var(--grid);
+      overflow-x: auto;
+      backdrop-filter: blur(12px);
+    }
+
+    .segmented,
+    .transport {
+      display: flex;
+      align-items: center;
+      border: 1px solid var(--grid);
+      border-radius: var(--radius);
+      background: rgba(7, 15, 31, 0.86);
+      overflow: hidden;
+      box-shadow: var(--soft-shadow);
+      flex: none;
+    }
+
+    .segmented button,
+    .transport button {
+      border: 0;
+      border-right: 1px solid var(--grid);
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 12px;
+      cursor: pointer;
+      min-height: 38px;
+      white-space: nowrap;
+    }
+
+    .segmented button:last-child,
+    .transport button:last-child {
+      border-right: 0;
+    }
+
+    .segmented button.active,
+    .transport button.active {
+      background: linear-gradient(135deg, rgba(56, 223, 255, 0.30), rgba(167, 139, 250, 0.30));
+      color: #f8fdff;
+      box-shadow: inset 0 0 18px rgba(56, 223, 255, 0.16);
+    }
+
+    .search {
+      width: min(320px, 34vw);
+      min-width: 200px;
+      border: 1px solid var(--grid);
+      background: rgba(7, 15, 31, 0.86);
+      border-radius: var(--radius);
+      padding: 9px 12px;
+      color: var(--ink);
+      box-shadow: var(--soft-shadow);
+    }
+
+    .speed {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+      flex: none;
+    }
+
+    .speed input {
+      width: 118px;
+      accent-color: var(--accent);
+    }
+
+    main {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: 16px;
+      padding: 16px 22px 22px;
+      align-items: start;
+    }
+
+    .stage {
+      min-width: 0;
+      height: clamp(720px, 78vh, 980px);
+      min-height: 720px;
+      background: #050b18;
+      border: 1px solid rgba(103, 232, 249, 0.28);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .stage::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        linear-gradient(110deg, rgba(77, 255, 181, 0.13), transparent 28%, rgba(167, 139, 250, 0.12) 70%, rgba(255, 77, 141, 0.10)),
+        linear-gradient(180deg, rgba(5, 11, 24, 0.18), transparent 42%, rgba(5, 11, 24, 0.36));
+      z-index: 1;
+    }
+
+    .stage svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      position: relative;
+      z-index: 2;
+      background:
+        radial-gradient(circle at 7% 11%, rgba(255, 255, 255, 0.72) 0 1px, transparent 2.1px),
+        radial-gradient(circle at 14% 83%, rgba(103, 232, 249, 0.50) 0 1px, transparent 2.2px),
+        radial-gradient(circle at 22% 36%, rgba(255, 255, 255, 0.46) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 30% 68%, rgba(77, 255, 181, 0.40) 0 1px, transparent 2.4px),
+        radial-gradient(circle at 41% 17%, rgba(255, 255, 255, 0.58) 0 1px, transparent 2px),
+        radial-gradient(circle at 49% 91%, rgba(167, 139, 250, 0.46) 0 1.1px, transparent 2.3px),
+        radial-gradient(circle at 58% 45%, rgba(255, 255, 255, 0.42) 0 0.9px, transparent 2px),
+        radial-gradient(circle at 68% 26%, rgba(103, 232, 249, 0.52) 0 1px, transparent 2.3px),
+        radial-gradient(circle at 76% 74%, rgba(255, 255, 255, 0.48) 0 1px, transparent 2.2px),
+        radial-gradient(circle at 88% 14%, rgba(255, 77, 141, 0.42) 0 1px, transparent 2.4px),
+        radial-gradient(circle at 96% 61%, rgba(255, 255, 255, 0.54) 0 1px, transparent 2.1px),
+        radial-gradient(circle at 5% 58%, rgba(255, 255, 255, 0.34) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 17% 24%, rgba(103, 232, 249, 0.38) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 27% 79%, rgba(255, 255, 255, 0.36) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 36% 49%, rgba(167, 139, 250, 0.34) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 45% 73%, rgba(255, 255, 255, 0.32) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 54% 28%, rgba(77, 255, 181, 0.34) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 62% 84%, rgba(255, 255, 255, 0.34) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 73% 7%, rgba(103, 232, 249, 0.36) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 82% 48%, rgba(255, 255, 255, 0.34) 0 0.8px, transparent 1.8px),
+        radial-gradient(circle at 91% 88%, rgba(167, 139, 250, 0.36) 0 0.8px, transparent 1.8px),
+        linear-gradient(180deg, #06101f 0, #070b18 52%, #080614 100%);
+      background-size: 100% 100%;
+      animation: chartStarTwinkle 6.5s ease-in-out infinite alternate;
+      touch-action: none;
+    }
+
+    .inspector {
+      min-width: 0;
+      max-height: clamp(720px, 78vh, 980px);
+      background: linear-gradient(180deg, rgba(10, 18, 36, 0.92), rgba(5, 9, 22, 0.88));
+      border: 1px solid var(--grid);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow: auto;
+    }
+
+    .inspector h2 {
+      margin: 0;
+      font-size: 17px;
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+
+    .pill {
+      display: inline-flex;
+      width: fit-content;
+      align-items: center;
+      border-radius: 999px;
+      padding: 4px 9px;
+      background: rgba(56, 223, 255, 0.12);
+      color: #9df4ff;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .detail {
+      display: grid;
+      gap: 4px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+
+    .detail strong {
+      color: var(--ink);
+      font-weight: 720;
+    }
+
+    .source {
+      border: 1px solid var(--grid);
+      border-radius: var(--radius);
+      padding: 10px;
+      background: rgba(5, 12, 25, 0.72);
+      color: #d7f7ff;
+      font-family:
+        "Cascadia Code", "Consolas", ui-monospace, SFMono-Regular, monospace;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .connections {
+      display: grid;
+      gap: 10px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      font-size: 13px;
+    }
+
+    .connections li {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      min-width: 0;
+    }
+
+    .route-map {
+      display: grid;
+      gap: 8px;
+      border: 1px solid rgba(103, 232, 249, 0.18);
+      border-radius: var(--radius);
+      padding: 10px;
+      background:
+        linear-gradient(135deg, rgba(56, 223, 255, 0.08), transparent 52%),
+        rgba(5, 12, 25, 0.66);
+      box-shadow: inset 0 0 24px rgba(56, 223, 255, 0.05);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .route-map strong {
+      color: var(--ink);
+      font-size: 13px;
+    }
+
+    .route-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .route-chip {
+      border: 1px solid rgba(103, 232, 249, 0.34);
+      border: 1px solid color-mix(in srgb, var(--chip-color, var(--accent)) 58%, transparent);
+      border-radius: 999px;
+      padding: 4px 8px;
+      color: #f6fdff;
+      background: rgba(56, 223, 255, 0.12);
+      background: color-mix(in srgb, var(--chip-color, var(--accent)) 18%, transparent);
+      box-shadow: inset 0 0 14px rgba(56, 223, 255, 0.08);
+      box-shadow: inset 0 0 14px color-mix(in srgb, var(--chip-color, var(--accent)) 12%, transparent);
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex: none;
+    }
+
+    .legend {
+      display: grid;
+      gap: 8px;
+      border-top: 1px solid var(--grid);
+      padding-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .coverage {
+      display: grid;
+      gap: 10px;
+      border-top: 1px solid var(--grid);
+      padding-top: 12px;
+    }
+
+    .coverage-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .coverage-item {
+      border: 1px solid var(--grid);
+      border-radius: var(--radius);
+      padding: 9px 8px;
+      background: rgba(5, 12, 25, 0.72);
+    }
+
+    .coverage-item strong {
+      display: block;
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .coverage-item span {
+      display: block;
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+
+    .coverage-note {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .legend-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-swatch {
+      width: 24px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--line);
+    }
+
+    .layer-label {
+      font-size: 13px;
+      font-weight: 780;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      fill: #b6d4e4;
+    }
+
+    .lane {
+      stroke: rgba(103, 232, 249, 0.22);
+      stroke-width: 1;
+      stroke-dasharray: 1 12;
+    }
+
+    .edge {
+      fill: none;
+      stroke: rgba(103, 232, 249, 0.18);
+      stroke-width: 1.55;
+      opacity: 0.34;
+      transition: stroke 160ms ease, opacity 160ms ease, stroke-width 160ms ease;
+    }
+
+    .edge.active {
+      stroke: var(--edge-color, var(--accent));
+      stroke-width: 2.9;
+      opacity: 0.96;
+      stroke-dasharray: 2 12;
+      stroke-linecap: round;
+      animation: dashFlow var(--flow-speed, 4.6s) linear infinite;
+    }
+
+    .edge.ghost {
+      opacity: 0.12;
+    }
+
+    @keyframes starDrift {
+      from {
+        transform: translate3d(0, 0, 0) scale(1);
+      }
+
+      to {
+        transform: translate3d(-2.2%, 1.6%, 0) scale(1.02);
+      }
+    }
+
+    @keyframes starDriftReverse {
+      from {
+        transform: translate3d(0, 0, 0) scale(1.01);
+      }
+
+      to {
+        transform: translate3d(2.4%, -1.8%, 0) scale(1);
+      }
+    }
+
+    @keyframes starTwinkle {
+      0%,
+      100% {
+        opacity: 0.42;
+      }
+
+      46% {
+        opacity: 0.82;
+      }
+
+      72% {
+        opacity: 0.58;
+      }
+    }
+
+    @keyframes chartStarTwinkle {
+      0% {
+        filter: brightness(0.82) saturate(1.05);
+      }
+
+      48% {
+        filter: brightness(1.16) saturate(1.18);
+      }
+
+      100% {
+        filter: brightness(0.94) saturate(1.1);
+      }
+    }
+
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -160;
+      }
+    }
+
+    .pulse {
+      fill: var(--edge-color, var(--accent));
+      filter: drop-shadow(0 0 10px var(--edge-color, var(--accent)));
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .pulse.active {
+      opacity: 1;
+    }
+
+    .node {
+      cursor: grab;
+      transition: opacity 160ms ease, filter 160ms ease;
+      user-select: none;
+    }
+
+    .node.dragging {
+      cursor: grabbing;
+    }
+
+    .node .label-plate {
+      fill: rgba(255, 255, 255, 0.94);
+      fill: rgba(7, 14, 30, 0.90);
+      stroke: rgba(126, 216, 255, 0.28);
+      stroke-width: 1.1;
+      rx: 8;
+      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.44)) drop-shadow(0 0 10px rgba(56, 223, 255, 0.10));
+      transition: stroke 160ms ease, fill 160ms ease, filter 160ms ease;
+    }
+
+    .node text {
+      fill: #f3fbff;
+      font-size: 11.5px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+
+    .node .meta {
+      fill: #98b3c5;
+      font-size: 9.5px;
+      font-weight: 650;
+    }
+
+    .node .node-halo {
+      fill: var(--node-color, var(--accent));
+      opacity: 0.16;
+      filter: drop-shadow(0 0 18px var(--node-color, var(--accent)));
+    }
+
+    .node .node-ring {
+      fill: none;
+      stroke: var(--node-color, var(--accent));
+      stroke-width: 2;
+      opacity: 0.48;
+    }
+
+    .node .node-dot {
+      stroke: #ffffff;
+      stroke-width: 3;
+      filter: drop-shadow(0 5px 12px rgba(0, 0, 0, 0.28));
+    }
+
+    .node.active .label-plate,
+    .node.selected .label-plate {
+      stroke: var(--node-color, var(--accent));
+      stroke-width: 2;
+      fill: rgba(6, 13, 28, 0.96);
+      filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 22px var(--node-color, var(--accent)));
+    }
+
+    .node.active .node-halo,
+    .node.selected .node-halo {
+      opacity: 0.30;
+    }
+
+    .node.active .node-ring,
+    .node.selected .node-ring {
+      opacity: 0.88;
+      stroke-width: 3;
+    }
+
+    .node.dim {
+      opacity: 0.20;
+    }
+
+    .node.hidden {
+      opacity: 0.08;
+    }
+
+    @media (max-width: 1050px) {
+      header {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .metrics {
+        justify-content: flex-start;
+      }
+
+      main {
+        grid-template-columns: 1fr;
+      }
+
+      .inspector {
+        max-height: none;
+        min-height: 280px;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .subtitle {
+        display: none;
+      }
+
+      .toolbar {
+        align-items: stretch;
+        flex-direction: column;
+      }
+
+      .segmented,
+      .transport {
+        width: 100%;
+        overflow-x: auto;
+      }
+
+      .segmented button,
+      .transport button {
+        flex: 1 0 auto;
+      }
+
+      .search {
+        width: 100%;
+      }
+
+      main {
+        padding: 12px;
+      }
+
+      .stage,
+      .stage svg {
+        height: auto;
+        min-height: 640px;
+      }
+
+      .inspector {
+        max-height: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="title">
+        <h1>RCWA Function Call Flow</h1>
+        <div class="subtitle">Vertical source-scanned call tree, front-end to kernels</div>
+      </div>
+      <div class="metrics" aria-label="graph metrics">
+        <div class="metric"><strong id="nodeCount">0</strong><span>nodes</span></div>
+        <div class="metric"><strong id="edgeCount">0</strong><span>links</span></div>
+        <div class="metric"><strong id="pathCount">0</strong><span>active</span></div>
+        <div class="metric"><strong id="scanCount">0</strong><span>scanned</span></div>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="segmented" id="pathButtons" aria-label="call path filter"></div>
+      <div class="transport" aria-label="animation controls">
+        <button id="playButton" class="active" title="Play animation">&gt;</button>
+        <button id="pauseButton" title="Pause animation">||</button>
+        <button id="resetButton" title="Reset highlight">Reset</button>
+      </div>
+      <input id="searchInput" class="search" type="search" placeholder="Search functions or files">
+      <label class="speed" for="speedRange">
+        Speed
+        <input id="speedRange" type="range" min="2" max="9" value="5" step="0.5">
+      </label>
+    </div>
+
+    <main>
+      <section class="stage" aria-label="function call graph">
+        <svg id="graph" viewBox="0 0 1450 1110" preserveAspectRatio="xMidYMin meet" role="img" aria-labelledby="graphTitle">
+          <title id="graphTitle">RCWA function call graph from kernel functions to Python examples</title>
+          <defs>
+            <linearGradient id="band-front" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#2f8f68" stop-opacity="0.18"></stop>
+              <stop offset="50%" stop-color="#176b87" stop-opacity="0.08"></stop>
+              <stop offset="100%" stop-color="#55d98b" stop-opacity="0.16"></stop>
+            </linearGradient>
+            <linearGradient id="band-binding" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#d1495b" stop-opacity="0.18"></stop>
+              <stop offset="50%" stop-color="#8b5cf6" stop-opacity="0.10"></stop>
+              <stop offset="100%" stop-color="#ff8fab" stop-opacity="0.16"></stop>
+            </linearGradient>
+            <linearGradient id="band-solver" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#c47d1a" stop-opacity="0.20"></stop>
+              <stop offset="55%" stop-color="#e76f51" stop-opacity="0.10"></stop>
+              <stop offset="100%" stop-color="#ffd166" stop-opacity="0.18"></stop>
+            </linearGradient>
+            <linearGradient id="band-field" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#176b87" stop-opacity="0.20"></stop>
+              <stop offset="60%" stop-color="#2f8f68" stop-opacity="0.08"></stop>
+              <stop offset="100%" stop-color="#67e8f9" stop-opacity="0.16"></stop>
+            </linearGradient>
+            <linearGradient id="band-stack" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#7a5cbd" stop-opacity="0.18"></stop>
+              <stop offset="50%" stop-color="#176b87" stop-opacity="0.08"></stop>
+              <stop offset="100%" stop-color="#c084fc" stop-opacity="0.16"></stop>
+            </linearGradient>
+            <linearGradient id="band-modes" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#2f8f68" stop-opacity="0.18"></stop>
+              <stop offset="55%" stop-color="#2dd4bf" stop-opacity="0.12"></stop>
+              <stop offset="100%" stop-color="#176b87" stop-opacity="0.16"></stop>
+            </linearGradient>
+            <linearGradient id="band-kernel" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#176b87" stop-opacity="0.22"></stop>
+              <stop offset="55%" stop-color="#60a5fa" stop-opacity="0.11"></stop>
+              <stop offset="100%" stop-color="#7a5cbd" stop-opacity="0.16"></stop>
+            </linearGradient>
+            <radialGradient id="dot-front" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stop-color="#d7ffe6"></stop>
+              <stop offset="45%" stop-color="#55d98b"></stop>
+              <stop offset="100%" stop-color="#176b87"></stop>
+            </radialGradient>
+            <radialGradient id="dot-binding" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stop-color="#ffe1ea"></stop>
+              <stop offset="45%" stop-color="#ff6f91"></stop>
+              <stop offset="100%" stop-color="#8b5cf6"></stop>
+            </radialGradient>
+            <radialGradient id="dot-solver" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stop-color="#fff3bf"></stop>
+              <stop offset="45%" stop-color="#ffd166"></stop>
+              <stop offset="100%" stop-color="#e76f51"></stop>
+            </radialGradient>
+            <radialGradient id="dot-field" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stop-color="#d4fbff"></stop>
+              <stop offset="45%" stop-color="#67e8f9"></stop>
+              <stop offset="100%" stop-color="#176b87"></stop>
+            </radialGradient>
+            <radialGradient id="dot-stack" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stop-color="#f0ddff"></stop>
+              <stop offset="45%" stop-color="#c084fc"></stop>
+              <stop offset="100%" stop-color="#7a5cbd"></stop>
+            </radialGradient>
+            <radialGradient id="dot-modes" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stop-color="#cbfff5"></stop>
+              <stop offset="45%" stop-color="#2dd4bf"></stop>
+              <stop offset="100%" stop-color="#2f8f68"></stop>
+            </radialGradient>
+            <radialGradient id="dot-kernel" cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stop-color="#dbeafe"></stop>
+              <stop offset="45%" stop-color="#60a5fa"></stop>
+              <stop offset="100%" stop-color="#176b87"></stop>
+            </radialGradient>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#35536b"></path>
+            </marker>
+            <marker id="arrowActive" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#38dfff"></path>
+            </marker>
+          </defs>
+          <g id="lanes"></g>
+          <g id="edges"></g>
+          <g id="pulses"></g>
+          <g id="nodes"></g>
+        </svg>
+      </section>
+
+      <aside class="inspector" id="inspector">
+        <span class="pill" id="detailLayer">Selected node</span>
+        <h2 id="detailTitle">Select a function</h2>
+        <div class="detail" id="detailText"></div>
+        <div class="source" id="detailSource">No source selected</div>
+        <ul class="connections" id="detailConnections"></ul>
+        <div class="route-map" id="routeMap"></div>
+        <div class="legend">
+          <div class="legend-row"><span class="legend-swatch" style="background:#176b87"></span>Spectrum route</div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#2f8f68"></span>Field route</div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#8b5cf6"></span>S-parameter route</div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#d1495b"></span>Zero-order route</div>
+        </div>
+        <div class="coverage">
+          <span class="pill">Scan coverage</span>
+          <div class="coverage-grid">
+            <div class="coverage-item"><strong id="coverageFiles">0</strong><span>files</span></div>
+            <div class="coverage-item"><strong id="coverageDefs">0</strong><span>defs</span></div>
+            <div class="coverage-item"><strong id="coverageEdges">0</strong><span>edges</span></div>
+          </div>
+          <div class="coverage-note" id="coverageNote"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const svgNS = "http://www.w3.org/2000/svg";
+
+    const layers = [
+      { id: "front", label: "Python Front", y: 28, height: 145, color: "#2f8f68" },
+      { id: "binding", label: "Pybind Bridge", y: 182, height: 150, color: "#d1495b" },
+      { id: "solver", label: "C++ Solver API", y: 342, height: 150, color: "#c47d1a" },
+      { id: "field", label: "Field Branch", y: 502, height: 118, color: "#176b87" },
+      { id: "stack", label: "Stack / S-matrix", y: 630, height: 150, color: "#7a5cbd" },
+      { id: "modes", label: "Layer Modes", y: 790, height: 150, color: "#2f8f68" },
+      { id: "kernel", label: "Kernels", y: 950, height: 145, color: "#176b87" }
+    ];
+
+    const pathDefs = [
+      { id: "all", label: "All", color: "#176b87" },
+      { id: "spectrum", label: "Spectrum", color: "#176b87" },
+      { id: "field", label: "Field", color: "#2f8f68" },
+      { id: "sparams", label: "S-params", color: "#8b5cf6" },
+      { id: "zero", label: "Zero order", color: "#d1495b" }
+    ];
+
+    const scanCoverage = {
+      files: 52,
+      definitions: 902,
+      candidateEdges: 1672,
+      note: "The tree displays 64 selected project functions and 103 source-backed call links from a broader heuristic scan. The scan found 902 definitions and 1672 candidate edges; a compiler-accurate full C++ call graph still requires clang, doxygen, or an equivalent analyzer."
+    };
+
+    const nodes = [
+      {
+        id: "matrix",
+        layer: "kernel",
+        label: "solve_linear / inverse / eig",
+        meta: "matrix.cpp",
+        file: "src/rcwa/matrix.cpp:571, 617, 651",
+        detail: "LAPACKE-backed dense linear solves, eigensystems, and inverses used by layer modes, tensor inverses, and stack amplitudes.",
+        y: 92
+      },
+      {
+        id: "fourier",
+        layer: "kernel",
+        label: "basis and Kx/Ky matrices",
+        meta: "fourier.cpp",
+        file: "src/rcwa/fourier.cpp:930, 970, 1462",
+        detail: "Builds harmonic bases and normalized in-plane wavevector matrices for every stack solve.",
+        y: 212
+      },
+      {
+        id: "tensor",
+        layer: "kernel",
+        label: "tensor_matrices_for_layer",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:675",
+        detail: "Turns each LayerSpec into epsilon and mu Fourier tensor blocks for periodic or anisotropic routes.",
+        y: 332
+      },
+      {
+        id: "pattern",
+        layer: "kernel",
+        label: "precompute_patterned_layer_2d",
+        meta: "pattern.cpp",
+        file: "src/rcwa/pattern.cpp:2115",
+        detail: "Precomputes reusable patterned-layer tensor data before the layer mode solver consumes it.",
+        y: 452
+      },
+      {
+        id: "jobs",
+        layer: "kernel",
+        label: "run_indexed_jobs",
+        meta: "solver_internal.hpp",
+        file: "include/rcwa/solver_internal.hpp:132",
+        detail: "Shared worker scheduler used by batch spectra and field sampling.",
+        y: 572
+      },
+      {
+        id: "conv_matrix",
+        layer: "kernel",
+        label: "conv_matrix_2d",
+        meta: "fourier.cpp",
+        file: "src/rcwa/fourier.cpp:1100, 1140",
+        detail: "Builds 2D convolution matrices from Fourier coefficients for periodic media.",
+        compact: true
+      },
+      {
+        id: "binary_grating_tensors",
+        layer: "kernel",
+        label: "binary grating tensors",
+        meta: "fourier.cpp",
+        file: "src/rcwa/fourier.cpp:1191, 1340",
+        detail: "Builds tensor Fourier matrices for 1D and 2D binary grating layers.",
+        compact: true
+      },
+      {
+        id: "material_tensors",
+        layer: "kernel",
+        label: "Material tensors",
+        meta: "material.cpp",
+        file: "src/rcwa/material.cpp:116, 126",
+        detail: "Evaluates wavelength-dependent epsilon and mu tensors used by layer and field solvers.",
+        compact: true
+      },
+
+      {
+        id: "uniform_modes",
+        layer: "modes",
+        label: "compute_uniform_modes",
+        meta: "layer.cpp",
+        file: "src/rcwa/layer.cpp:740",
+        detail: "Selects isotropic or anisotropic uniform layer mode computation.",
+        y: 132
+      },
+      {
+        id: "periodic_modes",
+        layer: "modes",
+        label: "compute_periodic_modes",
+        meta: "layer.cpp",
+        file: "src/rcwa/layer.cpp:775",
+        detail: "Completes tensor factorization, chooses isotropic reduced or anisotropic tensor routes, and returns modal fields.",
+        y: 292
+      },
+      {
+        id: "layer_modes",
+        layer: "modes",
+        label: "compute_layer_modes",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:833",
+        detail: "Dispatches LayerSpec variants to uniform, grating, periodic, patterned, or precomputed mode builders.",
+        y: 452
+      },
+      {
+        id: "field_ops",
+        layer: "modes",
+        label: "field layer operators",
+        meta: "field.cpp",
+        file: "src/rcwa/field.cpp:115",
+        detail: "Builds inverse tensor blocks and operators needed to reconstruct Ex/Ey/Ez and Hx/Hy/Hz.",
+        y: 612
+      },
+      {
+        id: "uniform_layer_modes",
+        layer: "modes",
+        label: "compute_uniform_layer_modes",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:733",
+        detail: "Adapts uniform LayerSpec data into the lower-level uniform mode solver.",
+        compact: true
+      },
+      {
+        id: "grating_layer_modes",
+        layer: "modes",
+        label: "compute_grating_layer_modes",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:743",
+        detail: "Builds grating tensor matrices and dispatches them to periodic modes.",
+        compact: true
+      },
+      {
+        id: "periodic_layer_modes",
+        layer: "modes",
+        label: "compute_periodic_layer_modes",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:762",
+        detail: "Builds tensor matrices for PeriodicLayer2D and dispatches to periodic modes.",
+        compact: true
+      },
+      {
+        id: "patterned_layer_modes",
+        layer: "modes",
+        label: "compute_patterned_layer_modes",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:773",
+        detail: "Builds patterned-layer tensor matrices and dispatches to periodic modes.",
+        compact: true
+      },
+      {
+        id: "periodic_reduced",
+        layer: "modes",
+        label: "compute_periodic_modes_reduced",
+        meta: "layer.cpp",
+        file: "src/rcwa/layer.cpp:452",
+        detail: "Reduced periodic modal route that solves an eigensystem when tensor structure permits it.",
+        compact: true
+      },
+      {
+        id: "anisotropic_modes",
+        layer: "modes",
+        label: "anisotropic mode routes",
+        meta: "layer.cpp",
+        file: "src/rcwa/layer.cpp:589, 816",
+        detail: "Anisotropic uniform and tensor-periodic routes used for tensor epsilon or mu media.",
+        compact: true
+      },
+      {
+        id: "modes_for_material",
+        layer: "modes",
+        label: "modes_for_material",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:713",
+        detail: "Builds half-space modes for superstrate and substrate materials.",
+        compact: true
+      },
+
+      {
+        id: "stack_builder",
+        layer: "stack",
+        label: "StackBuilder::prepare",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:1050",
+        detail: "Validates wavelength and incidence, builds Kx/Ky, computes superstrate, finite-layer, and substrate modes.",
+        y: 112
+      },
+      {
+        id: "prepare_stack",
+        layer: "stack",
+        label: "prepare_stack",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:1093",
+        detail: "Convenience wrapper around StackBuilder for single-point public solver calls.",
+        y: 232
+      },
+      {
+        id: "batch_runner",
+        layer: "stack",
+        label: "SpectrumBatchRunner",
+        meta: "spectrum.cpp",
+        file: "src/rcwa/spectrum.cpp:69",
+        detail: "Schedules wavelength, angle, and polarization jobs, reusing periodic tensor caches when possible.",
+        y: 352
+      },
+      {
+        id: "amplitudes",
+        layer: "stack",
+        label: "StackAmplitudeSolver::solve",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:1229",
+        detail: "Builds the global boundary-condition system and solves reflected, transmitted, and in-layer amplitudes.",
+        y: 472
+      },
+      {
+        id: "smatrix_core",
+        layer: "stack",
+        label: "stack S-matrix helpers",
+        meta: "smatrix.cpp",
+        file: "src/rcwa/smatrix.cpp:991, 1048, 1087",
+        detail: "Builds partial/full S matrices and zero-order amplitudes from the prepared modal stack.",
+        y: 592
+      },
+      {
+        id: "periodic_cache",
+        layer: "stack",
+        label: "make_periodic_tensor_cache",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:1013, 1017",
+        detail: "Builds or reuses tensor caches for periodic layers across wavelength and angle sweeps.",
+        compact: true
+      },
+      {
+        id: "stack_totals",
+        layer: "stack",
+        label: "compute_stack_totals",
+        meta: "smatrix.cpp",
+        file: "src/rcwa/smatrix.cpp:1317",
+        detail: "Computes R/T totals without carrying every diffraction order in the result table.",
+        compact: true
+      },
+      {
+        id: "stack_full_smatrix",
+        layer: "stack",
+        label: "stack_to_full_smatrix",
+        meta: "smatrix.cpp",
+        file: "src/rcwa/smatrix.cpp:1048",
+        detail: "Cascades layer/interface S-matrices into full S11, S12, S21, and S22 blocks.",
+        compact: true
+      },
+      {
+        id: "incident_amplitudes",
+        layer: "stack",
+        label: "make_incident_amplitudes",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:1118",
+        detail: "Creates incident TE, TM, Both, LCP, or RCP modal amplitude vectors.",
+        compact: true
+      },
+
+      {
+        id: "solve_spectrum",
+        layer: "solver",
+        label: "solve_spectrum_only",
+        meta: "RcwaSolver",
+        file: "src/rcwa/rcwa_solver.cpp:1375",
+        detail: "Single-point spectrum path: prepare stack, compute diffraction efficiencies, format SpectrumResult.",
+        y: 72
+      },
+      {
+        id: "solve_batch",
+        layer: "solver",
+        label: "solve_spectrum_batch_*",
+        meta: "RcwaSolver",
+        file: "src/rcwa/rcwa_solver.cpp:1481, 1556",
+        detail: "Batch spectrum and totals routes for wavelength, angle, and polarization sweeps.",
+        y: 192
+      },
+      {
+        id: "efficiencies",
+        layer: "solver",
+        label: "compute_stack_efficiencies",
+        meta: "smatrix.cpp",
+        file: "src/rcwa/smatrix.cpp:1305",
+        detail: "Computes R/T diffraction orders or totals from S-matrix outputs and flux weights.",
+        y: 312
+      },
+      {
+        id: "solve_sparams",
+        layer: "solver",
+        label: "solve_s_parameters",
+        meta: "RcwaSolver",
+        file: "src/rcwa/rcwa_solver.cpp:1623",
+        detail: "Prepares the stack and returns the full S11, S12, S21, and S22 matrices.",
+        y: 432
+      },
+      {
+        id: "solve_zero",
+        layer: "solver",
+        label: "solve_zero_order_amplitudes",
+        meta: "RcwaSolver",
+        file: "src/rcwa/rcwa_solver.cpp:1653",
+        detail: "Extracts zero-order reflected and transmitted amplitudes for selected wavelengths.",
+        y: 552
+      },
+      {
+        id: "solve_field",
+        layer: "solver",
+        label: "solve_field_plane",
+        meta: "RcwaSolver",
+        file: "src/rcwa/field.cpp:596",
+        detail: "Prepares stack, solves amplitudes, reconstructs harmonic fields, and samples a requested plane.",
+        y: 672
+      },
+      {
+        id: "run_solver_batch",
+        layer: "solver",
+        label: "run_solver_spectrum_batch",
+        meta: "rcwa_solver.cpp",
+        file: "src/rcwa/rcwa_solver.cpp:21",
+        detail: "Common entry point that builds a StackBuilder and delegates batch spectra to a runner.",
+        compact: true
+      },
+      {
+        id: "run_spectrum_batch",
+        layer: "solver",
+        label: "run_spectrum_batch",
+        meta: "spectrum.cpp",
+        file: "src/rcwa/spectrum.cpp:415",
+        detail: "Batch route that returns diffraction-order SpectrumResult rows.",
+        compact: true
+      },
+      {
+        id: "run_totals_batch",
+        layer: "solver",
+        label: "run_spectrum_totals_batch",
+        meta: "spectrum.cpp",
+        file: "src/rcwa/spectrum.cpp:453",
+        detail: "Batch route that returns compact SpectrumTotalsResult rows.",
+        compact: true
+      },
+      {
+        id: "run_angle_pol",
+        layer: "solver",
+        label: "run_angle_pol_batch",
+        meta: "spectrum.cpp",
+        file: "src/rcwa/spectrum.cpp:435",
+        detail: "Groups angle/polarization pair requests before preparing stacks and solving efficiencies.",
+        compact: true
+      },
+      {
+        id: "zero_batch",
+        layer: "solver",
+        label: "solve_zero_order_batch",
+        meta: "RcwaSolver",
+        file: "src/rcwa/rcwa_solver.cpp:1675",
+        detail: "Wavelength batch route for zero-order reflected and transmitted amplitudes.",
+        compact: true
+      },
+
+      {
+        id: "validate_field",
+        layer: "field",
+        label: "validate_field_plane_request",
+        meta: "field.cpp",
+        file: "src/rcwa/field.cpp:463",
+        detail: "Validates field plane bounds, sample counts, components, and workers.",
+        compact: true
+      },
+      {
+        id: "physical_incident",
+        layer: "field",
+        label: "physical_incident_amplitudes",
+        meta: "field.cpp",
+        file: "src/rcwa/field.cpp:237",
+        detail: "Scales the incident modal amplitudes to match physical TE/TM plane waves.",
+        compact: true
+      },
+      {
+        id: "global_field_state",
+        layer: "field",
+        label: "global_field_state_coefficients",
+        meta: "field.cpp",
+        file: "src/rcwa/field.cpp:366",
+        detail: "Selects half-space or finite-layer state coefficients for each sampled depth.",
+        compact: true
+      },
+      {
+        id: "harmonic_components",
+        layer: "field",
+        label: "harmonic_field_components",
+        meta: "field.cpp",
+        file: "src/rcwa/field.cpp:126",
+        detail: "Converts tangential modal state vectors into full E and H harmonic components.",
+        compact: true
+      },
+      {
+        id: "phase_cache",
+        layer: "field",
+        label: "build_spatial_phase_cache",
+        meta: "field.cpp",
+        file: "src/rcwa/field.cpp:399",
+        detail: "Precomputes spatial phase factors for XY, XZ, or YZ field planes.",
+        compact: true
+      },
+      {
+        id: "accumulate_field",
+        layer: "field",
+        label: "accumulate_field_value_at",
+        meta: "field.cpp",
+        file: "src/rcwa/field.cpp:449",
+        detail: "Sums harmonic components with phase factors to produce field values at each sample.",
+        compact: true
+      },
+
+      {
+        id: "make_solver",
+        layer: "binding",
+        label: "Simulation::make_solver_impl",
+        meta: "bindings",
+        file: "bindings/rcwa_simulation.cpp:1808",
+        detail: "Transfers Python Simulation state into a configured RcwaSolver instance.",
+        y: 92
+      },
+      {
+        id: "get_spectrum",
+        layer: "binding",
+        label: "GetSpectrum / ForAngles",
+        meta: "Simulation",
+        file: "bindings/rcwa_simulation.cpp:815, 859",
+        detail: "Python-facing spectrum entry points that release the GIL and call batch solver routes.",
+        y: 212
+      },
+      {
+        id: "get_sparams",
+        layer: "binding",
+        label: "GetSParameters",
+        meta: "Simulation",
+        file: "bindings/rcwa_simulation.cpp:1001",
+        detail: "Python-facing S-parameter entry point that configures incidence before calling RcwaSolver.",
+        y: 332
+      },
+      {
+        id: "get_zero",
+        layer: "binding",
+        label: "GetZeroOrderAmplitudes",
+        meta: "Simulation",
+        file: "bindings/rcwa_simulation.cpp:1014",
+        detail: "Python-facing zero-order amplitude route for wavelength sweeps.",
+        y: 452
+      },
+      {
+        id: "get_field",
+        layer: "binding",
+        label: "GetFieldPlane",
+        meta: "Simulation",
+        file: "bindings/rcwa_simulation.cpp:1037",
+        detail: "Python-facing near-field route that parses plane/component requests and returns a NumPy table.",
+        y: 572
+      },
+      {
+        id: "bind_module",
+        layer: "binding",
+        label: "bind_rcwa_cpp / New",
+        meta: "pybind11",
+        file: "bindings/rcwa_simulation.cpp:1888, 1897",
+        detail: "Exposes Simulation, New(), wavelength_grid(), and bound methods to the rcwa_cpp module.",
+        y: 692
+      },
+      {
+        id: "binding_inputs",
+        layer: "binding",
+        label: "vector/polarization parsing",
+        meta: "bindings",
+        file: "bindings/rcwa_simulation.cpp:1131, 1148",
+        detail: "Converts Python arrays and polarization arguments into C++ vectors and enums.",
+        compact: true
+      },
+      {
+        id: "binding_workers",
+        layer: "binding",
+        label: "normalized_worker_count",
+        meta: "binding_utils.cpp",
+        file: "bindings/rcwa_binding_utils.cpp:278",
+        detail: "Bounds Python-requested worker counts against the number of jobs.",
+        compact: true
+      },
+      {
+        id: "binding_outputs",
+        layer: "binding",
+        label: "NumPy result arrays",
+        meta: "bindings",
+        file: "bindings/rcwa_simulation.cpp:1256, 1339, 1389, 1477, 1557",
+        detail: "Formats spectra, diffraction orders, zero-order amplitudes, S-parameters, and fields as NumPy structured arrays.",
+        compact: true
+      },
+      {
+        id: "material_parse",
+        layer: "binding",
+        label: "material_from_object",
+        meta: "binding_utils.cpp",
+        file: "bindings/rcwa_binding_utils.cpp:314",
+        detail: "Parses scalar, tensor, and model-backed Python material definitions.",
+        compact: true
+      },
+      {
+        id: "model_parse",
+        layer: "binding",
+        label: "builtin_material_model",
+        meta: "binding_utils.cpp",
+        file: "bindings/rcwa_binding_utils.cpp:368",
+        detail: "Builds built-in graphene, Drude, WSM, InAs, and CdTe material models from Python dictionaries.",
+        compact: true
+      },
+
+      {
+        id: "examples_spectrum",
+        layer: "front",
+        label: "spectrum examples",
+        meta: "examples/*.py",
+        file: "examples/run_wsm_ag_spectrum.py:70, 91",
+        detail: "Example scripts construct Simulation objects, run spectra, then save or plot results.",
+        y: 116
+      },
+      {
+        id: "utils_spectrum",
+        layer: "front",
+        label: "solve_forward_reverse_spectrum",
+        meta: "utils/spectrum.py",
+        file: "utils/spectrum.py:26",
+        detail: "High-level helper that runs +theta and -theta spectra through GetSpectrumForAngles and combines the result table.",
+        y: 256
+      },
+      {
+        id: "api_example",
+        layer: "front",
+        label: "run_python_api_interfaces",
+        meta: "examples",
+        file: "examples/run_python_api_interfaces.py:22, 35, 53",
+        detail: "Front-end smoke example for spectrum totals, diffraction orders, S-parameters, zero-order amplitudes, and tensor-mu cases.",
+        y: 396
+      },
+      {
+        id: "field_example",
+        layer: "front",
+        label: "field-map examples",
+        meta: "examples",
+        file: "examples/run_wsm_ag_field_maps.py:67, 246, 264",
+        detail: "Example workflow for spectra plus near-field plane sampling through GetFieldPlane.",
+        y: 536
+      },
+      {
+        id: "docs_api",
+        layer: "front",
+        label: "API reference snippets",
+        meta: "docs",
+        file: "docs/rcwa_api_reference.md:714, 842, 905",
+        detail: "Documentation examples that show the public Python API surface.",
+        y: 676
+      },
+      {
+        id: "wang_example",
+        layer: "front",
+        label: "slotted HCG example",
+        meta: "examples",
+        file: "examples/run_wang_2016_slotted_hcg_tm_bic_fig3.py:70, 128, 165",
+        detail: "Runs angle spectra and near-field planes through the Python API.",
+        compact: true
+      },
+      {
+        id: "li_example",
+        layer: "front",
+        label: "graphene BIC example",
+        meta: "examples",
+        file: "examples/run_li_2023_graphene_plasmonic_bic_waveguide_spectrum.py:61, 99",
+        detail: "Builds graphene waveguide simulations and solves spectrum variants.",
+        compact: true
+      },
+      {
+        id: "mutlu_example",
+        layer: "front",
+        label: "circular polarizer example",
+        meta: "examples",
+        file: "examples/run_mutlu_2012_hcg_circular_polarizer_spectrum.py:47, 105",
+        detail: "Exercises spectrum and zero-order amplitude front-end calls.",
+        compact: true
+      }
+    ];
+
+    const edges = [
+      ["examples_spectrum", "get_spectrum", ["spectrum"], 1],
+      ["utils_spectrum", "get_spectrum", ["spectrum"], 2],
+      ["api_example", "get_spectrum", ["spectrum"], 3],
+      ["api_example", "get_sparams", ["sparams"], 4],
+      ["api_example", "get_zero", ["zero"], 5],
+      ["field_example", "get_field", ["field"], 6],
+      ["field_example", "get_spectrum", ["spectrum"], 7],
+      ["docs_api", "get_spectrum", ["spectrum"], 8],
+      ["docs_api", "get_sparams", ["sparams"], 9],
+      ["docs_api", "get_zero", ["zero"], 10],
+      ["docs_api", "get_field", ["field"], 11],
+      ["wang_example", "get_spectrum", ["spectrum"], 12],
+      ["wang_example", "get_field", ["field"], 13],
+      ["li_example", "get_spectrum", ["spectrum"], 14],
+      ["mutlu_example", "get_spectrum", ["spectrum"], 15],
+      ["mutlu_example", "get_zero", ["zero"], 16],
+
+      ["bind_module", "get_spectrum", ["spectrum"], 17],
+      ["bind_module", "get_sparams", ["sparams"], 18],
+      ["bind_module", "get_zero", ["zero"], 19],
+      ["bind_module", "get_field", ["field"], 20],
+      ["get_spectrum", "binding_inputs", ["spectrum"], 21],
+      ["get_spectrum", "binding_workers", ["spectrum"], 22],
+      ["get_spectrum", "binding_outputs", ["spectrum"], 23],
+      ["get_sparams", "binding_inputs", ["sparams"], 24],
+      ["get_sparams", "binding_outputs", ["sparams"], 25],
+      ["get_zero", "binding_inputs", ["zero"], 26],
+      ["get_zero", "binding_workers", ["zero"], 27],
+      ["get_zero", "binding_outputs", ["zero"], 28],
+      ["get_field", "binding_inputs", ["field"], 29],
+      ["get_field", "binding_workers", ["field"], 30],
+      ["get_field", "binding_outputs", ["field"], 31],
+      ["bind_module", "material_parse", ["spectrum", "field", "sparams", "zero"], 32],
+      ["material_parse", "model_parse", ["spectrum", "field", "sparams", "zero"], 33],
+
+      ["get_spectrum", "make_solver", ["spectrum"], 34],
+      ["get_sparams", "make_solver", ["sparams"], 35],
+      ["get_zero", "make_solver", ["zero"], 36],
+      ["get_field", "make_solver", ["field"], 37],
+      ["make_solver", "solve_batch", ["spectrum"], 38],
+      ["make_solver", "solve_sparams", ["sparams"], 39],
+      ["make_solver", "zero_batch", ["zero"], 40],
+      ["make_solver", "solve_field", ["field"], 41],
+      ["make_solver", "solve_spectrum", ["spectrum"], 42],
+
+      ["solve_batch", "run_solver_batch", ["spectrum"], 43],
+      ["run_solver_batch", "run_spectrum_batch", ["spectrum"], 44],
+      ["run_solver_batch", "run_totals_batch", ["spectrum"], 45],
+      ["run_solver_batch", "run_angle_pol", ["spectrum"], 46],
+      ["run_spectrum_batch", "batch_runner", ["spectrum"], 47],
+      ["run_totals_batch", "batch_runner", ["spectrum"], 48],
+      ["run_angle_pol", "batch_runner", ["spectrum"], 49],
+      ["solve_spectrum", "prepare_stack", ["spectrum"], 50],
+      ["solve_spectrum", "efficiencies", ["spectrum"], 51],
+      ["solve_sparams", "prepare_stack", ["sparams"], 52],
+      ["solve_sparams", "stack_full_smatrix", ["sparams"], 53],
+      ["zero_batch", "stack_builder", ["zero"], 54],
+      ["zero_batch", "smatrix_core", ["zero"], 55],
+      ["solve_zero", "prepare_stack", ["zero"], 56],
+      ["solve_zero", "smatrix_core", ["zero"], 57],
+
+      ["solve_field", "validate_field", ["field"], 58],
+      ["solve_field", "stack_builder", ["field"], 59],
+      ["solve_field", "physical_incident", ["field"], 60],
+      ["solve_field", "amplitudes", ["field"], 61],
+      ["solve_field", "field_ops", ["field"], 62],
+      ["solve_field", "global_field_state", ["field"], 63],
+      ["solve_field", "harmonic_components", ["field"], 64],
+      ["solve_field", "phase_cache", ["field"], 65],
+      ["solve_field", "accumulate_field", ["field"], 66],
+
+      ["prepare_stack", "stack_builder", ["spectrum", "sparams", "zero"], 67],
+      ["batch_runner", "stack_builder", ["spectrum"], 68],
+      ["batch_runner", "jobs", ["spectrum"], 69],
+      ["stack_builder", "periodic_cache", ["spectrum", "field", "zero"], 70],
+      ["stack_builder", "fourier", ["spectrum", "field", "sparams", "zero"], 71],
+      ["stack_builder", "modes_for_material", ["spectrum", "field", "sparams", "zero"], 72],
+      ["stack_builder", "layer_modes", ["spectrum", "field", "sparams", "zero"], 73],
+      ["efficiencies", "smatrix_core", ["spectrum"], 74],
+      ["efficiencies", "stack_totals", ["spectrum"], 75],
+      ["stack_full_smatrix", "smatrix_core", ["sparams"], 76],
+      ["smatrix_core", "amplitudes", ["field", "sparams", "zero"], 77],
+      ["amplitudes", "incident_amplitudes", ["field", "zero"], 78],
+      ["amplitudes", "matrix", ["field", "zero"], 79],
+
+      ["layer_modes", "uniform_layer_modes", ["spectrum", "field", "sparams", "zero"], 80],
+      ["layer_modes", "grating_layer_modes", ["spectrum", "field", "sparams", "zero"], 81],
+      ["layer_modes", "periodic_layer_modes", ["spectrum", "field", "sparams", "zero"], 82],
+      ["layer_modes", "patterned_layer_modes", ["spectrum", "field", "sparams", "zero"], 83],
+      ["uniform_layer_modes", "uniform_modes", ["spectrum", "field", "sparams", "zero"], 84],
+      ["grating_layer_modes", "binary_grating_tensors", ["spectrum", "field", "sparams", "zero"], 85],
+      ["grating_layer_modes", "periodic_modes", ["spectrum", "field", "sparams", "zero"], 86],
+      ["periodic_layer_modes", "tensor", ["spectrum", "field", "sparams", "zero"], 87],
+      ["periodic_layer_modes", "periodic_modes", ["spectrum", "field", "sparams", "zero"], 88],
+      ["patterned_layer_modes", "pattern", ["spectrum", "field", "sparams", "zero"], 89],
+      ["patterned_layer_modes", "periodic_modes", ["spectrum", "field", "sparams", "zero"], 90],
+      ["modes_for_material", "uniform_modes", ["spectrum", "field", "sparams", "zero"], 91],
+      ["modes_for_material", "material_tensors", ["spectrum", "field", "sparams", "zero"], 92],
+      ["uniform_modes", "anisotropic_modes", ["spectrum", "field", "sparams", "zero"], 93],
+      ["periodic_modes", "periodic_reduced", ["spectrum", "field", "sparams", "zero"], 94],
+      ["periodic_modes", "anisotropic_modes", ["spectrum", "field", "sparams", "zero"], 95],
+      ["periodic_reduced", "matrix", ["spectrum", "field", "sparams", "zero"], 96],
+      ["anisotropic_modes", "matrix", ["spectrum", "field", "sparams", "zero"], 97],
+      ["field_ops", "matrix", ["field"], 98],
+      ["field_ops", "tensor", ["field"], 99],
+      ["binary_grating_tensors", "conv_matrix", ["spectrum", "field", "sparams", "zero"], 100],
+      ["tensor", "conv_matrix", ["spectrum", "field", "sparams", "zero"], 101],
+      ["pattern", "conv_matrix", ["spectrum", "field", "sparams", "zero"], 102],
+      ["fourier", "matrix", ["spectrum", "field", "sparams", "zero"], 103]
+    ].map(([from, to, groups, order]) => ({ from, to, groups, order }));
+
+    const state = {
+      group: "all",
+      selected: "get_spectrum",
+      focus: null,
+      hover: null,
+      playing: true,
+      query: ""
+    };
+    let dragState = null;
+    let panState = null;
+    const defaultView = { x: 0, y: 0, width: 1450, height: 1110 };
+    const view = { ...defaultView };
+
+    const nodeById = Object.fromEntries(nodes.map((node) => [node.id, node]));
+    const layerById = Object.fromEntries(layers.map((layer) => [layer.id, layer]));
+    const graph = document.getElementById("graph");
+    const lanesGroup = document.getElementById("lanes");
+    const edgeGroup = document.getElementById("edges");
+    const pulseGroup = document.getElementById("pulses");
+    const nodeGroup = document.getElementById("nodes");
+
+    function h(tag, attrs = {}, parent = null) {
+      const el = document.createElementNS(svgNS, tag);
+      Object.entries(attrs).forEach(([key, value]) => {
+        if (key === "text") {
+          el.textContent = value;
+        } else {
+          el.setAttribute(key, value);
+        }
+      });
+      if (parent) parent.appendChild(el);
+      return el;
+    }
+
+    function nodeWidth(node) {
+      return node.compact ? 160 : 180;
+    }
+
+    function wrapLabelLines(label, maxChars) {
+      const words = label.split(/\s+/).filter(Boolean);
+      const lines = [];
+      let current = "";
+      const pushCurrent = () => {
+        if (current) {
+          lines.push(current);
+          current = "";
+        }
+      };
+      words.forEach((rawWord) => {
+        let word = rawWord;
+        while (word.length > maxChars) {
+          const chunk = word.slice(0, maxChars);
+          if (current) pushCurrent();
+          lines.push(chunk);
+          word = word.slice(maxChars);
+        }
+        const candidate = current ? `${current} ${word}` : word;
+        if (candidate.length > maxChars && current) {
+          pushCurrent();
+          current = word;
+        } else {
+          current = candidate;
+        }
+      });
+      pushCurrent();
+      return lines.length ? lines : [label];
+    }
+
+    function measureNodeBox(node) {
+      const width = nodeWidth(node);
+      const maxChars = Math.max(12, Math.floor((width - 72) / 7.1));
+      const lines = wrapLabelLines(node.label, maxChars);
+      node.labelLines = lines;
+      const height = Math.max(58, 24 + lines.length * 12);
+      node.width = width;
+      node.height = height;
+      if (typeof node.homeY !== "number") {
+        node.homeY = typeof node.y === "number" ? node.y : 0;
+      }
+      return { width, height };
+    }
+
+    function resetLayout() {
+      const grouped = Object.fromEntries(layers.map((layer) => [layer.id, []]));
+      nodes.forEach((node) => grouped[node.layer]?.push(node));
+      layers.forEach((layer) => {
+        const group = grouped[layer.id] || [];
+        const rows = group.length > 6 ? 2 : 1;
+        const perRow = Math.ceil(group.length / rows);
+        const rowGap = 14;
+        const rowNodesByIndex = [];
+        const rowHeights = [];
+        for (let row = 0; row < rows; row += 1) {
+          const rowNodes = group.slice(row * perRow, (row + 1) * perRow);
+          const rowBoxes = rowNodes.map((node) => measureNodeBox(node));
+          rowNodesByIndex.push(rowNodes);
+          rowHeights.push(Math.max(...rowBoxes.map((box) => box.height), 76));
+        }
+        const totalHeight = rowHeights.reduce((sum, height) => sum + height, 0) +
+          Math.max(0, rows - 1) * rowGap;
+        let y = layer.y + (layer.height - totalHeight) / 2;
+        rowNodesByIndex.forEach((rowNodes, row) => {
+          const gap = rowNodes.length > 4 ? 22 : 32;
+          const boxes = rowNodes.map((node) => measureNodeBox(node));
+          const totalWidth = boxes.reduce((sum, box) => sum + box.width, 0) +
+            Math.max(0, rowNodes.length - 1) * gap;
+          let x = Math.max(72, (defaultView.width - totalWidth) / 2);
+          rowNodes.forEach((node, index) => {
+            const box = boxes[index];
+            node.x = x;
+            node.y = y + (rowHeights[row] - box.height) / 2;
+            node.homeY = node.y;
+            node.width = box.width;
+            node.height = box.height;
+            x += box.width + gap;
+          });
+          y += rowHeights[row] + rowGap;
+        });
+      });
+    }
+
+    function nodeBox(node) {
+      if (typeof node.x === "number" && typeof node.width === "number" && typeof node.height === "number") {
+        return {
+          x: node.x,
+          y: node.y,
+          width: node.width,
+          height: node.height
+        };
+      }
+      const box = measureNodeBox(node);
+      return {
+        x: typeof node.x === "number" ? node.x : 80,
+        y: typeof node.y === "number" ? node.y : 0,
+        width: box.width,
+        height: box.height
+      };
+    }
+
+    function nodeAnchor(node) {
+      const box = nodeBox(node);
+      return {
+        x: box.x + 24,
+        y: box.y + box.height / 2
+      };
+    }
+
+    function nodeScale(node) {
+      if (node.id === focusNodeId()) return 1.36;
+      if (node.id === state.hover) return 1.12;
+      return 1;
+    }
+
+    function nodeTransform(node, box) {
+      const scale = nodeScale(node);
+      if (scale === 1) return `translate(${box.x}, ${box.y})`;
+      const cx = 24;
+      const cy = box.height / 2;
+      return `translate(${box.x}, ${box.y}) translate(${cx}, ${cy}) scale(${scale}) translate(${-cx}, ${-cy})`;
+    }
+
+    function pathFor(edge) {
+      const a = nodeAnchor(nodeById[edge.from]);
+      const b = nodeAnchor(nodeById[edge.to]);
+      const x1 = a.x;
+      const y1 = a.y;
+      const x2 = b.x;
+      const y2 = b.y;
+      const sign = y2 >= y1 ? 1 : -1;
+      const dy = Math.max(72, Math.abs(y2 - y1) * 0.45);
+      return `M ${x1} ${y1} C ${x1} ${y1 + sign * dy}, ${x2} ${y2 - sign * dy}, ${x2} ${y2}`;
+    }
+
+    function groupColor(group) {
+      return (pathDefs.find((path) => path.id === group) || pathDefs[0]).color;
+    }
+
+    function edgeColor(edge) {
+      return groupColor(state.group === "all" ? edge.groups[0] : state.group);
+    }
+
+    function edgeIsInGroup(edge) {
+      return state.group === "all" || edge.groups.includes(state.group);
+    }
+
+    function focusNodeId() {
+      return state.hover || state.focus;
+    }
+
+    function addRouteEdge(routeEdges, routeNodes, from, to) {
+      edges.forEach((edge, index) => {
+        if (!edgeIsInGroup(edge)) return;
+        if (edge.from !== from || edge.to !== to) return;
+        routeEdges.add(index);
+        routeNodes.add(edge.from);
+        routeNodes.add(edge.to);
+      });
+    }
+
+    function extendContextRoute(routeEdges, routeNodes) {
+      if (!routeNodes.has("bind_module") && !routeNodes.has("make_solver")) return;
+      addRouteEdge(routeEdges, routeNodes, "bind_module", "material_parse");
+      addRouteEdge(routeEdges, routeNodes, "material_parse", "model_parse");
+    }
+
+    function routeForNode(id) {
+      const routeEdges = new Set();
+      const routeNodes = new Set([id]);
+      const walk = (start, direction) => {
+        const visited = new Set([start]);
+        const queue = [start];
+        while (queue.length) {
+          const current = queue.shift();
+          edges.forEach((edge, index) => {
+            if (!edgeIsInGroup(edge)) return;
+            const matches = direction === "up" ? edge.to === current : edge.from === current;
+            if (!matches) return;
+            const next = direction === "up" ? edge.from : edge.to;
+            routeEdges.add(index);
+            routeNodes.add(edge.from);
+            routeNodes.add(edge.to);
+            if (!visited.has(next)) {
+              visited.add(next);
+              queue.push(next);
+            }
+          });
+        }
+      };
+      walk(id, "up");
+      walk(id, "down");
+      extendContextRoute(routeEdges, routeNodes);
+      return { edges: routeEdges, nodes: routeNodes };
+    }
+
+    function focusedRoute() {
+      const id = focusNodeId();
+      return id ? routeForNode(id) : null;
+    }
+
+    function setFocusedNode(id) {
+      if (!nodeById[id]) return;
+      state.selected = id;
+      state.focus = id;
+      state.hover = null;
+      if (window.history?.replaceState) {
+        window.history.replaceState(null, "", `#focus=${encodeURIComponent(id)}`);
+      }
+    }
+
+    function clearFocusedNode() {
+      state.focus = null;
+      state.hover = null;
+      if (window.history?.replaceState) {
+        window.history.replaceState(null, "", window.location.href.split("#")[0]);
+      }
+    }
+
+    function applyInitialFocusFromHash() {
+      const rawHash = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+      const id = rawHash.startsWith("focus=") ? rawHash.slice(6) : rawHash;
+      if (nodeById[id]) setFocusedNode(id);
+    }
+
+    function connectedNodeIds() {
+      const route = focusedRoute();
+      if (route) {
+        if (state.selected) route.nodes.add(state.selected);
+        return route.nodes;
+      }
+      const ids = new Set();
+      edges.forEach((edge) => {
+        if (edgeIsInGroup(edge)) {
+          ids.add(edge.from);
+          ids.add(edge.to);
+        }
+      });
+      return ids;
+    }
+
+    function queryMatches(node) {
+      if (!state.query) return true;
+      const q = state.query.toLowerCase();
+      return [node.label, node.meta, node.file, node.detail]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    }
+
+    function activeEdge(edge) {
+      if (!edgeIsInGroup(edge)) return false;
+      const route = focusedRoute();
+      if (route) return route.edges.has(edges.indexOf(edge));
+      return true;
+    }
+
+    function drawLanes() {
+      lanesGroup.replaceChildren();
+      layers.forEach((layer) => {
+        h("rect", {
+          class: "lane",
+          x: 34,
+          y: layer.y,
+          width: defaultView.width - 68,
+          height: layer.height,
+          rx: 8,
+          fill: `url(#band-${layer.id})`
+        }, lanesGroup);
+        h("text", {
+          class: "layer-label",
+          x: 60,
+          y: layer.y + 34,
+          text: layer.label
+        }, lanesGroup);
+      });
+    }
+
+    function wrapSvgText(parent, label, x, y, maxChars) {
+      const lines = wrapLabelLines(label, maxChars);
+      lines.forEach((line, index) => {
+        h("tspan", {
+          x,
+          y: y + index * 12,
+          text: line
+        }, parent);
+      });
+    }
+
+    function drawNodes() {
+      nodeGroup.replaceChildren();
+      const connected = connectedNodeIds();
+      const drawOrder = nodes.slice().sort((a, b) => {
+        const weight = (node) =>
+          (connected.has(node.id) ? 1 : 0) +
+          (node.id === focusNodeId() ? 4 : 0) +
+          (node.id === state.hover ? 5 : 0);
+        return weight(a) - weight(b);
+      });
+      drawOrder.forEach((node) => {
+        const box = nodeBox(node);
+        const layer = layerById[node.layer];
+        const g = h("g", {
+          class: "node",
+          id: `node-${node.id}`,
+          transform: nodeTransform(node, box),
+          tabindex: "0",
+          role: "button",
+          "aria-label": node.label
+        }, nodeGroup);
+        g.style.setProperty("--node-color", layer.color);
+        h("title", {
+          text: `${node.label}\n${node.file}`
+        }, g);
+        h("circle", {
+          class: "node-halo",
+          cx: 24,
+          cy: box.height / 2,
+          r: 22
+        }, g);
+        h("circle", {
+          class: "node-ring",
+          cx: 24,
+          cy: box.height / 2,
+          r: 14
+        }, g);
+        h("circle", {
+          class: "node-dot",
+          cx: 24,
+          cy: box.height / 2,
+          r: 7,
+          fill: `url(#dot-${node.layer})`
+        }, g);
+        h("rect", {
+          class: "label-plate",
+          x: 46,
+          y: 4,
+          width: box.width - 46,
+          height: box.height - 8,
+          rx: 8
+        }, g);
+        const title = h("text", {
+          x: 58,
+          y: 19
+        }, g);
+        const maxChars = Math.max(14, Math.floor((box.width - 72) / 7.1));
+        wrapSvgText(title, node.label, 58, 19, maxChars);
+        h("text", {
+          class: "meta",
+          x: 58,
+          y: box.height - 9,
+          text: node.meta
+        }, g);
+        g.addEventListener("click", () => {
+          setFocusedNode(node.id);
+          update();
+        });
+        g.addEventListener("pointerdown", (event) => startDrag(event, node));
+        g.addEventListener("mouseenter", () => {
+          if (state.hover === node.id) return;
+          state.hover = node.id;
+          update();
+        });
+        g.addEventListener("mouseleave", () => {
+          if (state.hover !== node.id) return;
+          state.hover = null;
+          update();
+        });
+        g.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            setFocusedNode(node.id);
+            update();
+          }
+        });
+        if (focusNodeId() === node.id) g.classList.add("selected");
+        if (connected.has(node.id)) g.classList.add("active");
+        if (focusedRoute() && !connected.has(node.id)) g.classList.add("dim");
+        if (!queryMatches(node)) g.classList.add("hidden");
+      });
+    }
+
+    function drawEdges() {
+      edgeGroup.replaceChildren();
+      pulseGroup.replaceChildren();
+      edges
+        .slice()
+        .sort((a, b) => a.order - b.order)
+        .forEach((edge) => {
+          const index = edges.indexOf(edge);
+          const d = pathFor(edge);
+          const line = h("path", {
+            class: "edge",
+            d,
+            "data-edge-index": String(index),
+            "marker-end": "url(#arrow)"
+          }, edgeGroup);
+          const color = edgeColor(edge);
+          line.style.setProperty("--edge-color", color);
+          if (activeEdge(edge)) {
+            line.classList.add("active");
+            line.setAttribute("marker-end", "url(#arrowActive)");
+          } else {
+            line.classList.add("ghost");
+          }
+
+          const pulse = h("circle", {
+            class: "pulse",
+            r: 5.2
+          }, pulseGroup);
+          pulse.style.setProperty("--edge-color", color);
+          if (activeEdge(edge) && state.playing) pulse.classList.add("active");
+          const anim = h("animateMotion", {
+            dur: `${Number(document.getElementById("speedRange").value)}s`,
+            repeatCount: "indefinite",
+            path: d,
+            begin: `${(edge.order % 9) * 0.15}s`,
+            "data-edge-index": String(index)
+          }, pulse);
+          if (!state.playing) {
+            anim.setAttribute("dur", "999999s");
+          }
+        });
+    }
+
+    function updateInspector() {
+      const node = nodeById[state.selected] || nodes[0];
+      const layer = layerById[node.layer];
+      document.getElementById("detailLayer").textContent = layer.label;
+      document.getElementById("detailTitle").textContent = node.label;
+      document.getElementById("detailText").innerHTML = `
+        <div><strong>Role</strong><br>${node.detail}</div>
+      `;
+      document.getElementById("detailSource").textContent = node.file;
+      const incoming = edges.filter((edge) => edge.to === node.id).map((edge) => nodeById[edge.from]);
+      const outgoing = edges.filter((edge) => edge.from === node.id).map((edge) => nodeById[edge.to]);
+      const list = document.getElementById("detailConnections");
+      list.replaceChildren();
+      [
+        ...incoming.slice(0, 4).map((n) => ({ n, kind: "from" })),
+        ...outgoing.slice(0, 4).map((n) => ({ n, kind: "to" }))
+      ].forEach(({ n, kind }) => {
+        const item = document.createElement("li");
+        const dot = document.createElement("span");
+        dot.className = "dot";
+        dot.style.background = kind === "from" ? "#176b87" : "#d1495b";
+        const text = document.createElement("span");
+        text.textContent = `${kind}: ${n.label}`;
+        item.append(dot, text);
+        list.appendChild(item);
+      });
+
+      const routeMap = document.getElementById("routeMap");
+      routeMap.replaceChildren();
+      const title = document.createElement("strong");
+      const summary = document.createElement("span");
+      const chips = document.createElement("div");
+      chips.className = "route-chips";
+      const activeFocus = focusNodeId();
+      if (activeFocus) {
+        const route = routeForNode(activeFocus);
+        const focusNode = nodeById[activeFocus] || node;
+        const routeEdges = edges.filter((edge, index) => route.edges.has(index));
+        const routeGroups = Array.from(new Set(routeEdges.flatMap((edge) => edge.groups)))
+          .filter((group) => state.group === "all" || group === state.group);
+        title.textContent = "Active route";
+        summary.textContent = `${route.nodes.size} nodes / ${route.edges.size} links through ${focusNode.label}`;
+        routeGroups.forEach((group) => {
+          const def = pathDefs.find((path) => path.id === group);
+          const chip = document.createElement("span");
+          chip.className = "route-chip";
+          chip.style.setProperty("--chip-color", groupColor(group));
+          chip.textContent = def ? def.label : group;
+          chips.appendChild(chip);
+        });
+      } else {
+        const activeEdges = edges.filter(edgeIsInGroup);
+        const activeGroups = pathDefs.filter((path) => path.id !== "all" && (
+          state.group === "all" || path.id === state.group
+        ));
+        title.textContent = "All routes visible";
+        summary.textContent = `${nodes.length} nodes / ${activeEdges.length} links visible. Click a node to isolate its route.`;
+        activeGroups.forEach((path) => {
+          const chip = document.createElement("span");
+          chip.className = "route-chip";
+          chip.style.setProperty("--chip-color", path.color);
+          chip.textContent = path.label;
+          chips.appendChild(chip);
+        });
+      }
+      routeMap.append(title, summary, chips);
+    }
+
+    function svgPoint(event) {
+      const point = graph.createSVGPoint();
+      point.x = event.clientX;
+      point.y = event.clientY;
+      return point.matrixTransform(graph.getScreenCTM().inverse());
+    }
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
+    function applyViewBox() {
+      graph.setAttribute("viewBox", `${view.x} ${view.y} ${view.width} ${view.height}`);
+    }
+
+    function resetViewBox() {
+      Object.assign(view, defaultView);
+      applyViewBox();
+    }
+
+    function renderDynamicPositions() {
+      nodes.forEach((node) => {
+        const element = document.getElementById(`node-${node.id}`);
+        if (element) {
+          element.setAttribute("transform", nodeTransform(node, nodeBox(node)));
+        }
+      });
+      edges.forEach((edge, index) => {
+        const d = pathFor(edge);
+        const edgeElement = edgeGroup.querySelector(`[data-edge-index="${index}"]`);
+        if (edgeElement) edgeElement.setAttribute("d", d);
+        const motionElement = pulseGroup.querySelector(`[data-edge-index="${index}"]`);
+        if (motionElement) motionElement.setAttribute("path", d);
+      });
+    }
+
+    function startDrag(event, node) {
+      if (event.button !== undefined && event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const point = svgPoint(event);
+      const box = nodeBox(node);
+      dragState = {
+        id: node.id,
+        pointerId: event.pointerId,
+        offsetX: point.x - box.x,
+        offsetY: point.y - box.y
+      };
+      graph.setPointerCapture(event.pointerId);
+      const element = document.getElementById(`node-${node.id}`);
+      if (element) element.classList.add("dragging");
+    }
+
+    function startPan(event) {
+      if (event.button !== undefined && event.button !== 0) return;
+      if (event.target.closest && event.target.closest(".node")) return;
+      event.preventDefault();
+      const point = svgPoint(event);
+      panState = {
+        pointerId: event.pointerId,
+        startX: point.x,
+        startY: point.y,
+        viewX: view.x,
+        viewY: view.y
+      };
+      graph.setPointerCapture(event.pointerId);
+    }
+
+    function moveDrag(event) {
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      const node = nodeById[dragState.id];
+      const point = svgPoint(event);
+      node.x = clamp(point.x - dragState.offsetX, 14, defaultView.width - node.width - 14);
+      node.y = clamp(point.y - dragState.offsetY, 34, defaultView.height - node.height - 14);
+      renderDynamicPositions();
+    }
+
+    function movePan(event) {
+      if (!panState || event.pointerId !== panState.pointerId) return;
+      const point = svgPoint(event);
+      view.x = panState.viewX + (panState.startX - point.x);
+      view.y = panState.viewY + (panState.startY - point.y);
+      applyViewBox();
+    }
+
+    function endDrag(event) {
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      const element = document.getElementById(`node-${dragState.id}`);
+      if (element) element.classList.remove("dragging");
+      if (graph.hasPointerCapture(event.pointerId)) {
+        graph.releasePointerCapture(event.pointerId);
+      }
+      dragState = null;
+    }
+
+    function endPan(event) {
+      if (!panState || event.pointerId !== panState.pointerId) return;
+      if (graph.hasPointerCapture(event.pointerId)) {
+        graph.releasePointerCapture(event.pointerId);
+      }
+      panState = null;
+    }
+
+    function zoomView(event) {
+      event.preventDefault();
+      const point = svgPoint(event);
+      const factor = event.deltaY > 0 ? 1.12 : 0.89;
+      const nextWidth = clamp(view.width * factor, 900, 4200);
+      const nextHeight = nextWidth * (defaultView.height / defaultView.width);
+      const ratioX = (point.x - view.x) / view.width;
+      const ratioY = (point.y - view.y) / view.height;
+      view.x = point.x - ratioX * nextWidth;
+      view.y = point.y - ratioY * nextHeight;
+      view.width = nextWidth;
+      view.height = nextHeight;
+      applyViewBox();
+    }
+
+    function updateButtons() {
+      document.querySelectorAll("#pathButtons button").forEach((button) => {
+        button.classList.toggle("active", button.dataset.group === state.group);
+      });
+      document.getElementById("playButton").classList.toggle("active", state.playing);
+      document.getElementById("pauseButton").classList.toggle("active", !state.playing);
+    }
+
+    function updateMetrics() {
+      const route = focusedRoute();
+      const activeEdges = route
+        ? edges.filter((edge, index) => route.edges.has(index))
+        : edges.filter(edgeIsInGroup);
+      const activeNodes = new Set();
+      activeEdges.forEach((edge) => {
+        activeNodes.add(edge.from);
+        activeNodes.add(edge.to);
+      });
+      document.getElementById("nodeCount").textContent = nodes.length;
+      document.getElementById("edgeCount").textContent = edges.length;
+      document.getElementById("pathCount").textContent = activeEdges.length;
+      document.getElementById("scanCount").textContent = scanCoverage.definitions;
+      document.getElementById("coverageFiles").textContent = scanCoverage.files;
+      document.getElementById("coverageDefs").textContent = scanCoverage.definitions;
+      document.getElementById("coverageEdges").textContent = scanCoverage.candidateEdges;
+      document.getElementById("coverageNote").textContent = scanCoverage.note;
+    }
+
+    function update() {
+      graph.style.setProperty("--flow-speed", `${Number(document.getElementById("speedRange").value)}s`);
+      drawEdges();
+      drawNodes();
+      updateInspector();
+      updateButtons();
+      updateMetrics();
+    }
+
+    function boot() {
+      const pathButtons = document.getElementById("pathButtons");
+      pathDefs.forEach((path) => {
+        const button = document.createElement("button");
+        button.textContent = path.label;
+        button.dataset.group = path.id;
+        button.title = `${path.label} path`;
+        button.addEventListener("click", () => {
+          state.group = path.id;
+          state.hover = null;
+          update();
+        });
+        pathButtons.appendChild(button);
+      });
+
+      document.getElementById("playButton").addEventListener("click", () => {
+        state.playing = true;
+        update();
+      });
+      document.getElementById("pauseButton").addEventListener("click", () => {
+        state.playing = false;
+        update();
+      });
+      document.getElementById("resetButton").addEventListener("click", () => {
+        state.group = "all";
+        state.selected = "get_spectrum";
+        clearFocusedNode();
+        state.query = "";
+        document.getElementById("searchInput").value = "";
+        resetLayout();
+        resetViewBox();
+        update();
+      });
+      document.getElementById("searchInput").addEventListener("input", (event) => {
+        state.query = event.target.value.trim();
+        update();
+      });
+      document.getElementById("speedRange").addEventListener("input", update);
+      document.querySelector(".stage").addEventListener("pointerleave", () => {
+        if (dragState || panState) return;
+        if (!state.hover) return;
+        state.hover = null;
+        update();
+      });
+      graph.addEventListener("pointerdown", startPan);
+      graph.addEventListener("pointermove", (event) => {
+        moveDrag(event);
+        movePan(event);
+      });
+      graph.addEventListener("pointerup", (event) => {
+        endDrag(event);
+        endPan(event);
+      });
+      graph.addEventListener("pointercancel", (event) => {
+        endDrag(event);
+        endPan(event);
+      });
+      graph.addEventListener("wheel", zoomView, { passive: false });
+
+      applyInitialFocusFromHash();
+      resetLayout();
+      resetViewBox();
+      drawLanes();
+      update();
+    }
+
+    boot();
+  </script>
+</body>
+</html>
