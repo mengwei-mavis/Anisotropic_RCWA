@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
+import asyrcwa
 
 
 wavelengths_um = np.array([0.90, 1.00, 1.10])
@@ -20,21 +16,21 @@ workers = 2
 
 
 def main() -> None:
-    rcwa = cRCWA()
+    rcwa = asyrcwa
     sim = build_simulation(rcwa)
     harmonic_count = (2 * orders[0] + 1) * (2 * orders[1] + 1)
     channel_count = 2 * harmonic_count
 
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         "Python API interface example: "
         f"orders={orders}, harmonics={harmonic_count}, workers={workers}."
     )
 
-    with timed_step("solve spectrum totals"):
+    with asyrcwa.timed_step("solve spectrum totals"):
         totals = sim.GetSpectrum(wavelengths_um, ["TE", "TM"], Workers=workers)
 
-    with timed_step("solve diffraction orders"):
+    with asyrcwa.timed_step("solve diffraction orders"):
         orders_te = sim.GetDiffractionOrders(wavelengths_um, ["TE"], Workers=workers)
         angle_orders = sim.GetDiffractionOrdersForAngles(
             wavelengths_um,
@@ -49,7 +45,7 @@ def main() -> None:
             Workers=workers,
         )
 
-    with timed_step("solve S-parameters and zero-order amplitudes"):
+    with asyrcwa.timed_step("solve S-parameters and zero-order amplitudes"):
         sparams = sim.GetSParameters(1.0, Theta=5.0, Phi=0.0)
         zero = sim.GetZeroOrderAmplitudes(
             wavelengths_um,
@@ -58,7 +54,7 @@ def main() -> None:
             Workers=workers,
         )
 
-    with timed_step("solve tensor-mu grating"):
+    with asyrcwa.timed_step("solve tensor-mu grating"):
         tensor_mu_totals = build_tensor_mu_simulation(rcwa).GetSpectrum(
             np.array([1.0]),
             ["TE"],

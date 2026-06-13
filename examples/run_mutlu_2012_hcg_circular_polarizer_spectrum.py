@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
+import asyrcwa
 
 
 # Parameters from Mutlu, Akosman, and Ozbay, "Broadband circular polarizer
@@ -45,15 +43,15 @@ import matplotlib.pyplot as plt
 
 
 def main() -> None:
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         f"Orders={orders}, workers={workers}, period={period_um:g} um, "
         f"ridge={Si_ridge_width_um:g} um, groove={SiO2_groove_width_um:g} um, "
         f"height={grating_height_um:g} um."
     )
 
-    with timed_step("solve native TE/TM and LCP/RCP power spectra"):
+    with asyrcwa.timed_step("solve native TE/TM and LCP/RCP power spectra"):
         sim = build_simulation(rcwa)
         linear_power = sim.GetSpectrum(wavelengths_um, linear_polarizations, Workers=workers)
         circular_input_power = sim.GetSpectrum(
@@ -62,11 +60,11 @@ def main() -> None:
             Workers=workers,
         )
 
-    with timed_step("solve zero-order complex transmission coefficients"):
+    with asyrcwa.timed_step("solve zero-order complex transmission coefficients"):
         coefficients = solve_zero_order_coefficients(rcwa)
         report_design_point(coefficients, linear_power, circular_input_power)
 
-    with timed_step("plot spectrum"):
+    with asyrcwa.timed_step("plot spectrum"):
         plot_spectrum(coefficients)
 
 

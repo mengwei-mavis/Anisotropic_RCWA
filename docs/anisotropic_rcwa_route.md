@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 构建与依赖 | `CMakeLists.txt`, `cmake/deps.cmake` | 发现 MKL，查找或下载 FFTW3/Catch2，构建静态库、测试和 Python 扩展。 |
 | C++ 求解核心 | `include/rcwa/`, `src/rcwa/` | 材料、傅里叶矩阵、层模式、S 矩阵、批量谱和场重建。 |
-| Python 绑定 | `bindings/` | S4 风格 `rcwa_cpp.New(...)` 接口、材料模型、图案快捷方法和 NumPy structured array 输出。 |
+| Python 绑定 | `bindings/` | S4 风格 `asyrcwa.New(...)` 接口、材料模型、图案快捷方法和 NumPy structured array 输出。 |
 | 示例和工具 | `examples/`, `utils/`, `tests/` | 光谱/场图示例、运行时扩展加载、非互易性后处理和回归验证。 |
 
 核心数据流：

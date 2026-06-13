@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,12 +9,9 @@ import numpy as np
 
 project_root = Path(__file__).resolve().parents[1]
 example_dir = Path(__file__).resolve().parent
-for path in (project_root, example_dir):
-    if str(path) not in sys.path:
-        sys.path.insert(0, str(path))
 
-from utils.runtime import cRCWA, module_directory, timed_step
-from utils.spectrum import solve_fr
+import asyrcwa
+from asyrcwa.spectrum import solve_fr
 
 from run_wsm_ag_spectrum import (
     Ag_height_um,
@@ -66,8 +62,8 @@ peak_metrics = ("A", "emissivity_same_channel", "eta")
 
 def main() -> None:
     args = parse_args()
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         f"Field maps: orders={orders}, workers={args.workers}, "
         f"field grid={args.x_points}x{args.z_points}, "
@@ -75,7 +71,7 @@ def main() -> None:
     )
 
     wavelengths_um = np.linspace(args.lambda_min, args.lambda_max, args.spectrum_points)
-    with timed_step("solve WSM/Ag spectrum for calculated peaks"):
+    with asyrcwa.timed_step("solve WSM/Ag spectrum for calculated peaks"):
         spectrum = solve_fr(
             rcwa=rcwa,
             build_simulation=build_simulation,
@@ -92,10 +88,10 @@ def main() -> None:
             args.min_peak_distance_um,
         )
 
-    with timed_step("solve WSM/Ag field maps"):
+    with asyrcwa.timed_step("solve WSM/Ag field maps"):
         fields = solve_field_maps(rcwa, field_cases, args.x_points, args.z_points, args.workers)
 
-    with timed_step("plot WSM/Ag field maps"):
+    with asyrcwa.timed_step("plot WSM/Ag field maps"):
         plot_field_maps(fields, field_cases, args.output, args.dpi)
 
 

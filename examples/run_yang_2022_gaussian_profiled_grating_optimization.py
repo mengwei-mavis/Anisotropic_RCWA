@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
+import asyrcwa
 
 
 # Method reference:
@@ -86,19 +84,19 @@ class EvaluatedDesign:
 
 
 def main() -> None:
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         "Gaussian-profiled optical RCWA optimization: "
         f"orders={orders}, wavelengths={wavelength_points}, workers={workers}."
     )
 
-    with timed_step("evaluate Gaussian candidates"):
+    with asyrcwa.timed_step("evaluate Gaussian candidates"):
         gaussian_results = evaluate_gaussian_candidates(rcwa)
         best_gaussian = max(gaussian_results, key=lambda row: row.minimum_absorption)
         print_leaderboard(gaussian_results)
 
-    with timed_step("solve comparison designs"):
+    with asyrcwa.timed_step("solve comparison designs"):
         paper_fill = gaussian_fill_profile(
             paper_gaussian_a,
             paper_gaussian_b,
@@ -119,7 +117,7 @@ def main() -> None:
             paper_optimized_air_gap_fraction * period_um,
         )
 
-    with timed_step("plot Gaussian-profiled result"):
+    with asyrcwa.timed_step("plot Gaussian-profiled result"):
         plot_results(
             paper_seed,
             triangular,

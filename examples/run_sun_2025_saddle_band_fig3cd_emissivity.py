@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
+import asyrcwa
 
 
 # Parameters from Sun et al., "Full polarization and high coherence control of
@@ -74,8 +72,8 @@ import matplotlib.pyplot as plt
 
 
 def main() -> None:
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         "Sun 2025 Fig. 3c,d: "
         f"orders={orders}, analytic rectangular Fourier, workers={workers}, "
@@ -85,11 +83,11 @@ def main() -> None:
 
     spectra: dict[str, dict[str, np.ndarray]] = {}
     for direction, phi_deg in direction_phi_deg.items():
-        with timed_step(f"solve {direction}-direction LCP/RCP emissivity map"):
+        with asyrcwa.timed_step(f"solve {direction}-direction LCP/RCP emissivity map"):
             spectra[direction] = solve_direction_spectrum(rcwa, phi_deg)
             report_direction_summary(direction, spectra[direction])
 
-    with timed_step("plot Fig. 3c,d-style emissivity maps"):
+    with asyrcwa.timed_step("plot Fig. 3c,d-style emissivity maps"):
         plot_maps(spectra)
 
 

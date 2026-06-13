@@ -8,7 +8,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_DIR = Path(__file__).resolve().parent
+ROOT = PACKAGE_DIR.parent
 DEFAULT_BUILD_DIR = ROOT / "build"
 ONEAPI_MKL_BIN = Path(os.environ.get(
     "RCWA_ONEAPI_MKL_BIN",
@@ -33,6 +34,9 @@ _REQUIRED_SIMULATION_METHODS = (
     "GetSParameters",
     "GetZeroOrderAmplitudes",
 )
+_REQUIRED_MODULE_FUNCTIONS = (
+    "MaterialModelTensors",
+)
 _API_SOURCE_PATHS = (
     ROOT / "bindings" / "rcwa_cpp.cpp",
     ROOT / "bindings" / "rcwa_binding_utils.cpp",
@@ -54,7 +58,7 @@ _API_SOURCE_PATHS = (
 
 
 def load_rcwa_cpp():
-    """Import the compiled extension while keeping build/runtime plumbing out of examples."""
+    """Import the compiled extension and prepare native runtime search paths."""
     apply_runtime_environment()
     module_dir = module_directory()
     add_dll_directories([module_dir, Path(sys.executable).parent])
@@ -66,16 +70,22 @@ def load_rcwa_cpp():
     except ImportError as exc:
         raise RuntimeError(
             "rcwa_cpp Python extension is not available. Build target rcwa_cpp first, "
-            "or set RCWA_BUILD_DIR to the CMake build directory containing python/rcwa_cpp."
+            "run `python -m pip install -e .` from the project root, or set "
+            "RCWA_BUILD_DIR to the CMake build directory containing python/rcwa_cpp."
         ) from exc
     require_simulation_api(module)
     return module
 
 
-cRCWA = load_rcwa_cpp
-
-
 def module_directory() -> Path:
+    configured_extension_dir = os.environ.get("RCWA_EXTENSION_DIR")
+    if configured_extension_dir:
+        return absolute_path(Path(configured_extension_dir))
+
+    package_extension_dir = extension_directory_from(PACKAGE_DIR)
+    if package_extension_dir is not None:
+        return package_extension_dir
+
     return build_directory() / "python"
 
 
@@ -94,11 +104,21 @@ def build_directory() -> Path:
 
 
 def candidate_build_directories() -> list[Path]:
-    return [DEFAULT_BUILD_DIR]
+    return [
+        DEFAULT_BUILD_DIR,
+        ROOT / "build-release",
+        ROOT / "build-debug",
+    ]
+
+
+def extension_directory_from(path: Path) -> Path | None:
+    return path if has_extension(path) else None
 
 
 def has_extension(module_dir: Path) -> bool:
-    return module_dir.exists() and any(module_dir.glob(pattern) for pattern in _EXTENSION_GLOBS)
+    if not module_dir.exists():
+        return False
+    return any(any(module_dir.glob(pattern)) for pattern in _EXTENSION_GLOBS)
 
 
 def extension_is_current(module_dir: Path) -> bool:
@@ -137,18 +157,25 @@ def require_simulation_api(module: object) -> None:
         for method in _REQUIRED_SIMULATION_METHODS
         if simulation is None or not hasattr(simulation, method)
     ]
-    if not missing:
+    missing_functions = [
+        function
+        for function in _REQUIRED_MODULE_FUNCTIONS
+        if not hasattr(module, function)
+    ]
+    if not missing and not missing_functions:
         return
     module_file = getattr(module, "__file__", "<unknown>")
-    missing_text = ", ".join(f"Simulation.{method}" for method in missing)
+    missing_text = ", ".join(
+        [f"Simulation.{method}" for method in missing] + missing_functions
+    )
     raise RuntimeError(
         f"Loaded stale rcwa_cpp extension from {module_file}; missing {missing_text}. "
-        "Rebuild target rcwa_cpp, or unset RCWA_BUILD_DIR so examples can select a newer build."
+        "Rebuild target rcwa_cpp, or unset RCWA_BUILD_DIR so the package can select a newer build."
     )
 
 
 def absolute_path(path: Path) -> Path:
-    return path if path.is_absolute() else ROOT / path
+    return path if path.is_absolute() else (Path.cwd() / path).resolve()
 
 
 def apply_runtime_environment() -> None:
@@ -168,15 +195,13 @@ def command_environment() -> dict[str, str]:
     if blas_threads > 0:
         env["MKL_NUM_THREADS"] = str(blas_threads)
         env["OMP_NUM_THREADS"] = str(blas_threads)
-        # The Python extension can be loaded beside NumPy's own BLAS runtime.
-        # Sequential MKL avoids runtime-threading collisions; users can still
-        # override it explicitly when validating a specific deployment.
         env.setdefault("MKL_THREADING_LAYER", "SEQUENTIAL")
     return env
 
 
 def runtime_library_dirs() -> list[Path]:
     candidates = [
+        module_directory_without_environment(),
         ONEAPI_MKL_BIN,
         ONEAPI_COMPILER_BIN,
         MINGW_BIN,
@@ -193,6 +218,19 @@ def runtime_library_dirs() -> list[Path]:
             out.append(path)
             seen.add(key)
     return out
+
+
+def module_directory_without_environment() -> Path:
+    configured_extension_dir = os.environ.get("RCWA_EXTENSION_DIR")
+    if configured_extension_dir:
+        return absolute_path(Path(configured_extension_dir))
+    package_extension_dir = extension_directory_from(PACKAGE_DIR)
+    if package_extension_dir is not None:
+        return package_extension_dir
+    configured_build_dir = os.environ.get("RCWA_BUILD_DIR")
+    if configured_build_dir:
+        return absolute_path(Path(configured_build_dir)) / "python"
+    return DEFAULT_BUILD_DIR / "python"
 
 
 def _oneapi_bin_candidates() -> list[Path]:

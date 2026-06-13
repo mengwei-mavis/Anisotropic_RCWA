@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
-from utils.spectrum import solve_fr
+import asyrcwa
+from asyrcwa.spectrum import solve_fr
 
 
 # Zhao et al., "Axion-Field-Enabled Nonreciprocal Thermal Radiation in
@@ -67,16 +65,16 @@ def main() -> None:
     print(f"WSM grating: Lambda={period_um:g} um, w={ridge_width_um:g} um, d={grating_thickness_um:g} um.")
     print(f"Orders={orders}, theta=+/-{theta_deg:g} deg, workers={workers}.")
 
-    with timed_step("calculate WSM permittivity"):
+    with asyrcwa.timed_step("calculate WSM permittivity"):
         eps_d, eps_a = wsm_permittivity(material_x)
 
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
-    with timed_step("solve Fig. 1(d) spectrum"):
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    with asyrcwa.timed_step("solve Fig. 1(d) spectrum"):
         spectrum = solve_fig1d_spectrum(rcwa)
         summarize_fig1d(spectrum)
 
-    with timed_step("write outputs"):
+    with asyrcwa.timed_step("write outputs"):
         save_fig1d_csv(spectrum)
         plot_fig1bd(eps_d, eps_a, spectrum)
 

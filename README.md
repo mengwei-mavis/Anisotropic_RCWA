@@ -141,7 +141,7 @@ python examples/run_wsm_ag_spectrum.py
 
 推荐从 Python 入口使用本项目，流程和 S4 类似：
 
-1. 通过 `utils.runtime.cRCWA()` 加载编译好的 `rcwa_cpp`。
+1. 通过 `import asyrcwa` 加载编译好的 `rcwa_cpp`。
 2. 调用 `rcwa.New(Lattice=..., Orders=... 或 Harmonics=...)` 创建仿真。
 3. 用 `SetMaterial` 或 `SetMaterialModel` 定义材料。
 4. 用 `SetSuperstrate`、`SetSubstrate` 定义上下半空间。
@@ -153,16 +153,11 @@ python examples/run_wsm_ag_spectrum.py
 最小示例：
 
 ```python
-from pathlib import Path
-import sys
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(project_root))
+import asyrcwa
 
-from utils.runtime import cRCWA
-
-rcwa = cRCWA()
+rcwa = asyrcwa
 sim = rcwa.New(Lattice=(8.3, 8.3), Orders=(6, 6), LatticeTruncation="Circular")
 
 sim.SetMaterial("Air", 1.0 + 0.0j)
@@ -222,7 +217,7 @@ rows = sim.GetSpectrumForAnglePolarizationPairs(
 | `examples/run_mutlu_2012_hcg_circular_polarizer_spectrum.py` | HCG 圆偏振器的 LCP/RCP 与 Jones 系数示例。 |
 | `examples/run_sun_2025_saddle_band_fig3cd_emissivity.py` | Sun 2025 Fig. 3c,d 风格 LCP/RCP 角分辨热发射复现。 |
 
-所有示例都优先通过 `utils.runtime` 加载当前构建产物。若你有多个 build 目录，可设置：
+所有示例都优先通过 `asyrcwa` 加载当前构建产物。若你有多个 build 目录，可设置：
 
 ```powershell
 $env:RCWA_BUILD_DIR = "D:\RCWA-C++-codex\build"
@@ -238,7 +233,7 @@ $env:RCWA_BUILD_DIR = "D:\RCWA-C++-codex\build"
 - 对尖锐边界、圆角、多边形和高折射率反差结构，可提高 `SetLayerSampleGrid`。
 - `GetSpectrum`、`GetSpectrumForAngles` 和
   `GetSpectrumForAnglePolarizationPairs` 支持 `Workers`；MKL 线程默认由
-  `utils.runtime` 控制为 1，避免和 Python/NumPy 运行时冲突。
+  `asyrcwa` 控制为 1，避免和 Python/NumPy 运行时冲突。
 - 多角度批量扫描会复用与波长相关的图案层傅里叶缓存；波长无关的图案层会在 Python 绑定中跨求解复用。
 - 圆偏振谱应一次请求 `["LCP", "RCP"]`，或用
   `GetSpectrumForAnglePolarizationPairs` 描述每个角度需要的 handedness；这样同一

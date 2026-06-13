@@ -60,7 +60,7 @@ sim.SetRegionCircle("pattern", "Si", Center=(0.0, 0.0), Radius=1.0)
 例如：
 
 ```python
-sim = rcwa_cpp.New(Lattice=(8.3, 8.3), Orders=(6, 6))
+sim = asyrcwa.New(Lattice=(8.3, 8.3), Orders=(6, 6))
 ```
 
 表示二维周期分别为 `8.3 um` 和 `8.3 um`。

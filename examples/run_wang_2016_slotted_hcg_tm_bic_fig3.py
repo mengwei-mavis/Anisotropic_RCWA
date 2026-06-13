@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 from matplotlib import patches
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
+import asyrcwa
 
 
 # Parameters from Wang et al., "Optical bound states in slotted high-contrast
@@ -68,26 +66,26 @@ import matplotlib.pyplot as plt
 
 
 def main() -> None:
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         "Wang 2016 Fig. 3 TM sHCG reproduction: "
         f"orders={orders}, workers={workers}, period={period_um:g} um, "
         f"tg={grating_thickness_um:g} um, slot={slot_width_um:g} um."
     )
 
-    with timed_step("solve Fig. 3a TM reflectance map"):
+    with asyrcwa.timed_step("solve Fig. 3a TM reflectance map"):
         heatmap = solve_reflectance_map(rcwa)
         report_map_peak(heatmap)
 
-    with timed_step("solve Fig. 3b fine TM spectra"):
+    with asyrcwa.timed_step("solve Fig. 3b fine TM spectra"):
         line_spectrum = solve_line_spectra(rcwa)
         report_line_peaks(line_spectrum)
 
-    with timed_step("solve Fig. 3c XZ near fields"):
+    with asyrcwa.timed_step("solve Fig. 3c XZ near fields"):
         fields = solve_near_fields(rcwa)
 
-    with timed_step("plot Fig. 3-style reproduction"):
+    with asyrcwa.timed_step("plot Fig. 3-style reproduction"):
         plot_figure(heatmap, line_spectrum, fields)
 
 

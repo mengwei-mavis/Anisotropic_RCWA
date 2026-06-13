@@ -2,6 +2,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -1885,6 +1886,31 @@ py::array wavelength_grid(Real start_um, Real stop_um, int points) {
     return out;
 }
 
+py::array_t<std::complex<double>> tensor_to_array(const rcwa::Tensor3& tensor) {
+    py::array_t<std::complex<double>> out({py::ssize_t{3}, py::ssize_t{3}});
+    auto view = out.mutable_unchecked<2>();
+    for (std::size_t r = 0; r < 3; ++r) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            const Complex value = tensor(r, c);
+            view(static_cast<py::ssize_t>(r), static_cast<py::ssize_t>(c)) =
+                std::complex<double>{static_cast<double>(std::real(value)),
+                                     static_cast<double>(std::imag(value))};
+        }
+    }
+    return out;
+}
+
+py::dict MaterialModelTensors(const std::string& model,
+                              Real wavelength_um,
+                              py::object parameters) {
+    const rcwa::Material material =
+        builtin_material_model_from_object("material", model, parameters);
+    py::dict out;
+    out[py::str("epsilon")] = tensor_to_array(material.epsilon_tensor(wavelength_um));
+    out[py::str("mu")] = tensor_to_array(material.mu_tensor(wavelength_um));
+    return out;
+}
+
 Simulation New(py::object lattice,
                py::object harmonics,
                py::object orders,
@@ -2168,6 +2194,14 @@ void bind_rcwa_cpp(py::module_& m) {
         py::arg("LatticeTruncation") = "Circular",
         "Create an S4-style RCWA simulation. Use Harmonics=100 or Orders=(8, 8); "
         "circular truncation is the default.");
+
+    m.def(
+        "MaterialModelTensors",
+        &MaterialModelTensors,
+        py::arg("Model"),
+        py::arg("Wavelength_um"),
+        py::arg("Parameters") = py::none(),
+        "Evaluate a built-in material model at one wavelength and return epsilon/mu tensors.");
 
     m.def("wavelength_grid", &wavelength_grid, py::arg("start_um"), py::arg("stop_um"), py::arg("points"));
 }

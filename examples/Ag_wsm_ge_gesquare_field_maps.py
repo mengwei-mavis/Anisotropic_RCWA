@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,12 +10,9 @@ import numpy as np
 
 project_root = Path(__file__).resolve().parents[1]
 example_dir = Path(__file__).resolve().parent
-for path in (project_root, example_dir):
-    if str(path) not in sys.path:
-        sys.path.insert(0, str(path))
 
-from utils.runtime import cRCWA, module_directory, timed_step
-from utils.spectrum import solve_fr
+import asyrcwa
+from asyrcwa.spectrum import solve_fr
 
 
 matplotlib.use("Agg")
@@ -83,18 +79,18 @@ class FieldCase:
 
 def main() -> None:
     args = parse_args()
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         f"Source={source_path.name}, orders={orders}, field grid={args.x_points}x{args.z_points}, "
         f"peak metric={args.peak_metric}."
     )
 
-    with timed_step("plot structure schematic"):
+    with asyrcwa.timed_step("plot structure schematic"):
         plot_structure_schematic(args.structure_output, args.dpi)
 
     wavelengths_um = np.linspace(args.lambda_min, args.lambda_max, args.spectrum_points)
-    with timed_step("solve spectrum for calculated peaks"):
+    with asyrcwa.timed_step("solve spectrum for calculated peaks"):
         spectrum = solve_fr(
             rcwa=rcwa,
             build_simulation=source_build_simulation,
@@ -111,10 +107,10 @@ def main() -> None:
             args.min_peak_distance_um,
         )
 
-    with timed_step("solve electric and magnetic field maps"):
+    with asyrcwa.timed_step("solve electric and magnetic field maps"):
         fields = solve_field_maps(rcwa, cases, args.x_points, args.z_points, args.workers)
 
-    with timed_step("plot field maps"):
+    with asyrcwa.timed_step("plot field maps"):
         plot_field_maps(fields, cases, args.output, args.dpi)
 
 

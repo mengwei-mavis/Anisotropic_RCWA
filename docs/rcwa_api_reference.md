@@ -18,7 +18,7 @@ FFTW-backed sampled Fourier blocks. Spectrum solves use S-matrix cascading.
 | C++ API | Direct use of `rcwa::RcwaSolver` from C++. |
 | C++ S-Parameter API | Complex scattering-amplitude matrices for retained channels. |
 | C++ Field API | Near-field plane requests and field result layout. |
-| Python API | S4-style `rcwa_cpp.New(...)` workflow. |
+| Python API | S4-style `asyrcwa.New(...)` workflow. |
 | Python Materials | Scalar, tensor, dispersive, and built-in material model inputs. |
 | Python Geometry Regions | Layer, grating, and `SetRegion...` geometry entry points. |
 | Python Spectrum API | `GetSpectrum`, `GetSpectrumForAngles`, and structured-array fields. |
@@ -289,13 +289,13 @@ Import the pybind module:
 
 ```python
 import numpy as np
-import rcwa_cpp
+import asyrcwa
 ```
 
 Create a simulation with the S4-style constructor:
 
 ```python
-sim = rcwa_cpp.New(
+sim = asyrcwa.New(
     Lattice=(8.3, 8.3),
     Harmonics=81,
     LatticeTruncation="Circular",
@@ -981,7 +981,7 @@ Field structured-array fields:
 
 ### Utility Functions
 
-`rcwa_cpp.wavelength_grid(start_um, stop_um, points)` returns an evenly spaced
+`asyrcwa.wavelength_grid(start_um, stop_um, points)` returns an evenly spaced
 NumPy array. `points` must be positive.
 
 ## Supported Boundary

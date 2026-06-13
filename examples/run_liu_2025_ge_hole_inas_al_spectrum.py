@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
-from utils.spectrum import (
+import asyrcwa
+from asyrcwa.spectrum import (
     plot_fr_axes,
     solve_fr,
     summarize_fr,
@@ -87,8 +85,8 @@ import matplotlib.pyplot as plt
 
 
 def main() -> None:
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         f"Liu 2025 Fig. 2: orders={orders}, workers={workers}, "
         f"theta=+/-{theta_deg:g} deg, B={magnetic_field_t:g} T, "
@@ -96,7 +94,7 @@ def main() -> None:
         f"w2={Ge_hole_diameter_um:g} um."
     )
 
-    with timed_step("solve forward/reverse TE/TM spectrum"):
+    with asyrcwa.timed_step("solve forward/reverse TE/TM spectrum"):
         spectrum = solve_fr(
             rcwa=rcwa,
             build_simulation=build_simulation,
@@ -110,7 +108,7 @@ def main() -> None:
         report_reference_points(spectrum)
         report_peak_summary(spectrum)
 
-    with timed_step("plot Fig. 2-style spectrum"):
+    with asyrcwa.timed_step("plot Fig. 2-style spectrum"):
         plot_spectrum(spectrum)
 
 

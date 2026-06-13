@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
-from utils.spectrum import (
+import asyrcwa
+from asyrcwa.spectrum import (
     plot_fr_axes,
     solve_fr,
     summarize_fr,
@@ -93,8 +91,8 @@ import matplotlib.pyplot as plt
 
 
 def main() -> None:
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         f"Orders={orders}, workers={workers}, theta=+/-{theta_deg:g} deg, "
         f"phi={phi_deg:g} deg, B={magnetic_field_t:g} T, "
@@ -106,13 +104,13 @@ def main() -> None:
         "sheet -> InAs -> Al reflector -> Air backing."
     )
 
-    with timed_step("solve Shi 2025 graphene/Si-cross/InAs/Al spectrum"):
+    with asyrcwa.timed_step("solve Shi 2025 graphene/Si-cross/InAs/Al spectrum"):
         spectrum = solve_spectrum(rcwa)
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         report_reference_points(spectrum)
         report_peak_summary(spectrum)
 
-    with timed_step("plot spectrum"):
+    with asyrcwa.timed_step("plot spectrum"):
         plot_spectrum(spectrum)
 
 

@@ -1,14 +1,12 @@
-import sys
 from pathlib import Path
+
+project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
 
-project_root = Path(__file__).resolve().parents[1]
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
 
-from utils.runtime import cRCWA, module_directory, timed_step
+import asyrcwa
 
 
 # Parameters from Li et al., "Generation of symmetry-protected bound states in
@@ -59,8 +57,8 @@ import matplotlib.pyplot as plt
 
 
 def main() -> None:
-    rcwa = cRCWA()
-    print(f"Using rcwa_cpp from {module_directory()}.")
+    rcwa = asyrcwa
+    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         f"Orders={orders}, workers={workers}, f={frequencies_thz[0]:.2f}-"
         f"{frequencies_thz[-1]:.2f} THz, L={period_um:g} um, a={ag_trench_width_um:g} um, "
@@ -72,11 +70,11 @@ def main() -> None:
         f"{graphene_mobility_m2_v_s:g} m^2/V/s, tau={graphene_relaxation_time_ps():.3f} ps."
     )
 
-    with timed_step("solve Li 2023 hybrid spectrum"):
+    with asyrcwa.timed_step("solve Li 2023 hybrid spectrum"):
         hybrid = solve_spectrum(rcwa, include_graphene=True)
         report_resonances("hybrid graphene system", hybrid, target_resonances_thz["hybrid"])
 
-    with timed_step("solve Li 2023 spectrum without graphene"):
+    with asyrcwa.timed_step("solve Li 2023 spectrum without graphene"):
         bare = solve_spectrum(rcwa, include_graphene=False)
         report_resonances(
             "Ag/Si waveguide without graphene",
@@ -84,7 +82,7 @@ def main() -> None:
             target_resonances_thz["without_graphene"],
         )
 
-    with timed_step("plot spectrum"):
+    with asyrcwa.timed_step("plot spectrum"):
         plot_spectrum(hybrid, bare)
 
 
