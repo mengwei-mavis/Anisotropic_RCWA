@@ -47,12 +47,12 @@ InAs_parameters = {
 
 theta_deg = 1.5
 phi_deg = 0.0
-orders = (5, 5)
+orders = (6, 6)
 workers = 20
 spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))
 
-wavelength_points = 501
+wavelength_points = 701
 wavelengths_um = np.linspace(15.10, 15.25, wavelength_points)
 polarizations = ("TE", "TM")
 spectrum_markers = {

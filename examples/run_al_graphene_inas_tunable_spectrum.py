@@ -57,7 +57,7 @@ spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))
 
 wavelength_points = 451
-wavelengths_um = np.linspace(14.4, 15.5, wavelength_points)
+wavelengths_um = np.linspace(14, 16, wavelength_points)
 polarizations = ("TM",)
 spectrum_markers = {
     0.0: {"TM": (14.845,)},
