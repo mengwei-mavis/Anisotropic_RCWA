@@ -1,4 +1,4 @@
-# RCWA 实现路径与算法说明
+﻿# RCWA 实现路径与算法说明
 
 本文档说明整个项目的实现路线、主要算法、源码模块职责和后续扩展位置。公开 API 的具体参数、返回字段和 Python 调用示例见 `docs/rcwa_api_reference.md`；内置图案结构见 `docs/builtin_pattern_structures.md`。
 

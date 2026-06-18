@@ -1,4 +1,4 @@
-# RCWA API Reference / API 使用文档
+﻿# RCWA API Reference / API 使用文档
 
 This document describes the public C++ and Python interfaces for the RCWA
 solver. Length units are microns unless a parameter name says otherwise.
