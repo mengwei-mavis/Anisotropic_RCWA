@@ -216,6 +216,7 @@ rows = sim.GetSpectrumForAnglePolarizationPairs(
 | `examples/run_al_graphene_inas_tunable_spectrum.py` | Graphene/InAs 可调参数光谱。 |
 | `examples/run_mutlu_2012_hcg_circular_polarizer_spectrum.py` | HCG 圆偏振器的 LCP/RCP 与 Jones 系数示例。 |
 | `examples/run_sun_2025_saddle_band_fig3cd_emissivity.py` | Sun 2025 Fig. 3c,d 风格 LCP/RCP 角分辨热发射复现。 |
+| `examples/run_li_2024_graphene_inas_ag_all_spectra_fields.py` | Li 2024 graphene/InAs/Ag 光谱和场分布汇总复现。 |
 
 所有示例都优先通过 `asyrcwa` 加载当前构建产物。若你有多个 build 目录，可设置：
 
