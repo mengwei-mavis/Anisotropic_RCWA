@@ -47,7 +47,7 @@ InAs_parameters = {
 
 theta_deg = 25.0
 phi_deg = 0.0
-orders = (20, 0)
+orders = (40, 0)
 workers = 20
 spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))

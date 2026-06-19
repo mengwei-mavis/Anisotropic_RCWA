@@ -1116,6 +1116,41 @@ PreparedStack prepare_stack(Real wavelength_um,
             substrate);
 }
 
+StackBuilder make_stack_builder(const SolverState& s) {
+    return StackBuilder(
+        s.harmonic_count,
+        s.order_x,
+        s.order_y,
+        s.harmonic_count_mode,
+        s.truncation,
+        s.layers);
+}
+
+PreparedStack prepare_stack_from_state(const SolverState& s,
+                                       const StackBuilder& builder,
+                                       Real wavelength_um,
+                                       Real theta_deg,
+                                       Real phi_deg,
+                                       const PeriodicTensorCache* periodic_cache = nullptr) {
+    return builder.prepare(
+        wavelength_um,
+        theta_deg,
+        phi_deg,
+        s.superstrate,
+        s.substrate,
+        periodic_cache);
+}
+
+PreparedStack prepare_stack_from_state(const SolverState& s) {
+    const StackBuilder builder = make_stack_builder(s);
+    return prepare_stack_from_state(
+        s,
+        builder,
+        s.wavelength_um,
+        s.theta_deg,
+        s.phi_deg);
+}
+
 StackAmplitudeSolver::StackAmplitudeSolver(const PreparedStack& stack)
     : stack_(stack),
       layer_count_(stack.media.size() - 2),
@@ -1374,18 +1409,7 @@ SpectrumResult RcwaSolver::solve() const {
 
 SpectrumResult RcwaSolver::solve_spectrum_only() const {
     const SolverState& s = state();
-    PreparedStack stack = prepare_stack(
-        s.wavelength_um,
-        s.theta_deg,
-        s.phi_deg,
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.superstrate,
-        s.substrate,
-        s.layers);
+    PreparedStack stack = prepare_stack_from_state(s);
     auto results = compute_stack_efficiencies_for_polarizations(
         stack.media,
         stack.total_harmonics,
@@ -1405,18 +1429,7 @@ std::vector<SpectrumResult> RcwaSolver::solve_spectrum_only_for_polarizations(
         return {};
     }
     const SolverState& s = state();
-    PreparedStack stack = prepare_stack(
-        s.wavelength_um,
-        s.theta_deg,
-        s.phi_deg,
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.superstrate,
-        s.substrate,
-        s.layers);
+    PreparedStack stack = prepare_stack_from_state(s);
     auto diffraction = compute_stack_efficiencies_for_polarizations(
         stack.media,
         stack.total_harmonics,
@@ -1517,13 +1530,7 @@ std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angle_polarizat
         return {};
     }
     const SolverState& s = state();
-    const StackBuilder builder(
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.layers);
+    const StackBuilder builder = make_stack_builder(s);
     return run_angle_pol_batch(
         builder,
         s.superstrate,
@@ -1603,13 +1610,7 @@ RcwaSolver::solve_spectrum_batch_totals_for_angle_polarizations(
         return {};
     }
     const SolverState& s = state();
-    const StackBuilder builder(
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.layers);
+    const StackBuilder builder = make_stack_builder(s);
     return run_angle_pol_totals_batch(
         builder,
         s.superstrate,
@@ -1622,18 +1623,7 @@ RcwaSolver::solve_spectrum_batch_totals_for_angle_polarizations(
 
 SParameterResult RcwaSolver::solve_s_parameters() const {
     const SolverState& s = state();
-    PreparedStack stack = prepare_stack(
-        s.wavelength_um,
-        s.theta_deg,
-        s.phi_deg,
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.superstrate,
-        s.substrate,
-        s.layers);
+    PreparedStack stack = prepare_stack_from_state(s);
     SMatrix smatrix = compute_stack_smatrix(stack.media);
 
     SParameterResult result;
@@ -1652,18 +1642,7 @@ SParameterResult RcwaSolver::solve_s_parameters() const {
 
 ZeroOrderAmplitudeResult RcwaSolver::solve_zero_order_amplitudes() const {
     const SolverState& s = state();
-    PreparedStack stack = prepare_stack(
-        s.wavelength_um,
-        s.theta_deg,
-        s.phi_deg,
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.superstrate,
-        s.substrate,
-        s.layers);
+    PreparedStack stack = prepare_stack_from_state(s);
     return make_zero_order_amplitude_result(
         stack,
         compute_zero_order_amplitudes(stack.media, stack.total_harmonics, stack.center_idx),
@@ -1684,22 +1663,27 @@ std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solve_zero_order_amplitudes_ba
         return {};
     }
     const SolverState& s = state();
-    const StackBuilder builder(
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.layers);
+    const StackBuilder builder = make_stack_builder(s);
+    const PeriodicTensorCache static_cache = builder.has_periodic_layers()
+        ? builder.make_static_periodic_cache(wavelengths_um.front())
+        : PeriodicTensorCache{};
+    const PeriodicTensorCache* static_cache_ptr = static_cache.empty()
+        ? nullptr
+        : &static_cache;
     std::vector<ZeroOrderAmplitudeResult> out(wavelengths_um.size());
     run_indexed_jobs(wavelengths_um.size(), workers, [&](std::size_t index) {
         const Real wavelength_um = wavelengths_um[index];
-        PreparedStack stack = builder.prepare(
+        PeriodicTensorCache cache = builder.has_periodic_layers()
+            ? builder.make_periodic_tensor_cache(wavelength_um, static_cache_ptr)
+            : PeriodicTensorCache{};
+        const PeriodicTensorCache* cache_ptr = cache.empty() ? nullptr : &cache;
+        PreparedStack stack = prepare_stack_from_state(
+            s,
+            builder,
             wavelength_um,
             s.theta_deg,
             s.phi_deg,
-            s.superstrate,
-            s.substrate);
+            cache_ptr);
         out[index] = make_zero_order_amplitude_result(
             stack,
             compute_zero_order_amplitudes(stack.media, stack.total_harmonics, stack.center_idx),

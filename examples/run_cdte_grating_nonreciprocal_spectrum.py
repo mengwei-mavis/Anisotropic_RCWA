@@ -52,7 +52,7 @@ reference_points = {
 }
 
 plot_path = project_root / "images" / "cdte_grating_nonreciprocal_spectrum.png"
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")

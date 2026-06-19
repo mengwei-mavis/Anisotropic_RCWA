@@ -44,12 +44,12 @@ InAs_parameters = {
 
 theta_deg = 4.7
 phi_deg = 0.0
-orders = (8, 8)
+orders = (5, 5)
 workers = 20
 spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))
 
-wavelengths_um = np.linspace(17.25, 18.5, 521)
+wavelengths_um = np.linspace(17.25, 18.5, 1021)
 polarizations = ("TE", "TM")
 
 plot_path = project_root / "images" / "ge_inas_spectrum.png"

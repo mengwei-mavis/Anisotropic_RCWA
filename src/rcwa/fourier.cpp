@@ -283,13 +283,57 @@ void fill_li_q_from_convolution(std::array<std::array<Matrix, 3>, 3>& q,
 }
 
 template <typename Conv>
+void fill_y_normal_li_q_from_convolution(std::array<std::array<Matrix, 3>, 3>& q,
+                                         Matrix& zz_inverse,
+                                         Conv&& conv) {
+    q[1][1] = inverse(conv([](const Tensor3& e) {
+        return Complex{1.0, 0.0} / e(1, 1);
+    }));
+    const Matrix c10 = conv([](const Tensor3& e) { return e(1, 0) / e(1, 1); });
+    const Matrix c12 = conv([](const Tensor3& e) { return e(1, 2) / e(1, 1); });
+    const Matrix c01 = conv([](const Tensor3& e) { return e(0, 1) / e(1, 1); });
+    const Matrix c21 = conv([](const Tensor3& e) { return e(2, 1) / e(1, 1); });
+
+    q[1][0] = q[1][1] * c10;
+    q[1][2] = q[1][1] * c12;
+    q[0][1] = c01 * q[1][1];
+    q[2][1] = c21 * q[1][1];
+
+    q[0][0] = c01 * q[1][1] * c10 + conv([](const Tensor3& e) {
+        return e(0, 0) - e(0, 1) * e(1, 0) / e(1, 1);
+    });
+    q[0][2] = c01 * q[1][1] * c12 + conv([](const Tensor3& e) {
+        return e(0, 2) - e(0, 1) * e(1, 2) / e(1, 1);
+    });
+    q[2][0] = c21 * q[1][1] * c10 + conv([](const Tensor3& e) {
+        return e(2, 0) - e(2, 1) * e(1, 0) / e(1, 1);
+    });
+    q[2][2] = c21 * q[1][1] * c12 + conv([](const Tensor3& e) {
+        return e(2, 2) - e(2, 1) * e(1, 2) / e(1, 1);
+    });
+    zz_inverse = inverse(q[2][2]);
+}
+
+template <typename Conv>
 void fill_li_eps_q_from_convolution(TensorFourierMatrices& out, Conv&& conv) {
     fill_li_q_from_convolution(out.li_eps_q, out.li_eps_q_zz_inverse, std::forward<Conv>(conv));
 }
 
 template <typename Conv>
+void fill_y_normal_li_eps_q_from_convolution(TensorFourierMatrices& out, Conv&& conv) {
+    fill_y_normal_li_q_from_convolution(
+        out.li_eps_q, out.li_eps_q_zz_inverse, std::forward<Conv>(conv));
+}
+
+template <typename Conv>
 void fill_li_mu_q_from_convolution(TensorFourierMatrices& out, Conv&& conv) {
     fill_li_q_from_convolution(out.li_mu_q, out.li_mu_q_zz_inverse, std::forward<Conv>(conv));
+}
+
+template <typename Conv>
+void fill_y_normal_li_mu_q_from_convolution(TensorFourierMatrices& out, Conv&& conv) {
+    fill_y_normal_li_q_from_convolution(
+        out.li_mu_q, out.li_mu_q_zz_inverse, std::forward<Conv>(conv));
 }
 
 void fill_li_eps_q_binary(TensorFourierMatrices& out,
@@ -376,6 +420,15 @@ std::vector<Complex> tensor_component_samples(const std::vector<Tensor3>& sample
     return out;
 }
 
+std::vector<Complex> tensor_function_samples(const std::vector<Tensor3>& samples,
+                                             Complex (*fn)(const Tensor3&)) {
+    std::vector<Complex> out(samples.size());
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        out[i] = fn(samples[i]);
+    }
+    return out;
+}
+
 bool all_scalar_tensors(const std::vector<Tensor3>& samples,
                         std::vector<Complex>* values = nullptr) {
     if (values != nullptr) {
@@ -429,6 +482,81 @@ bool scalar_samples_are_constant(const std::vector<Complex>& samples, Complex* v
     return true;
 }
 
+bool complex_dependency_close(Complex a, Complex b) {
+    const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
+    return std::abs(a - b) <= Real{1e-12} * scale;
+}
+
+bool scalar_samples_depend_only_on_x(const std::vector<Complex>& samples,
+                                     int sample_count_x,
+                                     int sample_count_y) {
+    for (int y = 1; y < sample_count_y; ++y) {
+        for (int x = 0; x < sample_count_x; ++x) {
+            const auto idx = static_cast<std::size_t>(y) *
+                static_cast<std::size_t>(sample_count_x) +
+                static_cast<std::size_t>(x);
+            if (!complex_dependency_close(samples[idx], samples[static_cast<std::size_t>(x)])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool scalar_samples_depend_only_on_y(const std::vector<Complex>& samples,
+                                     int sample_count_x,
+                                     int sample_count_y) {
+    for (int y = 0; y < sample_count_y; ++y) {
+        const auto row0 = static_cast<std::size_t>(y) *
+            static_cast<std::size_t>(sample_count_x);
+        for (int x = 1; x < sample_count_x; ++x) {
+            if (!complex_dependency_close(samples[row0 + static_cast<std::size_t>(x)],
+                                          samples[row0])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool tensor_samples_depend_only_on_x(const std::vector<Tensor3>& samples,
+                                     int sample_count_x,
+                                     int sample_count_y) {
+    for (int y = 1; y < sample_count_y; ++y) {
+        for (int x = 0; x < sample_count_x; ++x) {
+            const auto idx = static_cast<std::size_t>(y) *
+                static_cast<std::size_t>(sample_count_x) +
+                static_cast<std::size_t>(x);
+            if (samples[idx].v != samples[static_cast<std::size_t>(x)].v) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool tensor_samples_depend_only_on_y(const std::vector<Tensor3>& samples,
+                                     int sample_count_x,
+                                     int sample_count_y) {
+    for (int y = 0; y < sample_count_y; ++y) {
+        const auto row0 = static_cast<std::size_t>(y) *
+            static_cast<std::size_t>(sample_count_x);
+        for (int x = 1; x < sample_count_x; ++x) {
+            if (samples[row0 + static_cast<std::size_t>(x)].v != samples[row0].v) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void fill_direct_li_q_from_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& q,
+                                         Matrix& zz_inverse,
+                                         const std::array<std::array<Matrix, 3>, 3>& direct) {
+    q = direct;
+    zz_inverse = inverse(q[2][2]);
+}
+
 void fill_isotropic_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& blocks,
                                   const Matrix& scalar,
                                   std::size_t n) {
@@ -444,6 +572,305 @@ void fill_isotropic_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& blocks,
     blocks[2][2] = scalar;
 }
 
+void fill_scalar_li_2d_blocks(std::array<std::array<Matrix, 3>, 3>& q,
+                              Matrix& zz_inverse,
+                              const Matrix& direct_conv,
+                              const Matrix& inverse_conv,
+                              bool factorize_x,
+                              bool factorize_y,
+                              std::size_t n) {
+    const Matrix inverse_rule = (factorize_x || factorize_y)
+        ? inverse(inverse_conv)
+        : direct_conv;
+    const Matrix zero(n, n);
+    q[0][0] = factorize_x ? inverse_rule : direct_conv;
+    q[0][1] = zero;
+    q[0][2] = zero;
+    q[1][0] = zero;
+    q[1][1] = factorize_y ? inverse_rule : direct_conv;
+    q[1][2] = zero;
+    q[2][0] = zero;
+    q[2][1] = zero;
+    q[2][2] = direct_conv;
+    zz_inverse = inverse(direct_conv);
+}
+
+struct TangentProjectionSamples {
+    std::vector<Complex> xx;
+    std::vector<Complex> xy;
+    std::vector<Complex> yx;
+    std::vector<Complex> yy;
+    bool has_interface{};
+};
+
+struct TangentVectorSamples {
+    std::vector<Real> tx;
+    std::vector<Real> ty;
+    bool has_interface{};
+};
+
+std::size_t sample_index_2d(int x, int y, int sample_count_x) {
+    return static_cast<std::size_t>(y) * static_cast<std::size_t>(sample_count_x) +
+        static_cast<std::size_t>(x);
+}
+
+int wrap_sample_index(int value, int count) {
+    const int wrapped = value % count;
+    return wrapped < 0 ? wrapped + count : wrapped;
+}
+
+int pol_tangent_smoothing_iterations(int sample_count_x, int sample_count_y) {
+    return std::max(20, std::min(128, (sample_count_x + sample_count_y) / 2));
+}
+
+Real blurred_sample_component(const std::vector<Real>& values,
+                              int x,
+                              int y,
+                              int sample_count_x,
+                              int sample_count_y) {
+    Real sum{};
+    for (int dy = -1; dy <= 1; ++dy) {
+        const int yy = wrap_sample_index(y + dy, sample_count_y);
+        const Real wy = dy == 0 ? Real{2.0} : Real{1.0};
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int xx = wrap_sample_index(x + dx, sample_count_x);
+            const Real wx = dx == 0 ? Real{2.0} : Real{1.0};
+            sum += wx * wy * values[sample_index_2d(xx, yy, sample_count_x)];
+        }
+    }
+    return sum / Real{16.0};
+}
+
+TangentVectorSamples tangent_vector_from_metric_samples(const std::vector<Real>& metric_a,
+                                                        const std::vector<Real>& metric_b,
+                                                        const std::vector<Real>& metric_c,
+                                                        Real metric_scale,
+                                                        int sample_count_x,
+                                                        int sample_count_y) {
+    const auto expected = checked_grid_size(sample_count_x, sample_count_y, "tangent-vector");
+    if (metric_a.size() != expected || metric_b.size() != expected ||
+        metric_c.size() != expected) {
+        throw std::invalid_argument("tangent-vector metric samples must match sample grid");
+    }
+
+    const Real interface_tol = Real{1e-24} * std::max(Real{1.0}, metric_scale);
+    std::vector<Real> raw_tx(expected, Real{0.0});
+    std::vector<Real> raw_ty(expected, Real{0.0});
+    std::vector<unsigned char> interface_mask(expected, 0);
+    bool has_interface = false;
+
+    for (std::size_t idx = 0; idx < expected; ++idx) {
+        const Real a = metric_a[idx];
+        const Real b = metric_b[idx];
+        const Real c = metric_c[idx];
+        const Real trace = a + c;
+        if (trace <= interface_tol) {
+            continue;
+        }
+
+        const Real disc = std::sqrt(std::max(
+            Real{0.0},
+            (a - c) * (a - c) + Real{4.0} * b * b));
+        const Real lambda = Real{0.5} * (trace + disc);
+        Real nx = b;
+        Real ny = lambda - a;
+        Real normal_norm = std::hypot(nx, ny);
+        if (normal_norm <= Real{1e-30}) {
+            nx = lambda - c;
+            ny = b;
+            normal_norm = std::hypot(nx, ny);
+        }
+        if (normal_norm <= Real{1e-30}) {
+            nx = a >= c ? Real{1.0} : Real{0.0};
+            ny = a >= c ? Real{0.0} : Real{1.0};
+            normal_norm = Real{1.0};
+        }
+        nx /= normal_norm;
+        ny /= normal_norm;
+        raw_tx[idx] = -ny;
+        raw_ty[idx] = nx;
+        interface_mask[idx] = 1;
+        has_interface = true;
+    }
+
+    TangentVectorSamples out;
+    out.tx.assign(expected, Real{0.0});
+    out.ty.assign(expected, Real{0.0});
+    out.has_interface = has_interface;
+    if (!has_interface) {
+        return out;
+    }
+
+    std::vector<Real> tx = raw_tx;
+    std::vector<Real> ty = raw_ty;
+    std::vector<Real> next_tx(expected);
+    std::vector<Real> next_ty(expected);
+    const int iterations = pol_tangent_smoothing_iterations(sample_count_x, sample_count_y);
+    for (int iter = 0; iter < iterations; ++iter) {
+        for (int y = 0; y < sample_count_y; ++y) {
+            for (int x = 0; x < sample_count_x; ++x) {
+                const std::size_t idx = sample_index_2d(x, y, sample_count_x);
+                if (interface_mask[idx] != 0) {
+                    next_tx[idx] = raw_tx[idx];
+                    next_ty[idx] = raw_ty[idx];
+                } else {
+                    next_tx[idx] =
+                        blurred_sample_component(tx, x, y, sample_count_x, sample_count_y);
+                    next_ty[idx] =
+                        blurred_sample_component(ty, x, y, sample_count_x, sample_count_y);
+                }
+            }
+        }
+        tx.swap(next_tx);
+        ty.swap(next_ty);
+    }
+
+    Real max_tangent_sq{};
+    for (std::size_t i = 0; i < expected; ++i) {
+        max_tangent_sq = std::max(max_tangent_sq, tx[i] * tx[i] + ty[i] * ty[i]);
+    }
+    if (max_tangent_sq <= interface_tol) {
+        return out;
+    }
+    const Real scale = Real{1.0} / std::sqrt(max_tangent_sq);
+    for (std::size_t i = 0; i < expected; ++i) {
+        out.tx[i] = tx[i] * scale;
+        out.ty[i] = ty[i] * scale;
+    }
+    return out;
+}
+
+TangentProjectionSamples pol_tangent_projection_samples(
+    const std::vector<Complex>& samples,
+    int sample_count_x,
+    int sample_count_y) {
+    const auto expected = checked_grid_size(sample_count_x, sample_count_y, "Pol/NVF");
+    if (samples.size() != expected) {
+        throw std::invalid_argument("Pol/NVF samples must match sample_count_x * sample_count_y");
+    }
+
+    Real sample_scale = Real{1.0};
+    for (const Complex value : samples) {
+        sample_scale = std::max(sample_scale, std::abs(value));
+    }
+    const Real interface_tol_sq = Real{1e-24} * sample_scale * sample_scale;
+
+    std::vector<Real> metric_a(expected, Real{0.0});
+    std::vector<Real> metric_b(expected, Real{0.0});
+    std::vector<Real> metric_c(expected, Real{0.0});
+
+    for (int y = 0; y < sample_count_y; ++y) {
+        const int yp = wrap_sample_index(y + 1, sample_count_y);
+        for (int x = 0; x < sample_count_x; ++x) {
+            const int xp = wrap_sample_index(x + 1, sample_count_x);
+            const std::size_t idx = sample_index_2d(x, y, sample_count_x);
+            const Complex gx = samples[sample_index_2d(xp, y, sample_count_x)] - samples[idx];
+            const Complex gy = samples[sample_index_2d(x, yp, sample_count_x)] - samples[idx];
+            const Real a = std::norm(gx);
+            const Real c = std::norm(gy);
+            const Real b = std::real(gx * std::conj(gy));
+            metric_a[idx] = a;
+            metric_b[idx] = b;
+            metric_c[idx] = c;
+        }
+    }
+
+    const TangentVectorSamples tangent = tangent_vector_from_metric_samples(
+        metric_a,
+        metric_b,
+        metric_c,
+        interface_tol_sq / Real{1e-24},
+        sample_count_x,
+        sample_count_y);
+
+    TangentProjectionSamples out;
+    out.xx.assign(expected, Complex{});
+    out.xy.assign(expected, Complex{});
+    out.yx.assign(expected, Complex{});
+    out.yy.assign(expected, Complex{});
+    out.has_interface = tangent.has_interface;
+    if (!tangent.has_interface) {
+        return out;
+    }
+
+    for (std::size_t i = 0; i < expected; ++i) {
+        const Real tx_i = tangent.tx[i];
+        const Real ty_i = tangent.ty[i];
+        out.xx[i] = Complex{tx_i * tx_i, 0.0};
+        out.xy[i] = Complex{tx_i * ty_i, 0.0};
+        out.yx[i] = out.xy[i];
+        out.yy[i] = Complex{ty_i * ty_i, 0.0};
+    }
+    return out;
+}
+
+template <typename ConvMatrix>
+void fill_scalar_pol_2d_blocks(std::array<std::array<Matrix, 3>, 3>& q,
+                               Matrix& zz_inverse,
+                               const Matrix& direct_conv,
+                               const Matrix& reciprocal_conv,
+                               const std::vector<Complex>& samples,
+                               int sample_count_x,
+                               int sample_count_y,
+                               int coeff_count_x,
+                               int coeff_count_y,
+                               std::size_t n,
+                               ConvMatrix&& conv_matrix) {
+    const TangentProjectionSamples projection =
+        pol_tangent_projection_samples(samples, sample_count_x, sample_count_y);
+    if (!projection.has_interface) {
+        fill_scalar_li_2d_blocks(q, zz_inverse, direct_conv, direct_conv, false, false, n);
+        return;
+    }
+
+    auto projection_conv = [&](const std::vector<Complex>& projection_samples) {
+        const auto coeffs = fourier_coeffs_from_samples_2d(
+            projection_samples,
+            sample_count_x,
+            sample_count_y,
+            coeff_count_x,
+            coeff_count_y);
+        return conv_matrix(coeffs);
+    };
+
+    const Matrix Pxx = projection_conv(projection.xx);
+    const Matrix Pxy = projection_conv(projection.xy);
+    const Matrix Pyx = projection_conv(projection.yx);
+    const Matrix Pyy = projection_conv(projection.yy);
+    const Matrix inverse_rule = inverse(reciprocal_conv);
+    const Matrix delta = inverse_rule - direct_conv;
+
+    const Matrix e2_xx = direct_conv + delta * Pxx;
+    const Matrix e2_xy = delta * Pxy;
+    const Matrix e2_yx = delta * Pyx;
+    const Matrix e2_yy = direct_conv + delta * Pyy;
+    const Matrix zero(n, n);
+
+    q[0][0] = e2_yy;
+    q[0][1] = -e2_yx;
+    q[0][2] = zero;
+    q[1][0] = -e2_xy;
+    q[1][1] = e2_xx;
+    q[1][2] = zero;
+    q[2][0] = zero;
+    q[2][1] = zero;
+    q[2][2] = direct_conv;
+    zz_inverse = reciprocal_conv;
+}
+
+std::vector<Complex> reciprocal_samples(const std::vector<Complex>& samples,
+                                        const char* context) {
+    std::vector<Complex> out;
+    out.reserve(samples.size());
+    for (const Complex value : samples) {
+        if (std::abs(value) == Real{0.0}) {
+            throw std::runtime_error(std::string(context) + " contains a singular scalar value");
+        }
+        out.push_back(Complex{1.0, 0.0} / value);
+    }
+    return out;
+}
+
 template <typename ConvMatrix>
 TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
     const std::vector<Tensor3>& eps_samples,
@@ -453,6 +880,8 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
     int coeff_count_x,
     int coeff_count_y,
     std::size_t retained_size,
+    bool factorize_x,
+    bool factorize_y,
     ConvMatrix&& conv_matrix) {
     if (eps_samples.empty() || mu_samples.empty()) {
         throw std::invalid_argument("2D tensor samples must not be empty");
@@ -490,10 +919,51 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
             coeff_count_x,
             coeff_count_y);
         const Matrix eps_conv = conv_matrix(eps_coeffs);
+        const bool eps_depends_only_on_x =
+            scalar_samples_depend_only_on_x(eps_scalar_samples, sample_count_x, sample_count_y);
+        const bool eps_depends_only_on_y =
+            scalar_samples_depend_only_on_y(eps_scalar_samples, sample_count_x, sample_count_y);
+        const bool eps_x_only =
+            factorize_x && eps_depends_only_on_x && !eps_depends_only_on_y;
+        const bool eps_y_only =
+            factorize_y && eps_depends_only_on_y && !eps_depends_only_on_x;
+        const bool eps_pol_2d =
+            factorize_x && factorize_y && !eps_depends_only_on_x && !eps_depends_only_on_y;
+        Matrix inv_eps_conv = eps_conv;
+        if (eps_x_only || eps_y_only || eps_pol_2d) {
+            const auto inv_eps_coeffs = fourier_coeffs_from_samples_2d(
+                reciprocal_samples(eps_scalar_samples, "epsilon"),
+                sample_count_x,
+                sample_count_y,
+                coeff_count_x,
+                coeff_count_y);
+            inv_eps_conv = conv_matrix(inv_eps_coeffs);
+        }
         TensorFourierMatrices out;
         fill_isotropic_tensor_blocks(out.eps, eps_conv, retained_size);
-        fill_isotropic_tensor_blocks(out.li_eps_q, eps_conv, retained_size);
-        out.li_eps_q_zz_inverse = inverse(eps_conv);
+        if (eps_pol_2d) {
+            fill_scalar_pol_2d_blocks(
+                out.li_eps_q,
+                out.li_eps_q_zz_inverse,
+                eps_conv,
+                inv_eps_conv,
+                eps_scalar_samples,
+                sample_count_x,
+                sample_count_y,
+                coeff_count_x,
+                coeff_count_y,
+                retained_size,
+                conv_matrix);
+        } else {
+            fill_scalar_li_2d_blocks(
+                out.li_eps_q,
+                out.li_eps_q_zz_inverse,
+                eps_conv,
+                inv_eps_conv,
+                eps_x_only,
+                eps_y_only,
+                retained_size);
+        }
         if (has_uniform_mu) {
             const Matrix mu_identity = scalar_identity_matrix(mu_uniform, retained_size);
             fill_isotropic_tensor_blocks(out.mu, mu_identity, retained_size);
@@ -509,8 +979,49 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
                 coeff_count_y);
             const Matrix mu_conv = conv_matrix(mu_coeffs);
             fill_isotropic_tensor_blocks(out.mu, mu_conv, retained_size);
-            fill_isotropic_tensor_blocks(out.li_mu_q, mu_conv, retained_size);
-            out.li_mu_q_zz_inverse = inverse(mu_conv);
+            const bool mu_depends_only_on_x =
+                scalar_samples_depend_only_on_x(mu_scalar_samples, sample_count_x, sample_count_y);
+            const bool mu_depends_only_on_y =
+                scalar_samples_depend_only_on_y(mu_scalar_samples, sample_count_x, sample_count_y);
+            const bool mu_x_only =
+                factorize_x && mu_depends_only_on_x && !mu_depends_only_on_y;
+            const bool mu_y_only =
+                factorize_y && mu_depends_only_on_y && !mu_depends_only_on_x;
+            const bool mu_pol_2d =
+                factorize_x && factorize_y && !mu_depends_only_on_x && !mu_depends_only_on_y;
+            Matrix inv_mu_conv = mu_conv;
+            if (mu_x_only || mu_y_only || mu_pol_2d) {
+                const auto inv_mu_coeffs = fourier_coeffs_from_samples_2d(
+                    reciprocal_samples(mu_scalar_samples, "mu"),
+                    sample_count_x,
+                    sample_count_y,
+                    coeff_count_x,
+                    coeff_count_y);
+                inv_mu_conv = conv_matrix(inv_mu_coeffs);
+            }
+            if (mu_pol_2d) {
+                fill_scalar_pol_2d_blocks(
+                    out.li_mu_q,
+                    out.li_mu_q_zz_inverse,
+                    mu_conv,
+                    inv_mu_conv,
+                    mu_scalar_samples,
+                    sample_count_x,
+                    sample_count_y,
+                    coeff_count_x,
+                    coeff_count_y,
+                    retained_size,
+                    conv_matrix);
+            } else {
+                fill_scalar_li_2d_blocks(
+                    out.li_mu_q,
+                    out.li_mu_q_zz_inverse,
+                    mu_conv,
+                    inv_mu_conv,
+                    mu_x_only,
+                    mu_y_only,
+                    retained_size);
+            }
         }
         return out;
     }
@@ -532,7 +1043,6 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
                 coeff_count_x,
                 coeff_count_y);
             out.eps[r][c] = conv_matrix(eps_coeffs);
-            out.li_eps_q[r][c] = out.eps[r][c];
             if (!has_uniform_mu) {
                 const auto mu_coeffs = fourier_coeffs_from_samples_2d(
                     tensor_component_samples(mu_samples, r, c),
@@ -541,13 +1051,57 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
                     coeff_count_x,
                     coeff_count_y);
                 out.mu[r][c] = conv_matrix(mu_coeffs);
-                out.li_mu_q[r][c] = out.mu[r][c];
             }
         }
     }
-    out.li_eps_q_zz_inverse = inverse(out.li_eps_q[2][2]);
+
+    auto eps_conv = [&](Complex (*fn)(const Tensor3&)) {
+        return conv_matrix(fourier_coeffs_from_samples_2d(
+            tensor_function_samples(eps_samples, fn),
+            sample_count_x,
+            sample_count_y,
+            coeff_count_x,
+            coeff_count_y));
+    };
+    const bool eps_x_only =
+        factorize_x &&
+        tensor_samples_depend_only_on_x(eps_samples, sample_count_x, sample_count_y) &&
+        !tensor_samples_depend_only_on_y(eps_samples, sample_count_x, sample_count_y);
+    const bool eps_y_only =
+        factorize_y &&
+        tensor_samples_depend_only_on_y(eps_samples, sample_count_x, sample_count_y) &&
+        !tensor_samples_depend_only_on_x(eps_samples, sample_count_x, sample_count_y);
+    if (eps_x_only) {
+        fill_li_eps_q_from_convolution(out, eps_conv);
+    } else if (eps_y_only) {
+        fill_y_normal_li_eps_q_from_convolution(out, eps_conv);
+    } else {
+        fill_direct_li_q_from_tensor_blocks(out.li_eps_q, out.li_eps_q_zz_inverse, out.eps);
+    }
     if (!has_uniform_mu) {
-        out.li_mu_q_zz_inverse = inverse(out.li_mu_q[2][2]);
+        auto mu_conv = [&](Complex (*fn)(const Tensor3&)) {
+            return conv_matrix(fourier_coeffs_from_samples_2d(
+                tensor_function_samples(mu_samples, fn),
+                sample_count_x,
+                sample_count_y,
+                coeff_count_x,
+                coeff_count_y));
+        };
+        const bool mu_x_only =
+            factorize_x &&
+            tensor_samples_depend_only_on_x(mu_samples, sample_count_x, sample_count_y) &&
+            !tensor_samples_depend_only_on_y(mu_samples, sample_count_x, sample_count_y);
+        const bool mu_y_only =
+            factorize_y &&
+            tensor_samples_depend_only_on_y(mu_samples, sample_count_x, sample_count_y) &&
+            !tensor_samples_depend_only_on_x(mu_samples, sample_count_x, sample_count_y);
+        if (mu_x_only) {
+            fill_li_mu_q_from_convolution(out, mu_conv);
+        } else if (mu_y_only) {
+            fill_y_normal_li_mu_q_from_convolution(out, mu_conv);
+        } else {
+            fill_direct_li_q_from_tensor_blocks(out.li_mu_q, out.li_mu_q_zz_inverse, out.mu);
+        }
     }
     return out;
 }
@@ -625,7 +1179,47 @@ private:
     RCWA_FFTW_PLAN plan_{};
 };
 
+struct FftwCoeffMap1D {
+    std::vector<std::size_t> fft_indices;
+};
+
+struct FftwCoeffMap2D {
+    std::vector<std::size_t> fft_indices;
+    std::vector<Complex> shifts;
+};
+
+struct FftwCoeffMap1DKey {
+    int sample_count{};
+    int harmonic_count{};
+
+    bool operator<(const FftwCoeffMap1DKey& other) const {
+        return std::tie(sample_count, harmonic_count) <
+            std::tie(other.sample_count, other.harmonic_count);
+    }
+};
+
+struct FftwCoeffMap2DKey {
+    int sample_count_x{};
+    int sample_count_y{};
+    int harmonic_count_x{};
+    int harmonic_count_y{};
+
+    bool operator<(const FftwCoeffMap2DKey& other) const {
+        return std::tie(sample_count_x, sample_count_y, harmonic_count_x, harmonic_count_y) <
+            std::tie(
+                other.sample_count_x,
+                other.sample_count_y,
+                other.harmonic_count_x,
+                other.harmonic_count_y);
+    }
+};
+
 std::mutex& fftw_plan_cache_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::mutex& fftw_coeff_map_cache_mutex() {
     static std::mutex mutex;
     return mutex;
 }
@@ -635,6 +1229,20 @@ std::map<FftwPlanKey, std::unique_ptr<CachedFftwPlan>>& fftw_plan_cache() {
     // Python extension on Windows, DLL unload order can otherwise destroy FFTW
     // before this static cache runs its destructors.
     static auto* cache = new std::map<FftwPlanKey, std::unique_ptr<CachedFftwPlan>>();
+    return *cache;
+}
+
+std::map<FftwCoeffMap1DKey, std::shared_ptr<const FftwCoeffMap1D>>&
+fftw_coeff_map_1d_cache() {
+    static auto* cache =
+        new std::map<FftwCoeffMap1DKey, std::shared_ptr<const FftwCoeffMap1D>>();
+    return *cache;
+}
+
+std::map<FftwCoeffMap2DKey, std::shared_ptr<const FftwCoeffMap2D>>&
+fftw_coeff_map_2d_cache() {
+    static auto* cache =
+        new std::map<FftwCoeffMap2DKey, std::shared_ptr<const FftwCoeffMap2D>>();
     return *cache;
 }
 
@@ -650,25 +1258,123 @@ const CachedFftwPlan& cached_fftw_plan(bool two_dimensional, int x, int y = 1) {
     return *inserted.first->second;
 }
 
+std::shared_ptr<const FftwCoeffMap1D> make_fftw_coeff_map_1d(int sample_count,
+                                                             int harmonic_count) {
+    const int M = half_order(harmonic_count);
+    auto map = std::make_shared<FftwCoeffMap1D>();
+    map->fft_indices.reserve(static_cast<std::size_t>(harmonic_count));
+    for (int p = -M; p <= M; ++p) {
+        map->fft_indices.push_back(periodic_index(p, sample_count));
+    }
+    return map;
+}
+
+std::shared_ptr<const FftwCoeffMap2D> make_fftw_coeff_map_2d(int sample_count_x,
+                                                             int sample_count_y,
+                                                             int harmonic_count_x,
+                                                             int harmonic_count_y) {
+    const int Mx = half_order(harmonic_count_x);
+    const int My = half_order(harmonic_count_y);
+    const auto total = checked_grid_size(harmonic_count_x, harmonic_count_y, "2D harmonic");
+    auto map = std::make_shared<FftwCoeffMap2D>();
+    map->fft_indices.resize(total);
+    map->shifts.resize(total);
+    for (int q = -My; q <= My; ++q) {
+        const auto ky = periodic_index(q, sample_count_y);
+        for (int p = -Mx; p <= Mx; ++p) {
+            const auto kx = periodic_index(p, sample_count_x);
+            const auto fft_index = ky * static_cast<std::size_t>(sample_count_x) + kx;
+            const Real shift_phase = two_pi * (
+                static_cast<Real>(p) *
+                    (Real{0.5} - Real{0.5} / static_cast<Real>(sample_count_x)) +
+                static_cast<Real>(q) *
+                    (Real{0.5} - Real{0.5} / static_cast<Real>(sample_count_y)));
+            const std::size_t coeff_index =
+                coeff_index_2d(p, q, harmonic_count_x, harmonic_count_y);
+            map->fft_indices[coeff_index] = fft_index;
+            map->shifts[coeff_index] = Complex{std::cos(shift_phase), std::sin(shift_phase)};
+        }
+    }
+    return map;
+}
+
+std::shared_ptr<const FftwCoeffMap1D> cached_fftw_coeff_map_1d(int sample_count,
+                                                               int harmonic_count) {
+    const FftwCoeffMap1DKey key{sample_count, harmonic_count};
+    {
+        std::lock_guard<std::mutex> lock(fftw_coeff_map_cache_mutex());
+        auto& cache = fftw_coeff_map_1d_cache();
+        const auto found = cache.find(key);
+        if (found != cache.end()) {
+            return found->second;
+        }
+    }
+
+    auto map = make_fftw_coeff_map_1d(sample_count, harmonic_count);
+    std::lock_guard<std::mutex> lock(fftw_coeff_map_cache_mutex());
+    auto& cache = fftw_coeff_map_1d_cache();
+    const auto found = cache.find(key);
+    if (found != cache.end()) {
+        return found->second;
+    }
+    cache.emplace(key, map);
+    return map;
+}
+
+std::shared_ptr<const FftwCoeffMap2D> cached_fftw_coeff_map_2d(int sample_count_x,
+                                                               int sample_count_y,
+                                                               int harmonic_count_x,
+                                                               int harmonic_count_y) {
+    const FftwCoeffMap2DKey key{
+        sample_count_x,
+        sample_count_y,
+        harmonic_count_x,
+        harmonic_count_y};
+    {
+        std::lock_guard<std::mutex> lock(fftw_coeff_map_cache_mutex());
+        auto& cache = fftw_coeff_map_2d_cache();
+        const auto found = cache.find(key);
+        if (found != cache.end()) {
+            return found->second;
+        }
+    }
+
+    auto map = make_fftw_coeff_map_2d(
+        sample_count_x,
+        sample_count_y,
+        harmonic_count_x,
+        harmonic_count_y);
+    std::lock_guard<std::mutex> lock(fftw_coeff_map_cache_mutex());
+    auto& cache = fftw_coeff_map_2d_cache();
+    const auto found = cache.find(key);
+    if (found != cache.end()) {
+        return found->second;
+    }
+    cache.emplace(key, map);
+    return map;
+}
+
 std::vector<Complex> fftw_coeffs_from_samples(
     const std::vector<Complex>& samples,
     int sample_count,
     int harmonic_count) {
-    const int M = half_order(harmonic_count);
+    half_order(harmonic_count);
     const std::size_t S = static_cast<std::size_t>(sample_count);
     std::vector<Complex> coeffs(static_cast<std::size_t>(harmonic_count));
     FftwBuffer in = make_fftw_buffer(S);
     FftwBuffer out = make_fftw_buffer(S);
+    auto* in_data = in.get();
+    auto* out_data = out.get();
     for (std::size_t s = 0; s < S; ++s) {
-        in.get()[s][0] = std::real(samples[s]);
-        in.get()[s][1] = std::imag(samples[s]);
+        in_data[s][0] = std::real(samples[s]);
+        in_data[s][1] = std::imag(samples[s]);
     }
-    cached_fftw_plan(false, sample_count).execute(in.get(), out.get());
+    cached_fftw_plan(false, sample_count).execute(in_data, out_data);
     const Complex norm{static_cast<Real>(sample_count), 0.0};
-    for (int p = -M; p <= M; ++p) {
-        const auto k = periodic_index(p, sample_count);
-        coeffs[static_cast<std::size_t>(p + M)] =
-            Complex{out.get()[k][0], out.get()[k][1]} / norm;
+    const auto coeff_map = cached_fftw_coeff_map_1d(sample_count, harmonic_count);
+    for (std::size_t i = 0; i < coeff_map->fft_indices.size(); ++i) {
+        const auto k = coeff_map->fft_indices[i];
+        coeffs[i] = Complex{out_data[k][0], out_data[k][1]} / norm;
     }
     return coeffs;
 }
@@ -679,34 +1385,26 @@ std::vector<Complex> fftw_coeffs_from_samples_2d(
     int sample_count_y,
     int Nx,
     int Ny) {
-    const int Mx = half_order(Nx);
-    const int My = half_order(Ny);
+    half_order(Nx);
+    half_order(Ny);
     const auto S = checked_grid_size(sample_count_x, sample_count_y, "2D FFTW");
     std::vector<Complex> coeffs(checked_grid_size(Nx, Ny, "2D harmonic"));
     FftwBuffer in = make_fftw_buffer(S);
     FftwBuffer out = make_fftw_buffer(S);
+    auto* in_data = in.get();
+    auto* out_data = out.get();
     for (std::size_t s = 0; s < S; ++s) {
-        in.get()[s][0] = std::real(samples[s]);
-        in.get()[s][1] = std::imag(samples[s]);
+        in_data[s][0] = std::real(samples[s]);
+        in_data[s][1] = std::imag(samples[s]);
     }
-    cached_fftw_plan(true, sample_count_x, sample_count_y).execute(in.get(), out.get());
+    cached_fftw_plan(true, sample_count_x, sample_count_y).execute(in_data, out_data);
     const Complex norm{static_cast<Real>(S), 0.0};
-    for (int q = -My; q <= My; ++q) {
-        const auto ky = periodic_index(q, sample_count_y);
-        for (int p = -Mx; p <= Mx; ++p) {
-            const auto kx = periodic_index(p, sample_count_x);
-            const auto sample_idx = ky * static_cast<std::size_t>(sample_count_x) + kx;
-            const Real shift_phase = two_pi * (
-                static_cast<Real>(p) *
-                    (Real{0.5} - Real{0.5} / static_cast<Real>(sample_count_x)) +
-                static_cast<Real>(q) *
-                    (Real{0.5} - Real{0.5} / static_cast<Real>(sample_count_y)));
-            const Complex shift{
-                std::cos(shift_phase),
-                std::sin(shift_phase)};
-            coeffs[coeff_index_2d(p, q, Nx, Ny)] =
-                shift * Complex{out.get()[sample_idx][0], out.get()[sample_idx][1]} / norm;
-        }
+    const auto coeff_map = cached_fftw_coeff_map_2d(sample_count_x, sample_count_y, Nx, Ny);
+    for (std::size_t i = 0; i < coeff_map->fft_indices.size(); ++i) {
+        const auto sample_idx = coeff_map->fft_indices[i];
+        coeffs[i] =
+            coeff_map->shifts[i] * Complex{out_data[sample_idx][0], out_data[sample_idx][1]} /
+            norm;
     }
     return coeffs;
 }
@@ -769,26 +1467,50 @@ std::shared_ptr<const std::vector<std::size_t>> cached_rectangular_conv_indices(
         coeff_count_y,
         retained_count_x,
         retained_count_y};
+    {
+        std::lock_guard<std::mutex> lock(conv_index_cache_mutex());
+        auto& cache = rectangular_conv_index_cache();
+        const auto found = cache.find(key);
+        if (found != cache.end()) {
+            return found->second;
+        }
+    }
+
+    const int coeff_half_x = half_order(coeff_count_x);
+    const int coeff_half_y = half_order(coeff_count_y);
+    const int retained_half_x = half_order(retained_count_x);
+    const int retained_half_y = half_order(retained_count_y);
+    const auto total = checked_grid_size(retained_count_x, retained_count_y, "retained harmonic");
+    auto map = std::make_shared<std::vector<std::size_t>>(
+        checked_square_size(total, "convolution index"),
+        missing_conv_index);
+    for (int ry = 0; ry < retained_count_y; ++ry) {
+        const int rn = ry - retained_half_y;
+        for (int rx = 0; rx < retained_count_x; ++rx) {
+            const int rm = rx - retained_half_x;
+            const auto r = harmonic_index_2d(rx, ry, retained_count_x);
+            const auto row_base = r * total;
+            for (int cy = 0; cy < retained_count_y; ++cy) {
+                const int cn = cy - retained_half_y;
+                for (int cx = 0; cx < retained_count_x; ++cx) {
+                    const int cm = cx - retained_half_x;
+                    const int dp = rm - cm;
+                    const int dq = rn - cn;
+                    if (std::abs(dp) <= coeff_half_x && std::abs(dq) <= coeff_half_y) {
+                        const auto c = harmonic_index_2d(cx, cy, retained_count_x);
+                        (*map)[row_base + c] = static_cast<std::size_t>(
+                            (dq + coeff_half_y) * coeff_count_x + (dp + coeff_half_x));
+                    }
+                }
+            }
+        }
+    }
+
     std::lock_guard<std::mutex> lock(conv_index_cache_mutex());
     auto& cache = rectangular_conv_index_cache();
     const auto found = cache.find(key);
     if (found != cache.end()) {
         return found->second;
-    }
-
-    const auto indices = harmonic_indices_2d(retained_count_x, retained_count_y);
-    const auto total = checked_grid_size(retained_count_x, retained_count_y, "retained harmonic");
-    auto map = std::make_shared<std::vector<std::size_t>>(
-        checked_square_size(total, "convolution index"),
-        missing_conv_index);
-    for (std::size_t r = 0; r < total; ++r) {
-        for (std::size_t c = 0; c < total; ++c) {
-            const int dp = indices[r].m - indices[c].m;
-            const int dq = indices[r].n - indices[c].n;
-            if (std::abs(dp) <= coeff_count_x / 2 && std::abs(dq) <= coeff_count_y / 2) {
-                (*map)[r * total + c] = coeff_index_2d(dp, dq, coeff_count_x, coeff_count_y);
-            }
-        }
     }
     cache.emplace(key, map);
     return map;
@@ -813,25 +1535,38 @@ std::shared_ptr<const std::vector<std::size_t>> cached_basis_conv_indices(
     int coeff_count_y,
     const HarmonicBasis& basis) {
     const BasisConvIndexKey key = basis_conv_index_key(coeff_count_x, coeff_count_y, basis);
-    std::lock_guard<std::mutex> lock(conv_index_cache_mutex());
-    auto& cache = basis_conv_index_cache();
-    const auto found = cache.find(key);
-    if (found != cache.end()) {
-        return found->second;
+    {
+        std::lock_guard<std::mutex> lock(conv_index_cache_mutex());
+        auto& cache = basis_conv_index_cache();
+        const auto found = cache.find(key);
+        if (found != cache.end()) {
+            return found->second;
+        }
     }
 
+    const int coeff_half_x = half_order(coeff_count_x);
+    const int coeff_half_y = half_order(coeff_count_y);
     const auto total = basis.orders.size();
     auto map = std::make_shared<std::vector<std::size_t>>(
         checked_square_size(total, "convolution index"),
         missing_conv_index);
     for (std::size_t r = 0; r < total; ++r) {
+        const auto row_base = r * total;
         for (std::size_t c = 0; c < total; ++c) {
             const int dp = basis.orders[r].m - basis.orders[c].m;
             const int dq = basis.orders[r].n - basis.orders[c].n;
-            if (std::abs(dp) <= coeff_count_x / 2 && std::abs(dq) <= coeff_count_y / 2) {
-                (*map)[r * total + c] = coeff_index_2d(dp, dq, coeff_count_x, coeff_count_y);
+            if (std::abs(dp) <= coeff_half_x && std::abs(dq) <= coeff_half_y) {
+                (*map)[row_base + c] = static_cast<std::size_t>(
+                    (dq + coeff_half_y) * coeff_count_x + (dp + coeff_half_x));
             }
         }
+    }
+
+    std::lock_guard<std::mutex> lock(conv_index_cache_mutex());
+    auto& cache = basis_conv_index_cache();
+    const auto found = cache.find(key);
+    if (found != cache.end()) {
+        return found->second;
     }
     cache.emplace(key, map);
     return map;
@@ -1085,11 +1820,13 @@ Matrix toeplitz_conv_matrix(const std::vector<Complex>& coeffs, int retained_har
     const int N = retained_harmonic_count;
     half_order(N);
     Matrix out(static_cast<std::size_t>(N), static_cast<std::size_t>(N));
+    auto& dst = out.data();
     for (int r = 0; r < N; ++r) {
+        const auto row_base = static_cast<std::size_t>(r) * static_cast<std::size_t>(N);
         for (int c = 0; c < N; ++c) {
             const int idx = r - c + Mc;
             if (idx >= 0 && idx < Nc) {
-                out(static_cast<std::size_t>(r), static_cast<std::size_t>(c)) =
+                dst[row_base + static_cast<std::size_t>(c)] =
                     coeffs[static_cast<std::size_t>(idx)];
             }
         }
@@ -1128,10 +1865,12 @@ Matrix conv_matrix_2d(
         retained_count_x,
         retained_count_y);
     Matrix out(total, total);
-    for (std::size_t i = 0; i < index_map->size(); ++i) {
-        const std::size_t coeff_index = (*index_map)[i];
+    const auto& indices = *index_map;
+    auto& dst = out.data();
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        const std::size_t coeff_index = indices[i];
         if (coeff_index != missing_conv_index) {
-            out.data()[i] = coeffs[coeff_index];
+            dst[i] = coeffs[coeff_index];
         }
     }
     return out;
@@ -1154,10 +1893,12 @@ Matrix conv_matrix_2d(
     const auto total = basis.orders.size();
     const auto index_map = cached_basis_conv_indices(coeff_count_x, coeff_count_y, basis);
     Matrix out(total, total);
-    for (std::size_t i = 0; i < index_map->size(); ++i) {
-        const std::size_t coeff_index = (*index_map)[i];
+    const auto& indices = *index_map;
+    auto& dst = out.data();
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        const std::size_t coeff_index = indices[i];
         if (coeff_index != missing_conv_index) {
-            out.data()[i] = coeffs[coeff_index];
+            dst[i] = coeffs[coeff_index];
         }
     }
     return out;
@@ -1268,8 +2009,6 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating_2d(
                 coeff_count_y,
                 retained_count_x,
                 retained_count_y);
-            out.li_eps_q[r][c] = out.eps[r][c];
-            out.li_mu_q[r][c] = out.mu[r][c];
         }
     }
     fill_li_eps_q_binary_2d(
@@ -1371,8 +2110,6 @@ TensorFourierMatrices tensor_fourier_matrices_binary_grating(
                 coeff_count_y);
             out.eps[r][c] = conv_matrix_2d(eps_coeffs, coeff_count_x, coeff_count_y, basis);
             out.mu[r][c] = conv_matrix_2d(mu_coeffs, coeff_count_x, coeff_count_y, basis);
-            out.li_eps_q[r][c] = out.eps[r][c];
-            out.li_mu_q[r][c] = out.mu[r][c];
         }
     }
     fill_li_eps_q_binary(
@@ -1399,6 +2136,8 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(
         coeff_count_x,
         coeff_count_y,
         checked_grid_size(Nx, Ny, "2D harmonic"),
+        Nx > 1,
+        Ny > 1,
         [&](const std::vector<Complex>& coeffs) {
             return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, Nx, Ny);
         });
@@ -1420,6 +2159,8 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(
         coeff_count_x,
         coeff_count_y,
         basis.size(),
+        basis.order_x > 0,
+        basis.order_y > 0,
         [&](const std::vector<Complex>& coeffs) {
             return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
         });

@@ -1141,42 +1141,37 @@ SpectrumSolvePlan make_spectrum_solve_plan(const std::vector<Polarization>& pola
         need_tm = need_tm || pol == Polarization::TM || pol == Polarization::Both ||
                   pol == Polarization::LCP || pol == Polarization::RCP;
     }
+    std::size_t te_column = 0;
+    std::size_t tm_column = 0;
     if (need_te) {
+        te_column = plan.channels.size();
         plan.channels.push_back(te0);
     }
     if (need_tm) {
+        tm_column = plan.channels.size();
         plan.channels.push_back(tm0);
     }
     if (plan.channels.empty()) {
         return plan;
     }
 
-    const auto channel_column = [&](std::size_t channel) -> std::size_t {
-        for (std::size_t i = 0; i < plan.channels.size(); ++i) {
-            if (plan.channels[i] == channel) {
-                return i;
-            }
-        }
-        throw std::invalid_argument("requested incident channel was not solved");
-    };
-
     plan.incidents.reserve(polarizations.size());
     for (Polarization pol : polarizations) {
         IncidentChannelPlan incident;
         if (pol == Polarization::TE) {
             incident.channels = {te0, 0};
-            incident.columns = {channel_column(te0), 0};
+            incident.columns = {te_column, 0};
             incident.amplitudes = {Complex{1.0, 0.0}, Complex{}};
             incident.count = 1;
         } else if (pol == Polarization::TM) {
             incident.channels = {tm0, 0};
-            incident.columns = {channel_column(tm0), 0};
+            incident.columns = {tm_column, 0};
             incident.amplitudes = {Complex{1.0, 0.0}, Complex{}};
             incident.count = 1;
         } else if (pol == Polarization::Both) {
             const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
             incident.channels = {te0, tm0};
-            incident.columns = {channel_column(te0), channel_column(tm0)};
+            incident.columns = {te_column, tm_column};
             incident.amplitudes = {amplitude, amplitude};
             incident.count = 2;
         } else {
@@ -1184,7 +1179,7 @@ SpectrumSolvePlan make_spectrum_solve_plan(const std::vector<Polarization>& pola
             const Complex handed_phase =
                 pol == Polarization::LCP ? Complex{0.0, 1.0} : Complex{0.0, -1.0};
             incident.channels = {te0, tm0};
-            incident.columns = {channel_column(te0), channel_column(tm0)};
+            incident.columns = {te_column, tm_column};
             incident.amplitudes = {amplitude, handed_phase * amplitude};
             incident.count = 2;
         }
@@ -1212,6 +1207,70 @@ FluxWeights make_flux_weights(const std::vector<LayerModes>& media, std::size_t 
     return weights;
 }
 
+std::size_t checked_harmonic_count(int harmonic_count, int center_idx, const char* op) {
+    if (harmonic_count <= 0 || center_idx < 0 || center_idx >= harmonic_count) {
+        throw std::invalid_argument(op);
+    }
+    return static_cast<std::size_t>(harmonic_count);
+}
+
+Real incident_flux_for(const IncidentChannelPlan& incident, const FluxWeights& weights) {
+    Real flux = 0.0;
+    for (std::size_t i = 0; i < incident.count; ++i) {
+        flux += std::norm(incident.amplitudes[i]) * weights.incident[incident.channels[i]];
+    }
+    return flux < 1e-14 ? Real{1.0} : flux;
+}
+
+struct DiffractionOrderPower {
+    Real R{};
+    Real T{};
+};
+
+struct ScatteringMatrixView {
+    const std::vector<Complex>& R;
+    const std::vector<Complex>& T;
+    std::size_t cols{};
+
+    DiffractionOrderPower order_power(const IncidentChannelPlan& incident,
+                                      const FluxWeights& weights,
+                                      std::size_t te,
+                                      std::size_t tm,
+                                      Real incident_flux) const {
+        const std::size_t te_base = te * cols;
+        const std::size_t tm_base = tm * cols;
+        Complex refl_te{};
+        Complex refl_tm{};
+        Complex tran_te{};
+        Complex tran_tm{};
+        if (incident.count == 1) {
+            const std::size_t col = incident.columns[0];
+            const Complex amplitude = incident.amplitudes[0];
+            refl_te = R[te_base + col] * amplitude;
+            refl_tm = R[tm_base + col] * amplitude;
+            tran_te = T[te_base + col] * amplitude;
+            tran_tm = T[tm_base + col] * amplitude;
+        } else {
+            const std::size_t col0 = incident.columns[0];
+            const std::size_t col1 = incident.columns[1];
+            const Complex amplitude0 = incident.amplitudes[0];
+            const Complex amplitude1 = incident.amplitudes[1];
+            refl_te = R[te_base + col0] * amplitude0 + R[te_base + col1] * amplitude1;
+            refl_tm = R[tm_base + col0] * amplitude0 + R[tm_base + col1] * amplitude1;
+            tran_te = T[te_base + col0] * amplitude0 + T[te_base + col1] * amplitude1;
+            tran_tm = T[tm_base + col0] * amplitude0 + T[tm_base + col1] * amplitude1;
+        }
+        return {
+            (std::norm(refl_te) * weights.reflected[te] +
+             std::norm(refl_tm) * weights.reflected[tm]) /
+                incident_flux,
+            (std::norm(tran_te) * weights.transmitted[te] +
+             std::norm(tran_tm) * weights.transmitted[tm]) /
+                incident_flux,
+        };
+    }
+};
+
 template <bool IncludeOrders>
 std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
     const std::vector<LayerModes>& media,
@@ -1221,7 +1280,10 @@ std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
     if (media.size() < 2) {
         throw std::invalid_argument("efficiency stack solve expects at least two media");
     }
-    const std::size_t N = static_cast<std::size_t>(harmonic_count);
+    const std::size_t N = checked_harmonic_count(
+        harmonic_count,
+        center_idx,
+        "efficiency stack solve received invalid harmonic indices");
     const std::size_t block = 2 * N;
     const std::size_t te0 = static_cast<std::size_t>(center_idx);
     const std::size_t tm0 = N + static_cast<std::size_t>(center_idx);
@@ -1233,18 +1295,13 @@ std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
 
     const PartialSMatrix S = stack_to_partial_smatrix(media, plan.channels);
     const FluxWeights weights = make_flux_weights(media, block);
+    const ScatteringMatrixView scattering{S.R.data(), S.T.data(), S.R.cols()};
+    const std::size_t center = static_cast<std::size_t>(center_idx);
 
     std::vector<DiffractionOutput<IncludeOrders>> out;
     out.reserve(polarizations.size());
     for (const IncidentChannelPlan& incident : plan.incidents) {
-        Real incident_flux = 0.0;
-        for (std::size_t i = 0; i < incident.count; ++i) {
-            incident_flux += std::norm(incident.amplitudes[i]) *
-                weights.incident[incident.channels[i]];
-        }
-        if (incident_flux < 1e-14) {
-            incident_flux = 1.0;
-        }
+        const Real incident_flux = incident_flux_for(incident, weights);
 
         DiffractionOutput<IncludeOrders> d;
         if constexpr (IncludeOrders) {
@@ -1258,36 +1315,18 @@ std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
         for (std::size_t i = 0; i < N; ++i) {
             const std::size_t te = i;
             const std::size_t tm = N + i;
-            Complex refl_te{};
-            Complex refl_tm{};
-            Complex tran_te{};
-            Complex tran_tm{};
-            for (std::size_t channel = 0; channel < incident.count; ++channel) {
-                const Complex amplitude = incident.amplitudes[channel];
-                const std::size_t col = incident.columns[channel];
-                refl_te += S.R(te, col) * amplitude;
-                refl_tm += S.R(tm, col) * amplitude;
-                tran_te += S.T(te, col) * amplitude;
-                tran_tm += S.T(tm, col) * amplitude;
-            }
-            const Real R =
-                (std::norm(refl_te) * weights.reflected[te] +
-                 std::norm(refl_tm) * weights.reflected[tm]) /
-                incident_flux;
-            const Real T =
-                (std::norm(tran_te) * weights.transmitted[te] +
-                 std::norm(tran_tm) * weights.transmitted[tm]) /
-                incident_flux;
+            const DiffractionOrderPower power =
+                scattering.order_power(incident, weights, te, tm, incident_flux);
             if constexpr (IncludeOrders) {
-                d.R[i] = R;
-                d.T[i] = T;
+                d.R[i] = power.R;
+                d.T[i] = power.T;
             }
-            if (i == static_cast<std::size_t>(center_idx)) {
-                R0 = R;
-                T0 = T;
+            if (i == center) {
+                R0 = power.R;
+                T0 = power.T;
             }
-            Rtot += R;
-            Ttot += T;
+            Rtot += power.R;
+            Ttot += power.T;
         }
 
         d.R0 = R0;

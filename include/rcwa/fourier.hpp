@@ -82,8 +82,12 @@ struct TensorFourierMatrices {
     // Fourier-factorized material blocks used by the modal layer solver.
     // For lamellar 1D gratings this contains the Li inverse-rule Q tensor,
     // including when an x-only grating is lifted into a 2D harmonic grid.
-    // For crossed 2D sampled layers and scalar analytic 2D shapes it stores
-    // the direct convolution blocks.
+    // Scalar and tensor layers use an adaptive factorization route: uniform
+    // media use uniform blocks, x/y-lamellar gratings use the matching
+    // normal-direction Li inverse-rule tensor, and sampled genuinely 2D
+    // scalar patterns use a Pol/NVF tangent-vector Fourier factorization.
+    // Genuinely 2D tensor patterns keep direct tensor convolution unless a
+    // tensor-vector factorization is explicitly added and verified.
     std::array<std::array<Matrix, 3>, 3> li_eps_q{};
     Matrix li_eps_q_zz_inverse{};
     std::array<std::array<Matrix, 3>, 3> li_mu_q{};

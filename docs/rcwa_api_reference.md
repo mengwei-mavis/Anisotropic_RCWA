@@ -131,17 +131,15 @@ Finite layers are stacked along `z`. Periodicity is in the `x/y` plane.
 All patterned layers in one solve must use the same `x/y` lattice. Mixed
 periods are rejected.
 
-For `PatternedLayer2D`, later regions override earlier regions at overlapping
-sample points.
+For `PatternedLayer2D`, later regions override earlier regions.
 
-Analytic Fourier blocks are used for scalar single circle, rectangle, and
-simple polygon regions. Scalar circle/rectangle/simple-polygon compositions
-also use analytic coefficients when every pair of regions is either disjoint
-or fully nested, preserving the "later region overrides earlier region"
-semantics exactly. Same-material axis-aligned two-rectangle unions and the
-special lamellar full-height route remain analytic. Partial overlaps,
-self-intersecting polygons, tensor-epsilon patterning, or unsupported
-cross-cell shapes fall back to sampled Fourier blocks.
+Analytic Fourier blocks are tried first. Single circle, rectangle, and simple
+polygon regions, plus circle/rectangle/simple-polygon compositions where every
+overlap is either disjoint or fully nested, use analytic coefficients for both
+scalar and tensor materials. Same-material axis-aligned two-rectangle unions
+and the special lamellar full-height/full-width routes remain analytic.
+Partial overlaps that cannot be expressed safely, self-intersecting polygons,
+or unsupported cross-cell shapes fall back to sampled Fourier blocks.
 
 ### Batch Spectra
 
@@ -319,11 +317,12 @@ Configuration methods can be called after construction:
 | `SetHarmonicOrders(OrderX, OrderY)` | Switches to explicit order limits. |
 | `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | Overrides the sampled Fourier grid for one patterned layer. |
 
-When no analytic 2D pattern route applies, the default sampled grid is
-conservative: at least `max(8 * order_x + 1, 8 * order_y + 1, 65)`. If the
-sampled boundary contains tensor epsilon or tensor mu material, the default is
-raised to at least `max(16 * max(order_x, order_y) + 1, 129)`. Explicit
-`SetLayerSampleGrid` values always take precedence.
+When a 2D pattern falls back to sampling, the default grid is conservative: at least
+`max(8 * order_x + 1, 8 * order_y + 1, 65)`. Scalar patterns that retain both
+x and y harmonics, and tensor-material boundaries, use the higher default
+`max(16 * max(order_x, order_y) + 1, 129)` so the Pol/NVF or tensor route has
+enough interface samples. Explicit `SetLayerSampleGrid` values take precedence
+only for sampled fallback routes; analytic Fourier routes ignore the sample grid.
 
 Fourier factorization is selected in the backend from the retained harmonic
 basis and material tensors. The Python-facing setup still asks for
@@ -699,14 +698,12 @@ and `BottomRadius` at the substrate side. The radius of each slice is sampled
 at the slice mid-plane, so increasing `Slices` improves the z-direction taper
 resolution.
 
-Simple polygon-style regions use analytic boundary-integral Fourier blocks
-when they fit inside the period cell. Disjoint or fully nested scalar
-circle/rectangle/polygon combinations are also analytic. The default sampled
-grid is used only when no analytic route applies; use `SetLayerSampleGrid` to
-raise the grid for unsupported sharper boundaries or lower it for quick
-exploratory runs. Tensor-material sampled boundaries use the higher default
-grid described above because direct full-tensor convolution needs a convergence
-check for discontinuities.
+Full-height or full-width scalar lamellar rectangles use analytic 1D Li
+factorization. Simple circle/rectangle/polygon combinations use analytic
+Fourier indicators first, including tensor materials when the region logic is
+disjoint or nested. Only unsupported compositions fall back to sampling; sampled
+scalar 2D fallbacks use Pol/NVF, while sampled tensor fallbacks keep the direct
+full-tensor route. Use `SetLayerSampleGrid` only for those sampled fallbacks.
 
 ### Python Spectrum API
 
@@ -992,10 +989,18 @@ Current material and patterning support:
 - 1D and 2D patterned layers support isotropic or anisotropic epsilon/mu
   tensors. Tensor permeability is Fourier-factorized and solved by the full
   periodic tensor eigenproblem when the scalar-mu fast path is not valid.
-- Fully 2D sampled anisotropic patterned layers use direct full-tensor Fourier
-  convolution. Tensor-material sampled boundaries get a higher default sample
-  grid, but high-contrast discontinuities should still be checked by increasing
-  `SetLayerSampleGrid` and harmonic order together.
+- Scalar 1D lamellar layers use Li inverse-rule blocks only in the interface
+  normal direction.
+- `PatternedLayer2D` uses analytic Fourier blocks first, including for simple
+  anisotropic tensor patterns. These analytic tensor routes keep direct
+  `li_eps_q` / `li_mu_q` blocks unless the geometry is lamellar.
+- Sampled genuinely 2D scalar patterned layers use Pol/NVF tangent-vector
+  Fourier factorization for the transverse epsilon/mu blocks and
+  `conv(1/epsilon)` / `conv(1/mu)` for the z-inverse blocks.
+- Fully 2D sampled anisotropic patterned layers keep the direct tensor route.
+  Tensor material boundaries get a higher default sample grid, but high-contrast
+  discontinuities should still be checked by increasing `SetLayerSampleGrid`
+  and harmonic order together.
 - Sampled 2D layers require enough samples to cover the retained
   order-difference range.
 

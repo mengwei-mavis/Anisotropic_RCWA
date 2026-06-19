@@ -150,9 +150,17 @@ Matrix matrix_minus_diagonal_product(const Matrix& m,
 
 Matrix select_columns(const Matrix& m, const std::vector<std::size_t>& cols) {
     Matrix out(m.rows(), cols.size());
+    const auto& src = m.data();
+    auto& dst = out.data();
+    const std::size_t src_cols = m.cols();
+    const std::size_t dst_cols = out.cols();
     for (std::size_t c = 0; c < cols.size(); ++c) {
+        const std::size_t source_col = cols[c];
+        if (source_col >= src_cols) {
+            throw std::invalid_argument("selected matrix column is outside source bounds");
+        }
         for (std::size_t r = 0; r < m.rows(); ++r) {
-            out(r, c) = m(r, cols[c]);
+            dst[r * dst_cols + c] = src[r * src_cols + source_col];
         }
     }
     return out;
@@ -163,6 +171,9 @@ std::vector<Complex> select_values(const std::vector<Complex>& values,
     std::vector<Complex> out;
     out.reserve(idx.size());
     for (const auto i : idx) {
+        if (i >= values.size()) {
+            throw std::invalid_argument("selected value index is outside source bounds");
+        }
         out.push_back(values[i]);
     }
     return out;
@@ -185,11 +196,26 @@ void normalize_columns(Matrix& m) {
     }
 }
 
+Real state_flux_z_unchecked(const Matrix& W, std::size_t c) {
+    const std::size_t N = W.rows() / 4;
+    const std::size_t cols = W.cols();
+    const auto& data = W.data();
+    Complex flux{};
+    for (std::size_t i = 0; i < N; ++i) {
+        const Complex Ex = data[i * cols + c];
+        const Complex Ey = data[(N + i) * cols + c];
+        const Complex Hx = data[(2 * N + i) * cols + c];
+        const Complex Hy = data[(3 * N + i) * cols + c];
+        flux += Ex * std::conj(Hy) - Ey * std::conj(Hx);
+    }
+    return std::real(flux);
+}
+
 void normalize_state_flux(Matrix& W) {
     auto& data = W.data();
     const std::size_t cols = W.cols();
     for (std::size_t c = 0; c < W.cols(); ++c) {
-        const Real f = std::abs(state_flux_z(W, c));
+        const Real f = std::abs(state_flux_z_unchecked(W, c));
         if (f > 1e-300) {
             const Real s = std::sqrt(f);
             for (std::size_t r = 0; r < W.rows(); ++r) {
@@ -202,9 +228,14 @@ void normalize_state_flux(Matrix& W) {
 std::vector<std::size_t> flux_mode_order(const std::vector<Complex>& values,
                                          const Matrix& W,
                                          std::size_t half) {
+    if (W.rows() % 4 != 0 || W.cols() < values.size()) {
+        throw std::invalid_argument("mode partition expects a 4N state matrix with enough columns");
+    }
     std::vector<std::size_t> idx(values.size());
+    std::vector<Real> flux(values.size());
     for (std::size_t i = 0; i < idx.size(); ++i) {
         idx[i] = i;
+        flux[i] = state_flux_z_unchecked(W, i);
     }
     std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
         auto score = [&](std::size_t i) {
@@ -212,7 +243,7 @@ std::vector<std::size_t> flux_mode_order(const std::vector<Complex>& values,
             if (std::abs(im) > 1e-10) {
                 return im;
             }
-            return state_flux_z(W, i);
+            return flux[i];
         };
         const Real sa = score(a);
         const Real sb = score(b);
@@ -579,10 +610,17 @@ void set_order_mode(Matrix& W,
                     Complex local_gamma) {
     const Real f = std::abs(state_flux_z(local_vectors, local_col));
     const Real scale = f > 1e-300 ? std::sqrt(f) : 1.0;
-    W(harmonic, global_col) = local_vectors(0, local_col) / scale;
-    W(harmonic_count + harmonic, global_col) = local_vectors(1, local_col) / scale;
-    W(2 * harmonic_count + harmonic, global_col) = local_vectors(2, local_col) / scale;
-    W(3 * harmonic_count + harmonic, global_col) = local_vectors(3, local_col) / scale;
+    auto& dst = W.data();
+    const auto& src = local_vectors.data();
+    const std::size_t cols = W.cols();
+    const std::size_t local_cols = local_vectors.cols();
+    dst[harmonic * cols + global_col] = src[local_col] / scale;
+    dst[(harmonic_count + harmonic) * cols + global_col] =
+        src[local_cols + local_col] / scale;
+    dst[(2 * harmonic_count + harmonic) * cols + global_col] =
+        src[2 * local_cols + local_col] / scale;
+    dst[(3 * harmonic_count + harmonic) * cols + global_col] =
+        src[3 * local_cols + local_col] / scale;
     gamma[global_col] = local_gamma;
 }
 
@@ -706,18 +744,7 @@ Real state_flux_z(const Matrix& W, std::size_t c) {
     if (W.rows() % 4 != 0 || c >= W.cols()) {
         throw std::invalid_argument("flux calculation expects a 4N state matrix and valid column");
     }
-    const std::size_t N = W.rows() / 4;
-    const std::size_t cols = W.cols();
-    const auto& data = W.data();
-    Complex flux{};
-    for (std::size_t i = 0; i < N; ++i) {
-        const Complex Ex = data[i * cols + c];
-        const Complex Ey = data[(N + i) * cols + c];
-        const Complex Hx = data[(2 * N + i) * cols + c];
-        const Complex Hy = data[(3 * N + i) * cols + c];
-        flux += Ex * std::conj(Hy) - Ey * std::conj(Hx);
-    }
-    return std::real(flux);
+    return state_flux_z_unchecked(W, c);
 }
 
 Real propagating_flux_weight(const LayerModes& modes, std::size_t column) {
@@ -730,11 +757,12 @@ Matrix propagation_matrix_block(const LayerModes& modes, std::size_t offset, std
     if (offset + count > phase.size()) {
         throw std::invalid_argument("propagation phase block is outside layer mode storage");
     }
-    std::vector<Complex> diagonal(count);
+    Matrix out(count, count);
+    auto& data = out.data();
     for (std::size_t i = 0; i < count; ++i) {
-        diagonal[i] = phase[offset + i];
+        data[i * count + i] = phase[offset + i];
     }
-    return Matrix::diagonal(diagonal);
+    return out;
 }
 
 LayerModes compute_uniform_modes(
@@ -782,7 +810,8 @@ LayerModes compute_periodic_modes(
         completed_factorization_if_needed(tensors, Kx.rows());
     const TensorFourierMatrices& effective = completed ? *completed : tensors;
     if (tensor_epsilon_blocks_are_scalar_material(effective) &&
-        tensor_mu_blocks_are_common_scalar_identity(effective)) {
+        tensor_mu_blocks_are_common_scalar_identity(effective) &&
+        diagonal_epsilon_blocks_support_reduced_modes(effective)) {
         return compute_isotropic_periodic_modes_impl(
             effective, Kx, Ky, thickness_um, wavelength_um);
     }

@@ -48,7 +48,7 @@ workers = 20
 spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))
 
-wavelengths_um = np.linspace(1.65, 1.79, 501)
+wavelengths_um = np.linspace(1.65, 1.79, 1001)
 polarizations = ("TE",)
 
 target_absorption_peaks_um = (1.6688, 1.6943, 1.7280, 1.7762)

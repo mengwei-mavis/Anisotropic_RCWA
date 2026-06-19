@@ -125,13 +125,24 @@ fill_li_mu_q_from_convolution()
 ```
 
 Python/API 侧仍只暴露 `Harmonics=N` 或 `Orders=(Nx, Ny)` 作为截断输入；
-factorization route 由后端根据保留谐波和材料张量自动选择。对于常见的非磁性
-scalar 图案层，`mu` 会保持 uniform factorization block，不再重复生成 `mu`
+factorization route 由后端根据保留谐波和材料张量自动选择。x-only 张量条纹使用
+x 法向 Li inverse-rule，y-only 张量条纹使用 y 法向 Li inverse-rule。对于常见的
+非磁性 scalar 图案层，`mu` 会保持 uniform factorization block，不再重复生成 `mu`
 Fourier convolution 和 dense inverse。
 
 ### 2D 采样层
 
 `tensor_fourier_matrices_from_samples_2d()` 从 sample grid 生成张量 Fourier blocks。采样 Fourier 系数使用 FFTW3，并缓存 FFTW plan。
+
+对于 scalar 2D 采样层，`eps` / `mu` 的普通卷积块仍保存 direct
+convolution。若材料只沿 x 或 y 变化，Li-style blocks 只在对应法向方向使用
+`inverse(conv(1/epsilon))` / `inverse(conv(1/mu))`；若材料同时沿 x/y 变化，
+后端构造 Pol/NVF tangent-vector projection，并按 S4/Liu-style transverse
+matrix 生成横向 factorization blocks，z-inverse blocks 使用
+`conv(1/epsilon)` / `conv(1/mu)`。对于 spatially varying tensor epsilon/mu，
+x-only/y-only 条纹使用对应法向的张量 Li factorization；真正二维张量图案的
+普通 `eps` / `mu` blocks 保存 direct convolution，`li_*` blocks 也保守使用
+direct tensor route，直到实现经过验证的完整 tensor-vector factorization。
 
 采样网格必须覆盖保留阶差范围。代码要求：
 
@@ -146,17 +157,14 @@ sample_count_y >= 4 * basis.order_y + 1
 
 `PatternedLayer2D` 由 background material 和 regions 组成。后添加 region 覆盖先添加 region。
 
-`tensor_fourier_matrices_patterned_layer_2d()` 优先尝试解析 Fourier route：
-
-- 单个 scalar circle。
-- 单个 scalar rectangle。
-- 同材料轴对齐双矩形并集。
-- rectangle-with-rectangle。
-- circle-with-circle，支持 eccentric ring。
-- axis-aligned rectangle-with-circle。
-- 满高 1D binary lamellar rectangles。
-
-不满足解析条件时，`sample_patterned_layer_2d()` 会把图案采样成 `PeriodicLayer2D`，再走 FFTW sampled route。
+`tensor_fourier_matrices_patterned_layer_2d()` 优先识别满高/满宽 1D binary
+lamellar rectangles；这一路仍走专门的解析 1D Li factorization，只在法向方向
+使用 inverse-rule。之后会优先尝试解析 Fourier indicator route：单个圆/矩形/
+多边形、互不重叠或严格嵌套的简单 region 组合，以及对应的 anisotropic tensor
+epsilon/mu 图案，都会直接构造解析 direct tensor Fourier blocks。解析 direct
+tensor route 的 `li_eps_q` / `li_mu_q` 与 direct blocks 保持一致；不会把 scalar
+Pol/NVF 硬套到二维 tensor 图案上。只有复杂部分相交、自交、跨单元等不能安全解析的
+组合才采样成 `PeriodicLayer2D`，再走 sampled route。
 
 ## 层模式算法
 
@@ -193,7 +201,9 @@ gamma = sqrt(epsilon * mu - kx^2 - ky^2)
 
 `compute_isotropic_periodic_modes_impl()` 会检查 epsilon blocks 是否是 scalar material route。若 `li_eps_q` 是 diagonal blocks，则调用 `compute_periodic_modes_reduced()`，求一个 reduced `2N x 2N` electric eigensystem，再恢复 `Hx/Hy`。
 
-该路径适用于 scalar 1D/2D 图案以及 Li factorization 能表达为 diagonal epsilon blocks 的情况。
+该路径适用于 scalar 1D 图案以及 factorization 能表达为 diagonal epsilon
+blocks 的情况。Pol/NVF 产生横向 off-diagonal blocks 时，后端会自动改走完整
+`4N x 4N` 状态矩阵。
 
 ### 周期 anisotropic 层
 
@@ -342,7 +352,13 @@ NumPy 输出由 `make_structured_array()` 和 dtype 字段手动组装。谱输�
 - 均匀层支持 isotropic epsilon/mu 和 anisotropic epsilon。
 - 1D/2D patterned layer 支持 isotropic 或 anisotropic epsilon/mu tensor。
 - patterned layer 不再要求整层只有一个 common scalar permeability；非标量或空间变化的 mu 会进入完整 tensor periodic eigenproblem。
-- fully 2D sampled anisotropic patterned layer 走 direct sampled full-tensor route。
+- `PatternedLayer2D` 默认优先解析 Fourier；用户显式 sample grid 只影响需要采样兜底的
+  图案，不会覆盖可解析图案的 Fourier blocks。
+- x-only/y-only anisotropic sampled grating 使用对应法向的 tensor Li
+  inverse-rule。
+- fully 2D sampled anisotropic patterned layer 保存 sampled full-tensor direct
+  convolution blocks，并在 `li_eps_q` / `li_mu_q` 中保守使用 direct tensor
+  route；不会套用 scalar Pol/NVF 或未验证的 tensor-vector NVF。
 - tensor-material sampled boundary 的默认 sample grid 会提升到至少 `max(16 * max(order_x, order_y) + 1, 129)`；用户显式 sample grid 优先。
 - 高反差或尖角图案需要同时做 sample grid 和 harmonic convergence check。
 

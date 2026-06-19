@@ -29,7 +29,7 @@ Ag_height_um = 0.5
 
 theta_deg = 5.0
 phi_deg = 0.0
-orders = (6, 6)
+orders = (5, 5)
 workers = 20
 spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))
@@ -50,7 +50,7 @@ Ag_Drude_parameters = {
     "damping_rate_rad_s": 2.7e13,
 }
 
-wavelengths_um = np.linspace(16.4, 17.6, 300)
+wavelengths_um = np.linspace(16.4, 17.65, 300)
 polarizations = ("TE", "TM")
 spectrum_markers = {
     "TE": (16.594, 16.758, 17.073, 17.267),

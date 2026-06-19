@@ -60,8 +60,9 @@ struct PatternedLayer2D {
     Real thickness_um{0.3};
 
     // If left non-positive, a conservative sample grid is chosen from the
-    // retained harmonic basis. Sampling is used as a fallback for arbitrary
-    // simple-region compositions that do not have an analytic indicator route.
+    // retained harmonic basis. With prefer_analytic enabled, analytic Fourier
+    // indicators are tried first; sampling is only the fallback for arbitrary
+    // compositions that do not have a safe analytic route.
     int sample_count_x{};
     int sample_count_y{};
     bool prefer_analytic{true};
