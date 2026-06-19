@@ -20,7 +20,11 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
 
-source_path = example_dir / "Ag-wsm-ge-gesquare.py"
+source_path_candidates = (
+    example_dir / "Ag-wsm-ge-gesquare.py",
+    example_dir / "Ag-wsm-ge-gesquare-未发布.py",
+)
+source_path = next((path for path in source_path_candidates if path.exists()), source_path_candidates[0])
 field_path = project_root / "images" / "Ag-wsm-ge-gesquare-field-maps.png"
 structure_path = project_root / "images" / "Ag-wsm-ge-gesquare-structure.png"
 field_components = ("E", "H")
@@ -33,6 +37,9 @@ edge_color = "#172033"
 
 
 def load_source_module() -> object:
+    if not source_path.exists():
+        candidates = ", ".join(path.name for path in source_path_candidates)
+        raise FileNotFoundError(f"cannot find source spectrum script; tried: {candidates}")
     spec = importlib.util.spec_from_file_location("ag_wsm_ge_gesquare_source", source_path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load source script: {source_path}")
@@ -410,7 +417,6 @@ def plot_field_maps(
     output_path: Path,
     dpi: int,
 ) -> None:
-    scales = component_scales(fields)
     rows: list[tuple[str, str, list[FieldCase]]] = []
     for polarization in polarizations:
         pol_cases = [case for case in cases if case.polarization == polarization]
@@ -434,7 +440,7 @@ def plot_field_maps(
         image = None
         for col_index, case in enumerate(row_cases):
             ax = axes[row_index, col_index]
-            values = fields[(case, component)] / scales[component]
+            values = normalize_panel(fields[(case, component)])
             image = ax.imshow(
                 values,
                 extent=(-0.5 * period_um, 0.5 * period_um, stack_height_um, 0.0),
@@ -474,7 +480,7 @@ def plot_field_maps(
         fig.colorbar(
             row_images[row_index],
             ax=axes[row_index, :].tolist(),
-            label=f"normalized |{component}|",
+            label=f"per-panel normalized |{component}|",
             shrink=0.9,
         )
     fig.suptitle(
@@ -488,14 +494,11 @@ def plot_field_maps(
     plt.close(fig)
 
 
-def component_scales(fields: dict[tuple[FieldCase, str], np.ndarray]) -> dict[str, float]:
-    scales: dict[str, float] = {}
-    for (_, component), values in fields.items():
-        scales[component] = max(scales.get(component, 0.0), float(np.max(values)))
-    for component, scale in list(scales.items()):
-        if scale <= 0.0:
-            scales[component] = 1.0
-    return scales
+def normalize_panel(values: np.ndarray) -> np.ndarray:
+    scale = float(np.nanmax(values))
+    if not np.isfinite(scale) or scale <= 0.0:
+        return np.zeros_like(values)
+    return values / scale
 
 
 def annotate_structure(ax: plt.Axes) -> None:
