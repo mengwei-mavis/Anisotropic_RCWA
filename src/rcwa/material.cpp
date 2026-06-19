@@ -141,9 +141,4 @@ Complex Material::refractive_index(Real wavelength_um) const {
     return std::sqrt(eps_scalar * mu_scalar);
 }
 
-bool Material::is_anisotropic(Real wavelength_um) const {
-    const auto [eps, muv] = tensors(wavelength_um);
-    return !tensor_is_scalar(eps) || !tensor_is_scalar(muv);
-}
-
 } // namespace rcwa

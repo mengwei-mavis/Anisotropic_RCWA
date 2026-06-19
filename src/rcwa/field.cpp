@@ -589,10 +589,6 @@ Complex field_component_value(const FieldValue& value, FieldComponent component)
     throw std::invalid_argument("unsupported field component");
 }
 
-Real field_component_magnitude(const FieldValue& value, FieldComponent component) {
-    return std::abs(field_component_value(value, component));
-}
-
 FieldPlaneResult RcwaSolver::solve_field_plane(const FieldPlaneRequest& request) const {
     validate_field_plane_request(request);
     const SolverState& s = state();

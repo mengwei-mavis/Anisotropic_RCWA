@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
-#include <iostream>
 #include <limits>
+#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
@@ -69,24 +69,6 @@ void require_block_in_bounds(const Matrix& m,
                 << m.rows() << "x" << m.cols()
                 << ", row=" << r << ", col=" << c
                 << ", rows=" << nr << ", cols=" << nc;
-        throw std::out_of_range(message.str());
-    }
-}
-
-void require_row_in_bounds(const Matrix& m, std::size_t r) {
-    if (r >= m.rows()) {
-        std::ostringstream message;
-        message << "matrix row index " << r
-                << " is outside row count " << m.rows();
-        throw std::out_of_range(message.str());
-    }
-}
-
-void require_col_in_bounds(const Matrix& m, std::size_t c) {
-    if (c >= m.cols()) {
-        std::ostringstream message;
-        message << "matrix column index " << c
-                << " is outside column count " << m.cols();
         throw std::out_of_range(message.str());
     }
 }
@@ -176,22 +158,6 @@ void Matrix::set_block(std::size_t r, std::size_t c, const Matrix& src) {
         auto* dst_row = data_.data() + (r + i) * cols_ + c;
         std::copy_n(src_row, src.cols_, dst_row);
     }
-}
-
-std::vector<Complex> Matrix::row(std::size_t r) const {
-    require_row_in_bounds(*this, r);
-    std::vector<Complex> out(cols_);
-    std::copy_n(data_.data() + r * cols_, cols_, out.data());
-    return out;
-}
-
-std::vector<Complex> Matrix::col(std::size_t c) const {
-    require_col_in_bounds(*this, c);
-    std::vector<Complex> out(rows_);
-    for (std::size_t i = 0; i < rows_; ++i) {
-        out[i] = data_[i * cols_ + c];
-    }
-    return out;
 }
 
 Matrix add(const Matrix& a, const Matrix& b) {
@@ -428,50 +394,12 @@ Matrix multiply_column_block(const Matrix& a,
     return out;
 }
 
-Matrix transpose(const Matrix& a) {
-    const std::size_t rows = a.rows();
-    const std::size_t cols = a.cols();
-    Matrix out(cols, rows);
-    const auto& src = a.data();
-    auto& dst = out.data();
-    for (std::size_t i = 0; i < rows; ++i) {
-        const std::size_t src_base = i * cols;
-        for (std::size_t j = 0; j < cols; ++j) {
-            dst[j * rows + i] = src[src_base + j];
-        }
-    }
-    return out;
-}
-
-Matrix conjugate_transpose(const Matrix& a) {
-    const std::size_t rows = a.rows();
-    const std::size_t cols = a.cols();
-    Matrix out(cols, rows);
-    const auto& src = a.data();
-    auto& dst = out.data();
-    for (std::size_t i = 0; i < rows; ++i) {
-        const std::size_t src_base = i * cols;
-        for (std::size_t j = 0; j < cols; ++j) {
-            dst[j * rows + i] = std::conj(src[src_base + j]);
-        }
-    }
-    return out;
-}
-
 Real max_abs(const Matrix& a) {
     Real m = 0.0;
     for (const auto& v : a.data()) {
         m = std::max(m, std::abs(v));
     }
     return m;
-}
-
-Real frobenius_norm(const Matrix& a) {
-    Real s = 0.0;
-    for (const auto& v : a.data()) {
-        s += std::norm(v);
-    }
-    return std::sqrt(s);
 }
 
 namespace {

@@ -11,10 +11,6 @@ namespace rcwa {
 [[nodiscard]] const char* linear_algebra_backend_detail();
 [[nodiscard]] const char* matrix_multiply_backend_detail();
 
-enum class LinearAlgebraBackend {
-    Cpu,
-};
-
 class Matrix {
 public:
     Matrix() = default;
@@ -43,9 +39,6 @@ public:
                                std::size_t nc) const;
     void set_block(std::size_t r, std::size_t c, const Matrix& src);
 
-    [[nodiscard]] std::vector<Complex> row(std::size_t r) const;
-    [[nodiscard]] std::vector<Complex> col(std::size_t c) const;
-
 private:
     std::size_t rows_{};
     std::size_t cols_{};
@@ -62,9 +55,6 @@ private:
                                            std::size_t column_count,
                                            const Matrix& b);
 
-[[nodiscard]] Matrix transpose(const Matrix& a);
-[[nodiscard]] Matrix conjugate_transpose(const Matrix& a);
-
 [[nodiscard]] Matrix solve_linear(const Matrix& A, const Matrix& B);
 [[nodiscard]] Matrix inverse(const Matrix& A);
 
@@ -76,7 +66,6 @@ struct Eigensystem {
 [[nodiscard]] Eigensystem eig(const Matrix& A);
 
 [[nodiscard]] Real max_abs(const Matrix& a);
-[[nodiscard]] Real frobenius_norm(const Matrix& a);
 
 [[nodiscard]] inline Matrix operator+(const Matrix& a, const Matrix& b) {
     return add(a, b);

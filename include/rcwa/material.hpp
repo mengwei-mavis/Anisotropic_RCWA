@@ -89,10 +89,6 @@ public:
 
     static Material air() { return constant("Air", {1.0, 0.0}); }
 
-    static Material pec(std::string name = "PEC") {
-        return constant(std::move(name), {-1e10, 0.0});
-    }
-
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
     [[nodiscard]] Complex epsilon(Real wavelength_um = 1.0) const;
     [[nodiscard]] Complex mu(Real wavelength_um = 1.0) const;
@@ -100,20 +96,8 @@ public:
     [[nodiscard]] Tensor3 epsilon_tensor(Real wavelength_um = 1.0) const;
     [[nodiscard]] Tensor3 mu_tensor(Real wavelength_um = 1.0) const;
     [[nodiscard]] Complex refractive_index(Real wavelength_um = 1.0) const;
-    [[nodiscard]] bool is_anisotropic(Real wavelength_um = 1.0) const;
     [[nodiscard]] bool is_dispersive() const noexcept {
         return static_cast<bool>(dispersion_) || static_cast<bool>(tensor_dispersion_);
-    }
-
-    [[nodiscard]] bool is_lossy(Real wavelength_um = 1.0) const {
-        const auto [eps, muv] = tensors(wavelength_um);
-        for (const auto& x : eps.v) {
-            if (std::imag(x) != 0.0) return true;
-        }
-        for (const auto& x : muv.v) {
-            if (std::imag(x) != 0.0) return true;
-        }
-        return false;
     }
 
 private:

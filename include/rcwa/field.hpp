@@ -33,7 +33,6 @@ struct FieldValue {
 };
 
 [[nodiscard]] Complex field_component_value(const FieldValue& value, FieldComponent component);
-[[nodiscard]] Real field_component_magnitude(const FieldValue& value, FieldComponent component);
 
 struct FieldPlaneRequest {
     FieldPlane plane{FieldPlane::XY};
