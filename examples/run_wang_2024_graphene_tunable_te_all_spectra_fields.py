@@ -54,12 +54,12 @@ InAs_carrier_density_cm3 = 7.8e17
 InAs_effective_mass_ratio = 0.033
 InAs_damping_rate_rad_s = 1.55e11
 
-orders = (18, 0)
+orders = (30, 0)
 workers = 20
 spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))
 
-wavelength_points = 141
+wavelength_points = 501
 wavelengths_um = np.linspace(13.5, 15.5, wavelength_points)
 polarizations = ("TE",)
 
@@ -76,6 +76,12 @@ field_wavelengths_um = (13.845, 14.005, 15.110, 15.320)
 field_thetas_deg = (+theta_deg, -theta_deg)
 field_x_points = 91
 field_z_points = 81
+# Fig. 7-Fig. 10 use an upward-positive z axis and include air above the
+# grating and below the finite stack. The stack bottom is at z ~= 0.8 um in
+# the paper panels, so the top graphene surface is near z ~= 3.1 um.
+paper_field_z_min_um = 0.40
+paper_field_z_max_um = 4.10
+paper_field_stack_bottom_z_um = 0.80
 
 angle_points = 61
 angle_scan_deg = np.linspace(-89.0, 89.0, angle_points)
@@ -336,7 +342,8 @@ def solve_angle_heatmap(rcwa: object) -> np.ndarray:
 
 def solve_field_maps(rcwa: object) -> dict[tuple[float, float], np.ndarray]:
     sim = build_simulation(rcwa)
-    stack_height_um = total_stack_height_um()
+    z_min_solver_um = solver_z_from_paper_z(paper_field_z_max_um)
+    z_max_solver_um = solver_z_from_paper_z(paper_field_z_min_um)
     maps: dict[tuple[float, float], np.ndarray] = {}
     for wavelength_um in field_wavelengths_um:
         for incidence_theta_deg in field_thetas_deg:
@@ -354,8 +361,8 @@ def solve_field_maps(rcwa: object) -> dict[tuple[float, float], np.ndarray]:
                 -0.5 * period_um,
                 +0.5 * period_um,
                 field_x_points,
-                0.0,
-                stack_height_um,
+                z_min_solver_um,
+                z_max_solver_um,
                 field_z_points,
                 0.0,
                 Workers=workers,
@@ -384,8 +391,8 @@ def plot_combined_figure(
     angle_heatmap: np.ndarray,
     field_maps: dict[tuple[float, float], np.ndarray],
 ) -> None:
-    fig = plt.figure(figsize=(22.0, 30.0), constrained_layout=True)
-    outer = fig.add_gridspec(5, 1, height_ratios=(1.0, 1.0, 1.0, 1.15, 2.15))
+    fig = plt.figure(figsize=(22.0, 24.0), constrained_layout=True)
+    outer = fig.add_gridspec(5, 1, height_ratios=(1.0, 1.0, 1.0, 1.10, 1.25))
 
     row0 = outer[0].subgridspec(1, 3)
     row1 = outer[1].subgridspec(1, 4)
@@ -593,20 +600,25 @@ def plot_field_maps(
     field_maps: dict[tuple[float, float], np.ndarray],
     fig: plt.Figure,
 ) -> None:
-    global_scale = max(float(np.nanmax(values)) for values in field_maps.values())
-    if not np.isfinite(global_scale) or global_scale <= 0.0:
-        global_scale = 1.0
-
     last_image = None
     for row_index, incidence_theta_deg in enumerate(field_thetas_deg):
         for col_index, wavelength_um in enumerate(field_wavelengths_um):
             ax = axes[row_index][col_index]
-            values = field_maps[(float(wavelength_um), float(incidence_theta_deg))] / global_scale
+            raw_values = field_maps[(float(wavelength_um), float(incidence_theta_deg))]
+            panel_scale = float(np.nanmax(raw_values))
+            if not np.isfinite(panel_scale) or panel_scale <= 0.0:
+                panel_scale = 1.0
+            values = raw_values / panel_scale
             last_image = ax.imshow(
                 values,
-                extent=(-0.5 * period_um, +0.5 * period_um, total_stack_height_um(), 0.0),
+                extent=(
+                    -0.5 * period_um,
+                    +0.5 * period_um,
+                    paper_field_z_min_um,
+                    paper_field_z_max_um,
+                ),
                 origin="upper",
-                aspect="auto",
+                aspect="equal",
                 cmap="hot",
                 vmin=0.0,
                 vmax=1.0,
@@ -618,7 +630,7 @@ def plot_field_maps(
                 fontsize=8.5,
             )
             ax.set_xlim(-0.5 * period_um, 0.5 * period_um)
-            ax.set_ylim(total_stack_height_um(), 0.0)
+            ax.set_ylim(paper_field_z_min_um, paper_field_z_max_um)
             ax.set_xlabel("x (um)")
             if col_index == 0:
                 ax.set_ylabel("z (um)")
@@ -627,34 +639,34 @@ def plot_field_maps(
     if last_image is not None:
         flat_axes = [ax for row in axes for ax in row]
         colorbar = fig.colorbar(last_image, ax=flat_axes, shrink=0.72, pad=0.01)
-        colorbar.set_label("normalized |Ey|^2")
+        colorbar.set_label("panel-normalized |Ey|^2")
 
 
 def annotate_structure(ax: plt.Axes) -> None:
-    z_graphene = graphene_height_um
-    z_grating = z_graphene + Ag_grating_height_um
-    z_inas = z_grating + InAs_height_um
-    z_reflector = z_inas + Ag_reflector_height_um
+    z_graphene_top = paper_stack_top_z_um()
+    z_graphene_bottom = z_graphene_top - graphene_height_um
+    z_grating_bottom = z_graphene_bottom - Ag_grating_height_um
+    z_inas_bottom = z_grating_bottom - InAs_height_um
+    z_reflector_bottom = z_inas_bottom - Ag_reflector_height_um
     half_width = 0.5 * ridge_width_um
 
     ax.add_patch(
         patches.Rectangle(
-            (-half_width, z_graphene),
+            (-half_width, z_grating_bottom),
             ridge_width_um,
-            Ag_grating_height_um,
+            z_graphene_top - z_grating_bottom,
             fill=False,
             edgecolor="white",
             linewidth=0.65,
             alpha=0.82,
         )
     )
-    ax.plot([-half_width, half_width], [z_graphene, z_graphene], color="cyan", linewidth=0.6, alpha=0.9)
-    for z_um in (z_grating, z_inas, z_reflector):
+    for z_um in (z_graphene_top, z_grating_bottom, z_inas_bottom, z_reflector_bottom):
         ax.axhline(z_um, color="white", linestyle="--", linewidth=0.6, alpha=0.74)
     for x_um in (-half_width, half_width):
         ax.plot(
             [x_um, x_um],
-            [z_graphene, z_grating],
+            [z_grating_bottom, z_graphene_top],
             color="white",
             linestyle="--",
             linewidth=0.55,
@@ -704,6 +716,14 @@ def validate_geometry(period_um: float, ridge_width_um: float) -> None:
 
 def total_stack_height_um() -> float:
     return graphene_height_um + Ag_grating_height_um + InAs_height_um + Ag_reflector_height_um
+
+
+def paper_stack_top_z_um() -> float:
+    return paper_field_stack_bottom_z_um + total_stack_height_um()
+
+
+def solver_z_from_paper_z(paper_z_um: float) -> float:
+    return paper_stack_top_z_um() - paper_z_um
 
 
 if __name__ == "__main__":
