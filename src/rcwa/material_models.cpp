@@ -19,6 +19,7 @@ enum class MaterialModelKind {
     Wsm,
     InAsMagneto,
     CdTeLorentzDrude,
+    InSbLorentzDrude,
     Unknown,
 };
 
@@ -54,6 +55,10 @@ MaterialModelKind material_model_kind_from_key(const std::string& key) {
     if (key == "cdte_lorentz_drude" || key == "cdtelorentzdrude" ||
         key == "cdte_magneto" || key == "cdtemagneto" || key == "cdte") {
         return MaterialModelKind::CdTeLorentzDrude;
+    }
+    if (key == "insb_lorentz_drude" || key == "insblorentzdrude" ||
+        key == "insb_magneto" || key == "insbmagneto" || key == "insb") {
+        return MaterialModelKind::InSbLorentzDrude;
     }
     return MaterialModelKind::Unknown;
 }
@@ -222,6 +227,36 @@ void validate_cdte_lorentz_drude_parameters(
     }
 }
 
+void validate_insb_lorentz_drude_parameters(
+    const InSbLorentzDrudeModelParameters& parameters) {
+    if (!std::isfinite(parameters.magnetic_field_t)) {
+        throw std::invalid_argument("InSbLorentzDrude magnetic_field_t must be finite");
+    }
+    if (!std::isfinite(parameters.eps_inf)) {
+        throw std::invalid_argument("InSbLorentzDrude eps_inf must be finite");
+    }
+    if (!(parameters.carrier_density_cm3 > Real{0.0}) ||
+        !std::isfinite(parameters.carrier_density_cm3)) {
+        throw std::invalid_argument(
+            "InSbLorentzDrude carrier_density_cm3 must be positive and finite");
+    }
+    if (!(parameters.effective_mass_ratio > Real{0.0}) ||
+        !std::isfinite(parameters.effective_mass_ratio)) {
+        throw std::invalid_argument(
+            "InSbLorentzDrude effective_mass_ratio must be positive and finite");
+    }
+    if (!(parameters.transverse_resonance_rad_s > Real{0.0}) ||
+        !std::isfinite(parameters.transverse_resonance_rad_s)) {
+        throw std::invalid_argument(
+            "InSbLorentzDrude transverse_resonance_rad_s must be positive and finite");
+    }
+    if (!(parameters.damping_rate_rad_s > Real{0.0}) ||
+        !std::isfinite(parameters.damping_rate_rad_s)) {
+        throw std::invalid_argument(
+            "InSbLorentzDrude damping_rate_rad_s must be positive and finite");
+    }
+}
+
 void validate_graphene_parameters(const GrapheneModelParameters& parameters) {
     if (!(parameters.temperature_k > Real{0.0}) || !std::isfinite(parameters.temperature_k)) {
         throw std::invalid_argument("graphene temperature_k must be positive and finite");
@@ -337,6 +372,42 @@ rcwa::Tensor3 cdte_lorentz_drude_epsilon_tensor(
     return eps;
 }
 
+rcwa::Tensor3 insb_lorentz_drude_epsilon_tensor(
+    Real wavelength_um,
+    InSbLorentzDrudeModelParameters parameters) {
+    const Real electron_charge = Real{1.602176634e-19};
+    const Real electron_mass = Real{9.1093837015e-31};
+    const Real effective_mass = parameters.effective_mass_ratio * electron_mass;
+    const Real eps0 = Real{8.8541878128e-12};
+    const Real density_m3 = parameters.carrier_density_cm3 * Real{1.0e6};
+    const Real omega = angular_frequency_from_wavelength_um(wavelength_um);
+    const Real gamma = parameters.damping_rate_rad_s;
+    const Real omega_t = parameters.transverse_resonance_rad_s;
+    const Real omega_p = std::sqrt(density_m3 * electron_charge * electron_charge /
+                                   (eps0 * effective_mass));
+    const Real omega_c = electron_charge * parameters.magnetic_field_t / effective_mass;
+    const Complex omega_tilde = Complex{omega, gamma};
+    const Complex tensor_denominator =
+        omega * (omega_tilde * omega_tilde - omega_c * omega_c) -
+        omega_t * omega_t * omega_tilde;
+    const Complex eps_xx =
+        parameters.eps_inf *
+        (Complex{1.0, 0.0} - omega_p * omega_p * omega_tilde / tensor_denominator);
+    const Complex offdiag =
+        Complex{0.0, 1.0} * omega_p * omega_p * omega_c / tensor_denominator;
+    const Complex eps_zz =
+        parameters.eps_inf *
+        (Complex{1.0, 0.0} +
+         omega_p * omega_p /
+             Complex{omega_t * omega_t - omega * omega, -gamma * omega});
+
+    auto eps = rcwa::Tensor3::isotropic(eps_xx);
+    eps(1, 1) = eps_zz;
+    eps(0, 2) = offdiag;
+    eps(2, 0) = -offdiag;
+    return eps;
+}
+
 } // namespace
 
 bool is_graphene_material_model(const std::string& model) {
@@ -357,6 +428,10 @@ bool is_inas_magneto_material_model(const std::string& model) {
 
 bool is_cdte_lorentz_drude_material_model(const std::string& model) {
     return material_model_kind(model) == MaterialModelKind::CdTeLorentzDrude;
+}
+
+bool is_insb_lorentz_drude_material_model(const std::string& model) {
+    return material_model_kind(model) == MaterialModelKind::InSbLorentzDrude;
 }
 
 GrapheneModelParameters default_graphene_model_parameters(const std::string& model) {
@@ -382,6 +457,11 @@ CdTeLorentzDrudeModelParameters default_cdte_lorentz_drude_model_parameters(
     return {};
 }
 
+InSbLorentzDrudeModelParameters default_insb_lorentz_drude_model_parameters(
+    const std::string&) {
+    return {};
+}
+
 rcwa::Material builtin_material_model(const std::string& name, const std::string& model) {
     switch (material_model_kind(model)) {
     case MaterialModelKind::Air:
@@ -403,12 +483,17 @@ rcwa::Material builtin_material_model(const std::string& name, const std::string
             name,
             model,
             default_cdte_lorentz_drude_model_parameters(model));
+    case MaterialModelKind::InSbLorentzDrude:
+        return builtin_material_model(
+            name,
+            model,
+            default_insb_lorentz_drude_model_parameters(model));
     case MaterialModelKind::Unknown:
         break;
     }
     throw std::invalid_argument(
         "built-in material model must be Air, Si, Ge, WSM, Drude, GrapheneKubo, "
-        "InAsMagneto, or CdTeLorentzDrude");
+        "InAsMagneto, CdTeLorentzDrude, or InSbLorentzDrude");
 }
 
 rcwa::Material builtin_material_model(const std::string& name,
@@ -497,6 +582,24 @@ rcwa::Material builtin_material_model(
         [parameters](Real wavelength_um) {
             return std::make_pair(
                 cdte_lorentz_drude_epsilon_tensor(wavelength_um, parameters),
+                rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
+        });
+}
+
+rcwa::Material builtin_material_model(
+    const std::string& name,
+    const std::string& model,
+    const InSbLorentzDrudeModelParameters& parameters) {
+    if (!is_insb_lorentz_drude_material_model(model)) {
+        throw std::invalid_argument(
+            "InSbLorentzDrude parameters can only be used with InSbLorentzDrude models");
+    }
+    validate_insb_lorentz_drude_parameters(parameters);
+    return rcwa::Material::anisotropic_dispersive(
+        name,
+        [parameters](Real wavelength_um) {
+            return std::make_pair(
+                insb_lorentz_drude_epsilon_tensor(wavelength_um, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
 }

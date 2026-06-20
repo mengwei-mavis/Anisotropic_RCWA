@@ -495,6 +495,7 @@ Supported material dictionaries:
 {"kind": "builtin", "model": "GrapheneKubo", "parameters": {"fermi_energy_ev": 0.3}}
 {"kind": "builtin", "model": "InAsMagneto", "parameters": {"magnetic_field_t": 3.0}}
 {"kind": "builtin", "model": "CdTeLorentzDrude", "parameters": {"magnetic_field_t": 3.0}}
+{"kind": "builtin", "model": "InSbLorentzDrude", "parameters": {"magnetic_field_t": 3.0}}
 ```
 
 `SetMaterialModel(Name, Model, Parameters=None)` is the built-in material
@@ -513,6 +514,7 @@ different parameter sets:
 | Weyl semimetal | `WSM`, `Weyl_Semimetal`, `Weyl-Semimetal` | tensor orientation is fixed to the solver's xz gyrotropy convention |
 | Magnetized InAs | `InAsMagneto`, `InAs_Magneto`, `InAs` | magnetization is fixed along the y axis; paper-specific n-InAs variants from older revisions were removed |
 | Magnetized CdTe | `CdTeLorentzDrude`, `CdTe_Lorentz_Drude`, `CdTeMagneto`, `CdTe` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
+| Magnetized InSb | `InSbLorentzDrude`, `InSb_Lorentz_Drude`, `InSbMagneto`, `InSb` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
 | Graphene Kubo | `GrapheneKubo` | full local Kubo conductivity model |
 
 Example Drude parameter dictionaries:
@@ -571,6 +573,21 @@ CDTE_PARAMETERS = {
 }
 
 sim.SetMaterialModel("CdTe", "CdTeLorentzDrude", CDTE_PARAMETERS)
+```
+
+Example y-magnetized InSb Lorentz-Drude parameter dictionary:
+
+```python
+INSB_PARAMETERS = {
+    "magnetic_field_t": 3.0,
+    "eps_inf": 15.68,
+    "carrier_density_m3": 5.8e23,
+    "effective_mass_ratio": 0.014,
+    "transverse_resonance_rad_s": 3.376e13,
+    "damping_rate_rad_s": 2.017e12,
+}
+
+sim.SetMaterialModel("InSb", "InSbLorentzDrude", INSB_PARAMETERS)
 ```
 
 Graphene uses the complete local Kubo model. Custom settings must be passed
@@ -645,6 +662,17 @@ CdTeLorentzDrude parameter keys:
 | Effective mass ratio | `effective_mass_ratio`, `m_eff_over_me`, `mstar` | m*/me | `0.09` |
 | Transverse resonance angular frequency | `transverse_resonance_rad_s`, `omega_t_rad_s`, `omega_t` | rad/s | `2.652e13` |
 | Damping/collision angular frequency | `damping_rate_rad_s`, `collision_frequency_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | `1.24e12` |
+
+InSbLorentzDrude parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| Magnetic field along y | `magnetic_field_t`, `b_t`, `B_t`, `B` | T | `0.0` |
+| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `15.68` |
+| Carrier density | `carrier_density_cm3`, `density_cm3`, `n_cm3`, `carrier_density_m3`, `density_m3`, `n_m3` | cm^-3 or m^-3 by key | `5.8e17 cm^-3` |
+| Effective mass ratio | `effective_mass_ratio`, `m_eff_over_me`, `mstar` | m*/me | `0.014` |
+| Transverse resonance angular frequency | `transverse_resonance_rad_s`, `omega_t_rad_s`, `omega_t` | rad/s | `3.376e13` |
+| Damping/collision angular frequency | `damping_rate_rad_s`, `collision_frequency_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | `2.017e12` |
 
 ### Python Geometry Regions
 

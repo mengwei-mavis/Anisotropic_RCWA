@@ -160,17 +160,29 @@ struct CdTeLorentzDrudeModelParameters {
     Real damping_rate_rad_s = 1.24e12;
 };
 
+struct InSbLorentzDrudeModelParameters {
+    Real magnetic_field_t = 0.0;
+    Real eps_inf = 15.68;
+    Real carrier_density_cm3 = 5.8e17;
+    Real effective_mass_ratio = 0.014;
+    Real transverse_resonance_rad_s = 3.376e13;
+    Real damping_rate_rad_s = 2.017e12;
+};
+
 bool is_graphene_material_model(const std::string& model);
 bool is_drude_material_model(const std::string& model);
 bool is_wsm_material_model(const std::string& model);
 bool is_inas_magneto_material_model(const std::string& model);
 bool is_cdte_lorentz_drude_material_model(const std::string& model);
+bool is_insb_lorentz_drude_material_model(const std::string& model);
 
 GrapheneModelParameters default_graphene_model_parameters(const std::string& model);
 DrudeModelParameters default_drude_model_parameters(const std::string& model);
 WsmModelParameters default_wsm_model_parameters(const std::string& model);
 InAsMagnetoModelParameters default_inas_magneto_model_parameters(const std::string& model);
 CdTeLorentzDrudeModelParameters default_cdte_lorentz_drude_model_parameters(
+    const std::string& model);
+InSbLorentzDrudeModelParameters default_insb_lorentz_drude_model_parameters(
     const std::string& model);
 
 Material builtin_material_model(const std::string& name, const std::string& model);
@@ -189,5 +201,8 @@ Material builtin_material_model(const std::string& name,
 Material builtin_material_model(const std::string& name,
                                 const std::string& model,
                                 const CdTeLorentzDrudeModelParameters& parameters);
+Material builtin_material_model(const std::string& name,
+                                const std::string& model,
+                                const InSbLorentzDrudeModelParameters& parameters);
 
 } // namespace rcwa

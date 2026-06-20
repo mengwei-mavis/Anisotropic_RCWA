@@ -25,17 +25,20 @@ using rcwa::CdTeLorentzDrudeModelParameters;
 using rcwa::DrudeModelParameters;
 using rcwa::GrapheneModelParameters;
 using rcwa::InAsMagnetoModelParameters;
+using rcwa::InSbLorentzDrudeModelParameters;
 using rcwa::WsmModelParameters;
 using rcwa::builtin_material_model;
 using rcwa::default_cdte_lorentz_drude_model_parameters;
 using rcwa::default_drude_model_parameters;
 using rcwa::default_graphene_model_parameters;
 using rcwa::default_inas_magneto_model_parameters;
+using rcwa::default_insb_lorentz_drude_model_parameters;
 using rcwa::default_wsm_model_parameters;
 using rcwa::is_cdte_lorentz_drude_material_model;
 using rcwa::is_drude_material_model;
 using rcwa::is_graphene_material_model;
 using rcwa::is_inas_magneto_material_model;
+using rcwa::is_insb_lorentz_drude_material_model;
 using rcwa::is_wsm_material_model;
 
 template <typename T>
@@ -267,6 +270,46 @@ CdTeLorentzDrudeModelParameters cdte_lorentz_drude_parameters_from_dict(
     return parameters;
 }
 
+InSbLorentzDrudeModelParameters insb_lorentz_drude_parameters_from_dict(
+    const std::string& model,
+    const py::dict& dict) {
+    InSbLorentzDrudeModelParameters parameters =
+        default_insb_lorentz_drude_model_parameters(model);
+    parameters.magnetic_field_t = get_real_any(
+        dict,
+        {"magnetic_field_t", "b_t", "B_t", "B"},
+        parameters.magnetic_field_t);
+    parameters.eps_inf = get_real_any(
+        dict,
+        {"eps_inf", "epsilon_inf", "eps_infinity"},
+        parameters.eps_inf);
+    parameters.carrier_density_cm3 = get_real_any(
+        dict,
+        {"carrier_density_cm3", "density_cm3", "n_cm3"},
+        parameters.carrier_density_cm3);
+    const Real density_m3 = get_real_any(
+        dict,
+        {"carrier_density_m3", "density_m3", "n_m3"},
+        std::numeric_limits<Real>::quiet_NaN());
+    if (std::isfinite(density_m3)) {
+        parameters.carrier_density_cm3 = density_m3 / Real{1.0e6};
+    }
+    parameters.effective_mass_ratio = get_real_any(
+        dict,
+        {"effective_mass_ratio", "m_eff_over_me", "mstar"},
+        parameters.effective_mass_ratio);
+    parameters.transverse_resonance_rad_s = get_real_any(
+        dict,
+        {"transverse_resonance_rad_s", "omega_t_rad_s", "omega_t"},
+        parameters.transverse_resonance_rad_s);
+    parameters.damping_rate_rad_s = get_real_any(
+        dict,
+        {"damping_rate_rad_s", "collision_frequency_rad_s", "gamma_rad_s",
+         "gamma", "relaxation_rate_rad_s"},
+        parameters.damping_rate_rad_s);
+    return parameters;
+}
+
 } // namespace
 
 std::string lowercase(std::string text) {
@@ -351,7 +394,8 @@ rcwa::Material material_from_object(py::handle obj, std::string default_name) {
             }
             if (is_graphene_material_model(model) || is_drude_material_model(model) ||
                 is_wsm_material_model(model) || is_inas_magneto_material_model(model) ||
-                is_cdte_lorentz_drude_material_model(model)) {
+                is_cdte_lorentz_drude_material_model(model) ||
+                is_insb_lorentz_drude_material_model(model)) {
                 return builtin_material_model_from_object(name, model, dict);
             }
             return builtin_material_model(name, model);
@@ -394,6 +438,12 @@ rcwa::Material builtin_material_model_from_object(const std::string& name,
                 name,
                 model,
                 cdte_lorentz_drude_parameters_from_dict(model, dict));
+        }
+        if (is_insb_lorentz_drude_material_model(model)) {
+            return builtin_material_model(
+                name,
+                model,
+                insb_lorentz_drude_parameters_from_dict(model, dict));
         }
         throw std::invalid_argument(
             "this built-in material model does not accept parameter dictionaries");

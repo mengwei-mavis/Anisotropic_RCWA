@@ -219,6 +219,15 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(metal.is_dispersive());
     REQUIRE(std::isfinite(std::real(metal.epsilon(1.55))));
     REQUIRE(std::isfinite(std::imag(metal.epsilon(1.55))));
+
+    InSbLorentzDrudeModelParameters insb;
+    insb.magnetic_field_t = 3.0;
+    const Material magnetized_insb = builtin_material_model("InSb", "InSbLorentzDrude", insb);
+    REQUIRE(magnetized_insb.is_dispersive());
+    const auto eps_insb = magnetized_insb.epsilon_tensor(5.153);
+    REQUIRE(std::abs(eps_insb(0, 2)) > 0.0);
+    REQUIRE(std::abs(eps_insb(0, 2) + eps_insb(2, 0)) ==
+            Catch::Approx(0.0).margin(1e-12));
 }
 
 TEST_CASE("pattern polygon helpers are available from the core library") {
