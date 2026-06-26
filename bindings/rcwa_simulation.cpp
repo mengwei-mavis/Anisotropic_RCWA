@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -24,6 +25,8 @@
 #include "rcwa_simulation.hpp"
 
 #include "rcwa/fourier.hpp"
+#include "rcwa/geometry.hpp"
+#include "rcwa/layer.hpp"
 #include "rcwa/material.hpp"
 #include "rcwa/pattern.hpp"
 #include "rcwa/solver.hpp"
@@ -820,6 +823,96 @@ public:
         return out;
     }
 
+    py::array GetHarmonicBasis() const {
+        return harmonic_basis_array(harmonic_basis());
+    }
+
+    py::dict GetWavevectorMatrices(py::object wavelength, py::object theta, py::object phi) const {
+        const Real wavelength_um = optional_real(wavelength, wavelength_um_);
+        const Real theta_deg = optional_real(theta, theta_deg_);
+        const Real phi_deg = optional_real(phi, phi_deg_);
+        const auto basis = harmonic_basis();
+        const auto [Kx, Ky] = wavevector_matrices(wavelength_um, theta_deg, phi_deg, basis);
+
+        py::dict out;
+        out[py::str("wavelength_um")] = wavelength_um;
+        out[py::str("theta_deg")] = theta_deg;
+        out[py::str("phi_deg")] = phi_deg;
+        out[py::str("period_x_um")] = period_x_um_;
+        out[py::str("period_y_um")] = period_y_um_;
+        out[py::str("harmonics")] = static_cast<int>(basis.size());
+        out[py::str("orders")] = harmonic_basis_array(basis);
+        out[py::str("Kx")] = matrix_to_array(Kx);
+        out[py::str("Ky")] = matrix_to_array(Ky);
+        out[py::str("kx_diag")] = complex_vector_to_array(rcwa::diagonal_entries(Kx));
+        out[py::str("ky_diag")] = complex_vector_to_array(rcwa::diagonal_entries(Ky));
+        return out;
+    }
+
+    py::dict GetLayerFourierMatrices(const std::string& layer, py::object wavelength) const {
+        const Real wavelength_um = optional_real(wavelength, wavelength_um_);
+        const auto basis = harmonic_basis();
+        auto tensors = layer_fourier_matrices(layer_by_name(layer), wavelength_um);
+        rcwa::annotate_tensor_fourier_metadata(tensors, basis.size());
+
+        py::dict out;
+        out[py::str("layer")] = layer;
+        out[py::str("wavelength_um")] = wavelength_um;
+        out[py::str("harmonics")] = static_cast<int>(basis.size());
+        out[py::str("orders")] = harmonic_basis_array(basis);
+        out[py::str("eps")] = tensor_matrix_blocks_to_dict(tensors.eps);
+        out[py::str("mu")] = tensor_matrix_blocks_to_dict(tensors.mu);
+        out[py::str("li_eps_q")] = tensor_matrix_blocks_to_dict(tensors.li_eps_q);
+        out[py::str("li_mu_q")] = tensor_matrix_blocks_to_dict(tensors.li_mu_q);
+        out[py::str("li_eps_q_zz_inverse")] = matrix_to_array(tensors.li_eps_q_zz_inverse);
+        out[py::str("li_mu_q_zz_inverse")] = matrix_to_array(tensors.li_mu_q_zz_inverse);
+        out[py::str("metadata")] = tensor_metadata_dict(tensors.metadata);
+        return out;
+    }
+
+    py::dict GetLayerModes(const std::string& layer,
+                           py::object wavelength,
+                           py::object theta,
+                           py::object phi) const {
+        const Real wavelength_um = optional_real(wavelength, wavelength_um_);
+        const Real theta_deg = optional_real(theta, theta_deg_);
+        const Real phi_deg = optional_real(phi, phi_deg_);
+        const auto basis = harmonic_basis();
+        const auto [Kx, Ky] = wavevector_matrices(wavelength_um, theta_deg, phi_deg, basis);
+        const Layer& target = layer_by_name(layer);
+        rcwa::LayerModes modes = layer_modes(target, wavelength_um, Kx, Ky, basis);
+
+        py::dict out;
+        out[py::str("layer")] = layer;
+        out[py::str("wavelength_um")] = wavelength_um;
+        out[py::str("theta_deg")] = theta_deg;
+        out[py::str("phi_deg")] = phi_deg;
+        out[py::str("harmonics")] = static_cast<int>(basis.size());
+        out[py::str("kind")] = layer_mode_kind_name(modes.kind);
+        out[py::str("is_isotropic_uniform")] = modes.is_isotropic_uniform;
+        out[py::str("W")] = matrix_to_array(modes.W);
+        out[py::str("gamma")] = complex_vector_to_array(modes.gamma);
+        out[py::str("phase")] = complex_vector_to_array(modes.phase);
+        return out;
+    }
+
+    py::list PrecomputeLayerCache(py::object layer_name, py::object wavelength) const {
+        const Real wavelength_um = optional_real(wavelength, wavelength_um_);
+        if (layer_name.is_none()) {
+            for (const auto& layer : layers_) {
+                warm_layer_cache(layer, wavelength_um);
+            }
+            return layer_cache_info_list(py::none());
+        }
+        const std::string name = layer_name.cast<std::string>();
+        warm_layer_cache(layer_by_name(name), wavelength_um);
+        return layer_cache_info_list(layer_name);
+    }
+
+    py::list GetLayerCacheInfo(py::object layer_name) const {
+        return layer_cache_info_list(layer_name);
+    }
+
     py::array GetSpectrum(py::object wavelengths, py::object polarizations, int workers) const {
         const auto wavelength_values = vector_from_array(wavelengths);
         const auto pols = polarizations_from_object(polarizations, polarization_);
@@ -1116,6 +1209,29 @@ private:
             : rcwa::make_harmonic_basis_orders(order_x_, order_y_, truncation_);
     }
 
+    std::pair<rcwa::Matrix, rcwa::Matrix> wavevector_matrices(
+        Real wavelength_um,
+        Real theta_deg,
+        Real phi_deg,
+        const rcwa::HarmonicBasis& basis) const {
+        rcwa::require_positive(wavelength_um, "wavelength");
+        rcwa::require_positive(period_x_um_, "period_x");
+        rcwa::require_positive(period_y_um_, "period_y");
+        const Real theta = rcwa::deg_to_rad(theta_deg);
+        const Real phi = rcwa::deg_to_rad(phi_deg);
+        const Complex n_inc = require_material(superstrate_name_).refractive_index(wavelength_um);
+        const Real kx0 = std::real(n_inc) * std::sin(theta) * std::cos(phi);
+        const Real ky0 = std::real(n_inc) * std::sin(theta) * std::sin(phi);
+        return {
+            rcwa::make_kx_matrix(kx0, wavelength_um / period_x_um_, basis),
+            rcwa::make_ky_matrix(ky0, wavelength_um / period_y_um_, basis),
+        };
+    }
+
+    static Real optional_real(py::object value, Real fallback) {
+        return value.is_none() ? fallback : value.cast<Real>();
+    }
+
     static std::pair<Real, Real> pair_from_object(py::object obj, const char* name) {
         py::sequence seq = py::reinterpret_borrow<py::sequence>(obj);
         if (seq.size() != 2) {
@@ -1167,6 +1283,92 @@ private:
             out.push_back(parse_polarization(item.cast<std::string>()));
         }
         return out;
+    }
+
+    static py::array_t<std::complex<double>> matrix_to_array(const rcwa::Matrix& matrix) {
+        py::array_t<std::complex<double>> out({
+            static_cast<py::ssize_t>(matrix.rows()),
+            static_cast<py::ssize_t>(matrix.cols())});
+        auto view = out.mutable_unchecked<2>();
+        for (std::size_t r = 0; r < matrix.rows(); ++r) {
+            for (std::size_t c = 0; c < matrix.cols(); ++c) {
+                const Complex value = matrix(r, c);
+                view(static_cast<py::ssize_t>(r), static_cast<py::ssize_t>(c)) =
+                    std::complex<double>{
+                        static_cast<double>(std::real(value)),
+                        static_cast<double>(std::imag(value))};
+            }
+        }
+        return out;
+    }
+
+    static py::array_t<std::complex<double>> complex_vector_to_array(
+        const std::vector<Complex>& values) {
+        py::array_t<std::complex<double>> out(static_cast<py::ssize_t>(values.size()));
+        auto view = out.mutable_unchecked<1>();
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            view(static_cast<py::ssize_t>(i)) =
+                std::complex<double>{
+                    static_cast<double>(std::real(values[i])),
+                    static_cast<double>(std::imag(values[i]))};
+        }
+        return out;
+    }
+
+    static py::array harmonic_basis_array(const rcwa::HarmonicBasis& basis) {
+        py::dtype dtype = make_dtype({
+            {"order_index", "i4"},
+            {"m", "i4"},
+            {"n", "i4"},
+        });
+        py::array out = make_structured_array(dtype, basis.orders.size());
+        py::buffer_info buffer = out.request();
+        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
+        char* data = static_cast<char*>(buffer.ptr);
+        for (std::size_t i = 0; i < basis.orders.size(); ++i) {
+            char* row = data + i * stride;
+            write_unaligned(row, 0, static_cast<std::int32_t>(i));
+            write_unaligned(row, 4, static_cast<std::int32_t>(basis.orders[i].m));
+            write_unaligned(row, 8, static_cast<std::int32_t>(basis.orders[i].n));
+        }
+        return out;
+    }
+
+    static py::dict tensor_matrix_blocks_to_dict(
+        const std::array<std::array<rcwa::Matrix, 3>, 3>& blocks) {
+        py::dict out;
+        static constexpr std::array<const char*, 3> names{"x", "y", "z"};
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                out[py::str(std::string{names[r]} + names[c])] = matrix_to_array(blocks[r][c]);
+            }
+        }
+        return out;
+    }
+
+    static py::dict tensor_metadata_dict(const rcwa::TensorFourierMatrices::Metadata& metadata) {
+        py::dict out;
+        out[py::str("valid")] = metadata.valid;
+        out[py::str("harmonic_count")] = static_cast<int>(metadata.harmonic_count);
+        out[py::str("factorization_complete")] = metadata.factorization_complete;
+        out[py::str("scalar_epsilon_blocks")] = metadata.scalar_epsilon_blocks;
+        out[py::str("common_scalar_mu_identity")] = metadata.common_scalar_mu_identity;
+        out[py::str("common_scalar_mu")] =
+            std::complex<double>{
+                static_cast<double>(std::real(metadata.common_scalar_mu)),
+                static_cast<double>(std::imag(metadata.common_scalar_mu))};
+        out[py::str("diagonal_epsilon_blocks")] = metadata.diagonal_epsilon_blocks;
+        return out;
+    }
+
+    static const char* layer_mode_kind_name(rcwa::LayerComputationKind kind) {
+        switch (kind) {
+        case rcwa::LayerComputationKind::UniformTransfer:
+            return "UniformTransfer";
+        case rcwa::LayerComputationKind::PatternedRcwa:
+            return "PatternedRcwa";
+        }
+        return "Unknown";
     }
 
     static std::pair<std::vector<SpectrumAnglePolarization>, std::vector<Polarization>>
@@ -1626,6 +1828,15 @@ private:
         throw std::invalid_argument("unknown layer: " + name);
     }
 
+    const Layer& layer_by_name(const std::string& name) const {
+        for (const auto& layer : layers_) {
+            if (layer.name == name) {
+                return layer;
+            }
+        }
+        throw std::invalid_argument("unknown layer: " + name);
+    }
+
     static bool generated_slice_name_matches(const std::string& name,
                                              const std::string& base) {
         if (name.size() <= base.size() + 1 ||
@@ -1706,6 +1917,122 @@ private:
                 }
             }
         }
+    }
+
+    rcwa::LayerSpec layer_spec_for_analysis(const Layer& layer,
+                                            Real wavelength_um,
+                                            bool use_cached_pattern_geometry) const {
+        if (layer.kind == Layer::Kind::Grating) {
+            return grating_layer(layer);
+        }
+        if (layer.regions.empty()) {
+            return rcwa::UniformLayer{require_material(layer.background), layer.thickness_um};
+        }
+        return patterned_layer(layer, use_cached_pattern_geometry, wavelength_um);
+    }
+
+    rcwa::TensorFourierMatrices layer_fourier_matrices(const Layer& layer,
+                                                       Real wavelength_um) const {
+        const auto basis = harmonic_basis();
+        if (layer.kind == Layer::Kind::Patterned && !layer.regions.empty()) {
+            return rcwa::tensor_matrices_for_layer(
+                layer_spec_for_analysis(layer, wavelength_um, true),
+                basis,
+                wavelength_um);
+        }
+        return rcwa::tensor_matrices_for_layer(
+            layer_spec_for_analysis(layer, wavelength_um, false),
+            basis,
+            wavelength_um);
+    }
+
+    rcwa::LayerModes layer_modes(const Layer& layer,
+                                 Real wavelength_um,
+                                 const rcwa::Matrix& Kx,
+                                 const rcwa::Matrix& Ky,
+                                 const rcwa::HarmonicBasis& basis) const {
+        if (layer.kind == Layer::Kind::Patterned && !layer.regions.empty()) {
+            auto tensors = layer_fourier_matrices(layer, wavelength_um);
+            rcwa::annotate_tensor_fourier_metadata(tensors, basis.size());
+            return rcwa::compute_periodic_modes(
+                tensors,
+                Kx,
+                Ky,
+                layer.thickness_um,
+                wavelength_um);
+        }
+
+        if (layer.kind == Layer::Kind::Grating) {
+            auto tensors = rcwa::tensor_matrices_for_layer(
+                layer_spec_for_analysis(layer, wavelength_um, false),
+                basis,
+                wavelength_um);
+            rcwa::annotate_tensor_fourier_metadata(tensors, basis.size());
+            return rcwa::compute_periodic_modes(
+                tensors,
+                Kx,
+                Ky,
+                layer.thickness_um,
+                wavelength_um);
+        }
+
+        const auto [eps, mu] = require_material(layer.background).tensors(wavelength_um);
+        return rcwa::compute_uniform_modes(
+            eps,
+            mu,
+            Kx,
+            Ky,
+            layer.thickness_um,
+            wavelength_um);
+    }
+
+    void warm_layer_cache(const Layer& layer, Real wavelength_um) const {
+        if (layer.kind == Layer::Kind::Grating || layer.regions.empty()) {
+            return;
+        }
+        const rcwa::PatternedLayer2D patterned = patterned_layer(layer, false, wavelength_um);
+        if (patterned_layer_has_tensor_boundary(patterned, wavelength_um) ||
+            patterned.regions.size() > 1) {
+            (void)patterned_geometry_cache(layer, patterned, wavelength_um);
+        }
+        (void)precompute_layer(layer, wavelength_um);
+    }
+
+    py::dict layer_cache_info(const Layer& layer) const {
+        std::lock_guard<std::mutex> lock(layer.cache_mutex);
+        py::dict out;
+        out[py::str("layer")] = layer.name;
+        out[py::str("kind")] = layer.kind == Layer::Kind::Grating ? "Grating" : "Patterned";
+        out[py::str("region_count")] = static_cast<int>(layer.regions.size());
+        out[py::str("has_precomputed_tensor_cache")] =
+            static_cast<bool>(layer.cached_precomputed);
+        out[py::str("has_geometry_cache")] = static_cast<bool>(layer.cached_geometry);
+        out[py::str("sample_count_x")] = layer.cached_geometry
+            ? layer.cached_geometry->sample_count_x
+            : layer.sample_count_x;
+        out[py::str("sample_count_y")] = layer.cached_geometry
+            ? layer.cached_geometry->sample_count_y
+            : layer.sample_count_y;
+        out[py::str("material_slot_count")] = layer.cached_geometry
+            ? static_cast<int>(layer.cached_geometry->material_slot_count)
+            : 0;
+        out[py::str("cached_material_dependencies")] =
+            py::cast(std::vector<std::string>(
+                layer.cached_material_dependencies.begin(),
+                layer.cached_material_dependencies.end()));
+        return out;
+    }
+
+    py::list layer_cache_info_list(py::object layer_name) const {
+        py::list out;
+        if (layer_name.is_none()) {
+            for (const auto& layer : layers_) {
+                out.append(layer_cache_info(layer));
+            }
+            return out;
+        }
+        out.append(layer_cache_info(layer_by_name(layer_name.cast<std::string>())));
+        return out;
     }
 
     rcwa::PatternRegion pattern_region_from_region(const Region& region) const {
@@ -2164,6 +2491,30 @@ void bind_rcwa_cpp(py::module_& m) {
              &Simulation::GetPowerFlux,
              py::arg("Layer") = py::none(),
              py::arg("zOffset") = 0.0)
+        .def("GetHarmonicBasis",
+             &Simulation::GetHarmonicBasis)
+        .def("GetWavevectorMatrices",
+             &Simulation::GetWavevectorMatrices,
+             py::arg("Wavelength") = py::none(),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none())
+        .def("GetLayerFourierMatrices",
+             &Simulation::GetLayerFourierMatrices,
+             py::arg("Layer"),
+             py::arg("Wavelength") = py::none())
+        .def("GetLayerModes",
+             &Simulation::GetLayerModes,
+             py::arg("Layer"),
+             py::arg("Wavelength") = py::none(),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none())
+        .def("PrecomputeLayerCache",
+             &Simulation::PrecomputeLayerCache,
+             py::arg("Layer") = py::none(),
+             py::arg("Wavelength") = py::none())
+        .def("GetLayerCacheInfo",
+             &Simulation::GetLayerCacheInfo,
+             py::arg("Layer") = py::none())
         .def("GetSpectrum",
              &Simulation::GetSpectrum,
              py::arg("Wavelengths"),
