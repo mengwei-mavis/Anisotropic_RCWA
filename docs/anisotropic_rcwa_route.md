@@ -36,16 +36,16 @@ Python examples / C++ caller
 | `HarmonicBasis` | `include/rcwa/fourier.hpp` | 保留衍射级次和截断方式。 |
 | `TensorFourierMatrices` | `include/rcwa/fourier.hpp` | epsilon/mu Fourier convolution blocks 以及 Li-style `li_eps_q` / `li_mu_q` blocks。 |
 | `LayerModes` | `include/rcwa/layer.hpp` | 每层的 `[Ex,Ey,Hx,Hy]^T` 模态矩阵、传播相位和 `gamma`。 |
-| `LayerSpec` | `include/rcwa/rcwa_solver.hpp` | `UniformLayer`、`GratingLayer`、`PeriodicLayer2D`、`PatternedLayer2D`、`PrecomputedPeriodicLayer2DPtr` 的 variant。 |
-| `PreparedStack` | `include/rcwa/solver_internal.hpp` | 已准备好的 `Kx/Ky`、层模式、谐波基和晶格信息。 |
+| `LayerSpec` | `include/rcwa/geometry.hpp` | `UniformLayer`、`GratingLayer`、`PeriodicLayer2D`、`PatternedLayer2D`、`PrecomputedPeriodicLayer2DPtr` 的 variant。 |
+| `PreparedStack` | `include/rcwa/geometry.hpp` | 已准备好的 `Kx/Ky`、层模式、谐波基和晶格信息。 |
 | `SMatrix` | `include/rcwa/smatrix.hpp` | 四块散射矩阵 `S11/S12/S21/S22`。 |
-| `SpectrumResult` | `include/rcwa/rcwa_solver.hpp` | 分级次和总反射/透射。 |
-| `SpectrumAnglePolarization` | `include/rcwa/rcwa_solver.hpp` | 一行 angle/polarization pair 批量谱请求。 |
+| `SpectrumResult` | `include/rcwa/solver.hpp` | 分级次和总反射/透射。 |
+| `SpectrumAnglePolarization` | `include/rcwa/solver.hpp` | 一行 angle/polarization pair 批量谱请求。 |
 | `FieldPlaneResult` | `include/rcwa/field.hpp` | 近场平面采样结果。 |
 
 ## 谐波基和晶格
 
-实现位置：`src/rcwa/fourier.cpp`、`src/rcwa/rcwa_solver.cpp`。
+实现位置：`src/rcwa/fourier.cpp`、`src/rcwa/geometry.cpp`、`src/rcwa/solver.cpp`。
 
 调用者可用两种方式设置谐波：
 
@@ -70,7 +70,7 @@ ky_h = Re(n_inc) * sin(theta) * sin(phi) + n * lambda / period_y
 
 ## 材料路径
 
-实现位置：`src/rcwa/material.cpp`、`include/rcwa/material.hpp`、`src/rcwa/material_models.cpp`、`bindings/rcwa_binding_utils.cpp`。
+实现位置：`src/rcwa/material.cpp`、`include/rcwa/material.hpp`、`bindings/rcwa_binding_utils.cpp`。
 
 C++ 材料支持：
 
@@ -250,7 +250,7 @@ blocks 的情况。Pol/NVF 产生横向 off-diagonal blocks 时，后端会自�
 
 ## 光谱批量求解
 
-实现位置：`src/rcwa/spectrum.cpp`、`src/rcwa/rcwa_solver.cpp`。
+实现位置：`src/rcwa/spectrum.cpp`、`src/rcwa/solver.cpp`。
 
 批量入口：
 
@@ -269,10 +269,11 @@ angle-major -> wavelength-major -> polarization-major
 
 单角度 `GetSpectrum()` 只有一个 angle，所以表现为 wavelength-major、polarization-major。
 
-`SpectrumBatchRunner` 根据任务情况选择两种调度：
+`run_spectrum_plan()` 通过 `AngleSweepPlan` 和 `AnglePolarizationPlan` 统一普通 angle sweep 与 angle/polarization pair 的批量入口。缓存调度集中在 `run_cached_jobs()`，根据任务情况选择三种路径：
 
-- `run_flat_jobs()`：每个 angle/wavelength 是独立 job。
-- `run_wavelength_grouped_jobs()`：当多角度并且存在可缓存周期层时，按 wavelength 分组。这样同一波长下多个角度可共享 patterned layer Fourier cache。
+- flat jobs：每个 angle/wavelength 是独立 job。
+- cached flat jobs：多 worker 时先并行预取每个 wavelength 的 periodic tensor cache，再并行求解 flat jobs。
+- wavelength-grouped jobs：当多角度并且存在可缓存周期层时，按 wavelength 分组。这样同一波长下多个角度可共享 patterned layer Fourier cache。
 
 `run_indexed_jobs()` 用 `std::thread` 做简单 work queue，并捕获第一个异常后在主线程重新抛出。
 
@@ -288,7 +289,7 @@ RCP = (TE - i TM) / sqrt(2)
 两列，但同一个 angle/wavelength stack 中这些列只解一次；后续在
 `compute_stack_efficiencies_impl()` 中按复振幅相干叠加，再做反射/透射功率求和。
 
-`SpectrumAnglePolarizationBatchRunner` 服务
+`AnglePolarizationPlan` 服务
 `solve_spectrum_batch_for_angle_polarizations()` 和
 `solve_spectrum_batch_totals_for_angle_polarizations()`。它先按完全相同的
 `theta_deg` 分组，每个角度组只保留该角度真正需要的 polarization 列表。输出顺序仍按
@@ -407,7 +408,7 @@ ctest --test-dir build -C Release --output-on-failure
 ### 添加新的材料模型
 
 1. 在 `include/rcwa/material.hpp` 添加参数结构或复用现有结构。
-2. 在 `src/rcwa/material_models.cpp` 添加识别函数、默认参数、公式函数和 `builtin_material_model()` overload。
+2. 在 `src/rcwa/material.cpp` 添加识别函数、默认参数、公式函数和 `builtin_material_model()` overload。
 3. 在 `bindings/rcwa_binding_utils.cpp` 添加参数字典解析别名。
 4. 在 `docs/rcwa_api_reference.md` 更新模型名、参数和单位。
 5. 添加一个小测试或示例，确认模型能随 wavelength 更新。

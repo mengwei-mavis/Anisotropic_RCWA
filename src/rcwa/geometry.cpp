@@ -1,72 +1,26 @@
-#include "rcwa/rcwa_solver.hpp"
+#include "rcwa/geometry.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "rcwa/fourier.hpp"
 #include "rcwa/layer.hpp"
-#include "rcwa/solver_internal.hpp"
+#include "rcwa/solver.hpp"
 
 namespace rcwa {
 
+// Geometry owns the allocation path from user layer specs to modal stack data.
 namespace {
-
-template <typename RunBatch>
-auto run_solver_spectrum_batch(
-    int harmonic_count,
-    int order_x,
-    int order_y,
-    bool harmonic_count_mode,
-    LatticeTruncation truncation,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<LayerSpec>& layers,
-    Polarization default_polarization,
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations,
-    int workers,
-    RunBatch&& run_batch) {
-    if (theta_degs.empty() || wavelengths_um.empty()) {
-        using Result = decltype(run_batch(
-            std::declval<const StackBuilder&>(),
-            superstrate,
-            substrate,
-            theta_degs,
-            phi_deg,
-            wavelengths_um,
-            std::vector<Polarization>{},
-            workers));
-        return Result{};
-    }
-
-    const std::vector<Polarization> pols =
-        polarizations.empty() ? std::vector<Polarization>{default_polarization} : polarizations;
-    const StackBuilder builder(
-        harmonic_count,
-        order_x,
-        order_y,
-        harmonic_count_mode,
-        truncation,
-        layers);
-    return run_batch(
-        builder,
-        superstrate,
-        substrate,
-        theta_degs,
-        phi_deg,
-        wavelengths_um,
-        pols,
-        workers);
-}
-
 void validate_adaptive_grating_controls(Real fill_step_tolerance,
                                         int min_slices,
                                         int max_slices,
@@ -384,151 +338,6 @@ std::vector<GratingLayer> expand_adaptive_profiled_grating_layer(
     return out;
 }
 
-RcwaSolver::RcwaSolver()
-    : state_(std::make_unique<SolverState>()) {}
-
-RcwaSolver::RcwaSolver(const RcwaSolver& other)
-    : state_(std::make_unique<SolverState>(
-          other.state_ ? *other.state_ : SolverState{})) {}
-
-RcwaSolver& RcwaSolver::operator=(const RcwaSolver& other) {
-    if (this == &other) {
-        return *this;
-    }
-    if (!state_) {
-        state_ = std::make_unique<SolverState>(
-            other.state_ ? *other.state_ : SolverState{});
-    } else if (other.state_) {
-        *state_ = *other.state_;
-    } else {
-        *state_ = SolverState{};
-    }
-    return *this;
-}
-
-RcwaSolver::RcwaSolver(RcwaSolver&& other) noexcept
-    : state_(std::move(other.state_)) {
-    if (!state_) {
-        state_ = std::make_unique<SolverState>();
-    }
-    if (!other.state_) {
-        other.state_ = std::make_unique<SolverState>();
-    }
-}
-
-RcwaSolver& RcwaSolver::operator=(RcwaSolver&& other) noexcept {
-    if (this != &other) {
-        state_ = std::move(other.state_);
-        if (!state_) {
-            state_ = std::make_unique<SolverState>();
-        }
-        if (!other.state_) {
-            other.state_ = std::make_unique<SolverState>();
-        }
-    }
-    return *this;
-}
-
-RcwaSolver::~RcwaSolver() = default;
-
-SolverState& RcwaSolver::state() {
-    if (!state_) {
-        state_ = std::make_unique<SolverState>();
-    }
-    return *state_;
-}
-
-const SolverState& RcwaSolver::state() const {
-    return *state_;
-}
-
-void RcwaSolver::set_wavelength(Real lambda_um) {
-    state().wavelength_um = lambda_um;
-}
-
-void RcwaSolver::set_incidence(Real theta_deg, Real phi_deg) {
-    SolverState& s = state();
-    s.theta_deg = theta_deg;
-    s.phi_deg = phi_deg;
-}
-
-void RcwaSolver::set_harmonic_count(int harmonic_count, LatticeTruncation truncation) {
-    SolverState& s = state();
-    s.harmonic_count = harmonic_count;
-    s.order_x = 0;
-    s.order_y = 0;
-    s.harmonic_count_mode = true;
-    s.truncation = truncation;
-}
-
-void RcwaSolver::set_harmonic_orders(int order_x,
-                                     int order_y,
-                                     LatticeTruncation truncation) {
-    SolverState& s = state();
-    s.harmonic_count = 0;
-    s.order_x = order_x;
-    s.order_y = order_y;
-    s.harmonic_count_mode = false;
-    s.truncation = truncation;
-}
-
-void RcwaSolver::set_polarization(Polarization pol) {
-    state().pol = pol;
-}
-
-void RcwaSolver::set_superstrate(Material m) {
-    state().superstrate = std::move(m);
-}
-
-void RcwaSolver::set_substrate(Material m) {
-    state().substrate = std::move(m);
-}
-
-void RcwaSolver::add_layer(LayerSpec layer) {
-    state().layers.push_back(std::move(layer));
-}
-
-void RcwaSolver::add_uniform_layer(Material mat, Real thickness_um) {
-    state().layers.push_back(UniformLayer{std::move(mat), thickness_um});
-}
-
-void RcwaSolver::add_grating_layer(GratingLayer g) {
-    state().layers.push_back(std::move(g));
-}
-
-void RcwaSolver::add_adaptive_tapered_grating_layer(AdaptiveTaperedGratingLayer layer) {
-    for (auto& slice : expand_adaptive_tapered_grating_layer(layer)) {
-        state().layers.push_back(std::move(slice));
-    }
-}
-
-void RcwaSolver::add_adaptive_profiled_grating_layer(AdaptiveProfiledGratingLayer layer) {
-    for (auto& slice : expand_adaptive_profiled_grating_layer(layer)) {
-        state().layers.push_back(std::move(slice));
-    }
-}
-
-void RcwaSolver::add_periodic_layer_2d(PeriodicLayer2D layer) {
-    state().layers.push_back(std::move(layer));
-}
-
-void RcwaSolver::add_patterned_layer_2d(PatternedLayer2D layer) {
-    state().layers.push_back(std::move(layer));
-}
-
-void RcwaSolver::add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2D layer) {
-    state().layers.push_back(
-        std::make_shared<const PrecomputedPeriodicLayer2D>(std::move(layer)));
-}
-
-void RcwaSolver::add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2DPtr layer) {
-    state().layers.push_back(std::move(layer));
-}
-
-void RcwaSolver::clear_layers() {
-    state().layers.clear();
-}
-
 std::size_t checked_sample_size(int sample_count_x, int sample_count_y) {
     if (sample_count_x <= 0 || sample_count_y <= 0) {
         throw std::invalid_argument("2D periodic layer sample counts must be positive");
@@ -549,60 +358,107 @@ void require_nearly_equal(Real a, Real b, const char* context) {
     }
 }
 
+template <typename... Fn>
+struct Overloaded : Fn... {
+    using Fn::operator()...;
+};
+
+template <typename... Fn>
+Overloaded(Fn...) -> Overloaded<Fn...>;
+
+struct LayerLatticeView {
+    Real period_x_um{};
+    Real period_y_um{};
+    const char* layer_label{};
+};
+
+LayerLatticeView lattice_view(const GratingLayer& layer) {
+    require_positive(layer.period_um, "grating period_x");
+    require_positive(layer.period_y_um, "grating period_y");
+    return {layer.period_um, layer.period_y_um, "grating"};
+}
+
+LayerLatticeView lattice_view(const PeriodicLayer2D& layer) {
+    require_positive(layer.period_x_um, "2D layer period_x");
+    require_positive(layer.period_y_um, "2D layer period_y");
+    return {layer.period_x_um, layer.period_y_um, "2D layer"};
+}
+
+LayerLatticeView lattice_view(const PatternedLayer2D& layer) {
+    require_positive(layer.period_x_um, "patterned layer period_x");
+    require_positive(layer.period_y_um, "patterned layer period_y");
+    return {layer.period_x_um, layer.period_y_um, "patterned layer"};
+}
+
+LayerLatticeView lattice_view(const PrecomputedPeriodicLayer2DPtr& layer) {
+    if (!layer) {
+        throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
+    }
+    require_positive(layer->period_x_um, "precomputed 2D layer period_x");
+    require_positive(layer->period_y_um, "precomputed 2D layer period_y");
+    return {layer->period_x_um, layer->period_y_um, "precomputed 2D layer"};
+}
+
+std::optional<LayerLatticeView> lattice_view(const LayerSpec& layer) {
+    return std::visit(Overloaded{
+        [](const UniformLayer&) -> std::optional<LayerLatticeView> {
+            return std::nullopt;
+        },
+        [](const auto& periodic_layer) -> std::optional<LayerLatticeView> {
+            return lattice_view(periodic_layer);
+        },
+    }, layer);
+}
+
+class StackAmplitudeSolver {
+public:
+    explicit StackAmplitudeSolver(const PreparedStack& stack);
+
+    [[nodiscard]] StackAmplitudes solve(const Matrix& incident_amplitudes) const;
+    [[nodiscard]] StackAmplitudes solve(Polarization pol) const;
+
+private:
+    [[nodiscard]] Matrix mode_block_product(const LayerModes& modes,
+                                            bool down,
+                                            const Matrix& rhs,
+                                            Complex scale = {1.0, 0.0}) const;
+    [[nodiscard]] std::size_t layer_down_offset(std::size_t layer_index) const;
+    [[nodiscard]] std::size_t layer_up_offset(std::size_t layer_index) const;
+    void set_mode_block(Matrix& target,
+                        std::size_t row,
+                        std::size_t col,
+                        const LayerModes& modes,
+                        bool down,
+                        Complex scale = {1.0, 0.0}) const;
+    void set_propagated_mode_block(Matrix& target,
+                                   std::size_t row,
+                                   std::size_t col,
+                                   const LayerModes& modes,
+                                   bool down,
+                                   Complex scale = {1.0, 0.0}) const;
+
+    const PreparedStack& stack_;
+    std::size_t layer_count_{};
+    std::size_t state_size_{};
+    std::size_t mode_count_{};
+};
+
+void merge_lattice(StackLattice& lattice, const LayerLatticeView& view) {
+    if (!lattice.has_periodic_layer) {
+        lattice.period_x_um = view.period_x_um;
+        lattice.period_y_um = view.period_y_um;
+        lattice.has_periodic_layer = true;
+        return;
+    }
+    require_nearly_equal(lattice.period_x_um, view.period_x_um, view.layer_label);
+    require_nearly_equal(lattice.period_y_um, view.period_y_um, view.layer_label);
+}
+
 StackLattice infer_stack_lattice(const std::vector<LayerSpec>& layers) {
     StackLattice lattice;
     for (const auto& layer : layers) {
-        if (const auto* g = std::get_if<GratingLayer>(&layer)) {
-            require_positive(g->period_um, "grating period_x");
-            require_positive(g->period_y_um, "grating period_y");
-            if (!lattice.has_periodic_layer) {
-                lattice.period_x_um = g->period_um;
-                lattice.period_y_um = g->period_y_um;
-                lattice.has_periodic_layer = true;
-            } else {
-                require_nearly_equal(lattice.period_x_um, g->period_um, "grating x period");
-                require_nearly_equal(lattice.period_y_um, g->period_y_um, "grating y period");
-            }
-        } else if (const auto* p = std::get_if<PeriodicLayer2D>(&layer)) {
-            require_positive(p->period_x_um, "2D layer period_x");
-            require_positive(p->period_y_um, "2D layer period_y");
-            if (!lattice.has_periodic_layer) {
-                lattice.period_x_um = p->period_x_um;
-                lattice.period_y_um = p->period_y_um;
-                lattice.has_periodic_layer = true;
-            } else {
-                require_nearly_equal(lattice.period_x_um, p->period_x_um, "2D layer x period");
-                require_nearly_equal(lattice.period_y_um, p->period_y_um, "2D layer y period");
-            }
-        } else if (const auto* p = std::get_if<PatternedLayer2D>(&layer)) {
-            require_positive(p->period_x_um, "patterned layer period_x");
-            require_positive(p->period_y_um, "patterned layer period_y");
-            if (!lattice.has_periodic_layer) {
-                lattice.period_x_um = p->period_x_um;
-                lattice.period_y_um = p->period_y_um;
-                lattice.has_periodic_layer = true;
-            } else {
-                require_nearly_equal(
-                    lattice.period_x_um, p->period_x_um, "patterned layer x period");
-                require_nearly_equal(
-                    lattice.period_y_um, p->period_y_um, "patterned layer y period");
-            }
-        } else if (const auto* p = std::get_if<PrecomputedPeriodicLayer2DPtr>(&layer)) {
-            if (!*p) {
-                throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
-            }
-            require_positive((*p)->period_x_um, "precomputed 2D layer period_x");
-            require_positive((*p)->period_y_um, "precomputed 2D layer period_y");
-            if (!lattice.has_periodic_layer) {
-                lattice.period_x_um = (*p)->period_x_um;
-                lattice.period_y_um = (*p)->period_y_um;
-                lattice.has_periodic_layer = true;
-            } else {
-                require_nearly_equal(
-                    lattice.period_x_um, (*p)->period_x_um, "precomputed 2D layer x period");
-                require_nearly_equal(
-                    lattice.period_y_um, (*p)->period_y_um, "precomputed 2D layer y period");
-            }
+        if (const auto view = lattice_view(layer)) {
+            merge_lattice(lattice, *view);
         }
     }
     return lattice;
@@ -672,44 +528,6 @@ TensorFourierMatrices tensor_periodic_matrices_2d(const PeriodicLayer2D& layer,
         basis);
 }
 
-TensorFourierMatrices tensor_matrices_for_layer(const LayerSpec& spec,
-                                                const HarmonicBasis& basis,
-                                                Real wavelength_um) {
-    if (const auto* u = std::get_if<UniformLayer>(&spec)) {
-        const auto [eps, mu] = u->material.tensors(wavelength_um);
-        return tensor_fourier_matrices_uniform(
-            eps,
-            mu,
-            basis);
-    }
-    if (const auto* g = std::get_if<GratingLayer>(&spec)) {
-        const auto [eps_ridge, mu_ridge] = g->material_ridge.tensors(wavelength_um);
-        const auto [eps_groove, mu_groove] = g->material_groove.tensors(wavelength_um);
-        return tensor_fourier_matrices_binary_grating(
-            g->fill_factor,
-            eps_ridge,
-            eps_groove,
-            mu_ridge,
-            mu_groove,
-            basis,
-            g->ridge_offset_um / g->period_um);
-    }
-    if (const auto* p = std::get_if<PeriodicLayer2D>(&spec)) {
-        validate_periodic_sampling(*p, basis);
-        return tensor_periodic_matrices_2d(*p, basis, wavelength_um);
-    }
-    if (const auto* p = std::get_if<PatternedLayer2D>(&spec)) {
-        return tensor_fourier_matrices_patterned_layer_2d(*p, basis, wavelength_um);
-    }
-    if (const auto* p = std::get_if<PrecomputedPeriodicLayer2DPtr>(&spec)) {
-        if (!*p) {
-            throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
-        }
-        return (*p)->tensors;
-    }
-    throw std::invalid_argument("unsupported layer specification");
-}
-
 LayerModes modes_for_material(const Material& mat,
                               const Matrix& Kx,
                               const Matrix& Ky,
@@ -756,6 +574,7 @@ LayerModes compute_grating_layer_modes(const GratingLayer& layer,
         mu_groove,
         basis,
         layer.ridge_offset_um / layer.period_um);
+    annotate_tensor_fourier_metadata(tensors, basis.size());
     return compute_periodic_modes(tensors, Kx, Ky, layer.thickness_um, wavelength_um);
 }
 
@@ -766,7 +585,8 @@ LayerModes compute_periodic_layer_modes(const PeriodicLayer2D& layer,
                                         Real wavelength_um) {
     validate_periodic_layer_2d(layer);
     validate_periodic_sampling(layer, basis);
-    const auto tensors = tensor_periodic_matrices_2d(layer, basis, wavelength_um);
+    auto tensors = tensor_periodic_matrices_2d(layer, basis, wavelength_um);
+    annotate_tensor_fourier_metadata(tensors, basis.size());
     return compute_periodic_modes(tensors, Kx, Ky, layer.thickness_um, wavelength_um);
 }
 
@@ -775,8 +595,9 @@ LayerModes compute_patterned_layer_modes(const PatternedLayer2D& layer,
                                          const Matrix& Ky,
                                          const HarmonicBasis& basis,
                                          Real wavelength_um) {
-    const auto tensors =
+    auto tensors =
         tensor_fourier_matrices_patterned_layer_2d(layer, basis, wavelength_um);
+    annotate_tensor_fourier_metadata(tensors, basis.size());
     return compute_periodic_modes(tensors, Kx, Ky, layer.thickness_um, wavelength_um);
 }
 
@@ -786,48 +607,224 @@ void validate_precomputed_periodic_layer_2d(const PrecomputedPeriodicLayer2D& la
     require_positive(layer.period_y_um, "precomputed 2D layer period_y");
 }
 
-LayerModes compute_precomputed_periodic_layer_modes(const PrecomputedPeriodicLayer2D& layer,
-                                                   const Matrix& Kx,
-                                                   const Matrix& Ky,
-                                                   Real wavelength_um) {
-    validate_precomputed_periodic_layer_2d(layer);
-    return compute_periodic_modes(layer.tensors, Kx, Ky, layer.thickness_um, wavelength_um);
+std::shared_ptr<const TensorFourierMatrices> make_cached_tensor_matrices(
+    TensorFourierMatrices tensors,
+    const HarmonicBasis& basis) {
+    annotate_tensor_fourier_metadata(tensors, basis.size());
+    return std::make_shared<const TensorFourierMatrices>(std::move(tensors));
+}
+
+const PrecomputedPeriodicLayer2D& require_precomputed_layer(
+    const PrecomputedPeriodicLayer2DPtr& layer) {
+    if (!layer) {
+        throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
+    }
+    return *layer;
+}
+
+TensorFourierMatrices tensor_matrices_for_layer(const UniformLayer& layer,
+                                                const HarmonicBasis& basis,
+                                                Real wavelength_um) {
+    const auto [eps, mu] = layer.material.tensors(wavelength_um);
+    return tensor_fourier_matrices_uniform(eps, mu, basis);
+}
+
+TensorFourierMatrices tensor_matrices_for_layer(const GratingLayer& layer,
+                                                const HarmonicBasis& basis,
+                                                Real wavelength_um) {
+    const auto [eps_ridge, mu_ridge] = layer.material_ridge.tensors(wavelength_um);
+    const auto [eps_groove, mu_groove] = layer.material_groove.tensors(wavelength_um);
+    return tensor_fourier_matrices_binary_grating(
+        layer.fill_factor,
+        eps_ridge,
+        eps_groove,
+        mu_ridge,
+        mu_groove,
+        basis,
+        layer.ridge_offset_um / layer.period_um);
+}
+
+TensorFourierMatrices tensor_matrices_for_layer(const PeriodicLayer2D& layer,
+                                                const HarmonicBasis& basis,
+                                                Real wavelength_um) {
+    validate_periodic_sampling(layer, basis);
+    return tensor_periodic_matrices_2d(layer, basis, wavelength_um);
+}
+
+TensorFourierMatrices tensor_matrices_for_layer(const PatternedLayer2D& layer,
+                                                const HarmonicBasis& basis,
+                                                Real wavelength_um) {
+    return tensor_fourier_matrices_patterned_layer_2d(layer, basis, wavelength_um);
+}
+
+TensorFourierMatrices tensor_matrices_for_layer(const PrecomputedPeriodicLayer2DPtr& layer,
+                                                const HarmonicBasis&,
+                                                Real) {
+    return require_precomputed_layer(layer).tensors;
+}
+
+TensorFourierMatrices tensor_matrices_for_layer(const LayerSpec& spec,
+                                                const HarmonicBasis& basis,
+                                                Real wavelength_um) {
+    return std::visit(
+        [&](const auto& layer) {
+            return tensor_matrices_for_layer(layer, basis, wavelength_um);
+        },
+        spec);
+}
+
+Real layer_thickness_um(const UniformLayer& layer) {
+    return layer.thickness_um;
+}
+
+Real layer_thickness_um(const GratingLayer& layer) {
+    return layer.thickness_um;
+}
+
+Real layer_thickness_um(const PeriodicLayer2D& layer) {
+    return layer.thickness_um;
+}
+
+Real layer_thickness_um(const PatternedLayer2D& layer) {
+    return layer.thickness_um;
+}
+
+Real layer_thickness_um(const PrecomputedPeriodicLayer2DPtr& layer) {
+    return require_precomputed_layer(layer).thickness_um;
+}
+
+Real layer_thickness_um(const LayerSpec& spec) {
+    return std::visit([](const auto& layer) { return layer_thickness_um(layer); }, spec);
+}
+
+std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
+    const UniformLayer&,
+    const HarmonicBasis&,
+    Real) {
+    return {};
+}
+
+std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
+    const GratingLayer& layer,
+    const HarmonicBasis& basis,
+    Real wavelength_um) {
+    validate_grating_layer(layer);
+    return make_cached_tensor_matrices(
+        tensor_matrices_for_layer(layer, basis, wavelength_um),
+        basis);
+}
+
+std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
+    const PeriodicLayer2D& layer,
+    const HarmonicBasis& basis,
+    Real wavelength_um) {
+    return make_cached_tensor_matrices(
+        tensor_periodic_matrices_2d(layer, basis, wavelength_um),
+        basis);
+}
+
+std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
+    const PatternedLayer2D& layer,
+    const HarmonicBasis& basis,
+    Real wavelength_um) {
+    return make_cached_tensor_matrices(
+        tensor_fourier_matrices_patterned_layer_2d(layer, basis, wavelength_um),
+        basis);
+}
+
+std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
+    const PrecomputedPeriodicLayer2DPtr& layer,
+    const HarmonicBasis& basis,
+    Real) {
+    const auto& precomputed = require_precomputed_layer(layer);
+    validate_precomputed_periodic_layer_2d(precomputed);
+    if (!precomputed.tensors.metadata.valid ||
+        precomputed.tensors.metadata.harmonic_count != basis.size()) {
+        return make_cached_tensor_matrices(precomputed.tensors, basis);
+    }
+    return std::shared_ptr<const TensorFourierMatrices>(layer, &precomputed.tensors);
 }
 
 std::shared_ptr<const TensorFourierMatrices> periodic_tensor_cache_for_layer(
     const LayerSpec& spec,
     const HarmonicBasis& basis,
     Real wavelength_um) {
-    if (const auto* g = std::get_if<GratingLayer>(&spec)) {
-        validate_grating_layer(*g);
-        const auto [eps_ridge, mu_ridge] = g->material_ridge.tensors(wavelength_um);
-        const auto [eps_groove, mu_groove] = g->material_groove.tensors(wavelength_um);
-        return std::make_shared<const TensorFourierMatrices>(
-            tensor_fourier_matrices_binary_grating(
-                g->fill_factor,
-                eps_ridge,
-                eps_groove,
-                mu_ridge,
-                mu_groove,
-                basis,
-                g->ridge_offset_um / g->period_um));
+    return std::visit(
+        [&](const auto& layer) {
+            return periodic_tensor_cache_for_layer(layer, basis, wavelength_um);
+        },
+        spec);
+}
+
+LayerModes compute_precomputed_periodic_layer_modes(const PrecomputedPeriodicLayer2D& layer,
+                                                    const Matrix& Kx,
+                                                    const Matrix& Ky,
+                                                    Real wavelength_um) {
+    validate_precomputed_periodic_layer_2d(layer);
+    return compute_periodic_modes(layer.tensors, Kx, Ky, layer.thickness_um, wavelength_um);
+}
+
+struct LayerModeContext {
+    const Matrix& Kx;
+    const Matrix& Ky;
+    const HarmonicBasis& basis;
+    Real wavelength_um{};
+    const TensorFourierMatrices* cached_tensors{};
+};
+
+LayerModes compute_periodic_or_cached_modes(const auto& layer,
+                                            const LayerModeContext& context,
+                                            auto&& uncached_builder) {
+    if (context.cached_tensors != nullptr) {
+        return compute_periodic_modes(
+            *context.cached_tensors,
+            context.Kx,
+            context.Ky,
+            layer_thickness_um(layer),
+            context.wavelength_um);
     }
-    if (const auto* p = std::get_if<PeriodicLayer2D>(&spec)) {
-        return std::make_shared<const TensorFourierMatrices>(
-            tensor_periodic_matrices_2d(*p, basis, wavelength_um));
-    }
-    if (const auto* p = std::get_if<PatternedLayer2D>(&spec)) {
-        return std::make_shared<const TensorFourierMatrices>(
-            tensor_fourier_matrices_patterned_layer_2d(*p, basis, wavelength_um));
-    }
-    if (const auto* p = std::get_if<PrecomputedPeriodicLayer2DPtr>(&spec)) {
-        if (!*p) {
-            throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
-        }
-        validate_precomputed_periodic_layer_2d(**p);
-        return std::shared_ptr<const TensorFourierMatrices>(*p, &(*p)->tensors);
-    }
-    return {};
+    return uncached_builder();
+}
+
+LayerModes compute_layer_modes(const UniformLayer& layer, const LayerModeContext& context) {
+    return compute_uniform_layer_modes(
+        layer,
+        context.Kx,
+        context.Ky,
+        static_cast<int>(context.basis.size()),
+        context.wavelength_um);
+}
+
+LayerModes compute_layer_modes(const GratingLayer& layer, const LayerModeContext& context) {
+    return compute_periodic_or_cached_modes(layer, context, [&] {
+        return compute_grating_layer_modes(
+            layer, context.Kx, context.Ky, context.basis, context.wavelength_um);
+    });
+}
+
+LayerModes compute_layer_modes(const PeriodicLayer2D& layer, const LayerModeContext& context) {
+    return compute_periodic_or_cached_modes(layer, context, [&] {
+        return compute_periodic_layer_modes(
+            layer, context.Kx, context.Ky, context.basis, context.wavelength_um);
+    });
+}
+
+LayerModes compute_layer_modes(const PatternedLayer2D& layer, const LayerModeContext& context) {
+    return compute_periodic_or_cached_modes(layer, context, [&] {
+        return compute_patterned_layer_modes(
+            layer, context.Kx, context.Ky, context.basis, context.wavelength_um);
+    });
+}
+
+LayerModes compute_layer_modes(const PrecomputedPeriodicLayer2DPtr& layer,
+                               const LayerModeContext& context) {
+    return compute_periodic_or_cached_modes(layer, context, [&] {
+        return compute_precomputed_periodic_layer_modes(
+            require_precomputed_layer(layer),
+            context.Kx,
+            context.Ky,
+            context.wavelength_um);
+    });
 }
 
 LayerModes compute_layer_modes(const LayerSpec& spec,
@@ -836,65 +833,12 @@ LayerModes compute_layer_modes(const LayerSpec& spec,
                                const HarmonicBasis& basis,
                                Real wavelength_um,
                                const TensorFourierMatrices* cached_tensors) {
-    const int total_harmonics = static_cast<int>(basis.size());
-    if (const auto* u = std::get_if<UniformLayer>(&spec)) {
-        return compute_uniform_layer_modes(
-            *u, Kx, Ky, total_harmonics, wavelength_um);
-    }
-    if (const auto* g = std::get_if<GratingLayer>(&spec)) {
-        if (cached_tensors != nullptr) {
-            return compute_periodic_modes(
-                *cached_tensors, Kx, Ky, g->thickness_um, wavelength_um);
-        }
-        return compute_grating_layer_modes(*g, Kx, Ky, basis, wavelength_um);
-    }
-    if (const auto* p = std::get_if<PeriodicLayer2D>(&spec)) {
-        if (cached_tensors != nullptr) {
-            return compute_periodic_modes(
-                *cached_tensors, Kx, Ky, p->thickness_um, wavelength_um);
-        }
-        return compute_periodic_layer_modes(*p, Kx, Ky, basis, wavelength_um);
-    }
-    if (const auto* p = std::get_if<PatternedLayer2D>(&spec)) {
-        if (cached_tensors != nullptr) {
-            return compute_periodic_modes(
-                *cached_tensors, Kx, Ky, p->thickness_um, wavelength_um);
-        }
-        return compute_patterned_layer_modes(*p, Kx, Ky, basis, wavelength_um);
-    }
-    if (const auto* p = std::get_if<PrecomputedPeriodicLayer2DPtr>(&spec)) {
-        if (!*p) {
-            throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
-        }
-        if (cached_tensors != nullptr) {
-            return compute_periodic_modes(
-                *cached_tensors, Kx, Ky, (*p)->thickness_um, wavelength_um);
-        }
-        return compute_precomputed_periodic_layer_modes(**p, Kx, Ky, wavelength_um);
-    }
-    throw std::invalid_argument("unsupported layer specification");
-}
-
-Real layer_thickness_um(const LayerSpec& spec) {
-    if (const auto* u = std::get_if<UniformLayer>(&spec)) {
-        return u->thickness_um;
-    }
-    if (const auto* g = std::get_if<GratingLayer>(&spec)) {
-        return g->thickness_um;
-    }
-    if (const auto* p = std::get_if<PeriodicLayer2D>(&spec)) {
-        return p->thickness_um;
-    }
-    if (const auto* p = std::get_if<PatternedLayer2D>(&spec)) {
-        return p->thickness_um;
-    }
-    if (const auto* p = std::get_if<PrecomputedPeriodicLayer2DPtr>(&spec)) {
-        if (!*p) {
-            throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
-        }
-        return (*p)->thickness_um;
-    }
-    throw std::invalid_argument("unsupported layer specification");
+    const LayerModeContext context{Kx, Ky, basis, wavelength_um, cached_tensors};
+    return std::visit(
+        [&](const auto& layer) {
+            return compute_layer_modes(layer, context);
+        },
+        spec);
 }
 
 std::vector<Real> finite_layer_thicknesses(const std::vector<LayerSpec>& layers) {
@@ -928,40 +872,56 @@ namespace {
 
 bool stack_has_periodic_layers(const std::vector<LayerSpec>& layers) {
     for (const auto& layer : layers) {
-        if (std::holds_alternative<GratingLayer>(layer) ||
-            std::holds_alternative<PeriodicLayer2D>(layer) ||
-            std::holds_alternative<PatternedLayer2D>(layer) ||
-            std::holds_alternative<PrecomputedPeriodicLayer2DPtr>(layer)) {
+        if (lattice_view(layer).has_value()) {
             return true;
         }
     }
     return false;
 }
 
-bool layer_tensors_static(const LayerSpec& layer) {
-    if (const auto* g = std::get_if<GratingLayer>(&layer)) {
-        return !g->material_ridge.is_dispersive() && !g->material_groove.is_dispersive();
-    }
-    if (const auto* p = std::get_if<PeriodicLayer2D>(&layer)) {
-        for (const auto& material : p->cells) {
-            if (material.is_dispersive()) {
-                return false;
-            }
-        }
-        return true;
-    }
-    if (const auto* p = std::get_if<PatternedLayer2D>(&layer)) {
-        if (p->background.is_dispersive()) {
+template <typename Materials>
+bool materials_are_static(const Materials& materials) {
+    for (const auto& material : materials) {
+        if (material.is_dispersive()) {
             return false;
         }
-        for (const auto& region : p->regions) {
-            if (region.material.is_dispersive()) {
-                return false;
-            }
-        }
-        return true;
     }
-    return std::holds_alternative<PrecomputedPeriodicLayer2DPtr>(layer);
+    return true;
+}
+
+bool layer_tensors_static(const UniformLayer&) {
+    return false;
+}
+
+bool layer_tensors_static(const GratingLayer& layer) {
+    return !layer.material_ridge.is_dispersive() &&
+           !layer.material_groove.is_dispersive();
+}
+
+bool layer_tensors_static(const PeriodicLayer2D& layer) {
+    return materials_are_static(layer.cells);
+}
+
+bool layer_tensors_static(const PatternedLayer2D& layer) {
+    if (layer.background.is_dispersive()) {
+        return false;
+    }
+    for (const auto& region : layer.regions) {
+        if (region.material.is_dispersive()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool layer_tensors_static(const PrecomputedPeriodicLayer2DPtr&) {
+    return true;
+}
+
+bool layer_tensors_static(const LayerSpec& layer) {
+    return std::visit([](const auto& concrete_layer) {
+        return layer_tensors_static(concrete_layer);
+    }, layer);
 }
 
 bool has_cache_entries(const PeriodicTensorCache& cache) {
@@ -1131,7 +1091,7 @@ PreparedStack prepare_stack_from_state(const SolverState& s,
                                        Real wavelength_um,
                                        Real theta_deg,
                                        Real phi_deg,
-                                       const PeriodicTensorCache* periodic_cache = nullptr) {
+                                       const PeriodicTensorCache* periodic_cache) {
     return builder.prepare(
         wavelength_um,
         theta_deg,
@@ -1403,295 +1363,5 @@ ZeroOrderAmplitudeResult make_zero_order_amplitude_result(const PreparedStack& s
     return result;
 }
 
-SpectrumResult RcwaSolver::solve() const {
-    return solve_spectrum_only();
-}
-
-SpectrumResult RcwaSolver::solve_spectrum_only() const {
-    const SolverState& s = state();
-    PreparedStack stack = prepare_stack_from_state(s);
-    auto results = compute_stack_efficiencies_for_polarizations(
-        stack.media,
-        stack.total_harmonics,
-        stack.center_idx,
-        {s.pol});
-    return make_spectrum_result(
-        stack,
-        std::move(results.front()),
-        s.wavelength_um,
-        s.theta_deg,
-        s.phi_deg);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solve_spectrum_only_for_polarizations(
-    const std::vector<Polarization>& polarizations) const {
-    if (polarizations.empty()) {
-        return {};
-    }
-    const SolverState& s = state();
-    PreparedStack stack = prepare_stack_from_state(s);
-    auto diffraction = compute_stack_efficiencies_for_polarizations(
-        stack.media,
-        stack.total_harmonics,
-        stack.center_idx,
-        polarizations);
-
-    std::vector<SpectrumResult> results;
-    results.reserve(polarizations.size());
-    for (auto& d : diffraction) {
-        results.push_back(
-            make_spectrum_result(stack, std::move(d), s.wavelength_um, s.theta_deg, s.phi_deg));
-    }
-    return results;
-}
-
-template <typename Result, typename RunBatch>
-std::vector<Result> RcwaSolver::solve_spectrum_batch_for_angles_with(
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations,
-    int workers,
-    RunBatch&& run_batch) const {
-    const SolverState& s = state();
-    return run_solver_spectrum_batch(
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
-        s.truncation,
-        s.superstrate,
-        s.substrate,
-        s.layers,
-        s.pol,
-        theta_degs,
-        phi_deg,
-        wavelengths_um,
-        polarizations,
-        workers,
-        std::forward<RunBatch>(run_batch));
-}
-
-std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_only(
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations) const {
-    return solve_spectrum_batch_only(wavelengths_um, polarizations, 1);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_only(
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations,
-    int workers) const {
-    const SolverState& s = state();
-    return solve_spectrum_batch_for_angles(
-        std::vector<Real>{s.theta_deg},
-        s.phi_deg,
-        wavelengths_um,
-        polarizations,
-        workers);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angles(
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations) const {
-    return solve_spectrum_batch_for_angles(theta_degs, phi_deg, wavelengths_um, polarizations, 1);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angles(
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations,
-    int workers) const {
-    return solve_spectrum_batch_for_angles_with<SpectrumResult>(
-        theta_degs,
-        phi_deg,
-        wavelengths_um,
-        polarizations,
-        workers,
-        run_spectrum_batch);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angle_polarizations(
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um) const {
-    return solve_spectrum_batch_for_angle_polarizations(requests, phi_deg, wavelengths_um, 1);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solve_spectrum_batch_for_angle_polarizations(
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    int workers) const {
-    if (requests.empty() || wavelengths_um.empty()) {
-        return {};
-    }
-    const SolverState& s = state();
-    const StackBuilder builder = make_stack_builder(s);
-    return run_angle_pol_batch(
-        builder,
-        s.superstrate,
-        s.substrate,
-        requests,
-        phi_deg,
-        wavelengths_um,
-        workers);
-}
-
-std::vector<SpectrumTotalsResult> RcwaSolver::solve_spectrum_batch_totals_only(
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations) const {
-    return solve_spectrum_batch_totals_only(wavelengths_um, polarizations, 1);
-}
-
-std::vector<SpectrumTotalsResult> RcwaSolver::solve_spectrum_batch_totals_only(
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations,
-    int workers) const {
-    const SolverState& s = state();
-    return solve_spectrum_batch_totals_for_angles(
-        std::vector<Real>{s.theta_deg},
-        s.phi_deg,
-        wavelengths_um,
-        polarizations,
-        workers);
-}
-
-std::vector<SpectrumTotalsResult> RcwaSolver::solve_spectrum_batch_totals_for_angles(
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations) const {
-    return solve_spectrum_batch_totals_for_angles(
-        theta_degs,
-        phi_deg,
-        wavelengths_um,
-        polarizations,
-        1);
-}
-
-std::vector<SpectrumTotalsResult> RcwaSolver::solve_spectrum_batch_totals_for_angles(
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    const std::vector<Polarization>& polarizations,
-    int workers) const {
-    return solve_spectrum_batch_for_angles_with<SpectrumTotalsResult>(
-        theta_degs,
-        phi_deg,
-        wavelengths_um,
-        polarizations,
-        workers,
-        run_spectrum_totals_batch);
-}
-
-std::vector<SpectrumTotalsResult>
-RcwaSolver::solve_spectrum_batch_totals_for_angle_polarizations(
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um) const {
-    return solve_spectrum_batch_totals_for_angle_polarizations(
-        requests,
-        phi_deg,
-        wavelengths_um,
-        1);
-}
-
-std::vector<SpectrumTotalsResult>
-RcwaSolver::solve_spectrum_batch_totals_for_angle_polarizations(
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
-    int workers) const {
-    if (requests.empty() || wavelengths_um.empty()) {
-        return {};
-    }
-    const SolverState& s = state();
-    const StackBuilder builder = make_stack_builder(s);
-    return run_angle_pol_totals_batch(
-        builder,
-        s.superstrate,
-        s.substrate,
-        requests,
-        phi_deg,
-        wavelengths_um,
-        workers);
-}
-
-SParameterResult RcwaSolver::solve_s_parameters() const {
-    const SolverState& s = state();
-    PreparedStack stack = prepare_stack_from_state(s);
-    SMatrix smatrix = compute_stack_smatrix(stack.media);
-
-    SParameterResult result;
-    result.S11 = std::move(smatrix.S11);
-    result.S12 = std::move(smatrix.S12);
-    result.S21 = std::move(smatrix.S21);
-    result.S22 = std::move(smatrix.S22);
-    result.orders = stack.basis.orders;
-    result.center_idx = stack.center_idx;
-    result.wavelength_um = s.wavelength_um;
-    result.theta_deg = s.theta_deg;
-    result.phi_deg = s.phi_deg;
-    result.N = stack.total_harmonics;
-    return result;
-}
-
-ZeroOrderAmplitudeResult RcwaSolver::solve_zero_order_amplitudes() const {
-    const SolverState& s = state();
-    PreparedStack stack = prepare_stack_from_state(s);
-    return make_zero_order_amplitude_result(
-        stack,
-        compute_zero_order_amplitudes(stack.media, stack.total_harmonics, stack.center_idx),
-        s.wavelength_um,
-        s.theta_deg,
-        s.phi_deg);
-}
-
-std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solve_zero_order_amplitudes_batch_only(
-    const std::vector<Real>& wavelengths_um) const {
-    return solve_zero_order_amplitudes_batch_only(wavelengths_um, 1);
-}
-
-std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solve_zero_order_amplitudes_batch_only(
-    const std::vector<Real>& wavelengths_um,
-    int workers) const {
-    if (wavelengths_um.empty()) {
-        return {};
-    }
-    const SolverState& s = state();
-    const StackBuilder builder = make_stack_builder(s);
-    const PeriodicTensorCache static_cache = builder.has_periodic_layers()
-        ? builder.make_static_periodic_cache(wavelengths_um.front())
-        : PeriodicTensorCache{};
-    const PeriodicTensorCache* static_cache_ptr = static_cache.empty()
-        ? nullptr
-        : &static_cache;
-    std::vector<ZeroOrderAmplitudeResult> out(wavelengths_um.size());
-    run_indexed_jobs(wavelengths_um.size(), workers, [&](std::size_t index) {
-        const Real wavelength_um = wavelengths_um[index];
-        PeriodicTensorCache cache = builder.has_periodic_layers()
-            ? builder.make_periodic_tensor_cache(wavelength_um, static_cache_ptr)
-            : PeriodicTensorCache{};
-        const PeriodicTensorCache* cache_ptr = cache.empty() ? nullptr : &cache;
-        PreparedStack stack = prepare_stack_from_state(
-            s,
-            builder,
-            wavelength_um,
-            s.theta_deg,
-            s.phi_deg,
-            cache_ptr);
-        out[index] = make_zero_order_amplitude_result(
-            stack,
-            compute_zero_order_amplitudes(stack.media, stack.total_harmonics, stack.center_idx),
-            wavelength_um,
-            s.theta_deg,
-            s.phi_deg);
-    });
-    return out;
-}
 
 } // namespace rcwa

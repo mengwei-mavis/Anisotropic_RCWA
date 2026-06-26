@@ -11,8 +11,7 @@
 #include <vector>
 
 #include "rcwa/fourier.hpp"
-#include "rcwa/rcwa_solver.hpp"
-#include "rcwa/solver_internal.hpp"
+#include "rcwa/solver.hpp"
 
 namespace rcwa {
 
@@ -651,8 +650,7 @@ FieldPlaneResult RcwaSolver::solve_field_plane(const FieldPlaneRequest& request)
         const Matrix state =
             global_field_state_coefficients(
                 stack, amplitudes, thicknesses, incident, depth, s.wavelength_um);
-        const FieldLayerOperators& ops =
-            operators_for_depth(field_layers, depth, superstrate_ops, substrate_ops);
+        const FieldLayerOperators& ops = operators_for_depth(field_layers, depth, superstrate_ops, substrate_ops);
         ComputedDepthState row_state;
         row_state.depth = depth;
         row_state.fields = harmonic_field_components(

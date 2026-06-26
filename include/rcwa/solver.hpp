@@ -1,95 +1,34 @@
 #pragma once
 
 #include <memory>
-#include <variant>
 #include <vector>
 
 #include "rcwa/field.hpp"
-#include "rcwa/layer.hpp"
-#include "rcwa/material.hpp"
-#include "rcwa/pattern.hpp"
+#include "rcwa/geometry.hpp"
+#include "rcwa/matrix.hpp"
+#include "rcwa/smatrix.hpp"
 #include "rcwa/types.hpp"
 
 namespace rcwa {
 
-struct SolverState;
-
-struct UniformLayer {
-    Material material;
-    Real thickness_um{};
+// Mutable configuration behind RcwaSolver. It is declared here because solver,
+// spectrum, and field implementations are intentionally split across files.
+struct SolverState {
+    Real wavelength_um{0.633};
+    Real theta_deg{0.0};
+    Real phi_deg{0.0};
+    int harmonic_count{11};
+    int order_x{0};
+    int order_y{0};
+    bool harmonic_count_mode{true};
+    LatticeTruncation truncation{LatticeTruncation::Circular};
+    Polarization pol{Polarization::TE};
+    Material superstrate{Material::air()};
+    Material substrate{Material::air()};
+    std::vector<LayerSpec> layers;
 };
 
-struct GratingLayer {
-    Material material_ridge;
-    Material material_groove;
-    Real fill_factor{0.5};
-    Real period_um{1.0};
-    Real period_y_um{1.0};
-    Real ridge_offset_um{0.0};
-    Real thickness_um{0.3};
-};
-
-struct AdaptiveTaperedGratingLayer {
-    Material material_ridge;
-    Material material_groove;
-    Real top_fill_factor{0.5};
-    Real bottom_fill_factor{0.5};
-    Real period_um{1.0};
-    Real period_y_um{1.0};
-    Real ridge_offset_um{0.0};
-    Real thickness_um{0.3};
-    Real fill_step_tolerance{0.02};
-    int min_slices{1};
-    int max_slices{256};
-};
-
-struct FillFactorProfilePoint {
-    Real z_fraction{};
-    Real fill_factor{};
-};
-
-struct AdaptiveProfiledGratingLayer {
-    Material material_ridge;
-    Material material_groove;
-    std::vector<FillFactorProfilePoint> fill_profile;
-    Real period_um{1.0};
-    Real period_y_um{1.0};
-    Real ridge_offset_um{0.0};
-    Real thickness_um{0.3};
-    Real fill_step_tolerance{0.02};
-    int min_slices{1};
-    int max_slices{256};
-};
-
-[[nodiscard]] int adaptive_tapered_grating_slice_count(Real top_fill_factor,
-                                                       Real bottom_fill_factor,
-                                                       Real fill_step_tolerance,
-                                                       int min_slices,
-                                                       int max_slices);
-[[nodiscard]] Real adaptive_tapered_grating_midpoint_fill(Real top_fill_factor,
-                                                         Real bottom_fill_factor,
-                                                         int slice,
-                                                         int slices);
-[[nodiscard]] std::vector<GratingLayer> expand_adaptive_tapered_grating_layer(
-    const AdaptiveTaperedGratingLayer& layer);
-[[nodiscard]] int adaptive_profiled_grating_slice_count(
-    const std::vector<FillFactorProfilePoint>& fill_profile,
-    Real fill_step_tolerance,
-    int min_slices,
-    int max_slices);
-[[nodiscard]] Real adaptive_profiled_grating_fill_at(
-    const std::vector<FillFactorProfilePoint>& fill_profile,
-    Real z_fraction);
-[[nodiscard]] std::vector<GratingLayer> expand_adaptive_profiled_grating_layer(
-    const AdaptiveProfiledGratingLayer& layer);
-
-using LayerSpec = std::variant<
-    UniformLayer,
-    GratingLayer,
-    PeriodicLayer2D,
-    PatternedLayer2D,
-    PrecomputedPeriodicLayer2DPtr>;
-
+// Per-order and total diffraction efficiencies for one wavelength/incidence solve.
 struct SpectrumResult {
     std::vector<Real> R_orders;
     std::vector<Real> T_orders;
@@ -107,6 +46,7 @@ struct SpectrumResult {
     int N{};
 };
 
+// Lightweight spectrum result for scans that only need zero-order and totals.
 struct SpectrumTotalsResult {
     int center_idx{};
 
@@ -122,11 +62,13 @@ struct SpectrumTotalsResult {
     int N{};
 };
 
+// Batch request item for angle scans where each angle can use a different polarization.
 struct SpectrumAnglePolarization {
     Real theta_deg{};
     Polarization polarization{Polarization::TE};
 };
 
+// Dense scattering matrix for the retained TE/TM diffraction channels.
 struct SParameterResult {
     Matrix S11;
     Matrix S12;
@@ -141,6 +83,7 @@ struct SParameterResult {
     int N{};
 };
 
+// Coherent zero-order reflection/transmission amplitude matrices.
 struct ZeroOrderAmplitudeResult {
     Matrix R;
     Matrix T;
@@ -152,6 +95,65 @@ struct ZeroOrderAmplitudeResult {
     int N{};
 };
 
+// Result shapers and spectrum runners shared by split implementation files.
+[[nodiscard]] SpectrumResult make_spectrum_result(const PreparedStack& stack,
+                                                  DiffractionResult d,
+                                                  Real wavelength_um,
+                                                  Real theta_deg,
+                                                  Real phi_deg);
+[[nodiscard]] SpectrumTotalsResult make_spectrum_totals_result(const PreparedStack& stack,
+                                                               DiffractionTotals d,
+                                                               Real wavelength_um,
+                                                               Real theta_deg,
+                                                               Real phi_deg);
+[[nodiscard]] ZeroOrderAmplitudeResult make_zero_order_amplitude_result(
+    const PreparedStack& stack,
+    ZeroOrderAmplitudes amplitudes,
+    Real wavelength_um,
+    Real theta_deg,
+    Real phi_deg);
+
+[[nodiscard]] std::vector<SpectrumResult> run_spectrum_batch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<Real>& theta_degs,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
+    std::vector<Polarization> polarizations,
+    int workers);
+
+[[nodiscard]] std::vector<SpectrumResult> run_angle_pol_batch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
+    int workers);
+
+[[nodiscard]] std::vector<SpectrumTotalsResult> run_spectrum_totals_batch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<Real>& theta_degs,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
+    std::vector<Polarization> polarizations,
+    int workers);
+
+[[nodiscard]] std::vector<SpectrumTotalsResult> run_angle_pol_totals_batch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phi_deg,
+    const std::vector<Real>& wavelengths_um,
+    int workers);
+
+// Public facade for configuring an RCWA stack and evaluating spectra, amplitudes,
+// S-parameters, and field planes. Geometry allocation and modal stack preparation
+// live behind the facade in geometry.cpp so new layer types can extend one route.
 class RcwaSolver {
 public:
     RcwaSolver();
@@ -256,14 +258,26 @@ public:
     [[nodiscard]] FieldPlaneResult solve_field_plane(const FieldPlaneRequest& request) const;
 
 private:
-    template <typename Result, typename RunBatch>
+    template <typename Result>
+    [[nodiscard]] std::vector<Result> solve_spectrum_batch_only_with(
+        const std::vector<Real>& wavelengths_um,
+        const std::vector<Polarization>& polarizations,
+        int workers) const;
+
+    template <typename Result>
     [[nodiscard]] std::vector<Result> solve_spectrum_batch_for_angles_with(
         const std::vector<Real>& theta_degs,
         Real phi_deg,
         const std::vector<Real>& wavelengths_um,
         const std::vector<Polarization>& polarizations,
-        int workers,
-        RunBatch&& run_batch) const;
+        int workers) const;
+
+    template <typename Result>
+    [[nodiscard]] std::vector<Result> solve_spectrum_batch_for_angle_polarizations_with(
+        const std::vector<SpectrumAnglePolarization>& requests,
+        Real phi_deg,
+        const std::vector<Real>& wavelengths_um,
+        int workers) const;
 
     [[nodiscard]] SolverState& state();
     [[nodiscard]] const SolverState& state() const;

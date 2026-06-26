@@ -51,4 +51,7 @@ LayerModes compute_periodic_modes(
     Real wavelength_um
 );
 
+void annotate_tensor_fourier_metadata(TensorFourierMatrices& tensors,
+                                      std::size_t harmonic_count);
+
 } // namespace rcwa

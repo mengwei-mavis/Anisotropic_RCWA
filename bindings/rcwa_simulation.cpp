@@ -26,7 +26,7 @@
 #include "rcwa/fourier.hpp"
 #include "rcwa/material.hpp"
 #include "rcwa/pattern.hpp"
-#include "rcwa/rcwa_solver.hpp"
+#include "rcwa/solver.hpp"
 #include "rcwa/types.hpp"
 
 namespace py = pybind11;

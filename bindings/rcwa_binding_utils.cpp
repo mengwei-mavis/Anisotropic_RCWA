@@ -11,8 +11,6 @@
 
 #include <pybind11/complex.h>
 
-#include "rcwa/solver_internal.hpp"
-
 namespace py = pybind11;
 
 namespace rcwa_py {

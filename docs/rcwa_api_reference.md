@@ -31,7 +31,7 @@ FFTW-backed sampled Fourier blocks. Spectrum solves use S-matrix cascading.
 Include the solver header:
 
 ```cpp
-#include "rcwa/rcwa_solver.hpp"
+#include "rcwa/solver.hpp"
 ```
 
 ### Basic Spectrum Solve

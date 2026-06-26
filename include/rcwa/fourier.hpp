@@ -92,6 +92,17 @@ struct TensorFourierMatrices {
     Matrix li_eps_q_zz_inverse{};
     std::array<std::array<Matrix, 3>, 3> li_mu_q{};
     Matrix li_mu_q_zz_inverse{};
+
+    struct Metadata {
+        bool valid{false};
+        std::size_t harmonic_count{};
+        bool factorization_complete{false};
+        bool scalar_epsilon_blocks{false};
+        bool common_scalar_mu_identity{false};
+        Complex common_scalar_mu{};
+        bool diagonal_epsilon_blocks{false};
+    };
+    Metadata metadata{};
 };
 
 TensorFourierMatrices tensor_fourier_matrices_uniform(

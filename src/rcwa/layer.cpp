@@ -7,11 +7,77 @@
 #include <stdexcept>
 #include <vector>
 
-#include "rcwa/solver_internal.hpp"
+#include "rcwa/geometry.hpp"
 
 namespace rcwa {
 
 namespace {
+
+inline constexpr Real matrix_scalar_check_tol =
+#ifdef RCWA_SINGLE_PRECISION
+    Real{1e-5f};
+#else
+    Real{1e-12};
+#endif
+
+bool matrix_is_zero(const Matrix& m, Real tol = matrix_scalar_check_tol) {
+    for (const auto& v : m.data()) {
+        if (std::abs(v) > tol) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool matrix_is_scalar_identity(const Matrix& m,
+                               Complex* value,
+                               Real tol = matrix_scalar_check_tol) {
+    if (m.rows() != m.cols()) {
+        return false;
+    }
+    const std::size_t n = m.rows();
+    const Complex v = n == 0 ? Complex{} : m.data().front();
+    const auto& data = m.data();
+    for (std::size_t r = 0; r < n; ++r) {
+        const std::size_t base = r * n;
+        for (std::size_t c = 0; c < n; ++c) {
+            const Complex expected = (r == c) ? v : Complex{};
+            if (std::abs(data[base + c] - expected) > tol) {
+                return false;
+            }
+        }
+    }
+    if (value != nullptr) {
+        *value = v;
+    }
+    return true;
+}
+
+Complex scalar_mu_from_tensor_blocks(const TensorFourierMatrices& tensors,
+                                     const char* scalar_error,
+                                     const char* common_error,
+                                     const char* diagonal_error) {
+    Complex mu_x{};
+    Complex mu_y{};
+    Complex mu_z{};
+    if (!matrix_is_scalar_identity(tensors.mu[0][0], &mu_x) ||
+        !matrix_is_scalar_identity(tensors.mu[1][1], &mu_y) ||
+        !matrix_is_scalar_identity(tensors.mu[2][2], &mu_z)) {
+        throw std::runtime_error(scalar_error);
+    }
+    if (std::abs(mu_x - mu_y) > matrix_scalar_check_tol ||
+        std::abs(mu_x - mu_z) > matrix_scalar_check_tol) {
+        throw std::runtime_error(common_error);
+    }
+    for (std::size_t r = 0; r < 3; ++r) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            if (r != c && !matrix_is_zero(tensors.mu[r][c])) {
+                throw std::runtime_error(diagonal_error);
+            }
+        }
+    }
+    return mu_x;
+}
 
 Matrix block4(const Matrix& a00, const Matrix& a01, const Matrix& a02, const Matrix& a03,
               const Matrix& a10, const Matrix& a11, const Matrix& a12, const Matrix& a13,
@@ -314,7 +380,8 @@ bool tensor_epsilon_blocks_are_scalar_material(const TensorFourierMatrices& tens
     return true;
 }
 
-bool tensor_mu_blocks_are_common_scalar_identity(const TensorFourierMatrices& tensors) {
+bool tensor_mu_blocks_are_common_scalar_identity(const TensorFourierMatrices& tensors,
+                                                Complex* common_mu = nullptr) {
     Complex mu_x{};
     Complex mu_y{};
     Complex mu_z{};
@@ -333,6 +400,9 @@ bool tensor_mu_blocks_are_common_scalar_identity(const TensorFourierMatrices& te
                 return false;
             }
         }
+    }
+    if (common_mu != nullptr) {
+        *common_mu = mu_x;
     }
     return true;
 }
@@ -412,7 +482,17 @@ bool diagonal_epsilon_blocks_support_reduced_modes(const TensorFourierMatrices& 
     return true;
 }
 
-Complex periodic_scalar_mu_from_tensor_blocks(const TensorFourierMatrices& tensors) {
+bool tensor_metadata_valid_for(const TensorFourierMatrices& tensors, std::size_t N) {
+    return tensors.metadata.valid && tensors.metadata.harmonic_count == N;
+}
+
+Complex periodic_scalar_mu_from_tensor_blocks(const TensorFourierMatrices& tensors,
+                                              std::size_t harmonic_count) {
+    if (tensor_metadata_valid_for(tensors, harmonic_count) &&
+        tensors.metadata.factorization_complete &&
+        tensors.metadata.common_scalar_mu_identity) {
+        return tensors.metadata.common_scalar_mu;
+    }
     return scalar_mu_from_tensor_blocks(
         tensors,
         "reduced periodic RCWA route requires scalar permeability",
@@ -733,6 +813,25 @@ LayerModes isotropic_uniform_modes(Complex eps_r,
 
 } // namespace
 
+void annotate_tensor_fourier_metadata(TensorFourierMatrices& tensors,
+                                      std::size_t harmonic_count) {
+    tensors.metadata.valid = true;
+    tensors.metadata.harmonic_count = harmonic_count;
+    tensors.metadata.factorization_complete =
+        tensor_q_blocks_complete(tensors.li_eps_q, harmonic_count) &&
+        tensor_q_blocks_complete(tensors.li_mu_q, harmonic_count) &&
+        !inverse_block_needs_completion(tensors.li_eps_q_zz_inverse, harmonic_count) &&
+        !inverse_block_needs_completion(tensors.li_mu_q_zz_inverse, harmonic_count);
+    tensors.metadata.scalar_epsilon_blocks =
+        tensor_epsilon_blocks_are_scalar_material(tensors);
+    Complex common_mu{};
+    tensors.metadata.common_scalar_mu_identity =
+        tensor_mu_blocks_are_common_scalar_identity(tensors, &common_mu);
+    tensors.metadata.common_scalar_mu = common_mu;
+    tensors.metadata.diagonal_epsilon_blocks =
+        diagonal_epsilon_blocks_support_reduced_modes(tensors);
+}
+
 const std::vector<Complex>& propagation_phase(const LayerModes& modes) {
     if (!modes.phase.empty()) {
         return modes.phase;
@@ -806,12 +905,26 @@ LayerModes compute_periodic_modes(
     const Matrix& Ky,
     Real thickness_um,
     Real wavelength_um) {
-    std::optional<TensorFourierMatrices> completed =
-        completed_factorization_if_needed(tensors, Kx.rows());
+    const std::size_t N = Kx.rows();
+    std::optional<TensorFourierMatrices> completed;
+    if (!tensor_metadata_valid_for(tensors, N) ||
+        !tensors.metadata.factorization_complete) {
+        completed = completed_factorization_if_needed(tensors, N);
+    }
     const TensorFourierMatrices& effective = completed ? *completed : tensors;
-    if (tensor_epsilon_blocks_are_scalar_material(effective) &&
-        tensor_mu_blocks_are_common_scalar_identity(effective) &&
-        diagonal_epsilon_blocks_support_reduced_modes(effective)) {
+    const bool use_metadata = !completed &&
+        tensor_metadata_valid_for(effective, N) &&
+        effective.metadata.factorization_complete;
+    const bool scalar_epsilon = use_metadata
+        ? effective.metadata.scalar_epsilon_blocks
+        : tensor_epsilon_blocks_are_scalar_material(effective);
+    const bool common_scalar_mu = use_metadata
+        ? effective.metadata.common_scalar_mu_identity
+        : tensor_mu_blocks_are_common_scalar_identity(effective);
+    const bool diagonal_epsilon = use_metadata
+        ? effective.metadata.diagonal_epsilon_blocks
+        : diagonal_epsilon_blocks_support_reduced_modes(effective);
+    if (scalar_epsilon && common_scalar_mu && diagonal_epsilon) {
         return compute_isotropic_periodic_modes_impl(
             effective, Kx, Ky, thickness_um, wavelength_um);
     }
@@ -830,11 +943,12 @@ static LayerModes compute_isotropic_periodic_modes_impl(
         throw std::invalid_argument("Kx and Ky must be square matrices with equal size");
     }
     validate_tensor_block_size(tensors, N);
-    if (!tensor_epsilon_blocks_are_scalar_material(tensors)) {
+    if (!tensor_metadata_valid_for(tensors, N) &&
+        !tensor_epsilon_blocks_are_scalar_material(tensors)) {
         throw std::invalid_argument(
             "isotropic periodic RCWA route requires scalar epsilon tensor blocks");
     }
-    const Complex mu_r = periodic_scalar_mu_from_tensor_blocks(tensors);
+    const Complex mu_r = periodic_scalar_mu_from_tensor_blocks(tensors, N);
     if (auto reduced = compute_periodic_modes_reduced(
             tensors, Kx, Ky, mu_r, thickness_um, wavelength_um)) {
         return std::move(*reduced);

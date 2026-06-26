@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "rcwa/layer.hpp"
-#include "rcwa/rcwa_solver.hpp"
+#include "rcwa/solver.hpp"
 
 namespace {
 
@@ -2761,6 +2761,22 @@ TEST_CASE("periodic modes handle scalar and tensor epsilon blocks") {
         wavelength_um);
     REQUIRE(scalar_auto.W.rows() == 4 * basis.size());
     REQUIRE(scalar_auto.kind == LayerComputationKind::PatternedRcwa);
+
+    TensorFourierMatrices stale_metadata_tensors = scalar_tensors;
+    stale_metadata_tensors.metadata.valid = true;
+    stale_metadata_tensors.metadata.harmonic_count = basis.size();
+    stale_metadata_tensors.metadata.factorization_complete = false;
+    stale_metadata_tensors.metadata.scalar_epsilon_blocks = true;
+    stale_metadata_tensors.metadata.common_scalar_mu_identity = true;
+    stale_metadata_tensors.metadata.common_scalar_mu = {2.0, 0.0};
+    stale_metadata_tensors.metadata.diagonal_epsilon_blocks = true;
+    const auto stale_metadata_auto = compute_periodic_modes(
+        stale_metadata_tensors,
+        Kx,
+        Ky,
+        0.18,
+        wavelength_um);
+    require_complex_multiset_close(scalar_auto.gamma, stale_metadata_auto.gamma, 1e-10);
 
     std::vector<Tensor3> eps_tensor = eps_scalar;
     Tensor3 anisotropic_eps =

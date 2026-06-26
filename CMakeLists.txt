@@ -22,15 +22,15 @@ rcwa_add_catch2()
 set(RCWA_CORE_SOURCES
     src/rcwa/fourier.cpp
     src/rcwa/material.cpp
-    src/rcwa/material_models.cpp
     src/rcwa/matrix.cpp
 )
 
 set(RCWA_SOLVER_SOURCES
     src/rcwa/field.cpp
+    src/rcwa/geometry.cpp
     src/rcwa/layer.cpp
     src/rcwa/pattern.cpp
-    src/rcwa/rcwa_solver.cpp
+    src/rcwa/solver.cpp
     src/rcwa/smatrix.cpp
     src/rcwa/spectrum.cpp
 )

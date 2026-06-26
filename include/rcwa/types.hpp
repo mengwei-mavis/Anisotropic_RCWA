@@ -1,11 +1,17 @@
 #pragma once
 
+#include <algorithm>
+#include <atomic>
 #include <complex>
 #include <cstddef>
 #include <cmath>
+#include <exception>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace rcwa {
 
@@ -53,6 +59,94 @@ inline std::size_t checked_product(std::size_t a, std::size_t b, const char* con
         throw std::overflow_error(std::string(context) + " count is too large");
     }
     return a * b;
+}
+
+// Shared indexed work scheduler for spectra, fields, and binding utilities.
+inline int bounded_worker_count(int workers, std::size_t jobs) {
+    workers = std::max(workers, 1);
+    if (jobs == 0) {
+        return 1;
+    }
+    if (jobs < static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return std::min(workers, static_cast<int>(jobs));
+    }
+    return workers;
+}
+
+class WorkerErrorState {
+public:
+    void capture_current_exception() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!first_error_) {
+            first_error_ = std::current_exception();
+            has_error_.store(true, std::memory_order_release);
+        }
+    }
+
+    [[nodiscard]] bool has_error() const noexcept {
+        return has_error_.load(std::memory_order_acquire);
+    }
+
+    void rethrow_if_set() const {
+        if (first_error_) {
+            std::rethrow_exception(first_error_);
+        }
+    }
+
+private:
+    std::exception_ptr first_error_;
+    std::atomic<bool> has_error_{false};
+    mutable std::mutex mutex_;
+};
+
+template <typename JobFn>
+void run_indexed_jobs(std::size_t job_count, int workers, JobFn&& job_fn) {
+    if (job_count == 0) {
+        return;
+    }
+
+    const int worker_count = bounded_worker_count(workers, job_count);
+    auto&& fn = job_fn;
+    if (worker_count == 1) {
+        for (std::size_t index = 0; index < job_count; ++index) {
+            fn(index);
+        }
+        return;
+    }
+
+    WorkerErrorState errors;
+    std::atomic<std::size_t> next{0};
+    const std::size_t chunk_size = std::max<std::size_t>(
+        1,
+        job_count / (static_cast<std::size_t>(worker_count) * 8));
+    const auto work = [&] {
+        while (!errors.has_error()) {
+            const std::size_t begin = next.fetch_add(chunk_size, std::memory_order_relaxed);
+            if (begin >= job_count) {
+                break;
+            }
+            const std::size_t end = std::min(job_count, begin + chunk_size);
+            for (std::size_t index = begin; index < end; ++index) {
+                fn(index);
+            }
+        }
+    };
+
+    std::vector<std::thread> pool;
+    pool.reserve(static_cast<std::size_t>(worker_count));
+    for (int worker = 0; worker < worker_count; ++worker) {
+        pool.emplace_back([&] {
+            try {
+                work();
+            } catch (...) {
+                errors.capture_current_exception();
+            }
+        });
+    }
+    for (auto& worker : pool) {
+        worker.join();
+    }
+    errors.rethrow_if_set();
 }
 
 struct Vec2 {

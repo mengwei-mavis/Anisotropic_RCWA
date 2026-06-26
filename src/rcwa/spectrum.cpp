@@ -1,4 +1,4 @@
-#include "rcwa/solver_internal.hpp"
+#include "rcwa/solver.hpp"
 
 #include <cstddef>
 #include <utility>
@@ -112,16 +112,86 @@ private:
     bool has_periodic_layers_{};
 };
 
+[[nodiscard]] const PeriodicTensorCache* cache_ptr_or_null(
+    const PeriodicTensorCache& cache) noexcept {
+    return cache.empty() ? nullptr : &cache;
+}
+
+template <typename Plan>
+void run_cached_jobs(const Plan& plan,
+                     int workers,
+                     const WavelengthCacheScheduler& scheduler,
+                     const PeriodicTensorCache* static_cache) {
+    if (scheduler.should_group_by_wavelength()) {
+        if (scheduler.should_prefetch_caches(workers)) {
+            std::vector<PeriodicTensorCache> caches(plan.wavelength_count());
+            run_indexed_jobs(plan.wavelength_count(), workers, [&](std::size_t wavelength_index) {
+                caches[wavelength_index] =
+                    scheduler.make_cache_for_wavelength(wavelength_index, static_cache);
+            });
+            run_indexed_jobs(plan.job_count(), workers, [&](std::size_t job_index) {
+                const std::size_t wavelength_index = job_index % plan.wavelength_count();
+                plan.solve_flat(job_index, cache_ptr_or_null(caches[wavelength_index]));
+            });
+            return;
+        }
+
+        run_indexed_jobs(plan.wavelength_count(), workers, [&](std::size_t wavelength_index) {
+            PeriodicTensorCache cache =
+                scheduler.make_cache_for_wavelength(wavelength_index, static_cache);
+            plan.solve_wavelength_group(wavelength_index, cache_ptr_or_null(cache));
+        });
+        return;
+    }
+
+    run_indexed_jobs(plan.job_count(), workers, [&](std::size_t job_index) {
+        plan.solve_flat(job_index, static_cache);
+    });
+}
+
+template <typename Plan>
+[[nodiscard]] auto run_spectrum_plan(const Plan& plan, int workers) {
+    using Result = typename Plan::Result;
+    if (plan.empty()) {
+        return std::vector<Result>{};
+    }
+
+    std::vector<Result> out(plan.output_count());
+    plan.bind_output(out);
+
+    const WavelengthCacheScheduler scheduler(
+        plan.builder(),
+        plan.wavelengths(),
+        plan.grouped_axis_size(),
+        plan.job_count());
+    const PeriodicTensorCache static_cache = scheduler.make_static_cache();
+    run_cached_jobs(plan, workers, scheduler, cache_ptr_or_null(static_cache));
+    return out;
+}
+
+template <typename Items, typename Predicate>
+[[nodiscard]] std::size_t find_index(const Items& items, Predicate&& predicate) {
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (predicate(items[i])) {
+            return i;
+        }
+    }
+    return items.size();
+}
+
 template <bool TotalsOnly>
-class SpectrumBatchRunner {
+class AngleSweepPlan {
 public:
-    SpectrumBatchRunner(const StackBuilder& builder,
-                        const Material& superstrate,
-                        const Material& substrate,
-                        const std::vector<Real>& theta_degs,
-                        Real phi_deg,
-                        const std::vector<Real>& wavelengths_um,
-                        std::vector<Polarization> polarizations)
+    using Traits = SpectrumBatchTraits<TotalsOnly>;
+    using Result = typename Traits::Result;
+
+    AngleSweepPlan(const StackBuilder& builder,
+                   const Material& superstrate,
+                   const Material& substrate,
+                   const std::vector<Real>& theta_degs,
+                   Real phi_deg,
+                   const std::vector<Real>& wavelengths_um,
+                   std::vector<Polarization> polarizations)
         : builder_(builder),
           superstrate_(superstrate),
           substrate_(substrate),
@@ -130,47 +200,44 @@ public:
           wavelengths_um_(wavelengths_um),
           polarizations_(std::move(polarizations)) {}
 
-    [[nodiscard]] std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result> run(
-        int workers) const {
-        if (theta_degs_.empty() || wavelengths_um_.empty()) {
-            return {};
-        }
-
-        const std::size_t jobs = job_count();
-        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result> out(
-            checked_product(jobs, polarizations_.size(), "spectrum result"));
-
-        const WavelengthCacheScheduler scheduler(
-            builder_,
-            wavelengths_um_,
-            theta_degs_.size(),
-            jobs);
-        const PeriodicTensorCache static_cache = scheduler.make_static_cache();
-        const PeriodicTensorCache* static_cache_ptr =
-            static_cache.empty() ? nullptr : &static_cache;
-        if (scheduler.should_group_by_wavelength()) {
-            if (scheduler.should_prefetch_caches(workers)) {
-                run_cached_flat_jobs(workers, scheduler, static_cache_ptr, out);
-                return out;
-            }
-            run_wavelength_grouped_jobs(workers, scheduler, static_cache_ptr, out);
-            return out;
-        }
-
-        run_flat_jobs(workers, static_cache_ptr, out);
-        return out;
+    [[nodiscard]] bool empty() const {
+        return theta_degs_.empty() || wavelengths_um_.empty();
     }
 
-private:
+    [[nodiscard]] const StackBuilder& builder() const { return builder_; }
+    [[nodiscard]] const std::vector<Real>& wavelengths() const { return wavelengths_um_; }
+    [[nodiscard]] std::size_t wavelength_count() const { return wavelengths_um_.size(); }
+    [[nodiscard]] std::size_t grouped_axis_size() const { return theta_degs_.size(); }
     [[nodiscard]] std::size_t job_count() const {
         return checked_product(theta_degs_.size(), wavelengths_um_.size(), "spectrum job");
     }
+    [[nodiscard]] std::size_t output_count() const {
+        return checked_product(job_count(), polarizations_.size(), "spectrum result");
+    }
 
-    void solve_job(std::size_t angle_index,
+    void bind_output(std::vector<Result>& out) const {
+        out_ = &out;
+    }
+
+    void solve_flat(std::size_t job_index, const PeriodicTensorCache* periodic_cache) const {
+        const std::size_t angle_index = job_index / wavelengths_um_.size();
+        const std::size_t wavelength_index = job_index % wavelengths_um_.size();
+        solve_one(angle_index, wavelength_index, job_index, periodic_cache);
+    }
+
+    void solve_wavelength_group(std::size_t wavelength_index,
+                                const PeriodicTensorCache* periodic_cache) const {
+        for (std::size_t angle_index = 0; angle_index < theta_degs_.size(); ++angle_index) {
+            const std::size_t job_index = angle_index * wavelengths_um_.size() + wavelength_index;
+            solve_one(angle_index, wavelength_index, job_index, periodic_cache);
+        }
+    }
+
+private:
+    void solve_one(std::size_t angle_index,
                    std::size_t wavelength_index,
-                   const PeriodicTensorCache* periodic_cache,
-                   std::size_t result_job_index,
-                   std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
+                   std::size_t job_index,
+                   const PeriodicTensorCache* periodic_cache) const {
         const Real theta_deg = theta_degs_[angle_index];
         const Real wavelength_um = wavelengths_um_[wavelength_index];
         PreparedStack stack = builder_.prepare(
@@ -180,63 +247,16 @@ private:
             superstrate_,
             substrate_,
             periodic_cache);
-        auto diffraction = SpectrumBatchTraits<TotalsOnly>::compute(stack, polarizations_);
-        const std::size_t offset = result_job_index * polarizations_.size();
+        auto diffraction = Traits::compute(stack, polarizations_);
+        const std::size_t offset = job_index * polarizations_.size();
         for (std::size_t pol_index = 0; pol_index < diffraction.size(); ++pol_index) {
-            out[offset + pol_index] = SpectrumBatchTraits<TotalsOnly>::make(
+            (*out_)[offset + pol_index] = Traits::make(
                 stack,
                 std::move(diffraction[pol_index]),
                 wavelength_um,
                 theta_deg,
                 phi_deg_);
         }
-    }
-
-    void run_flat_jobs(int workers,
-                       const PeriodicTensorCache* static_cache,
-                       std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
-        run_indexed_jobs(job_count(), workers, [&](std::size_t index) {
-            const std::size_t angle_index = index / wavelengths_um_.size();
-            const std::size_t wavelength_index = index % wavelengths_um_.size();
-            solve_job(angle_index, wavelength_index, static_cache, index, out);
-        });
-    }
-
-    void run_cached_flat_jobs(
-        int workers,
-        const WavelengthCacheScheduler& scheduler,
-        const PeriodicTensorCache* static_cache,
-        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
-        std::vector<PeriodicTensorCache> caches(wavelengths_um_.size());
-        run_indexed_jobs(wavelengths_um_.size(), workers, [&](std::size_t wavelength_index) {
-            caches[wavelength_index] =
-                scheduler.make_cache_for_wavelength(wavelength_index, static_cache);
-        });
-        run_indexed_jobs(job_count(), workers, [&](std::size_t index) {
-            const std::size_t angle_index = index / wavelengths_um_.size();
-            const std::size_t wavelength_index = index % wavelengths_um_.size();
-            const PeriodicTensorCache* cache_ptr = caches[wavelength_index].empty()
-                ? nullptr
-                : &caches[wavelength_index];
-            solve_job(angle_index, wavelength_index, cache_ptr, index, out);
-        });
-    }
-
-    void run_wavelength_grouped_jobs(
-        int workers,
-        const WavelengthCacheScheduler& scheduler,
-        const PeriodicTensorCache* static_cache,
-        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
-        run_indexed_jobs(wavelengths_um_.size(), workers, [&](std::size_t wavelength_index) {
-            PeriodicTensorCache cache =
-                scheduler.make_cache_for_wavelength(wavelength_index, static_cache);
-            const PeriodicTensorCache* cache_ptr = cache.empty() ? nullptr : &cache;
-            for (std::size_t angle_index = 0; angle_index < theta_degs_.size(); ++angle_index) {
-                const std::size_t result_job_index =
-                    angle_index * wavelengths_um_.size() + wavelength_index;
-                solve_job(angle_index, wavelength_index, cache_ptr, result_job_index, out);
-            }
-        });
     }
 
     const StackBuilder& builder_;
@@ -246,18 +266,27 @@ private:
     Real phi_deg_{};
     const std::vector<Real>& wavelengths_um_;
     std::vector<Polarization> polarizations_;
+    mutable std::vector<Result>* out_{};
 };
 
 template <bool TotalsOnly>
-class AnglePolBatchRunner {
+class AnglePolarizationPlan {
 public:
-    AnglePolBatchRunner(
-        const StackBuilder& builder,
-        const Material& superstrate,
-        const Material& substrate,
-        const std::vector<SpectrumAnglePolarization>& requests,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um)
+    using Traits = SpectrumBatchTraits<TotalsOnly>;
+    using Result = typename Traits::Result;
+
+    struct AngleGroup {
+        Real theta_deg{};
+        std::vector<Polarization> polarizations;
+        std::vector<std::vector<std::size_t>> request_indices_by_pol;
+    };
+
+    AnglePolarizationPlan(const StackBuilder& builder,
+                          const Material& superstrate,
+                          const Material& substrate,
+                          const std::vector<SpectrumAnglePolarization>& requests,
+                          Real phi_deg,
+                          const std::vector<Real>& wavelengths_um)
         : builder_(builder),
           superstrate_(superstrate),
           substrate_(substrate),
@@ -266,79 +295,60 @@ public:
           phi_deg_(phi_deg),
           wavelengths_um_(wavelengths_um) {}
 
-    [[nodiscard]] std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result> run(
-        int workers) const {
-        if (request_count_ == 0 || wavelengths_um_.empty()) {
-            return {};
+    [[nodiscard]] bool empty() const {
+        return request_count_ == 0 || wavelengths_um_.empty();
+    }
+
+    [[nodiscard]] const StackBuilder& builder() const { return builder_; }
+    [[nodiscard]] const std::vector<Real>& wavelengths() const { return wavelengths_um_; }
+    [[nodiscard]] std::size_t wavelength_count() const { return wavelengths_um_.size(); }
+    [[nodiscard]] std::size_t grouped_axis_size() const { return groups_.size(); }
+    [[nodiscard]] std::size_t job_count() const {
+        return checked_product(groups_.size(), wavelengths_um_.size(), "spectrum pair job");
+    }
+    [[nodiscard]] std::size_t output_count() const {
+        return checked_product(
+            request_count_,
+            wavelengths_um_.size(),
+            "spectrum pair result");
+    }
+
+    void bind_output(std::vector<Result>& out) const {
+        out_ = &out;
+    }
+
+    void solve_flat(std::size_t job_index, const PeriodicTensorCache* periodic_cache) const {
+        solve_one(
+            job_index / wavelengths_um_.size(),
+            job_index % wavelengths_um_.size(),
+            periodic_cache);
+    }
+
+    void solve_wavelength_group(std::size_t wavelength_index,
+                                const PeriodicTensorCache* periodic_cache) const {
+        for (std::size_t group_index = 0; group_index < groups_.size(); ++group_index) {
+            solve_one(group_index, wavelength_index, periodic_cache);
         }
-
-        const std::size_t jobs = job_count();
-        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result> out(
-            checked_product(request_count_, wavelengths_um_.size(), "spectrum pair result"));
-
-        const WavelengthCacheScheduler scheduler(
-            builder_,
-            wavelengths_um_,
-            groups_.size(),
-            jobs);
-        const PeriodicTensorCache static_cache = scheduler.make_static_cache();
-        const PeriodicTensorCache* static_cache_ptr =
-            static_cache.empty() ? nullptr : &static_cache;
-        if (scheduler.should_group_by_wavelength()) {
-            if (scheduler.should_prefetch_caches(workers)) {
-                run_cached_flat_jobs(workers, scheduler, static_cache_ptr, out);
-                return out;
-            }
-            run_wavelength_grouped_jobs(workers, scheduler, static_cache_ptr, out);
-            return out;
-        }
-
-        run_flat_jobs(workers, static_cache_ptr, out);
-        return out;
     }
 
 private:
-    struct AngleGroup {
-        Real theta_deg{};
-        std::vector<Polarization> polarizations;
-        std::vector<std::vector<std::size_t>> request_indices_by_pol;
-    };
-
-    [[nodiscard]] static std::size_t find_group(const std::vector<AngleGroup>& groups,
-                                                Real theta_deg) {
-        for (std::size_t i = 0; i < groups.size(); ++i) {
-            if (groups[i].theta_deg == theta_deg) {
-                return i;
-            }
-        }
-        return groups.size();
-    }
-
-    [[nodiscard]] static std::size_t find_polarization(const std::vector<Polarization>& pols,
-                                                       Polarization pol) {
-        for (std::size_t i = 0; i < pols.size(); ++i) {
-            if (pols[i] == pol) {
-                return i;
-            }
-        }
-        return pols.size();
-    }
-
     [[nodiscard]] static std::vector<AngleGroup> make_groups(
         const std::vector<SpectrumAnglePolarization>& requests) {
         std::vector<AngleGroup> groups;
         groups.reserve(requests.size());
         for (std::size_t request_index = 0; request_index < requests.size(); ++request_index) {
             const auto& request = requests[request_index];
-            std::size_t group_index = find_group(groups, request.theta_deg);
+            const std::size_t group_index = find_index(
+                groups,
+                [&](const AngleGroup& group) { return group.theta_deg == request.theta_deg; });
             if (group_index == groups.size()) {
-                AngleGroup group;
-                group.theta_deg = request.theta_deg;
-                groups.push_back(std::move(group));
+                groups.push_back(AngleGroup{request.theta_deg});
             }
 
             AngleGroup& group = groups[group_index];
-            std::size_t pol_index = find_polarization(group.polarizations, request.polarization);
+            const std::size_t pol_index = find_index(
+                group.polarizations,
+                [&](Polarization pol) { return pol == request.polarization; });
             if (pol_index == group.polarizations.size()) {
                 group.polarizations.push_back(request.polarization);
                 group.request_indices_by_pol.emplace_back();
@@ -348,14 +358,9 @@ private:
         return groups;
     }
 
-    [[nodiscard]] std::size_t job_count() const {
-        return checked_product(groups_.size(), wavelengths_um_.size(), "spectrum pair job");
-    }
-
-    void solve_job(std::size_t group_index,
+    void solve_one(std::size_t group_index,
                    std::size_t wavelength_index,
-                   const PeriodicTensorCache* periodic_cache,
-                   std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
+                   const PeriodicTensorCache* periodic_cache) const {
         const AngleGroup& group = groups_[group_index];
         const Real wavelength_um = wavelengths_um_[wavelength_index];
         PreparedStack stack = builder_.prepare(
@@ -365,64 +370,18 @@ private:
             superstrate_,
             substrate_,
             periodic_cache);
-        auto diffraction = SpectrumBatchTraits<TotalsOnly>::compute(stack, group.polarizations);
+        auto diffraction = Traits::compute(stack, group.polarizations);
         for (std::size_t pol_index = 0; pol_index < diffraction.size(); ++pol_index) {
-            auto result = SpectrumBatchTraits<TotalsOnly>::make(
+            auto result = Traits::make(
                 stack,
                 std::move(diffraction[pol_index]),
                 wavelength_um,
                 group.theta_deg,
                 phi_deg_);
             for (std::size_t request_index : group.request_indices_by_pol[pol_index]) {
-                out[request_index * wavelengths_um_.size() + wavelength_index] = result;
+                (*out_)[request_index * wavelengths_um_.size() + wavelength_index] = result;
             }
         }
-    }
-
-    void run_flat_jobs(
-        int workers,
-        const PeriodicTensorCache* static_cache,
-        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
-        run_indexed_jobs(job_count(), workers, [&](std::size_t index) {
-            const std::size_t group_index = index / wavelengths_um_.size();
-            const std::size_t wavelength_index = index % wavelengths_um_.size();
-            solve_job(group_index, wavelength_index, static_cache, out);
-        });
-    }
-
-    void run_cached_flat_jobs(
-        int workers,
-        const WavelengthCacheScheduler& scheduler,
-        const PeriodicTensorCache* static_cache,
-        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
-        std::vector<PeriodicTensorCache> caches(wavelengths_um_.size());
-        run_indexed_jobs(wavelengths_um_.size(), workers, [&](std::size_t wavelength_index) {
-            caches[wavelength_index] =
-                scheduler.make_cache_for_wavelength(wavelength_index, static_cache);
-        });
-        run_indexed_jobs(job_count(), workers, [&](std::size_t index) {
-            const std::size_t group_index = index / wavelengths_um_.size();
-            const std::size_t wavelength_index = index % wavelengths_um_.size();
-            const PeriodicTensorCache* cache_ptr = caches[wavelength_index].empty()
-                ? nullptr
-                : &caches[wavelength_index];
-            solve_job(group_index, wavelength_index, cache_ptr, out);
-        });
-    }
-
-    void run_wavelength_grouped_jobs(
-        int workers,
-        const WavelengthCacheScheduler& scheduler,
-        const PeriodicTensorCache* static_cache,
-        std::vector<typename SpectrumBatchTraits<TotalsOnly>::Result>& out) const {
-        run_indexed_jobs(wavelengths_um_.size(), workers, [&](std::size_t wavelength_index) {
-            PeriodicTensorCache cache =
-                scheduler.make_cache_for_wavelength(wavelength_index, static_cache);
-            const PeriodicTensorCache* cache_ptr = cache.empty() ? nullptr : &cache;
-            for (std::size_t group_index = 0; group_index < groups_.size(); ++group_index) {
-                solve_job(group_index, wavelength_index, cache_ptr, out);
-            }
-        });
     }
 
     const StackBuilder& builder_;
@@ -432,6 +391,7 @@ private:
     std::vector<AngleGroup> groups_;
     Real phi_deg_{};
     const std::vector<Real>& wavelengths_um_;
+    mutable std::vector<Result>* out_{};
 };
 
 } // namespace
@@ -445,15 +405,16 @@ std::vector<SpectrumResult> run_spectrum_batch(
     const std::vector<Real>& wavelengths_um,
     std::vector<Polarization> polarizations,
     int workers) {
-    return SpectrumBatchRunner<false>(
-        builder,
-        superstrate,
-        substrate,
-        theta_degs,
-        phi_deg,
-        wavelengths_um,
-        std::move(polarizations))
-        .run(workers);
+    return run_spectrum_plan(
+        AngleSweepPlan<false>(
+            builder,
+            superstrate,
+            substrate,
+            theta_degs,
+            phi_deg,
+            wavelengths_um,
+            std::move(polarizations)),
+        workers);
 }
 
 std::vector<SpectrumResult> run_angle_pol_batch(
@@ -464,14 +425,15 @@ std::vector<SpectrumResult> run_angle_pol_batch(
     Real phi_deg,
     const std::vector<Real>& wavelengths_um,
     int workers) {
-    return AnglePolBatchRunner<false>(
-        builder,
-        superstrate,
-        substrate,
-        requests,
-        phi_deg,
-        wavelengths_um)
-        .run(workers);
+    return run_spectrum_plan(
+        AnglePolarizationPlan<false>(
+            builder,
+            superstrate,
+            substrate,
+            requests,
+            phi_deg,
+            wavelengths_um),
+        workers);
 }
 
 std::vector<SpectrumTotalsResult> run_spectrum_totals_batch(
@@ -483,15 +445,16 @@ std::vector<SpectrumTotalsResult> run_spectrum_totals_batch(
     const std::vector<Real>& wavelengths_um,
     std::vector<Polarization> polarizations,
     int workers) {
-    return SpectrumBatchRunner<true>(
-        builder,
-        superstrate,
-        substrate,
-        theta_degs,
-        phi_deg,
-        wavelengths_um,
-        std::move(polarizations))
-        .run(workers);
+    return run_spectrum_plan(
+        AngleSweepPlan<true>(
+            builder,
+            superstrate,
+            substrate,
+            theta_degs,
+            phi_deg,
+            wavelengths_um,
+            std::move(polarizations)),
+        workers);
 }
 
 std::vector<SpectrumTotalsResult> run_angle_pol_totals_batch(
@@ -502,14 +465,15 @@ std::vector<SpectrumTotalsResult> run_angle_pol_totals_batch(
     Real phi_deg,
     const std::vector<Real>& wavelengths_um,
     int workers) {
-    return AnglePolBatchRunner<true>(
-        builder,
-        superstrate,
-        substrate,
-        requests,
-        phi_deg,
-        wavelengths_um)
-        .run(workers);
+    return run_spectrum_plan(
+        AnglePolarizationPlan<true>(
+            builder,
+            superstrate,
+            substrate,
+            requests,
+            phi_deg,
+            wavelengths_um),
+        workers);
 }
 
 } // namespace rcwa
