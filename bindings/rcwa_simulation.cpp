@@ -99,6 +99,7 @@ struct Layer {
     int sample_count_x{};
     int sample_count_y{};
     mutable std::shared_ptr<const rcwa::PrecomputedPeriodicLayer2D> cached_precomputed;
+    mutable std::shared_ptr<const rcwa::PatternedLayer2DGeometryCache> cached_geometry;
     mutable std::set<std::string> cached_material_dependencies;
     mutable std::mutex cache_mutex;
 
@@ -142,6 +143,7 @@ struct Layer {
           sample_count_x(other.sample_count_x),
           sample_count_y(other.sample_count_y),
           cached_precomputed(other.cached_precomputed),
+          cached_geometry(other.cached_geometry),
           cached_material_dependencies(other.cached_material_dependencies) {}
 
     Layer& operator=(const Layer& other) {
@@ -162,6 +164,7 @@ struct Layer {
         sample_count_x = other.sample_count_x;
         sample_count_y = other.sample_count_y;
         cached_precomputed = other.cached_precomputed;
+        cached_geometry = other.cached_geometry;
         cached_material_dependencies = other.cached_material_dependencies;
         return *this;
     }
@@ -180,6 +183,7 @@ struct Layer {
           sample_count_x(other.sample_count_x),
           sample_count_y(other.sample_count_y),
           cached_precomputed(std::move(other.cached_precomputed)),
+          cached_geometry(std::move(other.cached_geometry)),
           cached_material_dependencies(std::move(other.cached_material_dependencies)) {}
 
     Layer& operator=(Layer&& other) noexcept {
@@ -200,6 +204,7 @@ struct Layer {
         sample_count_x = other.sample_count_x;
         sample_count_y = other.sample_count_y;
         cached_precomputed = std::move(other.cached_precomputed);
+        cached_geometry = std::move(other.cached_geometry);
         cached_material_dependencies = std::move(other.cached_material_dependencies);
         return *this;
     }
@@ -418,6 +423,7 @@ public:
         target.sample_count_x = sample_count_x;
         target.sample_count_y = sample_count_y;
         target.cached_precomputed.reset();
+        target.cached_geometry.reset();
         target.cached_material_dependencies.clear();
     }
 
@@ -531,6 +537,7 @@ public:
         region.radius = radius;
         target.regions.push_back(std::move(region));
         target.cached_precomputed.reset();
+        target.cached_geometry.reset();
         target.cached_material_dependencies.clear();
     }
 
@@ -553,6 +560,7 @@ public:
         region.halfwidth_y = hw.second;
         target.regions.push_back(std::move(region));
         target.cached_precomputed.reset();
+        target.cached_geometry.reset();
         target.cached_material_dependencies.clear();
     }
 
@@ -576,6 +584,7 @@ public:
         }
         target.regions.push_back(std::move(region));
         target.cached_precomputed.reset();
+        target.cached_geometry.reset();
         target.cached_material_dependencies.clear();
     }
 
@@ -593,6 +602,7 @@ public:
         region.vertices = vertices;
         target.regions.push_back(std::move(region));
         target.cached_precomputed.reset();
+        target.cached_geometry.reset();
         target.cached_material_dependencies.clear();
     }
 
@@ -1634,6 +1644,7 @@ private:
     void clear_cached_layers() {
         for (auto& layer : layers_) {
             layer.cached_precomputed.reset();
+            layer.cached_geometry.reset();
             layer.cached_material_dependencies.clear();
         }
     }
@@ -1734,7 +1745,40 @@ private:
         return out;
     }
 
-    rcwa::PatternedLayer2D patterned_layer(const Layer& layer) const {
+    bool patterned_layer_has_tensor_boundary(const rcwa::PatternedLayer2D& layer,
+                                             Real wavelength_um) const {
+        const auto [background_eps, background_mu] = layer.background.tensors(wavelength_um);
+        if (!rcwa::tensor_is_scalar(background_eps) || !rcwa::tensor_is_scalar(background_mu)) {
+            return true;
+        }
+        for (const auto& region : layer.regions) {
+            const auto [eps, mu] = region.material.tensors(wavelength_um);
+            if (!rcwa::tensor_is_scalar(eps) || !rcwa::tensor_is_scalar(mu)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::shared_ptr<const rcwa::PatternedLayer2DGeometryCache> patterned_geometry_cache(
+        const Layer& layer,
+        const rcwa::PatternedLayer2D& patterned,
+        Real wavelength_um) const {
+        std::lock_guard<std::mutex> lock(layer.cache_mutex);
+        if (!layer.cached_geometry) {
+            layer.cached_geometry =
+                std::make_shared<const rcwa::PatternedLayer2DGeometryCache>(
+                    rcwa::precompute_patterned_layer_2d_geometry(
+                        patterned,
+                        harmonic_basis(),
+                        wavelength_um));
+        }
+        return layer.cached_geometry;
+    }
+
+    rcwa::PatternedLayer2D patterned_layer(const Layer& layer,
+                                           bool attach_geometry_cache = false,
+                                           Real wavelength_um = Real{1.0}) const {
         rcwa::PatternedLayer2D out;
         out.background = require_material(layer.background);
         out.period_x_um = period_x_um_;
@@ -1750,6 +1794,10 @@ private:
         out.regions.reserve(layer.regions.size());
         for (const auto& region : layer.regions) {
             out.regions.push_back(pattern_region_from_region(region));
+        }
+        if (attach_geometry_cache &&
+            (out.regions.size() > 1 || patterned_layer_has_tensor_boundary(out, wavelength_um))) {
+            out.geometry_cache = patterned_geometry_cache(layer, out, wavelength_um);
         }
         return out;
     }
@@ -1833,7 +1881,7 @@ private:
                 solver.add_uniform_layer(require_material(layer.background), layer.thickness_um);
             } else if (defer_dispersive_patterned_layers &&
                        layer_depends_on_dispersive_material(layer)) {
-                solver.add_patterned_layer_2d(patterned_layer(layer));
+                solver.add_patterned_layer_2d(patterned_layer(layer, true, wavelength_um));
             } else {
                 solver.add_precomputed_periodic_layer_2d(precompute_layer(layer, wavelength_um));
             }

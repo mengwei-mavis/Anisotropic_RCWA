@@ -6,6 +6,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -2689,6 +2690,112 @@ TEST_CASE("sampled patterned library supports composed polygon-style shapes") {
     REQUIRE(std::isfinite(result.R_total));
     REQUIRE(std::isfinite(result.T_total));
     REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-4));
+}
+
+TEST_CASE("patterned 2D geometry cache matches sampled tensor construction") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    Tensor3 eps_tensor = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    eps_tensor(0, 1) = {0.04, 0.01};
+    eps_tensor(1, 0) = {0.04, -0.01};
+    const Material anisotropic = Material::anisotropic("anisotropic", eps_tensor);
+    const Material dielectric = Material::constant("dielectric", {3.1, 0.2});
+
+    PatternedLayer2D direct;
+    direct.background = air;
+    direct.period_x_um = 1.3;
+    direct.period_y_um = 1.1;
+    direct.thickness_um = 0.18;
+    direct.sample_count_x = 17;
+    direct.sample_count_y = 15;
+    direct.prefer_analytic = false;
+    direct.regions.push_back(PatternRegion::circle(anisotropic, {-0.12, 0.06}, 0.24));
+    direct.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.18, -0.08},
+        27.0,
+        {0.18, 0.10}));
+
+    const auto basis = make_harmonic_basis_orders(1, 1, LatticeTruncation::Circular);
+    const Real wavelength_um = 0.91;
+    const TensorFourierMatrices expected =
+        tensor_fourier_matrices_patterned_layer_2d(direct, basis, wavelength_um);
+
+    PatternedLayer2D cached = direct;
+    cached.geometry_cache = std::make_shared<const PatternedLayer2DGeometryCache>(
+        precompute_patterned_layer_2d_geometry(direct, basis, wavelength_um));
+    const TensorFourierMatrices actual =
+        tensor_fourier_matrices_patterned_layer_2d(cached, basis, wavelength_um);
+
+    for (std::size_t r = 0; r < 3; ++r) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            require_matrix_close(actual.eps[r][c], expected.eps[r][c], 1e-12);
+            require_matrix_close(actual.mu[r][c], expected.mu[r][c], 1e-12);
+            require_matrix_close(actual.li_eps_q[r][c], expected.li_eps_q[r][c], 1e-12);
+            require_matrix_close(actual.li_mu_q[r][c], expected.li_mu_q[r][c], 1e-12);
+        }
+    }
+    require_matrix_close(actual.li_eps_q_zz_inverse, expected.li_eps_q_zz_inverse, 1e-12);
+    require_matrix_close(actual.li_mu_q_zz_inverse, expected.li_mu_q_zz_inverse, 1e-12);
+}
+
+TEST_CASE("in-plane tensor patterned layers match full tensor mode route") {
+    using namespace rcwa;
+
+    auto eps_tensor = [](Complex exz) {
+        Tensor3 eps = Tensor3::diagonal({4.0, 0.04}, {4.3, 0.03}, {4.8, 0.02});
+        eps(0, 1) = {0.18, 0.12};
+        eps(1, 0) = {-0.18, -0.12};
+        eps(0, 2) = exz;
+        eps(2, 0) = exz;
+        return eps;
+    };
+
+    auto make_layer = [&](Complex exz) {
+        PatternedLayer2D layer;
+        layer.background = Material::anisotropic("background", eps_tensor(exz));
+        layer.period_x_um = 1.25;
+        layer.period_y_um = 1.10;
+        layer.thickness_um = 0.22;
+        layer.sample_count_x = 17;
+        layer.sample_count_y = 17;
+        layer.prefer_analytic = false;
+        Tensor3 region_eps = eps_tensor(exz);
+        region_eps(0, 0) += Complex{1.1, 0.02};
+        region_eps(1, 1) += Complex{0.8, 0.01};
+        layer.regions.push_back(PatternRegion::circle(
+            Material::anisotropic("region", region_eps),
+            {-0.10, 0.05},
+            0.24));
+        return layer;
+    };
+
+    const auto basis = make_harmonic_basis_orders(2, 2, LatticeTruncation::Circular);
+    const Real wavelength_um = 0.92;
+    const Matrix Kx = make_kx_matrix(0.12, wavelength_um / 1.25, basis);
+    const Matrix Ky = make_ky_matrix(0.05, wavelength_um / 1.10, basis);
+
+    auto reduced_tensors =
+        tensor_fourier_matrices_patterned_layer_2d(make_layer({0.0, 0.0}), basis, wavelength_um);
+    auto full_tensors =
+        tensor_fourier_matrices_patterned_layer_2d(make_layer({1e-6, 0.0}), basis, wavelength_um);
+    annotate_tensor_fourier_metadata(reduced_tensors, basis.size());
+    annotate_tensor_fourier_metadata(full_tensors, basis.size());
+    const LayerModes reduced =
+        compute_periodic_modes(reduced_tensors, Kx, Ky, 0.22, wavelength_um);
+    const LayerModes full =
+        compute_periodic_modes(full_tensors, Kx, Ky, 0.22, wavelength_um);
+
+    REQUIRE(reduced.W.rows() == full.W.rows());
+    REQUIRE(reduced.gamma.size() == full.gamma.size());
+    for (const Complex gamma : reduced.gamma) {
+        double nearest = std::numeric_limits<double>::infinity();
+        for (const Complex reference : full.gamma) {
+            nearest = std::min(nearest, std::abs(gamma - reference));
+        }
+        REQUIRE(nearest < 1e-4);
+    }
 }
 
 TEST_CASE("sampled 2D anisotropic patterned layers solve through full tensor route") {

@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -382,6 +384,63 @@ Matrix scalar_identity_matrix(Complex value, std::size_t n) {
 bool complex_close(Complex a, Complex b, Real tol = Real{1e-12}) {
     const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
     return std::abs(a - b) <= tol * scale;
+}
+
+std::uint64_t hash_mix(std::uint64_t seed, std::uint64_t value) {
+    seed ^= value + std::uint64_t{0x9e3779b97f4a7c15} + (seed << 6) + (seed >> 2);
+    return seed;
+}
+
+std::uint64_t hash_real(Real value) {
+    std::uint64_t bits{};
+    std::memcpy(&bits, &value, std::min(sizeof(bits), sizeof(value)));
+    return bits;
+}
+
+std::uint64_t hash_int(std::uint64_t seed, std::uint64_t value) {
+    return hash_mix(seed, value);
+}
+
+std::uint64_t hash_real_value(std::uint64_t seed, Real value) {
+    return hash_mix(seed, hash_real(value));
+}
+
+std::uint64_t pattern_geometry_fingerprint(const PatternedLayer2D& layer,
+                                           int sample_count_x,
+                                           int sample_count_y,
+                                           int coeff_count_x,
+                                           int coeff_count_y) {
+    std::uint64_t seed = std::uint64_t{1469598103934665603};
+    seed = hash_int(seed, static_cast<std::uint64_t>(sample_count_x));
+    seed = hash_int(seed, static_cast<std::uint64_t>(sample_count_y));
+    seed = hash_int(seed, static_cast<std::uint64_t>(coeff_count_x));
+    seed = hash_int(seed, static_cast<std::uint64_t>(coeff_count_y));
+    seed = hash_real_value(seed, layer.period_x_um);
+    seed = hash_real_value(seed, layer.period_y_um);
+    seed = hash_int(seed, static_cast<std::uint64_t>(layer.regions.size()));
+    for (const auto& region : layer.regions) {
+        seed = hash_int(seed, static_cast<std::uint64_t>(region.shape));
+        seed = hash_real_value(seed, region.center.x);
+        seed = hash_real_value(seed, region.center.y);
+        seed = hash_real_value(seed, region.angle_deg);
+        seed = hash_real_value(seed, region.radius_um);
+        seed = hash_real_value(seed, region.halfwidth_x_um);
+        seed = hash_real_value(seed, region.halfwidth_y_um);
+        seed = hash_int(seed, static_cast<std::uint64_t>(region.vertices.size()));
+        for (const auto& vertex : region.vertices) {
+            seed = hash_real_value(seed, vertex.x);
+            seed = hash_real_value(seed, vertex.y);
+        }
+    }
+    return seed;
+}
+
+int patterned_coeff_count_x(const HarmonicBasis& basis) {
+    return 4 * basis.order_x + 1;
+}
+
+int patterned_coeff_count_y(const HarmonicBasis& basis) {
+    return 4 * basis.order_y + 1;
 }
 
 Complex reciprocal_scalar_value(Complex value, const char* context) {
@@ -2062,6 +2121,59 @@ const Material& patterned_material_at(const PatternedLayer2D& layer, Real x, Rea
     return layer.background;
 }
 
+std::size_t patterned_material_slot_at(const PatternedLayer2D& layer, Real x, Real y) {
+    for (std::size_t offset = 0; offset < layer.regions.size(); ++offset) {
+        const std::size_t region_index = layer.regions.size() - 1 - offset;
+        if (point_inside_region(layer.regions[region_index], x, y)) {
+            return region_index + 1;
+        }
+    }
+    return 0;
+}
+
+std::pair<std::vector<Tensor3>, std::vector<Tensor3>> patterned_slot_tensors(
+    const PatternedLayer2D& layer,
+    Real wavelength_um) {
+    std::vector<Tensor3> eps;
+    std::vector<Tensor3> mu;
+    eps.reserve(layer.regions.size() + 1);
+    mu.reserve(layer.regions.size() + 1);
+    const auto [background_eps, background_mu] = layer.background.tensors(wavelength_um);
+    eps.push_back(background_eps);
+    mu.push_back(background_mu);
+    for (const auto& region : layer.regions) {
+        const auto [region_eps, region_mu] = region.material.tensors(wavelength_um);
+        eps.push_back(region_eps);
+        mu.push_back(region_mu);
+    }
+    return {std::move(eps), std::move(mu)};
+}
+
+bool geometry_cache_matches_layer(const PatternedLayer2D& layer,
+                                  const HarmonicBasis& basis,
+                                  Real wavelength_um,
+                                  const PatternedLayer2DGeometryCache& cache) {
+    const int coeff_count_x = patterned_coeff_count_x(basis);
+    const int coeff_count_y = patterned_coeff_count_y(basis);
+    const int recommended = recommended_pattern_sample_count(layer, basis, wavelength_um);
+    const int samples_x = layer.sample_count_x > 0 ? layer.sample_count_x : recommended;
+    const int samples_y = layer.sample_count_y > 0 ? layer.sample_count_y : recommended;
+    return cache.material_slot_count == layer.regions.size() + 1 &&
+           cache.sample_count_x == samples_x &&
+           cache.sample_count_y == samples_y &&
+           cache.coeff_count_x == coeff_count_x &&
+           cache.coeff_count_y == coeff_count_y &&
+           cache.sample_material_indices.size() ==
+               checked_pattern_sample_total(cache.sample_count_x, cache.sample_count_y) &&
+           cache.material_indicator_coeffs.size() == cache.material_slot_count &&
+           cache.geometry_fingerprint == pattern_geometry_fingerprint(
+               layer,
+               cache.sample_count_x,
+               cache.sample_count_y,
+               coeff_count_x,
+               coeff_count_y);
+}
+
 PeriodicLayer2D sample_patterned_layer_2d_with_counts(const PatternedLayer2D& layer,
                                                       int samples_x,
                                                       int samples_y) {
@@ -2136,6 +2248,90 @@ TensorFourierMatrices sampled_patterned_layer_tensors(const PatternedLayer2D& la
         samples_x,
         samples_y,
         basis);
+}
+
+TensorFourierMatrices cached_sampled_patterned_layer_tensors(
+    const PatternedLayer2D& layer,
+    const HarmonicBasis& basis,
+    Real wavelength_um,
+    const PatternedLayer2DGeometryCache& cache) {
+    if (!geometry_cache_matches_layer(layer, basis, wavelength_um, cache)) {
+        return sampled_patterned_layer_tensors(layer, basis, wavelength_um);
+    }
+    auto [eps_by_slot, mu_by_slot] = patterned_slot_tensors(layer, wavelength_um);
+    return tensor_fourier_matrices_from_indexed_samples_2d(
+        eps_by_slot,
+        mu_by_slot,
+        cache.sample_material_indices,
+        cache.material_indicator_coeffs,
+        cache.sample_count_x,
+        cache.sample_count_y,
+        cache.coeff_count_x,
+        cache.coeff_count_y,
+        basis);
+}
+
+PatternedLayer2DGeometryCache precompute_patterned_layer_2d_geometry(
+    const PatternedLayer2D& layer,
+    const HarmonicBasis& basis,
+    Real wavelength_um) {
+    require_positive(layer.period_x_um, "patterned layer period_x");
+    require_positive(layer.period_y_um, "patterned layer period_y");
+    if (!std::isfinite(layer.thickness_um) || layer.thickness_um < Real{0.0}) {
+        throw std::invalid_argument("patterned layer thickness must be finite and non-negative");
+    }
+    for (const auto& region : layer.regions) {
+        validate_region(region);
+    }
+
+    const int recommended = recommended_pattern_sample_count(layer, basis, wavelength_um);
+    const int samples_x = layer.sample_count_x > 0 ? layer.sample_count_x : recommended;
+    const int samples_y = layer.sample_count_y > 0 ? layer.sample_count_y : recommended;
+    const auto sample_total = checked_pattern_sample_total(samples_x, samples_y);
+    const int coeff_count_x = patterned_coeff_count_x(basis);
+    const int coeff_count_y = patterned_coeff_count_y(basis);
+    const auto coeff_total = static_cast<std::size_t>(coeff_count_x) *
+        static_cast<std::size_t>(coeff_count_y);
+
+    PatternedLayer2DGeometryCache cache;
+    cache.material_slot_count = layer.regions.size() + 1;
+    cache.sample_count_x = samples_x;
+    cache.sample_count_y = samples_y;
+    cache.coeff_count_x = coeff_count_x;
+    cache.coeff_count_y = coeff_count_y;
+    cache.geometry_fingerprint =
+        pattern_geometry_fingerprint(layer, samples_x, samples_y, coeff_count_x, coeff_count_y);
+    cache.sample_material_indices.reserve(sample_total);
+
+    for (int iy = 0; iy < samples_y; ++iy) {
+        const Real y = ((iy + Real{0.5}) / samples_y - Real{0.5}) * layer.period_y_um;
+        for (int ix = 0; ix < samples_x; ++ix) {
+            const Real x = ((ix + Real{0.5}) / samples_x - Real{0.5}) * layer.period_x_um;
+            cache.sample_material_indices.push_back(patterned_material_slot_at(layer, x, y));
+        }
+    }
+
+    cache.material_indicator_coeffs.reserve(cache.material_slot_count);
+    std::vector<Complex> indicator(sample_total);
+    for (std::size_t slot = 0; slot < cache.material_slot_count; ++slot) {
+        std::fill(indicator.begin(), indicator.end(), Complex{});
+        for (std::size_t i = 0; i < sample_total; ++i) {
+            if (cache.sample_material_indices[i] == slot) {
+                indicator[i] = Complex{1.0, 0.0};
+            }
+        }
+        auto coeffs = fourier_coeffs_from_samples_2d(
+            indicator,
+            samples_x,
+            samples_y,
+            coeff_count_x,
+            coeff_count_y);
+        if (coeffs.size() != coeff_total) {
+            throw std::runtime_error("patterned layer geometry cache coefficient size mismatch");
+        }
+        cache.material_indicator_coeffs.push_back(std::move(coeffs));
+    }
+    return cache;
 }
 
 TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
@@ -2764,6 +2960,13 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
         }
     }
 
+    if (layer.geometry_cache) {
+        return cached_sampled_patterned_layer_tensors(
+            layer,
+            basis,
+            wavelength_um,
+            *layer.geometry_cache);
+    }
     return sampled_patterned_layer_tensors(layer, basis, wavelength_um);
 }
 

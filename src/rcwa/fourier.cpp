@@ -871,7 +871,93 @@ std::vector<Complex> reciprocal_samples(const std::vector<Complex>& samples,
     return out;
 }
 
-template <typename ConvMatrix>
+class IndexedSampleCoeffBuilder {
+public:
+    IndexedSampleCoeffBuilder(const std::vector<std::size_t>& sample_material_indices,
+                              const std::vector<std::vector<Complex>>& material_indicator_coeffs)
+        : sample_material_indices_(sample_material_indices),
+          material_indicator_coeffs_(material_indicator_coeffs) {
+        if (material_indicator_coeffs_.empty()) {
+            throw std::invalid_argument("indexed 2D samples require material indicator coefficients");
+        }
+        coeff_count_ = material_indicator_coeffs_.front().size();
+        for (const auto& coeffs : material_indicator_coeffs_) {
+            if (coeffs.size() != coeff_count_) {
+                throw std::invalid_argument(
+                    "indexed 2D material indicators must share one coefficient grid");
+            }
+        }
+        for (const std::size_t slot : sample_material_indices_) {
+            if (slot >= material_indicator_coeffs_.size()) {
+                throw std::invalid_argument("indexed 2D sample material index is out of range");
+            }
+        }
+    }
+
+    [[nodiscard]] std::vector<Complex> operator()(const std::vector<Complex>& samples) const {
+        const auto values = slot_values(samples);
+        std::vector<Complex> coeffs(coeff_count_);
+        for (std::size_t slot = 0; slot < material_indicator_coeffs_.size(); ++slot) {
+            if (values.seen[slot] == 0 || values.values[slot] == Complex{}) {
+                continue;
+            }
+            const auto& indicator = material_indicator_coeffs_[slot];
+            const Complex value = values.values[slot];
+            for (std::size_t i = 0; i < coeff_count_; ++i) {
+                coeffs[i] += value * indicator[i];
+            }
+        }
+        return coeffs;
+    }
+
+private:
+    struct SlotValues {
+        std::vector<Complex> values;
+        std::vector<unsigned char> seen;
+    };
+
+    [[nodiscard]] SlotValues slot_values(const std::vector<Complex>& samples) const {
+        if (samples.size() != sample_material_indices_.size()) {
+            throw std::invalid_argument("indexed 2D coefficient samples have wrong size");
+        }
+        SlotValues out{
+            std::vector<Complex>(material_indicator_coeffs_.size()),
+            std::vector<unsigned char>(material_indicator_coeffs_.size(), 0)};
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const std::size_t slot = sample_material_indices_[i];
+            if (out.seen[slot] == 0) {
+                out.values[slot] = samples[i];
+                out.seen[slot] = 1;
+            } else if (!complex_dependency_close(out.values[slot], samples[i])) {
+                throw std::invalid_argument(
+                    "indexed 2D sample values must be constant inside each material slot");
+            }
+        }
+        return out;
+    }
+
+    const std::vector<std::size_t>& sample_material_indices_;
+    const std::vector<std::vector<Complex>>& material_indicator_coeffs_;
+    std::size_t coeff_count_{};
+};
+
+std::vector<Tensor3> expand_indexed_tensors(const std::vector<Tensor3>& tensors_by_material,
+                                            const std::vector<std::size_t>& indices) {
+    if (tensors_by_material.empty()) {
+        throw std::invalid_argument("indexed 2D tensor material table must not be empty");
+    }
+    std::vector<Tensor3> out;
+    out.reserve(indices.size());
+    for (const std::size_t slot : indices) {
+        if (slot >= tensors_by_material.size()) {
+            throw std::invalid_argument("indexed 2D tensor sample index is out of range");
+        }
+        out.push_back(tensors_by_material[slot]);
+    }
+    return out;
+}
+
+template <typename ConvMatrix, typename ConvFromSamples>
 TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
     const std::vector<Tensor3>& eps_samples,
     const std::vector<Tensor3>& mu_samples,
@@ -882,7 +968,8 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
     std::size_t retained_size,
     bool factorize_x,
     bool factorize_y,
-    ConvMatrix&& conv_matrix) {
+    ConvMatrix&& conv_matrix,
+    ConvFromSamples&& conv_from_samples) {
     if (eps_samples.empty() || mu_samples.empty()) {
         throw std::invalid_argument("2D tensor samples must not be empty");
     }
@@ -912,13 +999,7 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
         all_scalar_tensors(mu_samples, &mu_scalar_samples)) {
         Complex mu_uniform{};
         const bool has_uniform_mu = scalar_samples_are_constant(mu_scalar_samples, &mu_uniform);
-        const auto eps_coeffs = fourier_coeffs_from_samples_2d(
-            eps_scalar_samples,
-            sample_count_x,
-            sample_count_y,
-            coeff_count_x,
-            coeff_count_y);
-        const Matrix eps_conv = conv_matrix(eps_coeffs);
+        const Matrix eps_conv = conv_from_samples(eps_scalar_samples);
         const bool eps_depends_only_on_x =
             scalar_samples_depend_only_on_x(eps_scalar_samples, sample_count_x, sample_count_y);
         const bool eps_depends_only_on_y =
@@ -931,13 +1012,7 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
             factorize_x && factorize_y && !eps_depends_only_on_x && !eps_depends_only_on_y;
         Matrix inv_eps_conv = eps_conv;
         if (eps_x_only || eps_y_only || eps_pol_2d) {
-            const auto inv_eps_coeffs = fourier_coeffs_from_samples_2d(
-                reciprocal_samples(eps_scalar_samples, "epsilon"),
-                sample_count_x,
-                sample_count_y,
-                coeff_count_x,
-                coeff_count_y);
-            inv_eps_conv = conv_matrix(inv_eps_coeffs);
+            inv_eps_conv = conv_from_samples(reciprocal_samples(eps_scalar_samples, "epsilon"));
         }
         TensorFourierMatrices out;
         fill_isotropic_tensor_blocks(out.eps, eps_conv, retained_size);
@@ -971,13 +1046,7 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
             out.li_mu_q_zz_inverse =
                 reciprocal_scalar_identity_matrix(mu_uniform, retained_size, "mu_zz");
         } else {
-            const auto mu_coeffs = fourier_coeffs_from_samples_2d(
-                mu_scalar_samples,
-                sample_count_x,
-                sample_count_y,
-                coeff_count_x,
-                coeff_count_y);
-            const Matrix mu_conv = conv_matrix(mu_coeffs);
+            const Matrix mu_conv = conv_from_samples(mu_scalar_samples);
             fill_isotropic_tensor_blocks(out.mu, mu_conv, retained_size);
             const bool mu_depends_only_on_x =
                 scalar_samples_depend_only_on_x(mu_scalar_samples, sample_count_x, sample_count_y);
@@ -991,13 +1060,7 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
                 factorize_x && factorize_y && !mu_depends_only_on_x && !mu_depends_only_on_y;
             Matrix inv_mu_conv = mu_conv;
             if (mu_x_only || mu_y_only || mu_pol_2d) {
-                const auto inv_mu_coeffs = fourier_coeffs_from_samples_2d(
-                    reciprocal_samples(mu_scalar_samples, "mu"),
-                    sample_count_x,
-                    sample_count_y,
-                    coeff_count_x,
-                    coeff_count_y);
-                inv_mu_conv = conv_matrix(inv_mu_coeffs);
+                inv_mu_conv = conv_from_samples(reciprocal_samples(mu_scalar_samples, "mu"));
             }
             if (mu_pol_2d) {
                 fill_scalar_pol_2d_blocks(
@@ -1036,32 +1099,15 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
     }
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            const auto eps_coeffs = fourier_coeffs_from_samples_2d(
-                tensor_component_samples(eps_samples, r, c),
-                sample_count_x,
-                sample_count_y,
-                coeff_count_x,
-                coeff_count_y);
-            out.eps[r][c] = conv_matrix(eps_coeffs);
+            out.eps[r][c] = conv_from_samples(tensor_component_samples(eps_samples, r, c));
             if (!has_uniform_mu) {
-                const auto mu_coeffs = fourier_coeffs_from_samples_2d(
-                    tensor_component_samples(mu_samples, r, c),
-                    sample_count_x,
-                    sample_count_y,
-                    coeff_count_x,
-                    coeff_count_y);
-                out.mu[r][c] = conv_matrix(mu_coeffs);
+                out.mu[r][c] = conv_from_samples(tensor_component_samples(mu_samples, r, c));
             }
         }
     }
 
     auto eps_conv = [&](Complex (*fn)(const Tensor3&)) {
-        return conv_matrix(fourier_coeffs_from_samples_2d(
-            tensor_function_samples(eps_samples, fn),
-            sample_count_x,
-            sample_count_y,
-            coeff_count_x,
-            coeff_count_y));
+        return conv_from_samples(tensor_function_samples(eps_samples, fn));
     };
     const bool eps_x_only =
         factorize_x &&
@@ -1080,12 +1126,7 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d_impl(
     }
     if (!has_uniform_mu) {
         auto mu_conv = [&](Complex (*fn)(const Tensor3&)) {
-            return conv_matrix(fourier_coeffs_from_samples_2d(
-                tensor_function_samples(mu_samples, fn),
-                sample_count_x,
-                sample_count_y,
-                coeff_count_x,
-                coeff_count_y));
+            return conv_from_samples(tensor_function_samples(mu_samples, fn));
         };
         const bool mu_x_only =
             factorize_x &&
@@ -2140,6 +2181,19 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(
         Ny > 1,
         [&](const std::vector<Complex>& coeffs) {
             return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, Nx, Ny);
+        },
+        [&](const std::vector<Complex>& samples) {
+            return conv_matrix_2d(
+                fourier_coeffs_from_samples_2d(
+                    samples,
+                    sample_count_x,
+                    sample_count_y,
+                    coeff_count_x,
+                    coeff_count_y),
+                coeff_count_x,
+                coeff_count_y,
+                Nx,
+                Ny);
         });
 }
 
@@ -2163,6 +2217,71 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(
         basis.order_y > 0,
         [&](const std::vector<Complex>& coeffs) {
             return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
+        },
+        [&](const std::vector<Complex>& samples) {
+            return conv_matrix_2d(
+                fourier_coeffs_from_samples_2d(
+                    samples,
+                    sample_count_x,
+                    sample_count_y,
+                    coeff_count_x,
+                    coeff_count_y),
+                coeff_count_x,
+                coeff_count_y,
+                basis);
+        });
+}
+
+TensorFourierMatrices tensor_fourier_matrices_from_indexed_samples_2d(
+    const std::vector<Tensor3>& eps_by_material,
+    const std::vector<Tensor3>& mu_by_material,
+    const std::vector<std::size_t>& sample_material_indices,
+    const std::vector<std::vector<Complex>>& material_indicator_coeffs,
+    int sample_count_x,
+    int sample_count_y,
+    int coeff_count_x,
+    int coeff_count_y,
+    const HarmonicBasis& basis) {
+    const auto expected = checked_grid_size(sample_count_x, sample_count_y, "indexed 2D tensor");
+    if (sample_material_indices.size() != expected) {
+        throw std::invalid_argument(
+            "indexed 2D material index size must equal sample_count_x * sample_count_y");
+    }
+    if (eps_by_material.size() != material_indicator_coeffs.size() ||
+        mu_by_material.size() != material_indicator_coeffs.size()) {
+        throw std::invalid_argument(
+            "indexed 2D material tensor tables must match the indicator slot count");
+    }
+    const auto coeff_total = checked_grid_size(coeff_count_x, coeff_count_y, "indexed 2D Fourier");
+    for (const auto& coeffs : material_indicator_coeffs) {
+        if (coeffs.size() != coeff_total) {
+            throw std::invalid_argument(
+                "indexed 2D material indicators must match the coefficient grid");
+        }
+    }
+
+    IndexedSampleCoeffBuilder coeff_builder(
+        sample_material_indices,
+        material_indicator_coeffs);
+    return tensor_fourier_matrices_from_samples_2d_impl(
+        expand_indexed_tensors(eps_by_material, sample_material_indices),
+        expand_indexed_tensors(mu_by_material, sample_material_indices),
+        sample_count_x,
+        sample_count_y,
+        coeff_count_x,
+        coeff_count_y,
+        basis.size(),
+        basis.order_x > 0,
+        basis.order_y > 0,
+        [&](const std::vector<Complex>& coeffs) {
+            return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
+        },
+        [&](const std::vector<Complex>& samples) {
+            return conv_matrix_2d(
+                coeff_builder(samples),
+                coeff_count_x,
+                coeff_count_y,
+                basis);
         });
 }
 

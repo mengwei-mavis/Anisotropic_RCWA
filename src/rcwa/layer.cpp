@@ -482,6 +482,13 @@ bool diagonal_epsilon_blocks_support_reduced_modes(const TensorFourierMatrices& 
     return true;
 }
 
+bool in_plane_epsilon_blocks_support_reduced_modes(const TensorFourierMatrices& tensors) {
+    return matrix_is_zero(tensors.li_eps_q[0][2]) &&
+           matrix_is_zero(tensors.li_eps_q[1][2]) &&
+           matrix_is_zero(tensors.li_eps_q[2][0]) &&
+           matrix_is_zero(tensors.li_eps_q[2][1]);
+}
+
 bool tensor_metadata_valid_for(const TensorFourierMatrices& tensors, std::size_t N) {
     return tensors.metadata.valid && tensors.metadata.harmonic_count == N;
 }
@@ -607,6 +614,64 @@ std::optional<LayerModes> compute_periodic_modes_reduced(
     const Matrix reduced_operator = block2(R00, R01, R10, R11);
 
     Eigensystem er = eig(reduced_operator);
+    normalize_columns(er.vectors);
+    Matrix magnetic_numerator = C * er.vectors;
+    return make_modes_from_reduced_eigensystem(
+        std::move(er.vectors),
+        std::move(magnetic_numerator),
+        std::move(er.values),
+        thickness_um,
+        wavelength_um);
+}
+
+std::optional<LayerModes> compute_periodic_modes_in_plane_reduced(
+    const TensorFourierMatrices& tensors,
+    const Matrix& Kx,
+    const Matrix& Ky,
+    Complex mu_r,
+    Real thickness_um,
+    Real wavelength_um) {
+    if (!in_plane_epsilon_blocks_support_reduced_modes(tensors)) {
+        return std::nullopt;
+    }
+
+    const std::size_t N = Kx.rows();
+    const Complex inv_mu = Complex{1.0, 0.0} / mu_r;
+    const auto kx = diagonal_entries(Kx);
+    const auto ky = diagonal_entries(Ky);
+
+    const Matrix& E11 = tensors.li_eps_q[0][0];
+    const Matrix& E12 = tensors.li_eps_q[0][1];
+    const Matrix& E21 = tensors.li_eps_q[1][0];
+    const Matrix& E22 = tensors.li_eps_q[1][1];
+    const Matrix& E33 = tensors.li_eps_q[2][2];
+
+    Matrix computed_invE33;
+    const Matrix* invE33 = &tensors.li_eps_q_zz_inverse;
+    if (invE33->empty()) {
+        computed_invE33 = inverse(E33);
+        invE33 = &computed_invE33;
+    }
+
+    const Matrix kxInvE33 = left_scale_rows(kx, *invE33);
+    const Matrix kyInvE33 = left_scale_rows(ky, *invE33);
+    const Matrix mu_identity = mu_r * Matrix::identity(N);
+
+    // In-plane tensor epsilon with scalar mu has the block form
+    // gamma * E_t = Q * H_t, gamma * H_t = C * E_t.  Solving
+    // (Q*C)E_t = gamma^2 E_t avoids the full 4N first-order eigenproblem.
+    const Matrix Q = block2(
+        right_scale_columns(kxInvE33, ky),
+        mu_identity - right_scale_columns(kxInvE33, kx),
+        right_scale_columns(kyInvE33, ky) - mu_identity,
+        -right_scale_columns(kyInvE33, kx));
+    const Matrix C = block2(
+        diagonal_product_matrix(kx, ky, -inv_mu) - E21,
+        diagonal_product_matrix(kx, kx, inv_mu) - E22,
+        E11 - diagonal_product_matrix(ky, ky, inv_mu),
+        diagonal_product_matrix(ky, kx, inv_mu) + E12);
+
+    Eigensystem er = eig(Q * C);
     normalize_columns(er.vectors);
     Matrix magnetic_numerator = C * er.vectors;
     return make_modes_from_reduced_eigensystem(
@@ -927,6 +992,13 @@ LayerModes compute_periodic_modes(
     if (scalar_epsilon && common_scalar_mu && diagonal_epsilon) {
         return compute_isotropic_periodic_modes_impl(
             effective, Kx, Ky, thickness_um, wavelength_um);
+    }
+    if (common_scalar_mu) {
+        const Complex mu_r = periodic_scalar_mu_from_tensor_blocks(effective, N);
+        if (auto reduced = compute_periodic_modes_in_plane_reduced(
+                effective, Kx, Ky, mu_r, thickness_um, wavelength_um)) {
+            return std::move(*reduced);
+        }
     }
     return compute_anisotropic_tensor_periodic_modes_impl(
         effective, Kx, Ky, thickness_um, wavelength_um);

@@ -165,6 +165,18 @@ TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(
     const HarmonicBasis& basis
 );
 
+TensorFourierMatrices tensor_fourier_matrices_from_indexed_samples_2d(
+    const std::vector<Tensor3>& eps_by_material,
+    const std::vector<Tensor3>& mu_by_material,
+    const std::vector<std::size_t>& sample_material_indices,
+    const std::vector<std::vector<Complex>>& material_indicator_coeffs,
+    int sample_count_x,
+    int sample_count_y,
+    int coeff_count_x,
+    int coeff_count_y,
+    const HarmonicBasis& basis
+);
+
 Matrix make_kx_matrix(Real kx0_normalized, Real Gx_normalized, int N);
 Matrix make_ky_matrix(Real ky0_normalized, int N);
 
