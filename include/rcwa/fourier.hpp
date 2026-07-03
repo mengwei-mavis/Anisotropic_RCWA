@@ -12,66 +12,66 @@ namespace rcwa {
 
 struct HarmonicBasis {
     std::vector<HarmonicIndex> orders;
-    int order_x{0};
-    int order_y{0};
+    int orderX{0};
+    int orderY{0};
     LatticeTruncation truncation{LatticeTruncation::Circular};
 
     [[nodiscard]] std::size_t size() const noexcept { return orders.size(); }
-    [[nodiscard]] bool is_1d_x() const noexcept;
-    [[nodiscard]] int center_index() const;
+    [[nodiscard]] bool is1dX() const noexcept;
+    [[nodiscard]] int centerIndex() const;
 };
 
-bool fourier_uses_fftw();
+bool fourierUsesFftw();
 
-std::vector<Complex> fourier_coeffs_uniform(Complex value, int harmonic_count);
+std::vector<Complex> fourierCoeffsUniform(Complex value, int harmonicCount);
 
-std::vector<Complex> fourier_coeffs_binary_grating(
-    Real fill_factor,
-    Complex ridge_value,
-    Complex groove_value,
-    int harmonic_count,
-    Real center_offset_fraction = 0.0
+std::vector<Complex> fourierCoeffsBinaryGrating(
+    Real fillFactor,
+    Complex ridgeValue,
+    Complex grooveValue,
+    int harmonicCount,
+    Real centerOffsetFraction = 0.0
 );
 
-std::vector<Complex> fourier_coeffs_from_samples(
+std::vector<Complex> fourierCoeffsFromSamples(
     const std::vector<Complex>& samples,
-    int harmonic_count
+    int harmonicCount
 );
 
-std::vector<HarmonicIndex> harmonic_indices_2d(int Nx, int Ny);
+std::vector<HarmonicIndex> harmonicIndices2d(int Nx, int Ny);
 
-HarmonicBasis make_harmonic_basis_count(
-    int harmonic_count,
+HarmonicBasis makeHarmonicBasisCount(
+    int harmonicCount,
     LatticeTruncation truncation = LatticeTruncation::Circular
 );
-HarmonicBasis make_harmonic_basis_orders(
-    int order_x,
-    int order_y,
+HarmonicBasis makeHarmonicBasisOrders(
+    int orderX,
+    int orderY,
     LatticeTruncation truncation = LatticeTruncation::Circular
 );
 
-std::vector<Complex> fourier_coeffs_from_samples_2d(
+std::vector<Complex> fourierCoeffsFromSamples2d(
     const std::vector<Complex>& samples,
-    int sample_count_x,
-    int sample_count_y,
+    int sampleCountX,
+    int sampleCountY,
     int Nx,
     int Ny
 );
 
-Matrix toeplitz_conv_matrix(const std::vector<Complex>& coeffs);
-Matrix toeplitz_conv_matrix(const std::vector<Complex>& coeffs, int retained_harmonic_count);
-Matrix conv_matrix_2d(const std::vector<Complex>& coeffs, int Nx, int Ny);
-Matrix conv_matrix_2d(
+Matrix toeplitzConvMatrix(const std::vector<Complex>& coeffs);
+Matrix toeplitzConvMatrix(const std::vector<Complex>& coeffs, int retainedHarmonicCount);
+Matrix convMatrix2d(const std::vector<Complex>& coeffs, int Nx, int Ny);
+Matrix convMatrix2d(
     const std::vector<Complex>& coeffs,
-    int coeff_count_x,
-    int coeff_count_y,
-    int retained_count_x,
-    int retained_count_y
+    int coeffCountX,
+    int coeffCountY,
+    int retainedCountX,
+    int retainedCountY
 );
-Matrix conv_matrix_2d(
+Matrix convMatrix2d(
     const std::vector<Complex>& coeffs,
-    int coeff_count_x,
-    int coeff_count_y,
+    int coeffCountX,
+    int coeffCountY,
     const HarmonicBasis& basis
 );
 
@@ -88,101 +88,101 @@ struct TensorFourierMatrices {
     // scalar patterns use a Pol/NVF tangent-vector Fourier factorization.
     // Genuinely 2D tensor patterns keep direct tensor convolution unless a
     // tensor-vector factorization is explicitly added and verified.
-    std::array<std::array<Matrix, 3>, 3> li_eps_q{};
-    Matrix li_eps_q_zz_inverse{};
-    std::array<std::array<Matrix, 3>, 3> li_mu_q{};
-    Matrix li_mu_q_zz_inverse{};
+    std::array<std::array<Matrix, 3>, 3> liEpsQ{};
+    Matrix liEpsQZzInverse{};
+    std::array<std::array<Matrix, 3>, 3> liMuQ{};
+    Matrix liMuQZzInverse{};
 
     struct Metadata {
         bool valid{false};
-        std::size_t harmonic_count{};
-        bool factorization_complete{false};
-        bool scalar_epsilon_blocks{false};
-        bool common_scalar_mu_identity{false};
-        Complex common_scalar_mu{};
-        bool diagonal_epsilon_blocks{false};
+        std::size_t harmonicCount{};
+        bool factorizationComplete{false};
+        bool scalarEpsilonBlocks{false};
+        bool commonScalarMuIdentity{false};
+        Complex commonScalarMu{};
+        bool diagonalEpsilonBlocks{false};
     };
     Metadata metadata{};
 };
 
-TensorFourierMatrices tensor_fourier_matrices_uniform(
+TensorFourierMatrices tensorFourierMatricesUniform(
     const Tensor3& eps,
     const Tensor3& mu,
-    int harmonic_count
+    int harmonicCount
 );
 
-TensorFourierMatrices tensor_fourier_matrices_uniform(
+TensorFourierMatrices tensorFourierMatricesUniform(
     const Tensor3& eps,
     const Tensor3& mu,
     const HarmonicBasis& basis
 );
 
-TensorFourierMatrices tensor_fourier_matrices_binary_grating(
-    Real fill_factor,
-    const Tensor3& eps_ridge,
-    const Tensor3& eps_groove,
-    const Tensor3& mu_ridge,
-    const Tensor3& mu_groove,
-    int harmonic_count,
-    Real center_offset_fraction = 0.0
+TensorFourierMatrices tensorFourierMatricesBinaryGrating(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
+    int harmonicCount,
+    Real centerOffsetFraction = 0.0
 );
 
-TensorFourierMatrices tensor_fourier_matrices_binary_grating_2d(
-    Real fill_factor,
-    const Tensor3& eps_ridge,
-    const Tensor3& eps_groove,
-    const Tensor3& mu_ridge,
-    const Tensor3& mu_groove,
-    int retained_count_x,
-    int retained_count_y,
-    Real center_offset_fraction = 0.0
+TensorFourierMatrices tensorFourierMatricesBinaryGrating2d(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
+    int retainedCountX,
+    int retainedCountY,
+    Real centerOffsetFraction = 0.0
 );
 
-TensorFourierMatrices tensor_fourier_matrices_binary_grating(
-    Real fill_factor,
-    const Tensor3& eps_ridge,
-    const Tensor3& eps_groove,
-    const Tensor3& mu_ridge,
-    const Tensor3& mu_groove,
+TensorFourierMatrices tensorFourierMatricesBinaryGrating(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
     const HarmonicBasis& basis,
-    Real center_offset_fraction = 0.0
+    Real centerOffsetFraction = 0.0
 );
 
-TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(
-    const std::vector<Tensor3>& eps_samples,
-    const std::vector<Tensor3>& mu_samples,
-    int sample_count_x,
-    int sample_count_y,
+TensorFourierMatrices tensorFourierMatricesFromSamples2d(
+    const std::vector<Tensor3>& epsSamples,
+    const std::vector<Tensor3>& muSamples,
+    int sampleCountX,
+    int sampleCountY,
     int Nx,
     int Ny
 );
 
-TensorFourierMatrices tensor_fourier_matrices_from_samples_2d(
-    const std::vector<Tensor3>& eps_samples,
-    const std::vector<Tensor3>& mu_samples,
-    int sample_count_x,
-    int sample_count_y,
+TensorFourierMatrices tensorFourierMatricesFromSamples2d(
+    const std::vector<Tensor3>& epsSamples,
+    const std::vector<Tensor3>& muSamples,
+    int sampleCountX,
+    int sampleCountY,
     const HarmonicBasis& basis
 );
 
-TensorFourierMatrices tensor_fourier_matrices_from_indexed_samples_2d(
-    const std::vector<Tensor3>& eps_by_material,
-    const std::vector<Tensor3>& mu_by_material,
-    const std::vector<std::size_t>& sample_material_indices,
-    const std::vector<std::vector<Complex>>& material_indicator_coeffs,
-    int sample_count_x,
-    int sample_count_y,
-    int coeff_count_x,
-    int coeff_count_y,
+TensorFourierMatrices tensorFourierMatricesFromIndexedSamples2d(
+    const std::vector<Tensor3>& epsByMaterial,
+    const std::vector<Tensor3>& muByMaterial,
+    const std::vector<std::size_t>& sampleMaterialIndices,
+    const std::vector<std::vector<Complex>>& materialIndicatorCoeffs,
+    int sampleCountX,
+    int sampleCountY,
+    int coeffCountX,
+    int coeffCountY,
     const HarmonicBasis& basis
 );
 
-Matrix make_kx_matrix(Real kx0_normalized, Real Gx_normalized, int N);
-Matrix make_ky_matrix(Real ky0_normalized, int N);
+Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, int N);
+Matrix makeKyMatrix(Real ky0Normalized, int N);
 
-Matrix make_kx_matrix_2d(Real kx0_normalized, Real Gx_normalized, int Nx, int Ny);
-Matrix make_ky_matrix_2d(Real ky0_normalized, Real Gy_normalized, int Nx, int Ny);
-Matrix make_kx_matrix(Real kx0_normalized, Real Gx_normalized, const HarmonicBasis& basis);
-Matrix make_ky_matrix(Real ky0_normalized, Real Gy_normalized, const HarmonicBasis& basis);
+Matrix makeKxMatrix2d(Real kx0Normalized, Real gxNormalized, int Nx, int Ny);
+Matrix makeKyMatrix2d(Real ky0Normalized, Real gyNormalized, int Nx, int Ny);
+Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, const HarmonicBasis& basis);
+Matrix makeKyMatrix(Real ky0Normalized, Real gyNormalized, const HarmonicBasis& basis);
 
 } // namespace rcwa

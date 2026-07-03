@@ -18,74 +18,74 @@ struct SolverState;
 // A homogeneous finite layer in the z stack.
 struct UniformLayer {
     Material material;
-    Real thickness_um{};
+    Real thicknessUm{};
 };
 
 // A binary lamellar grating with x-periodic ridges and a shared y lattice.
 struct GratingLayer {
-    Material material_ridge;
-    Material material_groove;
-    Real fill_factor{0.5};
-    Real period_um{1.0};
-    Real period_y_um{1.0};
-    Real ridge_offset_um{0.0};
-    Real thickness_um{0.3};
+    Material materialRidge;
+    Material materialGroove;
+    Real fillFactor{0.5};
+    Real periodUm{1.0};
+    Real periodYUm{1.0};
+    Real ridgeOffsetUm{0.0};
+    Real thicknessUm{0.3};
 };
 
 // A tapered grating facade that expands into explicit lamellar slices.
 struct AdaptiveTaperedGratingLayer {
-    Material material_ridge;
-    Material material_groove;
-    Real top_fill_factor{0.5};
-    Real bottom_fill_factor{0.5};
-    Real period_um{1.0};
-    Real period_y_um{1.0};
-    Real ridge_offset_um{0.0};
-    Real thickness_um{0.3};
-    Real fill_step_tolerance{0.02};
-    int min_slices{1};
-    int max_slices{256};
+    Material materialRidge;
+    Material materialGroove;
+    Real topFillFactor{0.5};
+    Real bottomFillFactor{0.5};
+    Real periodUm{1.0};
+    Real periodYUm{1.0};
+    Real ridgeOffsetUm{0.0};
+    Real thicknessUm{0.3};
+    Real fillStepTolerance{0.02};
+    int minSlices{1};
+    int maxSlices{256};
 };
 
 struct FillFactorProfilePoint {
-    Real z_fraction{};
-    Real fill_factor{};
+    Real zFraction{};
+    Real fillFactor{};
 };
 
 // A profile-driven grating facade that expands into explicit lamellar slices.
 struct AdaptiveProfiledGratingLayer {
-    Material material_ridge;
-    Material material_groove;
-    std::vector<FillFactorProfilePoint> fill_profile;
-    Real period_um{1.0};
-    Real period_y_um{1.0};
-    Real ridge_offset_um{0.0};
-    Real thickness_um{0.3};
-    Real fill_step_tolerance{0.02};
-    int min_slices{1};
-    int max_slices{256};
+    Material materialRidge;
+    Material materialGroove;
+    std::vector<FillFactorProfilePoint> fillProfile;
+    Real periodUm{1.0};
+    Real periodYUm{1.0};
+    Real ridgeOffsetUm{0.0};
+    Real thicknessUm{0.3};
+    Real fillStepTolerance{0.02};
+    int minSlices{1};
+    int maxSlices{256};
 };
 
-[[nodiscard]] int adaptive_tapered_grating_slice_count(Real top_fill_factor,
-                                                       Real bottom_fill_factor,
-                                                       Real fill_step_tolerance,
-                                                       int min_slices,
-                                                       int max_slices);
-[[nodiscard]] Real adaptive_tapered_grating_midpoint_fill(Real top_fill_factor,
-                                                         Real bottom_fill_factor,
+[[nodiscard]] int adaptiveTaperedGratingSliceCount(Real topFillFactor,
+                                                       Real bottomFillFactor,
+                                                       Real fillStepTolerance,
+                                                       int minSlices,
+                                                       int maxSlices);
+[[nodiscard]] Real adaptiveTaperedGratingMidpointFill(Real topFillFactor,
+                                                         Real bottomFillFactor,
                                                          int slice,
                                                          int slices);
-[[nodiscard]] std::vector<GratingLayer> expand_adaptive_tapered_grating_layer(
+[[nodiscard]] std::vector<GratingLayer> expandAdaptiveTaperedGratingLayer(
     const AdaptiveTaperedGratingLayer& layer);
-[[nodiscard]] int adaptive_profiled_grating_slice_count(
-    const std::vector<FillFactorProfilePoint>& fill_profile,
-    Real fill_step_tolerance,
-    int min_slices,
-    int max_slices);
-[[nodiscard]] Real adaptive_profiled_grating_fill_at(
-    const std::vector<FillFactorProfilePoint>& fill_profile,
-    Real z_fraction);
-[[nodiscard]] std::vector<GratingLayer> expand_adaptive_profiled_grating_layer(
+[[nodiscard]] int adaptiveProfiledGratingSliceCount(
+    const std::vector<FillFactorProfilePoint>& fillProfile,
+    Real fillStepTolerance,
+    int minSlices,
+    int maxSlices);
+[[nodiscard]] Real adaptiveProfiledGratingFillAt(
+    const std::vector<FillFactorProfilePoint>& fillProfile,
+    Real zFraction);
+[[nodiscard]] std::vector<GratingLayer> expandAdaptiveProfiledGratingLayer(
     const AdaptiveProfiledGratingLayer& layer);
 
 // Every finite z-stack entry is normalized into one of these explicit layer forms.
@@ -98,9 +98,9 @@ using LayerSpec = std::variant<
 
 // Shared x/y lattice inferred from every periodic layer in one finite stack.
 struct StackLattice {
-    Real period_x_um{1.0};
-    Real period_y_um{1.0};
-    bool has_periodic_layer{false};
+    Real periodXUm{1.0};
+    Real periodYUm{1.0};
+    bool hasPeriodicLayer{false};
 };
 
 // Geometry and modal state prepared for one wavelength/incidence solve.
@@ -109,8 +109,8 @@ struct PreparedStack {
     Matrix Ky;
     std::vector<LayerModes> media;
     HarmonicBasis basis;
-    int total_harmonics{};
-    int center_idx{};
+    int totalHarmonics{};
+    int centerIdx{};
     StackLattice lattice;
 };
 
@@ -118,13 +118,13 @@ struct PreparedStack {
 struct StackAmplitudes {
     Matrix reflected;
     Matrix transmitted;
-    std::vector<Matrix> layer_down_top;
-    std::vector<Matrix> layer_up_bottom;
+    std::vector<Matrix> layerDownTop;
+    std::vector<Matrix> layerUpBottom;
 };
 
 struct LocatedDepth {
-    int layer_index{};
-    Real z_local_um{};
+    int layerIndex{};
+    Real zLocalUm{};
 };
 
 using PeriodicTensorCache = std::vector<std::shared_ptr<const TensorFourierMatrices>>;
@@ -133,74 +133,74 @@ using PeriodicTensorCache = std::vector<std::shared_ptr<const TensorFourierMatri
 struct StackGeometry {
     HarmonicBasis basis;
     StackLattice lattice;
-    int total_harmonics{};
-    int center_idx{};
+    int totalHarmonics{};
+    int centerIdx{};
 };
 
 // Builds wavelength-specific PreparedStack objects from reusable stack geometry.
 class StackBuilder {
 public:
-    StackBuilder(int harmonic_count,
-                 int order_x,
-                 int order_y,
-                 bool harmonic_count_mode,
+    StackBuilder(int harmonicCount,
+                 int orderX,
+                 int orderY,
+                 bool harmonicCountMode,
                  LatticeTruncation truncation,
                  const std::vector<LayerSpec>& layers);
 
-    [[nodiscard]] const StackGeometry& geometry() const noexcept { return geometry_; }
-    [[nodiscard]] bool has_periodic_layers() const;
-    [[nodiscard]] PeriodicTensorCache make_periodic_tensor_cache(Real wavelength_um) const;
-    [[nodiscard]] PeriodicTensorCache make_periodic_tensor_cache(
-        Real wavelength_um,
-        const PeriodicTensorCache* static_cache) const;
-    [[nodiscard]] PeriodicTensorCache make_static_periodic_cache(
-        Real reference_wavelength_um) const;
-    [[nodiscard]] PreparedStack prepare(Real wavelength_um,
-                                        Real theta_deg,
-                                        Real phi_deg,
+    [[nodiscard]] const StackGeometry& geometry() const noexcept { return mGeometry; }
+    [[nodiscard]] bool hasPeriodicLayers() const;
+    [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(Real wavelengthUm) const;
+    [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(
+        Real wavelengthUm,
+        const PeriodicTensorCache* staticCache) const;
+    [[nodiscard]] PeriodicTensorCache makeStaticPeriodicCache(
+        Real referenceWavelengthUm) const;
+    [[nodiscard]] PreparedStack prepare(Real wavelengthUm,
+                                        Real thetaDeg,
+                                        Real phiDeg,
                                         const Material& superstrate,
                                         const Material& substrate,
-                                        const PeriodicTensorCache* periodic_cache = nullptr) const;
+                                        const PeriodicTensorCache* periodicCache = nullptr) const;
 
 private:
-    const std::vector<LayerSpec>& layers_;
-    StackGeometry geometry_;
+    const std::vector<LayerSpec>& mLayers;
+    StackGeometry mGeometry;
 };
 
-[[nodiscard]] PreparedStack prepare_stack(Real wavelength_um,
-                                          Real theta_deg,
-                                          Real phi_deg,
-                                          int harmonic_count,
-                                          int order_x,
-                                          int order_y,
-                                          bool harmonic_count_mode,
+[[nodiscard]] PreparedStack prepareStack(Real wavelengthUm,
+                                          Real thetaDeg,
+                                          Real phiDeg,
+                                          int harmonicCount,
+                                          int orderX,
+                                          int orderY,
+                                          bool harmonicCountMode,
                                           LatticeTruncation truncation,
                                           const Material& superstrate,
                                           const Material& substrate,
                                           const std::vector<LayerSpec>& layers);
-[[nodiscard]] StackBuilder make_stack_builder(const SolverState& s);
-[[nodiscard]] PreparedStack prepare_stack_from_state(
+[[nodiscard]] StackBuilder makeStackBuilder(const SolverState& s);
+[[nodiscard]] PreparedStack prepareStackFromState(
     const SolverState& s,
     const StackBuilder& builder,
-    Real wavelength_um,
-    Real theta_deg,
-    Real phi_deg,
-    const PeriodicTensorCache* periodic_cache = nullptr);
-[[nodiscard]] PreparedStack prepare_stack_from_state(const SolverState& s);
+    Real wavelengthUm,
+    Real thetaDeg,
+    Real phiDeg,
+    const PeriodicTensorCache* periodicCache = nullptr);
+[[nodiscard]] PreparedStack prepareStackFromState(const SolverState& s);
 
-[[nodiscard]] TensorFourierMatrices tensor_matrices_for_layer(const LayerSpec& spec,
+[[nodiscard]] TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,
                                                               const HarmonicBasis& basis,
-                                                              Real wavelength_um);
-[[nodiscard]] std::vector<Real> finite_layer_thicknesses(const std::vector<LayerSpec>& layers);
-[[nodiscard]] LocatedDepth locate_depth_in_finite_stack(const std::vector<Real>& thicknesses,
-                                                        Real z_um);
-[[nodiscard]] StackAmplitudes solve_stack_amplitudes(const PreparedStack& stack,
+                                                              Real wavelengthUm);
+[[nodiscard]] std::vector<Real> finiteLayerThicknesses(const std::vector<LayerSpec>& layers);
+[[nodiscard]] LocatedDepth locateDepthInFiniteStack(const std::vector<Real>& thicknesses,
+                                                        Real zUm);
+[[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
                                                      Polarization pol);
-[[nodiscard]] StackAmplitudes solve_stack_amplitudes(const PreparedStack& stack,
-                                                     const Matrix& incident_amplitudes);
-[[nodiscard]] std::vector<Complex> diagonal_entries(const Matrix& m);
-[[nodiscard]] Matrix make_incident_amplitudes(std::size_t total_harmonics,
-                                              int center_idx,
+[[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
+                                                     const Matrix& incidentAmplitudes);
+[[nodiscard]] std::vector<Complex> diagonalEntries(const Matrix& m);
+[[nodiscard]] Matrix makeIncidentAmplitudes(std::size_t totalHarmonics,
+                                              int centerIdx,
                                               Polarization pol);
 
 } // namespace rcwa

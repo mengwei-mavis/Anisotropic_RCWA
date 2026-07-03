@@ -8,8 +8,8 @@
 
 namespace rcwa {
 
-[[nodiscard]] const char* linear_algebra_backend_detail();
-[[nodiscard]] const char* matrix_multiply_backend_detail();
+[[nodiscard]] const char* linearAlgebraBackendDetail();
+[[nodiscard]] const char* matrixMultiplyBackendDetail();
 
 class Matrix {
 public:
@@ -22,27 +22,27 @@ public:
     static Matrix identity(std::size_t n);
     static Matrix diagonal(const std::vector<Complex>& d);
 
-    [[nodiscard]] std::size_t rows() const noexcept { return rows_; }
-    [[nodiscard]] std::size_t cols() const noexcept { return cols_; }
-    [[nodiscard]] bool empty() const noexcept { return rows_ == 0 || cols_ == 0; }
-    [[nodiscard]] std::size_t size() const noexcept { return data_.size(); }
+    [[nodiscard]] std::size_t rows() const noexcept { return mRows; }
+    [[nodiscard]] std::size_t cols() const noexcept { return mCols; }
+    [[nodiscard]] bool empty() const noexcept { return mRows == 0 || mCols == 0; }
+    [[nodiscard]] std::size_t size() const noexcept { return mData.size(); }
 
     Complex& operator()(std::size_t r, std::size_t c);
     const Complex& operator()(std::size_t r, std::size_t c) const;
 
-    [[nodiscard]] std::vector<Complex>& data() noexcept { return data_; }
-    [[nodiscard]] const std::vector<Complex>& data() const noexcept { return data_; }
+    [[nodiscard]] std::vector<Complex>& data() noexcept { return mData; }
+    [[nodiscard]] const std::vector<Complex>& data() const noexcept { return mData; }
 
     [[nodiscard]] Matrix block(std::size_t r,
                                std::size_t c,
                                std::size_t nr,
                                std::size_t nc) const;
-    void set_block(std::size_t r, std::size_t c, const Matrix& src);
+    void setBlock(std::size_t r, std::size_t c, const Matrix& src);
 
 private:
-    std::size_t rows_{};
-    std::size_t cols_{};
-    std::vector<Complex> data_{};
+    std::size_t mRows{};
+    std::size_t mCols{};
+    std::vector<Complex> mData{};
 };
 
 [[nodiscard]] Matrix add(const Matrix& a, const Matrix& b);
@@ -50,12 +50,12 @@ private:
 [[nodiscard]] Matrix negate(const Matrix& a);
 [[nodiscard]] Matrix scale(Complex s, const Matrix& a);
 [[nodiscard]] Matrix multiply(const Matrix& a, const Matrix& b);
-[[nodiscard]] Matrix multiply_column_block(const Matrix& a,
-                                           std::size_t column_offset,
-                                           std::size_t column_count,
+[[nodiscard]] Matrix multiplyColumnBlock(const Matrix& a,
+                                           std::size_t columnOffset,
+                                           std::size_t columnCount,
                                            const Matrix& b);
 
-[[nodiscard]] Matrix solve_linear(const Matrix& A, const Matrix& B);
+[[nodiscard]] Matrix solveLinear(const Matrix& A, const Matrix& B);
 [[nodiscard]] Matrix inverse(const Matrix& A);
 
 struct Eigensystem {
@@ -65,7 +65,7 @@ struct Eigensystem {
 
 [[nodiscard]] Eigensystem eig(const Matrix& A);
 
-[[nodiscard]] Real max_abs(const Matrix& a);
+[[nodiscard]] Real maxAbs(const Matrix& a);
 
 [[nodiscard]] inline Matrix operator+(const Matrix& a, const Matrix& b) {
     return add(a, b);

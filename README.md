@@ -73,7 +73,7 @@ python scripts\check_env.py --warn-only
 ```
 
 脚本会创建 `.venv`、安装 Python 包、配置 CMake preset、构建
-`rcwa_cpp` / `rcwa_tests` 并运行测试。构建成功后可运行示例：
+`rcwa_cpp` / `rcwaTests` 并运行测试。构建成功后可运行示例：
 
 ```powershell
 .\scripts\run_example.ps1 examples\run_wsm_ag_spectrum.py
@@ -130,7 +130,7 @@ python -m pip install -U pip
 python -m pip install -r requirements.txt
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target rcwa_cpp rcwa_tests -j
+cmake --build build --target rcwa_cpp rcwaTests -j
 ctest --test-dir build --output-on-failure
 python examples/run_wsm_ag_spectrum.py
 ```

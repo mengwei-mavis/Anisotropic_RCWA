@@ -959,7 +959,7 @@
       {
         id: "jobs",
         layer: "kernel",
-        label: "run_indexed_jobs",
+        label: "runIndexedJobs",
         meta: "types.hpp",
         file: "include/rcwa/types.hpp",
         detail: "Shared worker scheduler used by batch spectra and field sampling.",
@@ -1178,7 +1178,7 @@
       {
         id: "solve_spectrum",
         layer: "solver",
-        label: "solve_spectrum_only",
+        label: "solveSpectrumOnly",
         meta: "RcwaSolver",
         file: "src/rcwa/geometry.cpp / solver.cpp:1375",
         detail: "Single-point spectrum path: prepare stack, compute diffraction efficiencies, format SpectrumResult.",
@@ -1205,7 +1205,7 @@
       {
         id: "solve_sparams",
         layer: "solver",
-        label: "solve_s_parameters",
+        label: "solveSParameters",
         meta: "RcwaSolver",
         file: "src/rcwa/geometry.cpp / solver.cpp:1623",
         detail: "Prepares the stack and returns the full S11, S12, S21, and S22 matrices.",
@@ -1214,7 +1214,7 @@
       {
         id: "solve_zero",
         layer: "solver",
-        label: "solve_zero_order_amplitudes",
+        label: "solveZeroOrderAmplitudes",
         meta: "RcwaSolver",
         file: "src/rcwa/geometry.cpp / solver.cpp:1653",
         detail: "Extracts zero-order reflected and transmitted amplitudes for selected wavelengths.",
@@ -1223,7 +1223,7 @@
       {
         id: "solve_field",
         layer: "solver",
-        label: "solve_field_plane",
+        label: "solveFieldPlane",
         meta: "RcwaSolver",
         file: "src/rcwa/field.cpp:596",
         detail: "Prepares stack, solves amplitudes, reconstructs harmonic fields, and samples a requested plane.",
@@ -1335,7 +1335,7 @@
         layer: "binding",
         label: "Simulation::make_solver_impl",
         meta: "bindings",
-        file: "bindings/rcwa_simulation.cpp:1808",
+        file: "bindings/rcwaSimulation.cpp:1808",
         detail: "Transfers Python Simulation state into a configured RcwaSolver instance.",
         y: 92
       },
@@ -1344,7 +1344,7 @@
         layer: "binding",
         label: "GetSpectrum / ForAngles",
         meta: "Simulation",
-        file: "bindings/rcwa_simulation.cpp:815, 859",
+        file: "bindings/rcwaSimulation.cpp:815, 859",
         detail: "Python-facing spectrum entry points that release the GIL and call batch solver routes.",
         y: 212
       },
@@ -1353,7 +1353,7 @@
         layer: "binding",
         label: "GetSParameters",
         meta: "Simulation",
-        file: "bindings/rcwa_simulation.cpp:1001",
+        file: "bindings/rcwaSimulation.cpp:1001",
         detail: "Python-facing S-parameter entry point that configures incidence before calling RcwaSolver.",
         y: 332
       },
@@ -1362,7 +1362,7 @@
         layer: "binding",
         label: "GetZeroOrderAmplitudes",
         meta: "Simulation",
-        file: "bindings/rcwa_simulation.cpp:1014",
+        file: "bindings/rcwaSimulation.cpp:1014",
         detail: "Python-facing zero-order amplitude route for wavelength sweeps.",
         y: 452
       },
@@ -1371,7 +1371,7 @@
         layer: "binding",
         label: "GetFieldPlane",
         meta: "Simulation",
-        file: "bindings/rcwa_simulation.cpp:1037",
+        file: "bindings/rcwaSimulation.cpp:1037",
         detail: "Python-facing near-field route that parses plane/component requests and returns a NumPy table.",
         y: 572
       },
@@ -1380,7 +1380,7 @@
         layer: "binding",
         label: "bind_rcwa_cpp / New",
         meta: "pybind11",
-        file: "bindings/rcwa_simulation.cpp:1888, 1897",
+        file: "bindings/rcwaSimulation.cpp:1888, 1897",
         detail: "Exposes Simulation, New(), wavelength_grid(), and bound methods to the rcwa_cpp module.",
         y: 692
       },
@@ -1389,7 +1389,7 @@
         layer: "binding",
         label: "vector/polarization parsing",
         meta: "bindings",
-        file: "bindings/rcwa_simulation.cpp:1131, 1148",
+        file: "bindings/rcwaSimulation.cpp:1131, 1148",
         detail: "Converts Python arrays and polarization arguments into C++ vectors and enums.",
         compact: true
       },
@@ -1398,7 +1398,7 @@
         layer: "binding",
         label: "normalized_worker_count",
         meta: "binding_utils.cpp",
-        file: "bindings/rcwa_binding_utils.cpp:278",
+        file: "bindings/rcwaBindingUtils.cpp:278",
         detail: "Bounds Python-requested worker counts against the number of jobs.",
         compact: true
       },
@@ -1407,7 +1407,7 @@
         layer: "binding",
         label: "NumPy result arrays",
         meta: "bindings",
-        file: "bindings/rcwa_simulation.cpp:1256, 1339, 1389, 1477, 1557",
+        file: "bindings/rcwaSimulation.cpp:1256, 1339, 1389, 1477, 1557",
         detail: "Formats spectra, diffraction orders, zero-order amplitudes, S-parameters, and fields as NumPy structured arrays.",
         compact: true
       },
@@ -1416,16 +1416,16 @@
         layer: "binding",
         label: "material_from_object",
         meta: "binding_utils.cpp",
-        file: "bindings/rcwa_binding_utils.cpp:314",
+        file: "bindings/rcwaBindingUtils.cpp:314",
         detail: "Parses scalar, tensor, and model-backed Python material definitions.",
         compact: true
       },
       {
         id: "model_parse",
         layer: "binding",
-        label: "builtin_material_model",
+        label: "builtinMaterialModel",
         meta: "binding_utils.cpp",
-        file: "bindings/rcwa_binding_utils.cpp:368",
+        file: "bindings/rcwaBindingUtils.cpp:368",
         detail: "Builds built-in graphene, Drude, WSM, InAs, and CdTe material models from Python dictionaries.",
         compact: true
       },

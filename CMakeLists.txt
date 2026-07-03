@@ -138,9 +138,9 @@ endif()
 
 enable_testing()
 
-add_executable(rcwa_tests tests/rcwa_tests.cpp)
-target_link_libraries(rcwa_tests PRIVATE rcwa Catch2::Catch2WithMain)
-rcwa_add_test_with_runtime(rcwa_tests rcwa_tests)
+add_executable(rcwaTests tests/rcwaTests.cpp)
+target_link_libraries(rcwaTests PRIVATE rcwa Catch2::Catch2WithMain)
+rcwa_add_test_with_runtime(rcwaTests rcwaTests)
 
 # Python bindings
 
@@ -157,9 +157,9 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
     endif()
     find_package(pybind11 CONFIG REQUIRED)
     pybind11_add_module(rcwa_cpp
-        bindings/rcwa_cpp.cpp
-        bindings/rcwa_binding_utils.cpp
-        bindings/rcwa_simulation.cpp
+        bindings/rcwaCpp.cpp
+        bindings/rcwaBindingUtils.cpp
+        bindings/rcwaSimulation.cpp
     )
     rcwa_enable_release_ipo(rcwa_cpp)
     target_link_libraries(rcwa_cpp PRIVATE rcwa Python3::NumPy)

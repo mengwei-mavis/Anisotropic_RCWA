@@ -40,14 +40,14 @@ namespace rcwa {
 
 namespace {
 
-std::size_t checked_matrix_size(std::size_t rows, std::size_t cols) {
+std::size_t checkedMatrixSize(std::size_t rows, std::size_t cols) {
     if (cols != 0 && rows > std::numeric_limits<std::size_t>::max() / cols) {
         throw std::invalid_argument("matrix dimensions are too large");
     }
     return rows * cols;
 }
 
-void require_same_shape(const Matrix& a, const Matrix& b, const char* op) {
+void requireSameShape(const Matrix& a, const Matrix& b, const char* op) {
     if (a.rows() != b.rows() || a.cols() != b.cols()) {
         std::ostringstream message;
         message << op << " expects matching matrix shapes, got "
@@ -57,7 +57,7 @@ void require_same_shape(const Matrix& a, const Matrix& b, const char* op) {
     }
 }
 
-void require_block_in_bounds(const Matrix& m,
+void requireBlockInBounds(const Matrix& m,
                              std::size_t r,
                              std::size_t c,
                              std::size_t nr,
@@ -75,7 +75,7 @@ void require_block_in_bounds(const Matrix& m,
 
 } // namespace
 
-const char* linear_algebra_backend_detail() {
+const char* linearAlgebraBackendDetail() {
 #ifdef RCWA_HAS_MKL
     return "Intel oneAPI MKL LAPACKE";
 #else
@@ -83,7 +83,7 @@ const char* linear_algebra_backend_detail() {
 #endif
 }
 
-const char* matrix_multiply_backend_detail() {
+const char* matrixMultiplyBackendDetail() {
 #ifdef RCWA_HAS_MKL
     return "Intel oneAPI MKL CBLAS";
 #else
@@ -92,18 +92,18 @@ const char* matrix_multiply_backend_detail() {
 }
 
 Matrix::Matrix(std::size_t rows, std::size_t cols)
-    : rows_(rows), cols_(cols), data_(checked_matrix_size(rows, cols), Complex{}) {}
+    : mRows(rows), mCols(cols), mData(checkedMatrixSize(rows, cols), Complex{}) {}
 
 Matrix::Matrix(std::size_t rows, std::size_t cols, Complex fill)
-    : rows_(rows), cols_(cols), data_(checked_matrix_size(rows, cols), fill) {}
+    : mRows(rows), mCols(cols), mData(checkedMatrixSize(rows, cols), fill) {}
 
 Matrix::Matrix(std::size_t rows, std::size_t cols, std::vector<Complex> data)
-    : rows_(rows), cols_(cols), data_(std::move(data)) {
-    const std::size_t expected = checked_matrix_size(rows, cols);
-    if (data_.size() != expected) {
+    : mRows(rows), mCols(cols), mData(std::move(data)) {
+    const std::size_t expected = checkedMatrixSize(rows, cols);
+    if (mData.size() != expected) {
         std::ostringstream message;
         message << "matrix data size must equal rows * cols, got "
-                << data_.size() << " values for "
+                << mData.size() << " values for "
                 << rows << "x" << cols;
         throw std::invalid_argument(message.str());
     }
@@ -115,7 +115,7 @@ Matrix Matrix::zeros(std::size_t rows, std::size_t cols) {
 
 Matrix Matrix::identity(std::size_t n) {
     Matrix out(n, n);
-    auto& data = out.data_;
+    auto& data = out.mData;
     for (std::size_t i = 0; i < n; ++i) {
         data[i * n + i] = {1.0, 0.0};
     }
@@ -124,7 +124,7 @@ Matrix Matrix::identity(std::size_t n) {
 
 Matrix Matrix::diagonal(const std::vector<Complex>& d) {
     Matrix out(d.size(), d.size());
-    auto& data = out.data_;
+    auto& data = out.mData;
     const std::size_t n = d.size();
     for (std::size_t i = 0; i < d.size(); ++i) {
         data[i * n + i] = d[i];
@@ -133,130 +133,130 @@ Matrix Matrix::diagonal(const std::vector<Complex>& d) {
 }
 
 Complex& Matrix::operator()(std::size_t r, std::size_t c) {
-    return data_[r * cols_ + c];
+    return mData[r * mCols + c];
 }
 
 const Complex& Matrix::operator()(std::size_t r, std::size_t c) const {
-    return data_[r * cols_ + c];
+    return mData[r * mCols + c];
 }
 
 Matrix Matrix::block(std::size_t r, std::size_t c, std::size_t nr, std::size_t nc) const {
-    require_block_in_bounds(*this, r, c, nr, nc, "matrix block");
+    requireBlockInBounds(*this, r, c, nr, nc, "matrix block");
     Matrix out(nr, nc);
     for (std::size_t i = 0; i < nr; ++i) {
-        const auto* src = data_.data() + (r + i) * cols_ + c;
-        auto* dst = out.data_.data() + i * nc;
+        const auto* src = mData.data() + (r + i) * mCols + c;
+        auto* dst = out.mData.data() + i * nc;
         std::copy_n(src, nc, dst);
     }
     return out;
 }
 
-void Matrix::set_block(std::size_t r, std::size_t c, const Matrix& src) {
-    require_block_in_bounds(*this, r, c, src.rows(), src.cols(), "matrix set_block");
+void Matrix::setBlock(std::size_t r, std::size_t c, const Matrix& src) {
+    requireBlockInBounds(*this, r, c, src.rows(), src.cols(), "matrix set_block");
     for (std::size_t i = 0; i < src.rows(); ++i) {
-        const auto* src_row = src.data_.data() + i * src.cols_;
-        auto* dst_row = data_.data() + (r + i) * cols_ + c;
-        std::copy_n(src_row, src.cols_, dst_row);
+        const auto* srcRow = src.mData.data() + i * src.mCols;
+        auto* dstRow = mData.data() + (r + i) * mCols + c;
+        std::copy_n(srcRow, src.mCols, dstRow);
     }
 }
 
 Matrix add(const Matrix& a, const Matrix& b) {
-    require_same_shape(a, b, "matrix addition");
+    requireSameShape(a, b, "matrix addition");
     Matrix out(a.rows(), a.cols());
-    const auto& a_data = a.data();
-    const auto& b_data = b.data();
-    auto& out_data = out.data();
+    const auto& aData = a.data();
+    const auto& bData = b.data();
+    auto& outData = out.data();
     for (std::size_t i = 0; i < a.size(); ++i) {
-        out_data[i] = a_data[i] + b_data[i];
+        outData[i] = aData[i] + bData[i];
     }
     return out;
 }
 
 Matrix subtract(const Matrix& a, const Matrix& b) {
-    require_same_shape(a, b, "matrix subtraction");
+    requireSameShape(a, b, "matrix subtraction");
     Matrix out(a.rows(), a.cols());
-    const auto& a_data = a.data();
-    const auto& b_data = b.data();
-    auto& out_data = out.data();
+    const auto& aData = a.data();
+    const auto& bData = b.data();
+    auto& outData = out.data();
     for (std::size_t i = 0; i < a.size(); ++i) {
-        out_data[i] = a_data[i] - b_data[i];
+        outData[i] = aData[i] - bData[i];
     }
     return out;
 }
 
 Matrix negate(const Matrix& a) {
     Matrix out(a.rows(), a.cols());
-    const auto& a_data = a.data();
-    auto& out_data = out.data();
+    const auto& aData = a.data();
+    auto& outData = out.data();
     for (std::size_t i = 0; i < a.size(); ++i) {
-        out_data[i] = -a_data[i];
+        outData[i] = -aData[i];
     }
     return out;
 }
 
 Matrix scale(Complex s, const Matrix& a) {
     Matrix out(a.rows(), a.cols());
-    const auto& a_data = a.data();
-    auto& out_data = out.data();
+    const auto& aData = a.data();
+    auto& outData = out.data();
     for (std::size_t i = 0; i < a.size(); ++i) {
-        out_data[i] = s * a_data[i];
+        outData[i] = s * aData[i];
     }
     return out;
 }
 
 Matrix multiply(const Matrix& a, const Matrix& b) {
-    const std::size_t a_rows = a.rows();
-    const std::size_t a_cols = a.cols();
-    const std::size_t b_cols = b.cols();
-    if (a_cols != b.rows()) {
+    const std::size_t aRows = a.rows();
+    const std::size_t aCols = a.cols();
+    const std::size_t bCols = b.cols();
+    if (aCols != b.rows()) {
         std::ostringstream message;
         message << "matrix multiplication expects lhs columns to match rhs rows, got "
-                << a_rows << "x" << a_cols << " and "
+                << aRows << "x" << aCols << " and "
                 << b.rows() << "x" << b.cols();
         throw std::invalid_argument(message.str());
     }
-    Matrix out(a_rows, b_cols);
-    if (a_rows == 0 || a_cols == 0 || b_cols == 0) {
+    Matrix out(aRows, bCols);
+    if (aRows == 0 || aCols == 0 || bCols == 0) {
         return out;
     }
-    if (a_rows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        a_cols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        b_cols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    if (aRows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        aCols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        bCols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
     }
     const Complex alpha{1.0, 0.0};
     const Complex beta{0.0, 0.0};
-    const Complex* a_ptr = a.data().data();
-    const Complex* b_ptr = b.data().data();
-    Complex* out_ptr = out.data().data();
-    if (b_cols == 1) {
+    const Complex* aPtr = a.data().data();
+    const Complex* bPtr = b.data().data();
+    Complex* outPtr = out.data().data();
+    if (bCols == 1) {
 #ifdef RCWA_SINGLE_PRECISION
         cblas_cgemv(
             CblasRowMajor,
             CblasNoTrans,
-            static_cast<int>(a_rows),
-            static_cast<int>(a_cols),
+            static_cast<int>(aRows),
+            static_cast<int>(aCols),
             &alpha,
-            a_ptr,
-            static_cast<int>(a_cols),
-            b_ptr,
+            aPtr,
+            static_cast<int>(aCols),
+            bPtr,
             1,
             &beta,
-            out_ptr,
+            outPtr,
             1);
 #else
         cblas_zgemv(
             CblasRowMajor,
             CblasNoTrans,
-            static_cast<int>(a_rows),
-            static_cast<int>(a_cols),
+            static_cast<int>(aRows),
+            static_cast<int>(aCols),
             &alpha,
-            a_ptr,
-            static_cast<int>(a_cols),
-            b_ptr,
+            aPtr,
+            static_cast<int>(aCols),
+            bPtr,
             1,
             &beta,
-            out_ptr,
+            outPtr,
             1);
 #endif
         return out;
@@ -266,94 +266,94 @@ Matrix multiply(const Matrix& a, const Matrix& b) {
         CblasRowMajor,
         CblasNoTrans,
         CblasNoTrans,
-        static_cast<int>(a_rows),
-        static_cast<int>(b_cols),
-        static_cast<int>(a_cols),
+        static_cast<int>(aRows),
+        static_cast<int>(bCols),
+        static_cast<int>(aCols),
         &alpha,
-        a_ptr,
-        static_cast<int>(a_cols),
-        b_ptr,
-        static_cast<int>(b_cols),
+        aPtr,
+        static_cast<int>(aCols),
+        bPtr,
+        static_cast<int>(bCols),
         &beta,
-        out_ptr,
-        static_cast<int>(b_cols));
+        outPtr,
+        static_cast<int>(bCols));
 #else
     cblas_zgemm(
         CblasRowMajor,
         CblasNoTrans,
         CblasNoTrans,
-        static_cast<int>(a_rows),
-        static_cast<int>(b_cols),
-        static_cast<int>(a_cols),
+        static_cast<int>(aRows),
+        static_cast<int>(bCols),
+        static_cast<int>(aCols),
         &alpha,
-        a_ptr,
-        static_cast<int>(a_cols),
-        b_ptr,
-        static_cast<int>(b_cols),
+        aPtr,
+        static_cast<int>(aCols),
+        bPtr,
+        static_cast<int>(bCols),
         &beta,
-        out_ptr,
-        static_cast<int>(b_cols));
+        outPtr,
+        static_cast<int>(bCols));
 #endif
     return out;
 }
 
-Matrix multiply_column_block(const Matrix& a,
-                             std::size_t column_offset,
-                             std::size_t column_count,
+Matrix multiplyColumnBlock(const Matrix& a,
+                             std::size_t columnOffset,
+                             std::size_t columnCount,
                              const Matrix& b) {
-    const std::size_t a_rows = a.rows();
-    const std::size_t a_cols = a.cols();
-    const std::size_t b_cols = b.cols();
-    if (column_offset > a_cols || column_count > a_cols - column_offset) {
+    const std::size_t aRows = a.rows();
+    const std::size_t aCols = a.cols();
+    const std::size_t bCols = b.cols();
+    if (columnOffset > aCols || columnCount > aCols - columnOffset) {
         throw std::invalid_argument("matrix column block lies outside lhs bounds");
     }
-    if (column_count != b.rows()) {
+    if (columnCount != b.rows()) {
         throw std::invalid_argument(
             "matrix column block multiplication expects rhs rows to match block width");
     }
-    Matrix out(a_rows, b_cols);
-    if (a_rows == 0 || column_count == 0 || b_cols == 0) {
+    Matrix out(aRows, bCols);
+    if (aRows == 0 || columnCount == 0 || bCols == 0) {
         return out;
     }
-    if (a_rows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        a_cols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        column_count > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        b_cols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    if (aRows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        aCols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        columnCount > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        bCols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
     }
     const Complex alpha{1.0, 0.0};
     const Complex beta{0.0, 0.0};
-    const Complex* a_ptr = a.data().data() + column_offset;
-    const Complex* b_ptr = b.data().data();
-    Complex* out_ptr = out.data().data();
-    if (b_cols == 1) {
+    const Complex* aPtr = a.data().data() + columnOffset;
+    const Complex* bPtr = b.data().data();
+    Complex* outPtr = out.data().data();
+    if (bCols == 1) {
 #ifdef RCWA_SINGLE_PRECISION
         cblas_cgemv(
             CblasRowMajor,
             CblasNoTrans,
-            static_cast<int>(a_rows),
-            static_cast<int>(column_count),
+            static_cast<int>(aRows),
+            static_cast<int>(columnCount),
             &alpha,
-            a_ptr,
-            static_cast<int>(a_cols),
-            b_ptr,
+            aPtr,
+            static_cast<int>(aCols),
+            bPtr,
             1,
             &beta,
-            out_ptr,
+            outPtr,
             1);
 #else
         cblas_zgemv(
             CblasRowMajor,
             CblasNoTrans,
-            static_cast<int>(a_rows),
-            static_cast<int>(column_count),
+            static_cast<int>(aRows),
+            static_cast<int>(columnCount),
             &alpha,
-            a_ptr,
-            static_cast<int>(a_cols),
-            b_ptr,
+            aPtr,
+            static_cast<int>(aCols),
+            bPtr,
             1,
             &beta,
-            out_ptr,
+            outPtr,
             1);
 #endif
         return out;
@@ -363,38 +363,38 @@ Matrix multiply_column_block(const Matrix& a,
         CblasRowMajor,
         CblasNoTrans,
         CblasNoTrans,
-        static_cast<int>(a_rows),
-        static_cast<int>(b_cols),
-        static_cast<int>(column_count),
+        static_cast<int>(aRows),
+        static_cast<int>(bCols),
+        static_cast<int>(columnCount),
         &alpha,
-        a_ptr,
-        static_cast<int>(a_cols),
-        b_ptr,
-        static_cast<int>(b_cols),
+        aPtr,
+        static_cast<int>(aCols),
+        bPtr,
+        static_cast<int>(bCols),
         &beta,
-        out_ptr,
-        static_cast<int>(b_cols));
+        outPtr,
+        static_cast<int>(bCols));
 #else
     cblas_zgemm(
         CblasRowMajor,
         CblasNoTrans,
         CblasNoTrans,
-        static_cast<int>(a_rows),
-        static_cast<int>(b_cols),
-        static_cast<int>(column_count),
+        static_cast<int>(aRows),
+        static_cast<int>(bCols),
+        static_cast<int>(columnCount),
         &alpha,
-        a_ptr,
-        static_cast<int>(a_cols),
-        b_ptr,
-        static_cast<int>(b_cols),
+        aPtr,
+        static_cast<int>(aCols),
+        bPtr,
+        static_cast<int>(bCols),
         &beta,
-        out_ptr,
-        static_cast<int>(b_cols));
+        outPtr,
+        static_cast<int>(bCols));
 #endif
     return out;
 }
 
-Real max_abs(const Matrix& a) {
+Real maxAbs(const Matrix& a) {
     Real m = 0.0;
     for (const auto& v : a.data()) {
         m = std::max(m, std::abs(v));
@@ -412,7 +412,7 @@ typedef
 #endif
         LapackComplex;
 
-LapackComplex make_lapack_complex(Real re, Real im) {
+LapackComplex makeLapackComplex(Real re, Real im) {
 #ifdef RCWA_HAS_MKL
     return LapackComplex{re, im};
 #else
@@ -424,7 +424,7 @@ LapackComplex make_lapack_complex(Real re, Real im) {
 #endif
 }
 
-Real lapack_real(LapackComplex z) {
+Real lapackReal(LapackComplex z) {
 #ifdef RCWA_HAS_MKL
     return static_cast<Real>(z.real());
 #else
@@ -436,7 +436,7 @@ Real lapack_real(LapackComplex z) {
 #endif
 }
 
-Real lapack_imag(LapackComplex z) {
+Real lapackImag(LapackComplex z) {
 #ifdef RCWA_HAS_MKL
     return static_cast<Real>(z.imag());
 #else
@@ -448,7 +448,7 @@ Real lapack_imag(LapackComplex z) {
 #endif
 }
 
-lapack_int lapack_gesv(int matrix_layout,
+lapack_int lapackGesv(int matrixLayout,
                        lapack_int n,
                        lapack_int nrhs,
                        LapackComplex* a,
@@ -457,13 +457,13 @@ lapack_int lapack_gesv(int matrix_layout,
                        LapackComplex* b,
                        lapack_int ldb) {
 #ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgesv(matrix_layout, n, nrhs, a, lda, ipiv, b, ldb);
+    return LAPACKE_cgesv(matrixLayout, n, nrhs, a, lda, ipiv, b, ldb);
 #else
-    return LAPACKE_zgesv(matrix_layout, n, nrhs, a, lda, ipiv, b, ldb);
+    return LAPACKE_zgesv(matrixLayout, n, nrhs, a, lda, ipiv, b, ldb);
 #endif
 }
 
-lapack_int lapack_geev(lapack_int n,
+lapack_int lapackGeev(lapack_int n,
                        LapackComplex* a,
                        lapack_int lda,
                        LapackComplex* w,
@@ -476,7 +476,7 @@ lapack_int lapack_geev(lapack_int n,
 #endif
 }
 
-Matrix from_col_major_lapack(const std::vector<LapackComplex>& data,
+Matrix fromColMajorLapack(const std::vector<LapackComplex>& data,
                              std::size_t rows,
                              std::size_t cols) {
     Matrix out(rows, cols);
@@ -484,28 +484,28 @@ Matrix from_col_major_lapack(const std::vector<LapackComplex>& data,
     for (std::size_t c = 0; c < cols; ++c) {
         for (std::size_t r = 0; r < rows; ++r) {
             const auto z = data[c * rows + r];
-            dst[r * cols + c] = Complex{lapack_real(z), lapack_imag(z)};
+            dst[r * cols + c] = Complex{lapackReal(z), lapackImag(z)};
         }
     }
     return out;
 }
 
-std::vector<LapackComplex> to_col_major_lapack(const Matrix& a) {
+std::vector<LapackComplex> toColMajorLapack(const Matrix& a) {
     const std::size_t rows = a.rows();
     const std::size_t cols = a.cols();
     std::vector<LapackComplex> out(rows * cols);
     const auto& src = a.data();
     for (std::size_t c = 0; c < cols; ++c) {
-        const std::size_t dst_base = c * rows;
+        const std::size_t dstBase = c * rows;
         for (std::size_t r = 0; r < rows; ++r) {
             const Complex z = src[r * cols + c];
-            out[dst_base + r] = make_lapack_complex(std::real(z), std::imag(z));
+            out[dstBase + r] = makeLapackComplex(std::real(z), std::imag(z));
         }
     }
     return out;
 }
 
-Matrix from_row_major_lapack(std::vector<LapackComplex>&& data,
+Matrix fromRowMajorLapack(std::vector<LapackComplex>&& data,
                              std::size_t rows,
                              std::size_t cols) {
     if constexpr (std::is_same_v<LapackComplex, Complex>) {
@@ -515,24 +515,24 @@ Matrix from_row_major_lapack(std::vector<LapackComplex>&& data,
     auto& dst = out.data();
     for (std::size_t i = 0; i < dst.size(); ++i) {
         const auto z = data[i];
-        dst[i] = Complex{lapack_real(z), lapack_imag(z)};
+        dst[i] = Complex{lapackReal(z), lapackImag(z)};
     }
     return out;
 }
 
-std::vector<LapackComplex> to_row_major_lapack(const Matrix& a) {
+std::vector<LapackComplex> toRowMajorLapack(const Matrix& a) {
     const auto& src = a.data();
     if constexpr (std::is_same_v<LapackComplex, Complex>) {
         return std::vector<LapackComplex>(src.begin(), src.end());
     }
     std::vector<LapackComplex> out(a.size());
     for (std::size_t i = 0; i < src.size(); ++i) {
-        out[i] = make_lapack_complex(std::real(src[i]), std::imag(src[i]));
+        out[i] = makeLapackComplex(std::real(src[i]), std::imag(src[i]));
     }
     return out;
 }
 
-bool all_finite(const Matrix& m) {
+bool allFinite(const Matrix& m) {
     for (const auto& z : m.data()) {
         if (!std::isfinite(std::real(z)) || !std::isfinite(std::imag(z))) {
             return false;
@@ -543,7 +543,7 @@ bool all_finite(const Matrix& m) {
 
 } // namespace
 
-Matrix solve_linear(const Matrix& A, const Matrix& B) {
+Matrix solveLinear(const Matrix& A, const Matrix& B) {
     if (A.rows() != A.cols() || A.rows() != B.rows()) {
         throw std::invalid_argument("solve_linear expects A square and compatible with B");
     }
@@ -554,16 +554,16 @@ Matrix solve_linear(const Matrix& A, const Matrix& B) {
     if (B.cols() == 0) {
         return Matrix(A.rows(), 0);
     }
-    if (!all_finite(A) || !all_finite(B)) {
+    if (!allFinite(A) || !allFinite(B)) {
         throw std::runtime_error("linear solve failed: input matrix contains non-finite values");
     }
 
     const auto n = static_cast<lapack_int>(A.rows());
     const auto nrhs = static_cast<lapack_int>(B.cols());
-    auto a = to_row_major_lapack(A);
-    auto b = to_row_major_lapack(B);
+    auto a = toRowMajorLapack(A);
+    auto b = toRowMajorLapack(B);
     std::vector<lapack_int> ipiv(static_cast<std::size_t>(n));
-    const lapack_int info = lapack_gesv(
+    const lapack_int info = lapackGesv(
         LAPACK_ROW_MAJOR,
         n,
         nrhs,
@@ -582,8 +582,8 @@ Matrix solve_linear(const Matrix& A, const Matrix& B) {
     if (info > 0) {
         throw std::runtime_error("linear solve failed: matrix is singular");
     }
-    Matrix x = from_row_major_lapack(std::move(b), A.rows(), B.cols());
-    if (!all_finite(x)) {
+    Matrix x = fromRowMajorLapack(std::move(b), A.rows(), B.cols());
+    if (!allFinite(x)) {
         throw std::runtime_error("linear solve failed: non-finite result");
     }
     return x;
@@ -598,10 +598,10 @@ Eigensystem eig(const Matrix& A) {
     }
 
     const auto n = static_cast<lapack_int>(A.rows());
-    auto a = to_col_major_lapack(A);
+    auto a = toColMajorLapack(A);
     std::vector<LapackComplex> w(static_cast<std::size_t>(n));
     std::vector<LapackComplex> vr(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
-    const lapack_int info = lapack_geev(n, a.data(), n, w.data(), vr.data(), n);
+    const lapack_int info = lapackGeev(n, a.data(), n, w.data(), vr.data(), n);
     if (info < 0) {
         throw std::runtime_error("LAPACKE geev received an invalid argument");
     }
@@ -614,17 +614,17 @@ Eigensystem eig(const Matrix& A) {
     for (lapack_int i = 0; i < n; ++i) {
         const auto z = w[static_cast<std::size_t>(i)];
         out.values[static_cast<std::size_t>(i)] =
-            Complex{lapack_real(z), lapack_imag(z)};
+            Complex{lapackReal(z), lapackImag(z)};
     }
-    out.vectors = from_col_major_lapack(vr, A.rows(), A.rows());
-    if (!all_finite(out.vectors)) {
+    out.vectors = fromColMajorLapack(vr, A.rows(), A.rows());
+    if (!allFinite(out.vectors)) {
         throw std::runtime_error("complex eigenvalue decomposition produced non-finite vectors");
     }
     return out;
 }
 
 Matrix inverse(const Matrix& A) {
-    return solve_linear(A, Matrix::identity(A.rows()));
+    return solveLinear(A, Matrix::identity(A.rows()));
 }
 
 std::ostream& operator<<(std::ostream& os, const Matrix& m) {

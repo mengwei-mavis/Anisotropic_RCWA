@@ -10,136 +10,136 @@ namespace rcwa {
 
 namespace {
 
-void set_matrix_columns(Matrix& target,
-                        std::size_t target_col,
+void setMatrixColumns(Matrix& target,
+                        std::size_t targetCol,
                         const Matrix& source,
-                        std::size_t source_col,
-                        std::size_t column_count,
+                        std::size_t sourceCol,
+                        std::size_t columnCount,
                         Complex scale = {1.0, 0.0}) {
     if (target.rows() != source.rows() ||
-        target_col > target.cols() || target.cols() - target_col < column_count ||
-        source_col > source.cols() || source.cols() - source_col < column_count) {
+        targetCol > target.cols() || target.cols() - targetCol < columnCount ||
+        sourceCol > source.cols() || source.cols() - sourceCol < columnCount) {
         throw std::invalid_argument("matrix column copy is outside bounds");
     }
-    const std::size_t target_cols = target.cols();
-    const std::size_t source_cols = source.cols();
+    const std::size_t targetCols = target.cols();
+    const std::size_t sourceCols = source.cols();
     const auto& src = source.data();
     auto& dst = target.data();
     for (std::size_t r = 0; r < source.rows(); ++r) {
-        const std::size_t target_base = r * target_cols + target_col;
-        const std::size_t source_base = r * source_cols + source_col;
-        for (std::size_t c = 0; c < column_count; ++c) {
-            dst[target_base + c] = scale * src[source_base + c];
+        const std::size_t targetBase = r * targetCols + targetCol;
+        const std::size_t sourceBase = r * sourceCols + sourceCol;
+        for (std::size_t c = 0; c < columnCount; ++c) {
+            dst[targetBase + c] = scale * src[sourceBase + c];
         }
     }
 }
 
-Matrix down_modes_multiply_columns(const LayerModes& modes,
+Matrix downModesMultiplyColumns(const LayerModes& modes,
                                    const Matrix& first,
                                    const Matrix& second) {
-    const std::size_t state_size = modes.W.rows();
-    const std::size_t mode_count = state_size / 2;
-    if (first.rows() != mode_count || second.rows() != mode_count) {
+    const std::size_t stateSize = modes.W.rows();
+    const std::size_t modeCount = stateSize / 2;
+    if (first.rows() != modeCount || second.rows() != modeCount) {
         throw std::invalid_argument("down-mode projection expects matching row counts");
     }
 
-    Matrix rhs(mode_count, first.cols() + second.cols());
-    rhs.set_block(0, 0, first);
-    rhs.set_block(0, first.cols(), second);
-    return multiply_column_block(modes.W, 0, mode_count, rhs);
+    Matrix rhs(modeCount, first.cols() + second.cols());
+    rhs.setBlock(0, 0, first);
+    rhs.setBlock(0, first.cols(), second);
+    return multiplyColumnBlock(modes.W, 0, modeCount, rhs);
 }
 
-void set_mode_block(Matrix& target,
+void setModeBlock(Matrix& target,
                     std::size_t row,
                     std::size_t col,
                     const LayerModes& modes,
                     bool down,
                     Complex scale = {1.0, 0.0}) {
-    const std::size_t state_size = modes.W.rows();
-    const std::size_t mode_count = state_size / 2;
-    const std::size_t source_offset = down ? 0 : mode_count;
-    const std::size_t target_cols = target.cols();
-    const std::size_t source_cols = modes.W.cols();
+    const std::size_t stateSize = modes.W.rows();
+    const std::size_t modeCount = stateSize / 2;
+    const std::size_t sourceOffset = down ? 0 : modeCount;
+    const std::size_t targetCols = target.cols();
+    const std::size_t sourceCols = modes.W.cols();
     const auto& source = modes.W.data();
     auto& dst = target.data();
-    for (std::size_t r = 0; r < state_size; ++r) {
-        const std::size_t target_base = (row + r) * target_cols + col;
-        const std::size_t source_base = r * source_cols + source_offset;
-        for (std::size_t c = 0; c < mode_count; ++c) {
-            dst[target_base + c] = scale * source[source_base + c];
+    for (std::size_t r = 0; r < stateSize; ++r) {
+        const std::size_t targetBase = (row + r) * targetCols + col;
+        const std::size_t sourceBase = r * sourceCols + sourceOffset;
+        for (std::size_t c = 0; c < modeCount; ++c) {
+            dst[targetBase + c] = scale * source[sourceBase + c];
         }
     }
 }
 
-void add_mode_block(Matrix& target,
+void addModeBlock(Matrix& target,
                     std::size_t row,
                     std::size_t col,
                     const LayerModes& modes,
                     bool down,
                     Complex scale = {1.0, 0.0}) {
-    const std::size_t state_size = modes.W.rows();
-    const std::size_t mode_count = state_size / 2;
-    const std::size_t source_offset = down ? 0 : mode_count;
-    const std::size_t target_cols = target.cols();
-    const std::size_t source_cols = modes.W.cols();
+    const std::size_t stateSize = modes.W.rows();
+    const std::size_t modeCount = stateSize / 2;
+    const std::size_t sourceOffset = down ? 0 : modeCount;
+    const std::size_t targetCols = target.cols();
+    const std::size_t sourceCols = modes.W.cols();
     const auto& source = modes.W.data();
     auto& dst = target.data();
-    for (std::size_t r = 0; r < state_size; ++r) {
-        const std::size_t target_base = (row + r) * target_cols + col;
-        const std::size_t source_base = r * source_cols + source_offset;
-        for (std::size_t c = 0; c < mode_count; ++c) {
-            dst[target_base + c] += scale * source[source_base + c];
+    for (std::size_t r = 0; r < stateSize; ++r) {
+        const std::size_t targetBase = (row + r) * targetCols + col;
+        const std::size_t sourceBase = r * sourceCols + sourceOffset;
+        for (std::size_t c = 0; c < modeCount; ++c) {
+            dst[targetBase + c] += scale * source[sourceBase + c];
         }
     }
 }
 
-void set_selected_mode_columns(Matrix& target,
+void setSelectedModeColumns(Matrix& target,
                                std::size_t row,
                                std::size_t col,
                                const LayerModes& modes,
                                bool down,
                                const std::vector<std::size_t>& columns,
                                Complex scale = {1.0, 0.0}) {
-    const std::size_t state_size = modes.W.rows();
-    const std::size_t mode_count = state_size / 2;
-    const std::size_t source_offset = down ? 0 : mode_count;
-    const std::size_t target_cols = target.cols();
-    const std::size_t source_cols = modes.W.cols();
-    const auto& source_data = modes.W.data();
-    auto& target_data = target.data();
+    const std::size_t stateSize = modes.W.rows();
+    const std::size_t modeCount = stateSize / 2;
+    const std::size_t sourceOffset = down ? 0 : modeCount;
+    const std::size_t targetCols = target.cols();
+    const std::size_t sourceCols = modes.W.cols();
+    const auto& sourceData = modes.W.data();
+    auto& targetData = target.data();
     for (std::size_t c = 0; c < columns.size(); ++c) {
         const std::size_t source = columns[c];
-        if (source >= mode_count) {
+        if (source >= modeCount) {
             throw std::invalid_argument("selected mode column is out of range");
         }
-        for (std::size_t r = 0; r < state_size; ++r) {
-            target_data[(row + r) * target_cols + col + c] =
-                scale * source_data[r * source_cols + source_offset + source];
+        for (std::size_t r = 0; r < stateSize; ++r) {
+            targetData[(row + r) * targetCols + col + c] =
+                scale * sourceData[r * sourceCols + sourceOffset + source];
         }
     }
 }
 
-bool is_uniform_transfer(const LayerModes& modes) {
+bool isUniformTransfer(const LayerModes& modes) {
     return modes.kind == LayerComputationKind::UniformTransfer;
 }
 
-void require_phase_range(const LayerModes& layer, std::size_t offset, std::size_t count) {
-    if (offset + count > propagation_phase(layer).size()) {
+void requirePhaseRange(const LayerModes& layer, std::size_t offset, std::size_t count) {
+    if (offset + count > propagationPhase(layer).size()) {
         throw std::invalid_argument("phase block is outside layer mode storage");
     }
 }
 
-Matrix left_scale_rows_by_phase(const LayerModes& layer,
-                                std::size_t phase_offset,
+Matrix leftScaleRowsByPhase(const LayerModes& layer,
+                                std::size_t phaseOffset,
                                 const Matrix& m) {
-    require_phase_range(layer, phase_offset, m.rows());
-    const auto& phase = propagation_phase(layer);
+    requirePhaseRange(layer, phaseOffset, m.rows());
+    const auto& phase = propagationPhase(layer);
     Matrix out(m.rows(), m.cols());
     const auto& src = m.data();
     auto& dst = out.data();
     const std::size_t cols = m.cols();
     for (std::size_t r = 0; r < m.rows(); ++r) {
-        const Complex scale = phase[phase_offset + r];
+        const Complex scale = phase[phaseOffset + r];
         const std::size_t base = r * cols;
         for (std::size_t c = 0; c < cols; ++c) {
             dst[base + c] = scale * src[base + c];
@@ -148,11 +148,11 @@ Matrix left_scale_rows_by_phase(const LayerModes& layer,
     return out;
 }
 
-Matrix right_scale_columns_by_phase(const LayerModes& layer,
-                                    std::size_t phase_offset,
+Matrix rightScaleColumnsByPhase(const LayerModes& layer,
+                                    std::size_t phaseOffset,
                                     const Matrix& m) {
-    require_phase_range(layer, phase_offset, m.cols());
-    const auto& phase = propagation_phase(layer);
+    requirePhaseRange(layer, phaseOffset, m.cols());
+    const auto& phase = propagationPhase(layer);
     Matrix out(m.rows(), m.cols());
     const auto& src = m.data();
     auto& dst = out.data();
@@ -160,28 +160,28 @@ Matrix right_scale_columns_by_phase(const LayerModes& layer,
     for (std::size_t r = 0; r < m.rows(); ++r) {
         const std::size_t base = r * cols;
         for (std::size_t c = 0; c < cols; ++c) {
-            dst[base + c] = src[base + c] * phase[phase_offset + c];
+            dst[base + c] = src[base + c] * phase[phaseOffset + c];
         }
     }
     return out;
 }
 
-Matrix scale_rows_and_columns_by_phase(const LayerModes& layer,
-                                       std::size_t row_phase_offset,
-                                       std::size_t col_phase_offset,
+Matrix scaleRowsAndColumnsByPhase(const LayerModes& layer,
+                                       std::size_t rowPhaseOffset,
+                                       std::size_t colPhaseOffset,
                                        const Matrix& m) {
-    require_phase_range(layer, row_phase_offset, m.rows());
-    require_phase_range(layer, col_phase_offset, m.cols());
-    const auto& phase = propagation_phase(layer);
+    requirePhaseRange(layer, rowPhaseOffset, m.rows());
+    requirePhaseRange(layer, colPhaseOffset, m.cols());
+    const auto& phase = propagationPhase(layer);
     Matrix out(m.rows(), m.cols());
     const auto& src = m.data();
     auto& dst = out.data();
     const std::size_t cols = m.cols();
     for (std::size_t r = 0; r < m.rows(); ++r) {
-        const Complex row_scale = phase[row_phase_offset + r];
+        const Complex rowScale = phase[rowPhaseOffset + r];
         const std::size_t base = r * cols;
         for (std::size_t c = 0; c < cols; ++c) {
-            dst[base + c] = row_scale * src[base + c] * phase[col_phase_offset + c];
+            dst[base + c] = rowScale * src[base + c] * phase[colPhaseOffset + c];
         }
     }
     return out;
@@ -196,33 +196,33 @@ struct LocalSMatrix {
     Block2 S22{};
 };
 
-Block2 zero_block() {
+Block2 zeroBlock() {
     return {};
 }
 
-Block2 identity_block() {
+Block2 identityBlock() {
     return {Complex{1.0, 0.0}, Complex{}, Complex{}, Complex{1.0, 0.0}};
 }
 
-Block2 diagonal_block(Complex a, Complex b) {
+Block2 diagonalBlock(Complex a, Complex b) {
     return {a, Complex{}, Complex{}, b};
 }
 
-Block2 block_from_matrix(const Matrix& m) {
+Block2 blockFromMatrix(const Matrix& m) {
     if (m.rows() != 2 || m.cols() != 2) {
         throw std::invalid_argument("2x2 block extraction expects a 2x2 matrix");
     }
     return {m(0, 0), m(0, 1), m(1, 0), m(1, 1)};
 }
 
-Block2 block_from_matrix(const Matrix& m, std::size_t row, std::size_t col) {
+Block2 blockFromMatrix(const Matrix& m, std::size_t row, std::size_t col) {
     if (row + 2 > m.rows() || col + 2 > m.cols()) {
         throw std::invalid_argument("2x2 block extraction is outside matrix bounds");
     }
     return {m(row, col), m(row, col + 1), m(row + 1, col), m(row + 1, col + 1)};
 }
 
-Matrix matrix_from_block(const Block2& block) {
+Matrix matrixFromBlock(const Block2& block) {
     Matrix out(2, 2);
     out(0, 0) = block[0];
     out(0, 1) = block[1];
@@ -231,11 +231,11 @@ Matrix matrix_from_block(const Block2& block) {
     return out;
 }
 
-Block2 add_block(const Block2& a, const Block2& b) {
+Block2 addBlock(const Block2& a, const Block2& b) {
     return {a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]};
 }
 
-Block2 multiply_block(const Block2& a, const Block2& b) {
+Block2 multiplyBlock(const Block2& a, const Block2& b) {
     return {
         a[0] * b[0] + a[1] * b[2],
         a[0] * b[1] + a[1] * b[3],
@@ -244,8 +244,8 @@ Block2 multiply_block(const Block2& a, const Block2& b) {
     };
 }
 
-Block2 identity_minus_product_block(const Block2& a, const Block2& b) {
-    const Block2 p = multiply_block(a, b);
+Block2 identityMinusProductBlock(const Block2& a, const Block2& b) {
+    const Block2 p = multiplyBlock(a, b);
     return {
         Complex{1.0, 0.0} - p[0],
         -p[1],
@@ -254,10 +254,10 @@ Block2 identity_minus_product_block(const Block2& a, const Block2& b) {
     };
 }
 
-Block2 solve_block(const Block2& A, const Block2& B) {
+Block2 solveBlock(const Block2& A, const Block2& B) {
     const Complex det = A[0] * A[3] - A[1] * A[2];
     if (std::abs(det) < Real{1e-30}) {
-        return block_from_matrix(solve_linear(matrix_from_block(A), matrix_from_block(B)));
+        return blockFromMatrix(solveLinear(matrixFromBlock(A), matrixFromBlock(B)));
     }
     return {
         (A[3] * B[0] - A[1] * B[2]) / det,
@@ -267,49 +267,49 @@ Block2 solve_block(const Block2& A, const Block2& B) {
     };
 }
 
-LocalSMatrix identity_local_smatrix() {
+LocalSMatrix identityLocalSmatrix() {
     return {
-        zero_block(),
-        identity_block(),
-        identity_block(),
-        zero_block(),
+        zeroBlock(),
+        identityBlock(),
+        identityBlock(),
+        zeroBlock(),
     };
 }
 
-LocalSMatrix local_star_product(const LocalSMatrix& left, const LocalSMatrix& right) {
-    const Block2 A1 = identity_minus_product_block(right.S11, left.S22);
-    const Block2 D1_R11_L21 = solve_block(A1, multiply_block(right.S11, left.S21));
-    const Block2 D1_R12 = solve_block(A1, right.S12);
-    const Block2 D2_L21 = add_block(left.S21, multiply_block(left.S22, D1_R11_L21));
-    const Block2 D2_L22_R12 = multiply_block(left.S22, D1_R12);
+LocalSMatrix localStarProduct(const LocalSMatrix& left, const LocalSMatrix& right) {
+    const Block2 A1 = identityMinusProductBlock(right.S11, left.S22);
+    const Block2 D1_R11_L21 = solveBlock(A1, multiplyBlock(right.S11, left.S21));
+    const Block2 D1_R12 = solveBlock(A1, right.S12);
+    const Block2 D2_L21 = addBlock(left.S21, multiplyBlock(left.S22, D1_R11_L21));
+    const Block2 D2_L22_R12 = multiplyBlock(left.S22, D1_R12);
 
     return {
-        add_block(left.S11, multiply_block(left.S12, D1_R11_L21)),
-        multiply_block(left.S12, D1_R12),
-        multiply_block(right.S21, D2_L21),
-        add_block(right.S22, multiply_block(right.S21, D2_L22_R12)),
+        addBlock(left.S11, multiplyBlock(left.S12, D1_R11_L21)),
+        multiplyBlock(left.S12, D1_R12),
+        multiplyBlock(right.S21, D2_L21),
+        addBlock(right.S22, multiplyBlock(right.S21, D2_L22_R12)),
     };
 }
 
-LocalSMatrix local_from_smatrix(const SMatrix& S) {
+LocalSMatrix localFromSmatrix(const SMatrix& S) {
     return {
-        block_from_matrix(S.S11),
-        block_from_matrix(S.S12),
-        block_from_matrix(S.S21),
-        block_from_matrix(S.S22),
+        blockFromMatrix(S.S11),
+        blockFromMatrix(S.S12),
+        blockFromMatrix(S.S21),
+        blockFromMatrix(S.S22),
     };
 }
 
-SMatrix smatrix_from_local(const LocalSMatrix& local) {
+SMatrix smatrixFromLocal(const LocalSMatrix& local) {
     return {
-        matrix_from_block(local.S11),
-        matrix_from_block(local.S12),
-        matrix_from_block(local.S21),
-        matrix_from_block(local.S22),
+        matrixFromBlock(local.S11),
+        matrixFromBlock(local.S12),
+        matrixFromBlock(local.S21),
+        matrixFromBlock(local.S22),
     };
 }
 
-Matrix identity_minus_product(const Matrix& a, const Matrix& b) {
+Matrix identityMinusProduct(const Matrix& a, const Matrix& b) {
     Matrix out = a * b;
     const std::size_t n = out.rows();
     if (out.cols() != n) {
@@ -325,12 +325,12 @@ Matrix identity_minus_product(const Matrix& a, const Matrix& b) {
     return out;
 }
 
-SMatrix full_star_product_2x2(const SMatrix& left, const SMatrix& right) {
-    return smatrix_from_local(
-        local_star_product(local_from_smatrix(left), local_from_smatrix(right)));
+SMatrix fullStarProduct2x2(const SMatrix& left, const SMatrix& right) {
+    return smatrixFromLocal(
+        localStarProduct(localFromSmatrix(left), localFromSmatrix(right)));
 }
 
-SMatrix full_star_product(const SMatrix& left, const SMatrix& right) {
+SMatrix fullStarProduct(const SMatrix& left, const SMatrix& right) {
     const std::size_t n = left.S11.rows();
     if (left.S11.cols() != n || left.S12.rows() != n || left.S12.cols() != n ||
         left.S21.rows() != n || left.S21.cols() != n ||
@@ -343,15 +343,15 @@ SMatrix full_star_product(const SMatrix& left, const SMatrix& right) {
     }
 
     if (n == 2) {
-        return full_star_product_2x2(left, right);
+        return fullStarProduct2x2(left, right);
     }
 
-    const Matrix A1 = identity_minus_product(right.S11, left.S22);
+    const Matrix A1 = identityMinusProduct(right.S11, left.S22);
 
     Matrix rhs1(n, 2 * n);
-    rhs1.set_block(0, 0, right.S11 * left.S21);
-    rhs1.set_block(0, n, right.S12);
-    const Matrix D1 = solve_linear(A1, rhs1);
+    rhs1.setBlock(0, 0, right.S11 * left.S21);
+    rhs1.setBlock(0, n, right.S12);
+    const Matrix D1 = solveLinear(A1, rhs1);
     const Matrix D1_R11_L21 = D1.block(0, 0, n, n);
     const Matrix D1_R12 = D1.block(0, n, n, n);
 
@@ -366,65 +366,65 @@ SMatrix full_star_product(const SMatrix& left, const SMatrix& right) {
     return S;
 }
 
-std::array<std::size_t, 4> local_state_rows(std::size_t harmonic, std::size_t N) {
+std::array<std::size_t, 4> localStateRows(std::size_t harmonic, std::size_t N) {
     return {harmonic, N + harmonic, 2 * N + harmonic, 3 * N + harmonic};
 }
 
-std::array<std::size_t, 2> local_down_cols(std::size_t harmonic, std::size_t N) {
+std::array<std::size_t, 2> localDownCols(std::size_t harmonic, std::size_t N) {
     return {harmonic, N + harmonic};
 }
 
-std::array<std::size_t, 2> local_up_cols(std::size_t harmonic, std::size_t N) {
+std::array<std::size_t, 2> localUpCols(std::size_t harmonic, std::size_t N) {
     return {2 * N + harmonic, 3 * N + harmonic};
 }
 
-std::array<std::size_t, 2> local_block_indices(std::size_t harmonic, std::size_t N) {
+std::array<std::size_t, 2> localBlockIndices(std::size_t harmonic, std::size_t N) {
     return {harmonic, N + harmonic};
 }
 
-LocalSMatrix local_interface_smatrix(const LayerModes& left,
+LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
                                      const LayerModes& right,
                                      std::size_t harmonic) {
-    if (left.is_isotropic_uniform && right.is_isotropic_uniform) {
+    if (left.isIsotropicUniform && right.isIsotropicUniform) {
         const std::size_t N = left.W.rows() / 4;
-        const auto rows = local_state_rows(harmonic, N);
+        const auto rows = localStateRows(harmonic, N);
         LocalSMatrix S;
         for (std::size_t pol = 0; pol < 2; ++pol) {
-            const std::size_t left_down = pol == 0 ? harmonic : N + harmonic;
-            const std::size_t right_down = pol == 0 ? harmonic : N + harmonic;
-            const std::size_t left_up = 2 * N + left_down;
-            const std::size_t right_up = 2 * N + right_down;
+            const std::size_t leftDown = pol == 0 ? harmonic : N + harmonic;
+            const std::size_t rightDown = pol == 0 ? harmonic : N + harmonic;
+            const std::size_t leftUp = 2 * N + leftDown;
+            const std::size_t rightUp = 2 * N + rightDown;
 
-            std::size_t best_a = 0;
-            std::size_t best_b = 1;
-            Real best_det = -1.0;
+            std::size_t bestA = 0;
+            std::size_t bestB = 1;
+            Real bestDet = -1.0;
             for (std::size_t a = 0; a < rows.size(); ++a) {
                 for (std::size_t b = a + 1; b < rows.size(); ++b) {
                     const Complex det =
-                        left.W(rows[a], left_up) * (-right.W(rows[b], right_down)) -
-                        left.W(rows[b], left_up) * (-right.W(rows[a], right_down));
+                        left.W(rows[a], leftUp) * (-right.W(rows[b], rightDown)) -
+                        left.W(rows[b], leftUp) * (-right.W(rows[a], rightDown));
                     const Real magnitude = std::norm(det);
-                    if (magnitude > best_det) {
-                        best_det = magnitude;
-                        best_a = a;
-                        best_b = b;
+                    if (magnitude > bestDet) {
+                        bestDet = magnitude;
+                        bestA = a;
+                        bestB = b;
                     }
                 }
             }
 
             const Block2 A{
-                left.W(rows[best_a], left_up),
-                -right.W(rows[best_a], right_down),
-                left.W(rows[best_b], left_up),
-                -right.W(rows[best_b], right_down),
+                left.W(rows[bestA], leftUp),
+                -right.W(rows[bestA], rightDown),
+                left.W(rows[bestB], leftUp),
+                -right.W(rows[bestB], rightDown),
             };
             const Block2 B{
-                -left.W(rows[best_a], left_down),
-                right.W(rows[best_a], right_up),
-                -left.W(rows[best_b], left_down),
-                right.W(rows[best_b], right_up),
+                -left.W(rows[bestA], leftDown),
+                right.W(rows[bestA], rightUp),
+                -left.W(rows[bestB], leftDown),
+                right.W(rows[bestB], rightUp),
             };
-            const Block2 X = solve_block(A, B);
+            const Block2 X = solveBlock(A, B);
             const std::size_t diag = pol == 0 ? 0 : 3;
             S.S11[diag] = X[0];
             S.S12[diag] = X[1];
@@ -435,115 +435,115 @@ LocalSMatrix local_interface_smatrix(const LayerModes& left,
     }
 
     const std::size_t N = left.W.rows() / 4;
-    const auto rows = local_state_rows(harmonic, N);
-    const auto down_cols = local_down_cols(harmonic, N);
-    const auto up_cols = local_up_cols(harmonic, N);
+    const auto rows = localStateRows(harmonic, N);
+    const auto downCols = localDownCols(harmonic, N);
+    const auto upCols = localUpCols(harmonic, N);
 
     Matrix A(4, 4);
     Matrix B(4, 4);
     for (std::size_t r = 0; r < rows.size(); ++r) {
-        for (std::size_t c = 0; c < down_cols.size(); ++c) {
-            A(r, c) = left.W(rows[r], up_cols[c]);
-            A(r, 2 + c) = -right.W(rows[r], down_cols[c]);
-            B(r, c) = -left.W(rows[r], down_cols[c]);
-            B(r, 2 + c) = right.W(rows[r], up_cols[c]);
+        for (std::size_t c = 0; c < downCols.size(); ++c) {
+            A(r, c) = left.W(rows[r], upCols[c]);
+            A(r, 2 + c) = -right.W(rows[r], downCols[c]);
+            B(r, c) = -left.W(rows[r], downCols[c]);
+            B(r, 2 + c) = right.W(rows[r], upCols[c]);
         }
     }
 
-    const Matrix X = solve_linear(A, B);
+    const Matrix X = solveLinear(A, B);
     return {
-        block_from_matrix(X, 0, 0),
-        block_from_matrix(X, 0, 2),
-        block_from_matrix(X, 2, 0),
-        block_from_matrix(X, 2, 2),
+        blockFromMatrix(X, 0, 0),
+        blockFromMatrix(X, 0, 2),
+        blockFromMatrix(X, 2, 0),
+        blockFromMatrix(X, 2, 2),
     };
 }
 
-LocalSMatrix local_propagation_smatrix(const LayerModes& layer, std::size_t harmonic) {
+LocalSMatrix localPropagationSmatrix(const LayerModes& layer, std::size_t harmonic) {
     const std::size_t N = layer.W.rows() / 4;
-    const auto& phase = propagation_phase(layer);
+    const auto& phase = propagationPhase(layer);
     if (phase.size() < 4 * N) {
         throw std::invalid_argument("uniform layer propagation phase storage is incomplete");
     }
 
     return {
-        zero_block(),
-        diagonal_block(phase[2 * N + harmonic], phase[3 * N + harmonic]),
-        diagonal_block(phase[harmonic], phase[N + harmonic]),
-        zero_block(),
+        zeroBlock(),
+        diagonalBlock(phase[2 * N + harmonic], phase[3 * N + harmonic]),
+        diagonalBlock(phase[harmonic], phase[N + harmonic]),
+        zeroBlock(),
     };
 }
 
-void set_global_block(Matrix& target,
+void setGlobalBlock(Matrix& target,
                       const Block2& block,
                       std::size_t harmonic,
                       std::size_t N) {
-    const auto idx = local_block_indices(harmonic, N);
+    const auto idx = localBlockIndices(harmonic, N);
     target(idx[0], idx[0]) = block[0];
     target(idx[0], idx[1]) = block[1];
     target(idx[1], idx[0]) = block[2];
     target(idx[1], idx[1]) = block[3];
 }
 
-SMatrix uniform_propagation_smatrix(const LayerModes& layer) {
-    const std::size_t state_size = layer.W.rows();
-    if (state_size % 4 != 0) {
+SMatrix uniformPropagationSmatrix(const LayerModes& layer) {
+    const std::size_t stateSize = layer.W.rows();
+    if (stateSize % 4 != 0) {
         throw std::invalid_argument("uniform propagation state size must be divisible by four");
     }
-    const std::size_t N = state_size / 4;
+    const std::size_t N = stateSize / 4;
     SMatrix S;
     S.S11 = Matrix::zeros(2 * N, 2 * N);
     S.S12 = Matrix::zeros(2 * N, 2 * N);
     S.S21 = Matrix::zeros(2 * N, 2 * N);
     S.S22 = Matrix::zeros(2 * N, 2 * N);
     for (std::size_t h = 0; h < N; ++h) {
-        const LocalSMatrix local = local_propagation_smatrix(layer, h);
-        set_global_block(S.S12, local.S12, h, N);
-        set_global_block(S.S21, local.S21, h, N);
+        const LocalSMatrix local = localPropagationSmatrix(layer, h);
+        setGlobalBlock(S.S12, local.S12, h, N);
+        setGlobalBlock(S.S21, local.S21, h, N);
     }
     return S;
 }
 
-SMatrix propagation_smatrix(const LayerModes& layer) {
-    if (is_uniform_transfer(layer)) {
-        return uniform_propagation_smatrix(layer);
+SMatrix propagationSmatrix(const LayerModes& layer) {
+    if (isUniformTransfer(layer)) {
+        return uniformPropagationSmatrix(layer);
     }
     const std::size_t n = layer.W.rows() / 2;
     SMatrix S;
     S.S11 = Matrix::zeros(n, n);
-    S.S12 = propagation_matrix_block(layer, n, n);
-    S.S21 = propagation_matrix_block(layer, 0, n);
+    S.S12 = propagationMatrixBlock(layer, n, n);
+    S.S21 = propagationMatrixBlock(layer, 0, n);
     S.S22 = Matrix::zeros(n, n);
     return S;
 }
 
-SMatrix dense_interface_smatrix(const LayerModes& left, const LayerModes& right) {
-    const std::size_t state_size = left.W.rows();
-    if (right.W.rows() != state_size || left.W.cols() != state_size ||
-        right.W.cols() != state_size) {
+SMatrix denseInterfaceSmatrix(const LayerModes& left, const LayerModes& right) {
+    const std::size_t stateSize = left.W.rows();
+    if (right.W.rows() != stateSize || left.W.cols() != stateSize ||
+        right.W.cols() != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
-    const std::size_t mode_count = state_size / 2;
+    const std::size_t modeCount = stateSize / 2;
 
-    Matrix A(state_size, state_size);
-    set_mode_block(A, 0, 0, left, false);
-    set_mode_block(A, 0, mode_count, right, true, {-1.0, 0.0});
+    Matrix A(stateSize, stateSize);
+    setModeBlock(A, 0, 0, left, false);
+    setModeBlock(A, 0, modeCount, right, true, {-1.0, 0.0});
 
-    Matrix B(state_size, state_size);
-    set_mode_block(B, 0, 0, left, true, {-1.0, 0.0});
-    set_mode_block(B, 0, mode_count, right, false);
+    Matrix B(stateSize, stateSize);
+    setModeBlock(B, 0, 0, left, true, {-1.0, 0.0});
+    setModeBlock(B, 0, modeCount, right, false);
 
-    const Matrix X = solve_linear(A, B);
+    const Matrix X = solveLinear(A, B);
     SMatrix S;
-    S.S11 = X.block(0, 0, mode_count, mode_count);
-    S.S12 = X.block(0, mode_count, mode_count, mode_count);
-    S.S21 = X.block(mode_count, 0, mode_count, mode_count);
-    S.S22 = X.block(mode_count, mode_count, mode_count, mode_count);
+    S.S11 = X.block(0, 0, modeCount, modeCount);
+    S.S12 = X.block(0, modeCount, modeCount, modeCount);
+    S.S21 = X.block(modeCount, 0, modeCount, modeCount);
+    S.S22 = X.block(modeCount, modeCount, modeCount, modeCount);
     return S;
 }
 
-SMatrix interface_smatrix(const LayerModes& left, const LayerModes& right) {
-    return dense_interface_smatrix(left, right);
+SMatrix interfaceSmatrix(const LayerModes& left, const LayerModes& right) {
+    return denseInterfaceSmatrix(left, right);
 }
 
 struct PartialSMatrix {
@@ -551,139 +551,139 @@ struct PartialSMatrix {
     Matrix T;
     Matrix S12;
     Matrix S22;
-    std::vector<std::size_t> output_rows;
+    std::vector<std::size_t> outputRows;
 };
 
-[[nodiscard]] bool uses_projected_outputs(const std::vector<std::size_t>& output_rows) {
-    return !output_rows.empty();
+[[nodiscard]] bool usesProjectedOutputs(const std::vector<std::size_t>& outputRows) {
+    return !outputRows.empty();
 }
 
-[[nodiscard]] std::size_t partial_output_row_count(const PartialSMatrix& partial,
-                                                   std::size_t full_rows) {
-    return uses_projected_outputs(partial.output_rows) ? partial.output_rows.size() : full_rows;
+[[nodiscard]] std::size_t partialOutputRowCount(const PartialSMatrix& partial,
+                                                   std::size_t fullRows) {
+    return usesProjectedOutputs(partial.outputRows) ? partial.outputRows.size() : fullRows;
 }
 
-[[nodiscard]] Matrix select_matrix_rows(const Matrix& source,
+[[nodiscard]] Matrix selectMatrixRows(const Matrix& source,
                                         const std::vector<std::size_t>& rows) {
-    if (!uses_projected_outputs(rows)) {
+    if (!usesProjectedOutputs(rows)) {
         return source;
     }
     Matrix out(rows.size(), source.cols());
     const auto& src = source.data();
     auto& dst = out.data();
-    const std::size_t source_cols = source.cols();
-    const std::size_t out_cols = out.cols();
+    const std::size_t sourceCols = source.cols();
+    const std::size_t outCols = out.cols();
     for (std::size_t r = 0; r < rows.size(); ++r) {
-        const std::size_t source_row = rows[r];
-        if (source_row >= source.rows()) {
+        const std::size_t sourceRow = rows[r];
+        if (sourceRow >= source.rows()) {
             throw std::invalid_argument("selected output row is outside source matrix bounds");
         }
-        for (std::size_t c = 0; c < source_cols; ++c) {
-            dst[r * out_cols + c] = src[source_row * source_cols + c];
+        for (std::size_t c = 0; c < sourceCols; ++c) {
+            dst[r * outCols + c] = src[sourceRow * sourceCols + c];
         }
     }
     return out;
 }
 
-[[nodiscard]] std::vector<std::size_t> make_row_lookup(
-    std::size_t full_rows,
-    const std::vector<std::size_t>& output_rows) {
-    if (!uses_projected_outputs(output_rows)) {
+[[nodiscard]] std::vector<std::size_t> makeRowLookup(
+    std::size_t fullRows,
+    const std::vector<std::size_t>& outputRows) {
+    if (!usesProjectedOutputs(outputRows)) {
         return {};
     }
-    std::vector<std::size_t> lookup(full_rows, std::numeric_limits<std::size_t>::max());
-    for (std::size_t r = 0; r < output_rows.size(); ++r) {
-        const std::size_t source_row = output_rows[r];
-        if (source_row >= full_rows) {
+    std::vector<std::size_t> lookup(fullRows, std::numeric_limits<std::size_t>::max());
+    for (std::size_t r = 0; r < outputRows.size(); ++r) {
+        const std::size_t sourceRow = outputRows[r];
+        if (sourceRow >= fullRows) {
             throw std::invalid_argument("selected output row is outside the mode count");
         }
-        lookup[source_row] = r;
+        lookup[sourceRow] = r;
     }
     return lookup;
 }
 
-void set_projected_entry(Matrix& target,
-                         std::size_t full_row,
+void setProjectedEntry(Matrix& target,
+                         std::size_t fullRow,
                          std::size_t col,
                          Complex value,
                          const std::vector<std::size_t>& lookup) {
     if (lookup.empty()) {
-        target(full_row, col) = value;
+        target(fullRow, col) = value;
         return;
     }
-    const std::size_t row = lookup[full_row];
+    const std::size_t row = lookup[fullRow];
     if (row != std::numeric_limits<std::size_t>::max()) {
         target(row, col) = value;
     }
 }
 
 struct LocalScatteringBlocks {
-    std::size_t harmonic_count{};
+    std::size_t harmonicCount{};
     std::vector<Block2> S11;
     std::vector<Block2> S12;
     std::vector<Block2> S21;
     std::vector<Block2> S22;
 };
 
-void require_local_segment_blocks(const LocalScatteringBlocks& segment) {
-    const std::size_t N = segment.harmonic_count;
+void requireLocalSegmentBlocks(const LocalScatteringBlocks& segment) {
+    const std::size_t N = segment.harmonicCount;
     if (segment.S11.size() != N || segment.S12.size() != N ||
         segment.S21.size() != N || segment.S22.size() != N) {
         throw std::invalid_argument("uniform segment block storage is incomplete");
     }
 }
 
-void set_local_block_diagonal(Matrix& target,
-                              std::size_t col_offset,
+void setLocalBlockDiagonal(Matrix& target,
+                              std::size_t colOffset,
                               const std::vector<Block2>& blocks) {
     const std::size_t N = blocks.size();
     const std::size_t n = 2 * N;
-    if (target.rows() != n || col_offset > target.cols() || target.cols() - col_offset < n) {
+    if (target.rows() != n || colOffset > target.cols() || target.cols() - colOffset < n) {
         throw std::invalid_argument("local block diagonal write is outside matrix bounds");
     }
     for (std::size_t h = 0; h < N; ++h) {
         const Block2& b = blocks[h];
         const std::size_t te = h;
         const std::size_t tm = N + h;
-        target(te, col_offset + te) = b[0];
-        target(te, col_offset + tm) = b[1];
-        target(tm, col_offset + te) = b[2];
-        target(tm, col_offset + tm) = b[3];
+        target(te, colOffset + te) = b[0];
+        target(te, colOffset + tm) = b[1];
+        target(tm, colOffset + te) = b[2];
+        target(tm, colOffset + tm) = b[3];
     }
 }
 
-[[nodiscard]] Matrix local_response_columns(const std::vector<Block2>& blocks,
+[[nodiscard]] Matrix localResponseColumns(const std::vector<Block2>& blocks,
                                             const std::vector<std::size_t>& channels,
-                                            const std::vector<std::size_t>& output_rows = {}) {
+                                            const std::vector<std::size_t>& outputRows = {}) {
     const std::size_t N = blocks.size();
     const std::size_t n = 2 * N;
-    const std::vector<std::size_t> lookup = make_row_lookup(n, output_rows);
-    const std::size_t row_count = uses_projected_outputs(output_rows) ? output_rows.size() : n;
-    Matrix out(row_count, channels.size());
+    const std::vector<std::size_t> lookup = makeRowLookup(n, outputRows);
+    const std::size_t rowCount = usesProjectedOutputs(outputRows) ? outputRows.size() : n;
+    Matrix out(rowCount, channels.size());
     for (std::size_t c = 0; c < channels.size(); ++c) {
         const std::size_t source = channels[c];
         if (source >= n) {
             throw std::invalid_argument("selected incident channel is outside segment size");
         }
         const std::size_t h = source < N ? source : source - N;
-        const std::size_t local_col = source < N ? 0 : 1;
+        const std::size_t localCol = source < N ? 0 : 1;
         const std::size_t te = h;
         const std::size_t tm = N + h;
-        set_projected_entry(out, te, c, blocks[h][local_col], lookup);
-        set_projected_entry(out, tm, c, blocks[h][2 + local_col], lookup);
+        setProjectedEntry(out, te, c, blocks[h][localCol], lookup);
+        setProjectedEntry(out, tm, c, blocks[h][2 + localCol], lookup);
     }
     return out;
 }
 
-[[nodiscard]] Matrix local_square_rows(const std::vector<Block2>& blocks,
-                                       const std::vector<std::size_t>& output_rows = {}) {
+[[nodiscard]] Matrix localSquareRows(const std::vector<Block2>& blocks,
+                                       const std::vector<std::size_t>& outputRows = {}) {
     const std::size_t n = 2 * blocks.size();
     Matrix full = Matrix::zeros(n, n);
-    set_local_block_diagonal(full, 0, blocks);
-    return select_matrix_rows(full, output_rows);
+    setLocalBlockDiagonal(full, 0, blocks);
+    return selectMatrixRows(full, outputRows);
 }
 
-void add_local_block_diagonal(Matrix& target, const std::vector<Block2>& blocks) {
+void addLocalBlockDiagonal(Matrix& target, const std::vector<Block2>& blocks) {
     const std::size_t N = blocks.size();
     const std::size_t n = 2 * N;
     if (target.rows() != n || target.cols() != n) {
@@ -700,43 +700,43 @@ void add_local_block_diagonal(Matrix& target, const std::vector<Block2>& blocks)
     }
 }
 
-std::size_t validate_uniform_segment(const std::vector<LayerModes>& media,
+std::size_t validateUniformSegment(const std::vector<LayerModes>& media,
                                      std::size_t start,
                                      std::size_t end) {
     if (start >= end || end >= media.size()) {
         throw std::invalid_argument("uniform segment requires start < end within media");
     }
 
-    const std::size_t state_size = media[start].W.rows();
-    if (state_size % 4 != 0 || media[start].W.cols() != state_size) {
+    const std::size_t stateSize = media[start].W.rows();
+    if (stateSize % 4 != 0 || media[start].W.cols() != stateSize) {
         throw std::invalid_argument("uniform segment state matrix must be square 4N x 4N");
     }
     for (std::size_t i = start; i <= end; ++i) {
-        if (!is_uniform_transfer(media[i])) {
+        if (!isUniformTransfer(media[i])) {
             throw std::invalid_argument("uniform segment contains a patterned medium");
         }
-        if (media[i].W.rows() != state_size || media[i].W.cols() != state_size) {
+        if (media[i].W.rows() != stateSize || media[i].W.cols() != stateSize) {
             throw std::invalid_argument("uniform segment media must have matching dimensions");
         }
     }
-    return state_size / 4;
+    return stateSize / 4;
 }
 
 template <typename Fn>
-std::size_t for_each_uniform_segment_local(const std::vector<LayerModes>& media,
+std::size_t forEachUniformSegmentLocal(const std::vector<LayerModes>& media,
                                            std::size_t start,
                                            std::size_t end,
-                                           bool include_start_propagation,
+                                           bool includeStartPropagation,
                                            Fn&& fn) {
-    const std::size_t N = validate_uniform_segment(media, start, end);
+    const std::size_t N = validateUniformSegment(media, start, end);
     for (std::size_t h = 0; h < N; ++h) {
         LocalSMatrix local =
-            include_start_propagation ? local_propagation_smatrix(media[start], h)
-                                      : identity_local_smatrix();
+            includeStartPropagation ? localPropagationSmatrix(media[start], h)
+                                      : identityLocalSmatrix();
         for (std::size_t i = start; i < end; ++i) {
-            local = local_star_product(local, local_interface_smatrix(media[i], media[i + 1], h));
+            local = localStarProduct(local, localInterfaceSmatrix(media[i], media[i + 1], h));
             if (i + 1 < end) {
-                local = local_star_product(local, local_propagation_smatrix(media[i + 1], h));
+                local = localStarProduct(local, localPropagationSmatrix(media[i + 1], h));
             }
         }
         fn(h, N, local);
@@ -744,54 +744,54 @@ std::size_t for_each_uniform_segment_local(const std::vector<LayerModes>& media,
     return N;
 }
 
-LocalScatteringBlocks uniform_segment_blocks(const std::vector<LayerModes>& media,
+LocalScatteringBlocks uniformSegmentBlocks(const std::vector<LayerModes>& media,
                                              std::size_t start,
                                              std::size_t end,
-                                             bool include_start_propagation) {
+                                             bool includeStartPropagation) {
     LocalScatteringBlocks out;
-    const std::size_t N = for_each_uniform_segment_local(
+    const std::size_t N = forEachUniformSegmentLocal(
         media,
         start,
         end,
-        include_start_propagation,
-        [&](std::size_t h, std::size_t harmonic_count, const LocalSMatrix& local) {
+        includeStartPropagation,
+        [&](std::size_t h, std::size_t harmonicCount, const LocalSMatrix& local) {
             if (h == 0) {
-                out.S11.resize(harmonic_count);
-                out.S12.resize(harmonic_count);
-                out.S21.resize(harmonic_count);
-                out.S22.resize(harmonic_count);
+                out.S11.resize(harmonicCount);
+                out.S12.resize(harmonicCount);
+                out.S21.resize(harmonicCount);
+                out.S22.resize(harmonicCount);
             }
             out.S11[h] = local.S11;
             out.S12[h] = local.S12;
             out.S21[h] = local.S21;
             out.S22[h] = local.S22;
         });
-    out.harmonic_count = N;
+    out.harmonicCount = N;
     return out;
 }
 
-SMatrix uniform_segment_smatrix(const std::vector<LayerModes>& media,
+SMatrix uniformSegmentSmatrix(const std::vector<LayerModes>& media,
                                 std::size_t start,
                                 std::size_t end,
-                                bool include_start_propagation) {
+                                bool includeStartPropagation) {
     const LocalScatteringBlocks segment =
-        uniform_segment_blocks(media, start, end, include_start_propagation);
-    require_local_segment_blocks(segment);
-    const std::size_t N = segment.harmonic_count;
+        uniformSegmentBlocks(media, start, end, includeStartPropagation);
+    requireLocalSegmentBlocks(segment);
+    const std::size_t N = segment.harmonicCount;
     const std::size_t block = 2 * N;
     SMatrix out;
     out.S11 = Matrix::zeros(block, block);
     out.S12 = Matrix::zeros(block, block);
     out.S21 = Matrix::zeros(block, block);
     out.S22 = Matrix::zeros(block, block);
-    set_local_block_diagonal(out.S11, 0, segment.S11);
-    set_local_block_diagonal(out.S12, 0, segment.S12);
-    set_local_block_diagonal(out.S21, 0, segment.S21);
-    set_local_block_diagonal(out.S22, 0, segment.S22);
+    setLocalBlockDiagonal(out.S11, 0, segment.S11);
+    setLocalBlockDiagonal(out.S12, 0, segment.S12);
+    setLocalBlockDiagonal(out.S21, 0, segment.S21);
+    setLocalBlockDiagonal(out.S22, 0, segment.S22);
     return out;
 }
 
-Matrix left_multiply_local_blocks(const std::vector<Block2>& blocks, const Matrix& m) {
+Matrix leftMultiplyLocalBlocks(const std::vector<Block2>& blocks, const Matrix& m) {
     const std::size_t N = blocks.size();
     const std::size_t n = 2 * N;
     if (m.rows() != n) {
@@ -805,19 +805,19 @@ Matrix left_multiply_local_blocks(const std::vector<Block2>& blocks, const Matri
         const auto& b = blocks[h];
         const std::size_t te = h;
         const std::size_t tm = N + h;
-        const std::size_t te_base = te * cols;
-        const std::size_t tm_base = tm * cols;
+        const std::size_t teBase = te * cols;
+        const std::size_t tmBase = tm * cols;
         for (std::size_t c = 0; c < cols; ++c) {
-            const Complex x_te = src[te_base + c];
-            const Complex x_tm = src[tm_base + c];
-            dst[te_base + c] = b[0] * x_te + b[1] * x_tm;
-            dst[tm_base + c] = b[2] * x_te + b[3] * x_tm;
+            const Complex xTe = src[teBase + c];
+            const Complex xTm = src[tmBase + c];
+            dst[teBase + c] = b[0] * xTe + b[1] * xTm;
+            dst[tmBase + c] = b[2] * xTe + b[3] * xTm;
         }
     }
     return out;
 }
 
-Matrix identity_minus_left_multiply_local_blocks(
+Matrix identityMinusLeftMultiplyLocalBlocks(
     const std::vector<Block2>& blocks,
     const Matrix& m) {
     const std::size_t N = blocks.size();
@@ -832,13 +832,13 @@ Matrix identity_minus_left_multiply_local_blocks(
         const auto& b = blocks[h];
         const std::size_t te = h;
         const std::size_t tm = N + h;
-        const std::size_t te_base = te * n;
-        const std::size_t tm_base = tm * n;
+        const std::size_t teBase = te * n;
+        const std::size_t tmBase = tm * n;
         for (std::size_t c = 0; c < n; ++c) {
-            const Complex x_te = src[te_base + c];
-            const Complex x_tm = src[tm_base + c];
-            dst[te_base + c] = -(b[0] * x_te + b[1] * x_tm);
-            dst[tm_base + c] = -(b[2] * x_te + b[3] * x_tm);
+            const Complex xTe = src[teBase + c];
+            const Complex xTm = src[tmBase + c];
+            dst[teBase + c] = -(b[0] * xTe + b[1] * xTm);
+            dst[tmBase + c] = -(b[2] * xTe + b[3] * xTm);
         }
     }
     for (std::size_t i = 0; i < n; ++i) {
@@ -847,261 +847,261 @@ Matrix identity_minus_left_multiply_local_blocks(
     return out;
 }
 
-PartialSMatrix partial_from_terminal_blocks(
+PartialSMatrix partialFromTerminalBlocks(
     const LocalScatteringBlocks& segment,
     const std::vector<std::size_t>& channels,
-    const std::vector<std::size_t>& output_rows = {}) {
-    require_local_segment_blocks(segment);
+    const std::vector<std::size_t>& outputRows = {}) {
+    requireLocalSegmentBlocks(segment);
     PartialSMatrix out;
-    out.R = local_response_columns(segment.S11, channels, output_rows);
-    out.T = local_response_columns(segment.S21, channels, output_rows);
-    out.output_rows = output_rows;
+    out.R = localResponseColumns(segment.S11, channels, outputRows);
+    out.T = localResponseColumns(segment.S21, channels, outputRows);
+    out.outputRows = outputRows;
     return out;
 }
 
-PartialSMatrix partial_from_uniform_segment(
+PartialSMatrix partialFromUniformSegment(
     const LocalScatteringBlocks& segment,
     const std::vector<std::size_t>& channels,
-    const std::vector<std::size_t>& output_rows = {}) {
-    const std::size_t n = 2 * segment.harmonic_count;
+    const std::vector<std::size_t>& outputRows = {}) {
+    const std::size_t n = 2 * segment.harmonicCount;
     PartialSMatrix out;
-    out.R = local_response_columns(segment.S11, channels, output_rows);
-    out.T = local_response_columns(segment.S21, channels);
-    out.S12 = local_square_rows(segment.S12, output_rows);
+    out.R = localResponseColumns(segment.S11, channels, outputRows);
+    out.T = localResponseColumns(segment.S21, channels);
+    out.S12 = localSquareRows(segment.S12, outputRows);
     out.S22 = Matrix::zeros(n, n);
-    set_local_block_diagonal(out.S22, 0, segment.S22);
-    out.output_rows = output_rows;
+    setLocalBlockDiagonal(out.S22, 0, segment.S22);
+    out.outputRows = outputRows;
     return out;
 }
 
-void require_partial_for_uniform_segment(const PartialSMatrix& partial,
+void requirePartialForUniformSegment(const PartialSMatrix& partial,
                                          const LocalScatteringBlocks& segment,
                                          const char* op) {
-    require_local_segment_blocks(segment);
-    const std::size_t n = 2 * segment.harmonic_count;
-    const std::size_t output_rows = partial_output_row_count(partial, n);
-    if (partial.R.rows() != output_rows || partial.T.rows() != n ||
-        partial.S12.rows() != output_rows || partial.S12.cols() != n ||
+    requireLocalSegmentBlocks(segment);
+    const std::size_t n = 2 * segment.harmonicCount;
+    const std::size_t outputRows = partialOutputRowCount(partial, n);
+    if (partial.R.rows() != outputRows || partial.T.rows() != n ||
+        partial.S12.rows() != outputRows || partial.S12.cols() != n ||
         partial.S22.rows() != n || partial.S22.cols() != n ||
         partial.R.cols() != partial.T.cols()) {
         throw std::invalid_argument(op);
     }
 }
 
-void cascade_uniform_segment(PartialSMatrix& partial,
+void cascadeUniformSegment(PartialSMatrix& partial,
                              bool& initialized,
                              const LocalScatteringBlocks& segment,
                              const std::vector<std::size_t>& channels,
-                             const std::vector<std::size_t>& output_rows = {}) {
+                             const std::vector<std::size_t>& outputRows = {}) {
     if (!initialized) {
-        partial = partial_from_uniform_segment(segment, channels, output_rows);
+        partial = partialFromUniformSegment(segment, channels, outputRows);
         initialized = true;
         return;
     }
-    require_partial_for_uniform_segment(
+    requirePartialForUniformSegment(
         partial,
         segment,
         "uniform segment cascade expects matching dimensions");
 
-    const std::size_t n = 2 * segment.harmonic_count;
-    const std::size_t incident_count = partial.T.cols();
-    const Matrix A = identity_minus_left_multiply_local_blocks(segment.S11, partial.S22);
-    Matrix rhs(n, incident_count + n);
-    rhs.set_block(0, 0, left_multiply_local_blocks(segment.S11, partial.T));
-    set_local_block_diagonal(rhs, incident_count, segment.S12);
+    const std::size_t n = 2 * segment.harmonicCount;
+    const std::size_t incidentCount = partial.T.cols();
+    const Matrix A = identityMinusLeftMultiplyLocalBlocks(segment.S11, partial.S22);
+    Matrix rhs(n, incidentCount + n);
+    rhs.setBlock(0, 0, leftMultiplyLocalBlocks(segment.S11, partial.T));
+    setLocalBlockDiagonal(rhs, incidentCount, segment.S12);
 
-    const Matrix D1 = solve_linear(A, rhs);
-    const Matrix D1_R11_T = D1.block(0, 0, n, incident_count);
-    const Matrix D1_R12 = D1.block(0, incident_count, n, n);
+    const Matrix D1 = solveLinear(A, rhs);
+    const Matrix D1_R11_T = D1.block(0, 0, n, incidentCount);
+    const Matrix D1_R12 = D1.block(0, incidentCount, n, n);
 
     const Matrix D2_T = partial.T + partial.S22 * D1_R11_T;
     const Matrix D2_S22_R12 = partial.S22 * D1_R12;
 
     PartialSMatrix out;
     out.R = partial.R + partial.S12 * D1_R11_T;
-    out.T = left_multiply_local_blocks(segment.S21, D2_T);
+    out.T = leftMultiplyLocalBlocks(segment.S21, D2_T);
     out.S12 = partial.S12 * D1_R12;
-    out.S22 = left_multiply_local_blocks(segment.S21, D2_S22_R12);
-    add_local_block_diagonal(out.S22, segment.S22);
-    out.output_rows = partial.output_rows;
+    out.S22 = leftMultiplyLocalBlocks(segment.S21, D2_S22_R12);
+    addLocalBlockDiagonal(out.S22, segment.S22);
+    out.outputRows = partial.outputRows;
     partial = std::move(out);
 }
 
-void cascade_terminal_uniform_segment(PartialSMatrix& partial,
+void cascadeTerminalUniformSegment(PartialSMatrix& partial,
                                       bool& initialized,
                                       const LocalScatteringBlocks& segment,
                                       const std::vector<std::size_t>& channels,
-                                      const std::vector<std::size_t>& output_rows = {}) {
+                                      const std::vector<std::size_t>& outputRows = {}) {
     if (!initialized) {
-        partial = partial_from_terminal_blocks(segment, channels, output_rows);
+        partial = partialFromTerminalBlocks(segment, channels, outputRows);
         initialized = true;
         return;
     }
-    require_partial_for_uniform_segment(
+    requirePartialForUniformSegment(
         partial,
         segment,
         "terminal uniform segment cascade expects matching dimensions");
 
-    const Matrix A = identity_minus_left_multiply_local_blocks(segment.S11, partial.S22);
-    const Matrix feedback = solve_linear(
+    const Matrix A = identityMinusLeftMultiplyLocalBlocks(segment.S11, partial.S22);
+    const Matrix feedback = solveLinear(
         A,
-        left_multiply_local_blocks(segment.S11, partial.T));
+        leftMultiplyLocalBlocks(segment.S11, partial.T));
 
     PartialSMatrix out;
     const Matrix reflected = partial.R + partial.S12 * feedback;
-    const Matrix full_T = left_multiply_local_blocks(
+    const Matrix fullT = leftMultiplyLocalBlocks(
         segment.S21,
         partial.T + partial.S22 * feedback);
-    out.R = partial.output_rows.empty() ? select_matrix_rows(reflected, output_rows) : reflected;
-    out.T = select_matrix_rows(full_T, output_rows);
-    out.output_rows = partial.output_rows.empty() ? output_rows : partial.output_rows;
+    out.R = partial.outputRows.empty() ? selectMatrixRows(reflected, outputRows) : reflected;
+    out.T = selectMatrixRows(fullT, outputRows);
+    out.outputRows = partial.outputRows.empty() ? outputRows : partial.outputRows;
     partial = std::move(out);
 }
 
-std::size_t uniform_run_end(const std::vector<LayerModes>& media, std::size_t start) {
+std::size_t uniformRunEnd(const std::vector<LayerModes>& media, std::size_t start) {
     std::size_t end = start;
-    while (end + 1 < media.size() && is_uniform_transfer(media[end + 1])) {
+    while (end + 1 < media.size() && isUniformTransfer(media[end + 1])) {
         ++end;
     }
     return end;
 }
 
-PartialSMatrix partial_from_dense_interface(
+PartialSMatrix partialFromDenseInterface(
     const LayerModes& left,
     const LayerModes& right,
     const std::vector<std::size_t>& channels,
-    const std::vector<std::size_t>& output_rows = {},
-    bool terminal_output = false) {
-    const std::size_t state_size = left.W.rows();
-    if (right.W.rows() != state_size || left.W.cols() != state_size ||
-        right.W.cols() != state_size) {
+    const std::vector<std::size_t>& outputRows = {},
+    bool terminalOutput = false) {
+    const std::size_t stateSize = left.W.rows();
+    if (right.W.rows() != stateSize || left.W.cols() != stateSize ||
+        right.W.cols() != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
-    const std::size_t mode_count = state_size / 2;
+    const std::size_t modeCount = stateSize / 2;
 
-    Matrix A(state_size, state_size);
-    set_mode_block(A, 0, 0, left, false);
-    set_mode_block(A, 0, mode_count, right, true, {-1.0, 0.0});
+    Matrix A(stateSize, stateSize);
+    setModeBlock(A, 0, 0, left, false);
+    setModeBlock(A, 0, modeCount, right, true, {-1.0, 0.0});
 
-    Matrix rhs(state_size, channels.size() + mode_count);
-    set_selected_mode_columns(rhs, 0, 0, left, true, channels, {-1.0, 0.0});
-    set_mode_block(rhs, 0, channels.size(), right, false);
+    Matrix rhs(stateSize, channels.size() + modeCount);
+    setSelectedModeColumns(rhs, 0, 0, left, true, channels, {-1.0, 0.0});
+    setModeBlock(rhs, 0, channels.size(), right, false);
 
-    const Matrix X = solve_linear(A, rhs);
+    const Matrix X = solveLinear(A, rhs);
     PartialSMatrix out;
-    out.R = select_matrix_rows(
-        X.block(0, 0, mode_count, channels.size()),
-        output_rows);
-    const Matrix transmitted = X.block(mode_count, 0, mode_count, channels.size());
-    out.T = terminal_output ? select_matrix_rows(transmitted, output_rows) : transmitted;
-    out.S12 = select_matrix_rows(
-        X.block(0, channels.size(), mode_count, mode_count),
-        output_rows);
-    out.S22 = X.block(mode_count, channels.size(), mode_count, mode_count);
-    out.output_rows = output_rows;
+    out.R = selectMatrixRows(
+        X.block(0, 0, modeCount, channels.size()),
+        outputRows);
+    const Matrix transmitted = X.block(modeCount, 0, modeCount, channels.size());
+    out.T = terminalOutput ? selectMatrixRows(transmitted, outputRows) : transmitted;
+    out.S12 = selectMatrixRows(
+        X.block(0, channels.size(), modeCount, modeCount),
+        outputRows);
+    out.S22 = X.block(modeCount, channels.size(), modeCount, modeCount);
+    out.outputRows = outputRows;
     return out;
 }
 
-void cascade_propagation(PartialSMatrix& partial, const LayerModes& layer) {
-    const std::size_t state_size = layer.W.rows();
-    const std::size_t n = state_size / 2;
-    const std::size_t output_rows = partial_output_row_count(partial, n);
+void cascadePropagation(PartialSMatrix& partial, const LayerModes& layer) {
+    const std::size_t stateSize = layer.W.rows();
+    const std::size_t n = stateSize / 2;
+    const std::size_t outputRows = partialOutputRowCount(partial, n);
     if (partial.T.rows() != n ||
-        partial.S12.rows() != output_rows || partial.S12.cols() != n ||
+        partial.S12.rows() != outputRows || partial.S12.cols() != n ||
         partial.S22.rows() != n || partial.S22.cols() != n) {
         throw std::invalid_argument("partial propagation cascade expects matching dimensions");
     }
 
-    partial.T = left_scale_rows_by_phase(layer, 0, partial.T);
-    partial.S12 = right_scale_columns_by_phase(layer, n, partial.S12);
-    partial.S22 = scale_rows_and_columns_by_phase(layer, 0, n, partial.S22);
+    partial.T = leftScaleRowsByPhase(layer, 0, partial.T);
+    partial.S12 = rightScaleColumnsByPhase(layer, n, partial.S12);
+    partial.S22 = scaleRowsAndColumnsByPhase(layer, 0, n, partial.S22);
 }
 
-PartialSMatrix cascade_dense_interface(const PartialSMatrix& left,
-                                       const LayerModes& interface_left,
-                                       const LayerModes& interface_right) {
-    const std::size_t state_size = interface_left.W.rows();
-    if (interface_right.W.rows() != state_size || interface_left.W.cols() != state_size ||
-        interface_right.W.cols() != state_size) {
+PartialSMatrix cascadeDenseInterface(const PartialSMatrix& left,
+                                       const LayerModes& interfaceLeft,
+                                       const LayerModes& interfaceRight) {
+    const std::size_t stateSize = interfaceLeft.W.rows();
+    if (interfaceRight.W.rows() != stateSize || interfaceLeft.W.cols() != stateSize ||
+        interfaceRight.W.cols() != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
-    const std::size_t mode_count = state_size / 2;
-    const std::size_t output_rows = partial_output_row_count(left, mode_count);
-    if (left.R.rows() != output_rows || left.T.rows() != mode_count ||
-        left.S12.rows() != output_rows || left.S12.cols() != mode_count ||
-        left.S22.rows() != mode_count || left.S22.cols() != mode_count ||
+    const std::size_t modeCount = stateSize / 2;
+    const std::size_t outputRows = partialOutputRowCount(left, modeCount);
+    if (left.R.rows() != outputRows || left.T.rows() != modeCount ||
+        left.S12.rows() != outputRows || left.S12.cols() != modeCount ||
+        left.S22.rows() != modeCount || left.S22.cols() != modeCount ||
         left.R.cols() != left.T.cols()) {
         throw std::invalid_argument("partial interface cascade expects matching dimensions");
     }
 
-    const Matrix projected = down_modes_multiply_columns(interface_left, left.S22, left.T);
+    const Matrix projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
 
-    Matrix A(state_size, state_size);
-    set_matrix_columns(A, 0, projected, 0, mode_count);
-    add_mode_block(A, 0, 0, interface_left, false);
-    set_mode_block(A, 0, mode_count, interface_right, true, {-1.0, 0.0});
+    Matrix A(stateSize, stateSize);
+    setMatrixColumns(A, 0, projected, 0, modeCount);
+    addModeBlock(A, 0, 0, interfaceLeft, false);
+    setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
 
-    Matrix rhs(state_size, left.T.cols() + mode_count);
-    set_matrix_columns(rhs, 0, projected, mode_count, left.T.cols(), {-1.0, 0.0});
-    set_mode_block(rhs, 0, left.T.cols(), interface_right, false);
+    Matrix rhs(stateSize, left.T.cols() + modeCount);
+    setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
+    setModeBlock(rhs, 0, left.T.cols(), interfaceRight, false);
 
-    const Matrix X = solve_linear(A, rhs);
-    const Matrix reflected_feedback = X.block(0, 0, mode_count, left.T.cols());
-    const Matrix right_feedback = X.block(0, left.T.cols(), mode_count, mode_count);
+    const Matrix X = solveLinear(A, rhs);
+    const Matrix reflectedFeedback = X.block(0, 0, modeCount, left.T.cols());
+    const Matrix rightFeedback = X.block(0, left.T.cols(), modeCount, modeCount);
 
     PartialSMatrix out;
-    out.R = left.R + left.S12 * reflected_feedback;
-    out.T = X.block(mode_count, 0, mode_count, left.T.cols());
-    out.S12 = left.S12 * right_feedback;
-    out.S22 = X.block(mode_count, left.T.cols(), mode_count, mode_count);
-    out.output_rows = left.output_rows;
+    out.R = left.R + left.S12 * reflectedFeedback;
+    out.T = X.block(modeCount, 0, modeCount, left.T.cols());
+    out.S12 = left.S12 * rightFeedback;
+    out.S22 = X.block(modeCount, left.T.cols(), modeCount, modeCount);
+    out.outputRows = left.outputRows;
     return out;
 }
 
-PartialSMatrix cascade_terminal_dense_interface(const PartialSMatrix& left,
-                                                const LayerModes& interface_left,
-                                                const LayerModes& interface_right,
-                                                const std::vector<std::size_t>& output_rows = {}) {
-    const std::size_t state_size = interface_left.W.rows();
-    if (interface_right.W.rows() != state_size || interface_left.W.cols() != state_size ||
-        interface_right.W.cols() != state_size) {
+PartialSMatrix cascadeTerminalDenseInterface(const PartialSMatrix& left,
+                                                const LayerModes& interfaceLeft,
+                                                const LayerModes& interfaceRight,
+                                                const std::vector<std::size_t>& outputRows = {}) {
+    const std::size_t stateSize = interfaceLeft.W.rows();
+    if (interfaceRight.W.rows() != stateSize || interfaceLeft.W.cols() != stateSize ||
+        interfaceRight.W.cols() != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
-    const std::size_t mode_count = state_size / 2;
-    const std::size_t output_row_count = partial_output_row_count(left, mode_count);
-    if (left.R.rows() != output_row_count || left.T.rows() != mode_count ||
-        left.S12.rows() != output_row_count || left.S12.cols() != mode_count ||
-        left.S22.rows() != mode_count || left.S22.cols() != mode_count ||
+    const std::size_t modeCount = stateSize / 2;
+    const std::size_t outputRowCount = partialOutputRowCount(left, modeCount);
+    if (left.R.rows() != outputRowCount || left.T.rows() != modeCount ||
+        left.S12.rows() != outputRowCount || left.S12.cols() != modeCount ||
+        left.S22.rows() != modeCount || left.S22.cols() != modeCount ||
         left.R.cols() != left.T.cols()) {
         throw std::invalid_argument(
             "terminal partial interface cascade expects matching dimensions");
     }
 
-    const Matrix projected = down_modes_multiply_columns(interface_left, left.S22, left.T);
+    const Matrix projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
 
-    Matrix A(state_size, state_size);
-    set_matrix_columns(A, 0, projected, 0, mode_count);
-    add_mode_block(A, 0, 0, interface_left, false);
-    set_mode_block(A, 0, mode_count, interface_right, true, {-1.0, 0.0});
+    Matrix A(stateSize, stateSize);
+    setMatrixColumns(A, 0, projected, 0, modeCount);
+    addModeBlock(A, 0, 0, interfaceLeft, false);
+    setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
 
-    Matrix rhs(state_size, left.T.cols());
-    set_matrix_columns(rhs, 0, projected, mode_count, left.T.cols(), {-1.0, 0.0});
+    Matrix rhs(stateSize, left.T.cols());
+    setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
 
-    const Matrix X = solve_linear(A, rhs);
-    const Matrix reflected_feedback = X.block(0, 0, mode_count, left.T.cols());
+    const Matrix X = solveLinear(A, rhs);
+    const Matrix reflectedFeedback = X.block(0, 0, modeCount, left.T.cols());
 
     PartialSMatrix out;
-    const Matrix reflected = left.R + left.S12 * reflected_feedback;
-    const Matrix full_T = X.block(mode_count, 0, mode_count, left.T.cols());
-    out.R = left.output_rows.empty() ? select_matrix_rows(reflected, output_rows) : reflected;
-    out.T = select_matrix_rows(full_T, output_rows);
-    out.output_rows = left.output_rows.empty() ? output_rows : left.output_rows;
+    const Matrix reflected = left.R + left.S12 * reflectedFeedback;
+    const Matrix fullT = X.block(modeCount, 0, modeCount, left.T.cols());
+    out.R = left.outputRows.empty() ? selectMatrixRows(reflected, outputRows) : reflected;
+    out.T = selectMatrixRows(fullT, outputRows);
+    out.outputRows = left.outputRows.empty() ? outputRows : left.outputRows;
     return out;
 }
 
-PartialSMatrix stack_to_partial_smatrix(const std::vector<LayerModes>& media,
+PartialSMatrix stackToPartialSmatrix(const std::vector<LayerModes>& media,
                                         const std::vector<std::size_t>& channels,
-                                        const std::vector<std::size_t>& output_rows = {}) {
+                                        const std::vector<std::size_t>& outputRows = {}) {
     if (media.size() < 2) {
         throw std::invalid_argument("partial stack solve expects at least two media");
     }
@@ -1110,23 +1110,23 @@ PartialSMatrix stack_to_partial_smatrix(const std::vector<LayerModes>& media,
     bool initialized = false;
     std::size_t pos = 0;
     while (pos < last) {
-        if (is_uniform_transfer(media[pos])) {
-            const std::size_t run_end = uniform_run_end(media, pos);
-            if (run_end > pos) {
-                const bool include_start_propagation = pos != 0;
+        if (isUniformTransfer(media[pos])) {
+            const std::size_t runEnd = uniformRunEnd(media, pos);
+            if (runEnd > pos) {
+                const bool includeStartPropagation = pos != 0;
                 const LocalScatteringBlocks segment =
-                    uniform_segment_blocks(media, pos, run_end, include_start_propagation);
-                if (run_end == last) {
-                    cascade_terminal_uniform_segment(
+                    uniformSegmentBlocks(media, pos, runEnd, includeStartPropagation);
+                if (runEnd == last) {
+                    cascadeTerminalUniformSegment(
                         S,
                         initialized,
                         segment,
                         channels,
-                        output_rows);
+                        outputRows);
                 } else {
-                    cascade_uniform_segment(S, initialized, segment, channels, output_rows);
+                    cascadeUniformSegment(S, initialized, segment, channels, outputRows);
                 }
-                pos = run_end;
+                pos = runEnd;
                 continue;
             }
         }
@@ -1135,19 +1135,19 @@ PartialSMatrix stack_to_partial_smatrix(const std::vector<LayerModes>& media,
             if (!initialized) {
                 throw std::logic_error("stack propagation encountered before first interface");
             }
-            cascade_propagation(S, media[pos]);
+            cascadePropagation(S, media[pos]);
         }
         const bool terminal = pos + 1 == last;
         if (initialized) {
             S = terminal
-                ? cascade_terminal_dense_interface(S, media[pos], media[pos + 1], output_rows)
-                : cascade_dense_interface(S, media[pos], media[pos + 1]);
+                ? cascadeTerminalDenseInterface(S, media[pos], media[pos + 1], outputRows)
+                : cascadeDenseInterface(S, media[pos], media[pos + 1]);
         } else {
-            S = partial_from_dense_interface(
+            S = partialFromDenseInterface(
                 media[pos],
                 media[pos + 1],
                 channels,
-                output_rows,
+                outputRows,
                 terminal);
             if (terminal) {
                 S.S12 = {};
@@ -1163,7 +1163,7 @@ PartialSMatrix stack_to_partial_smatrix(const std::vector<LayerModes>& media,
     return S;
 }
 
-SMatrix stack_to_full_smatrix(const std::vector<LayerModes>& media) {
+SMatrix stackToFullSmatrix(const std::vector<LayerModes>& media) {
     if (media.size() < 2) {
         throw std::invalid_argument("full stack S-parameter solve expects at least two media");
     }
@@ -1172,7 +1172,7 @@ SMatrix stack_to_full_smatrix(const std::vector<LayerModes>& media) {
     bool initialized = false;
     const auto cascade = [&](const SMatrix& next) {
         if (initialized) {
-            S = full_star_product(S, next);
+            S = fullStarProduct(S, next);
         } else {
             S = next;
             initialized = true;
@@ -1182,18 +1182,18 @@ SMatrix stack_to_full_smatrix(const std::vector<LayerModes>& media) {
     const std::size_t last = media.size() - 1;
     std::size_t pos = 0;
     while (pos < last) {
-        if (is_uniform_transfer(media[pos])) {
-            const std::size_t run_end = uniform_run_end(media, pos);
-            if (run_end > pos) {
-                cascade(uniform_segment_smatrix(media, pos, run_end, pos != 0));
-                pos = run_end;
+        if (isUniformTransfer(media[pos])) {
+            const std::size_t runEnd = uniformRunEnd(media, pos);
+            if (runEnd > pos) {
+                cascade(uniformSegmentSmatrix(media, pos, runEnd, pos != 0));
+                pos = runEnd;
                 continue;
             }
         }
         if (pos != 0) {
-            cascade(propagation_smatrix(media[pos]));
+            cascade(propagationSmatrix(media[pos]));
         }
-        cascade(interface_smatrix(media[pos], media[pos + 1]));
+        cascade(interfaceSmatrix(media[pos], media[pos + 1]));
         ++pos;
     }
     if (!initialized) {
@@ -1202,20 +1202,20 @@ SMatrix stack_to_full_smatrix(const std::vector<LayerModes>& media) {
     return S;
 }
 
-ZeroOrderAmplitudes stack_to_zero_order_amplitudes(const std::vector<LayerModes>& media,
-                                                   int harmonic_count,
-                                                   int center_idx) {
+ZeroOrderAmplitudes stackToZeroOrderAmplitudes(const std::vector<LayerModes>& media,
+                                                   int harmonicCount,
+                                                   int centerIdx) {
     if (media.size() < 2) {
         throw std::invalid_argument("zero-order amplitude solve expects at least two media");
     }
-    if (harmonic_count <= 0 || center_idx < 0 || center_idx >= harmonic_count) {
+    if (harmonicCount <= 0 || centerIdx < 0 || centerIdx >= harmonicCount) {
         throw std::invalid_argument("zero-order amplitude solve received invalid harmonic indices");
     }
 
-    const std::size_t N = static_cast<std::size_t>(harmonic_count);
-    const std::size_t te0 = static_cast<std::size_t>(center_idx);
-    const std::size_t tm0 = N + static_cast<std::size_t>(center_idx);
-    const PartialSMatrix S = stack_to_partial_smatrix(media, {te0, tm0});
+    const std::size_t N = static_cast<std::size_t>(harmonicCount);
+    const std::size_t te0 = static_cast<std::size_t>(centerIdx);
+    const std::size_t tm0 = N + static_cast<std::size_t>(centerIdx);
+    const PartialSMatrix S = stackToPartialSmatrix(media, {te0, tm0});
 
     ZeroOrderAmplitudes out;
     out.R = Matrix(2, 2);
@@ -1246,27 +1246,27 @@ struct SpectrumSolvePlan {
     std::vector<IncidentChannelPlan> incidents;
 };
 
-SpectrumSolvePlan make_spectrum_solve_plan(const std::vector<Polarization>& polarizations,
+SpectrumSolvePlan makeSpectrumSolvePlan(const std::vector<Polarization>& polarizations,
                                            std::size_t te0,
                                            std::size_t tm0) {
     SpectrumSolvePlan plan;
     plan.channels.reserve(2);
-    bool need_te = false;
-    bool need_tm = false;
+    bool needTe = false;
+    bool needTm = false;
     for (Polarization pol : polarizations) {
-        need_te = need_te || pol == Polarization::TE || pol == Polarization::Both ||
+        needTe = needTe || pol == Polarization::TE || pol == Polarization::Both ||
                   pol == Polarization::LCP || pol == Polarization::RCP;
-        need_tm = need_tm || pol == Polarization::TM || pol == Polarization::Both ||
+        needTm = needTm || pol == Polarization::TM || pol == Polarization::Both ||
                   pol == Polarization::LCP || pol == Polarization::RCP;
     }
-    std::size_t te_column = 0;
-    std::size_t tm_column = 0;
-    if (need_te) {
-        te_column = plan.channels.size();
+    std::size_t teColumn = 0;
+    std::size_t tmColumn = 0;
+    if (needTe) {
+        teColumn = plan.channels.size();
         plan.channels.push_back(te0);
     }
-    if (need_tm) {
-        tm_column = plan.channels.size();
+    if (needTm) {
+        tmColumn = plan.channels.size();
         plan.channels.push_back(tm0);
     }
     if (plan.channels.empty()) {
@@ -1278,27 +1278,27 @@ SpectrumSolvePlan make_spectrum_solve_plan(const std::vector<Polarization>& pola
         IncidentChannelPlan incident;
         if (pol == Polarization::TE) {
             incident.channels = {te0, 0};
-            incident.columns = {te_column, 0};
+            incident.columns = {teColumn, 0};
             incident.amplitudes = {Complex{1.0, 0.0}, Complex{}};
             incident.count = 1;
         } else if (pol == Polarization::TM) {
             incident.channels = {tm0, 0};
-            incident.columns = {tm_column, 0};
+            incident.columns = {tmColumn, 0};
             incident.amplitudes = {Complex{1.0, 0.0}, Complex{}};
             incident.count = 1;
         } else if (pol == Polarization::Both) {
             const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
             incident.channels = {te0, tm0};
-            incident.columns = {te_column, tm_column};
+            incident.columns = {teColumn, tmColumn};
             incident.amplitudes = {amplitude, amplitude};
             incident.count = 2;
         } else {
             const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
-            const Complex handed_phase =
+            const Complex handedPhase =
                 pol == Polarization::LCP ? Complex{0.0, 1.0} : Complex{0.0, -1.0};
             incident.channels = {te0, tm0};
-            incident.columns = {te_column, tm_column};
-            incident.amplitudes = {amplitude, handed_phase * amplitude};
+            incident.columns = {teColumn, tmColumn};
+            incident.amplitudes = {amplitude, handedPhase * amplitude};
             incident.count = 2;
         }
         plan.incidents.push_back(incident);
@@ -1312,20 +1312,20 @@ struct FluxWeights {
     std::vector<Real> transmitted;
 };
 
-FluxWeights make_flux_weights(const std::vector<LayerModes>& media, std::size_t block) {
+FluxWeights makeFluxWeights(const std::vector<LayerModes>& media, std::size_t block) {
     FluxWeights weights;
     weights.incident.resize(block);
     weights.reflected.resize(block);
     weights.transmitted.resize(block);
     for (std::size_t i = 0; i < block; ++i) {
-        weights.incident[i] = propagating_flux_weight(media.front(), i);
-        weights.reflected[i] = propagating_flux_weight(media.front(), block + i);
-        weights.transmitted[i] = propagating_flux_weight(media.back(), i);
+        weights.incident[i] = propagatingFluxWeight(media.front(), i);
+        weights.reflected[i] = propagatingFluxWeight(media.front(), block + i);
+        weights.transmitted[i] = propagatingFluxWeight(media.back(), i);
     }
     return weights;
 }
 
-std::vector<std::size_t> make_observed_output_rows(const FluxWeights& weights,
+std::vector<std::size_t> makeObservedOutputRows(const FluxWeights& weights,
                                                    std::size_t block) {
     std::vector<std::size_t> rows;
     rows.reserve(block);
@@ -1338,14 +1338,14 @@ std::vector<std::size_t> make_observed_output_rows(const FluxWeights& weights,
     return rows.size() == block ? std::vector<std::size_t>{} : rows;
 }
 
-std::size_t checked_harmonic_count(int harmonic_count, int center_idx, const char* op) {
-    if (harmonic_count <= 0 || center_idx < 0 || center_idx >= harmonic_count) {
+std::size_t checkedHarmonicCount(int harmonicCount, int centerIdx, const char* op) {
+    if (harmonicCount <= 0 || centerIdx < 0 || centerIdx >= harmonicCount) {
         throw std::invalid_argument(op);
     }
-    return static_cast<std::size_t>(harmonic_count);
+    return static_cast<std::size_t>(harmonicCount);
 }
 
-Real incident_flux_for(const IncidentChannelPlan& incident, const FluxWeights& weights) {
+Real incidentFluxFor(const IncidentChannelPlan& incident, const FluxWeights& weights) {
     Real flux = 0.0;
     for (std::size_t i = 0; i < incident.count; ++i) {
         flux += std::norm(incident.amplitudes[i]) * weights.incident[incident.channels[i]];
@@ -1361,95 +1361,95 @@ struct DiffractionOrderPower {
 struct ScatteringMatrixView {
     const std::vector<Complex>& R;
     const std::vector<Complex>& T;
-    const std::vector<std::size_t>& row_lookup;
+    const std::vector<std::size_t>& rowLookup;
     std::size_t cols{};
 
-    [[nodiscard]] Complex value_at(const std::vector<Complex>& values,
+    [[nodiscard]] Complex valueAt(const std::vector<Complex>& values,
                                    std::size_t row,
                                    std::size_t col) const {
-        if (row_lookup.empty()) {
+        if (rowLookup.empty()) {
             return values[row * cols + col];
         }
-        const std::size_t projected = row_lookup[row];
+        const std::size_t projected = rowLookup[row];
         return projected == std::numeric_limits<std::size_t>::max()
             ? Complex{}
             : values[projected * cols + col];
     }
 
-    DiffractionOrderPower order_power(const IncidentChannelPlan& incident,
+    DiffractionOrderPower orderPower(const IncidentChannelPlan& incident,
                                       const FluxWeights& weights,
                                       std::size_t te,
                                       std::size_t tm,
-                                      Real incident_flux) const {
-        Complex refl_te{};
-        Complex refl_tm{};
-        Complex tran_te{};
-        Complex tran_tm{};
+                                      Real incidentFlux) const {
+        Complex reflTe{};
+        Complex reflTm{};
+        Complex tranTe{};
+        Complex tranTm{};
         if (incident.count == 1) {
             const std::size_t col = incident.columns[0];
             const Complex amplitude = incident.amplitudes[0];
-            refl_te = value_at(R, te, col) * amplitude;
-            refl_tm = value_at(R, tm, col) * amplitude;
-            tran_te = value_at(T, te, col) * amplitude;
-            tran_tm = value_at(T, tm, col) * amplitude;
+            reflTe = valueAt(R, te, col) * amplitude;
+            reflTm = valueAt(R, tm, col) * amplitude;
+            tranTe = valueAt(T, te, col) * amplitude;
+            tranTm = valueAt(T, tm, col) * amplitude;
         } else {
             const std::size_t col0 = incident.columns[0];
             const std::size_t col1 = incident.columns[1];
             const Complex amplitude0 = incident.amplitudes[0];
             const Complex amplitude1 = incident.amplitudes[1];
-            refl_te = value_at(R, te, col0) * amplitude0 +
-                value_at(R, te, col1) * amplitude1;
-            refl_tm = value_at(R, tm, col0) * amplitude0 +
-                value_at(R, tm, col1) * amplitude1;
-            tran_te = value_at(T, te, col0) * amplitude0 +
-                value_at(T, te, col1) * amplitude1;
-            tran_tm = value_at(T, tm, col0) * amplitude0 +
-                value_at(T, tm, col1) * amplitude1;
+            reflTe = valueAt(R, te, col0) * amplitude0 +
+                valueAt(R, te, col1) * amplitude1;
+            reflTm = valueAt(R, tm, col0) * amplitude0 +
+                valueAt(R, tm, col1) * amplitude1;
+            tranTe = valueAt(T, te, col0) * amplitude0 +
+                valueAt(T, te, col1) * amplitude1;
+            tranTm = valueAt(T, tm, col0) * amplitude0 +
+                valueAt(T, tm, col1) * amplitude1;
         }
         return {
-            (std::norm(refl_te) * weights.reflected[te] +
-             std::norm(refl_tm) * weights.reflected[tm]) /
-                incident_flux,
-            (std::norm(tran_te) * weights.transmitted[te] +
-             std::norm(tran_tm) * weights.transmitted[tm]) /
-                incident_flux,
+            (std::norm(reflTe) * weights.reflected[te] +
+             std::norm(reflTm) * weights.reflected[tm]) /
+                incidentFlux,
+            (std::norm(tranTe) * weights.transmitted[te] +
+             std::norm(tranTm) * weights.transmitted[tm]) /
+                incidentFlux,
         };
     }
 };
 
 template <bool IncludeOrders>
-std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
+std::vector<DiffractionOutput<IncludeOrders>> computeStackEfficienciesImpl(
     const std::vector<LayerModes>& media,
-    int harmonic_count,
-    int center_idx,
+    int harmonicCount,
+    int centerIdx,
     const std::vector<Polarization>& polarizations) {
     if (media.size() < 2) {
         throw std::invalid_argument("efficiency stack solve expects at least two media");
     }
-    const std::size_t N = checked_harmonic_count(
-        harmonic_count,
-        center_idx,
+    const std::size_t N = checkedHarmonicCount(
+        harmonicCount,
+        centerIdx,
         "efficiency stack solve received invalid harmonic indices");
     const std::size_t block = 2 * N;
-    const std::size_t te0 = static_cast<std::size_t>(center_idx);
-    const std::size_t tm0 = N + static_cast<std::size_t>(center_idx);
+    const std::size_t te0 = static_cast<std::size_t>(centerIdx);
+    const std::size_t tm0 = N + static_cast<std::size_t>(centerIdx);
 
-    const SpectrumSolvePlan plan = make_spectrum_solve_plan(polarizations, te0, tm0);
+    const SpectrumSolvePlan plan = makeSpectrumSolvePlan(polarizations, te0, tm0);
     if (plan.channels.empty()) {
         return {};
     }
 
-    const FluxWeights weights = make_flux_weights(media, block);
-    const std::vector<std::size_t> output_rows = make_observed_output_rows(weights, block);
-    const PartialSMatrix S = stack_to_partial_smatrix(media, plan.channels, output_rows);
-    const std::vector<std::size_t> row_lookup = make_row_lookup(block, S.output_rows);
-    const ScatteringMatrixView scattering{S.R.data(), S.T.data(), row_lookup, S.R.cols()};
-    const std::size_t center = static_cast<std::size_t>(center_idx);
+    const FluxWeights weights = makeFluxWeights(media, block);
+    const std::vector<std::size_t> outputRows = makeObservedOutputRows(weights, block);
+    const PartialSMatrix S = stackToPartialSmatrix(media, plan.channels, outputRows);
+    const std::vector<std::size_t> rowLookup = makeRowLookup(block, S.outputRows);
+    const ScatteringMatrixView scattering{S.R.data(), S.T.data(), rowLookup, S.R.cols()};
+    const std::size_t center = static_cast<std::size_t>(centerIdx);
 
     std::vector<DiffractionOutput<IncludeOrders>> out;
     out.reserve(polarizations.size());
     for (const IncidentChannelPlan& incident : plan.incidents) {
-        const Real incident_flux = incident_flux_for(incident, weights);
+        const Real incidentFlux = incidentFluxFor(incident, weights);
 
         DiffractionOutput<IncludeOrders> d;
         if constexpr (IncludeOrders) {
@@ -1464,7 +1464,7 @@ std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
             const std::size_t te = i;
             const std::size_t tm = N + i;
             const DiffractionOrderPower power =
-                scattering.order_power(incident, weights, te, tm, incident_flux);
+                scattering.orderPower(incident, weights, te, tm, incidentFlux);
             if constexpr (IncludeOrders) {
                 d.R[i] = power.R;
                 d.T[i] = power.T;
@@ -1479,8 +1479,8 @@ std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
 
         d.R0 = R0;
         d.T0 = T0;
-        d.R_total = Rtot;
-        d.T_total = Ttot;
+        d.rTotal = Rtot;
+        d.tTotal = Ttot;
         d.conservation = Rtot + Ttot;
         out.push_back(std::move(d));
     }
@@ -1489,38 +1489,38 @@ std::vector<DiffractionOutput<IncludeOrders>> compute_stack_efficiencies_impl(
 
 } // namespace
 
-std::vector<DiffractionResult> compute_stack_efficiencies_for_polarizations(
+std::vector<DiffractionResult> computeStackEfficienciesForPolarizations(
     const std::vector<LayerModes>& media,
-    int harmonic_count,
-    int center_idx,
+    int harmonicCount,
+    int centerIdx,
     const std::vector<Polarization>& polarizations) {
-    return compute_stack_efficiencies_impl<true>(
+    return computeStackEfficienciesImpl<true>(
         media,
-        harmonic_count,
-        center_idx,
+        harmonicCount,
+        centerIdx,
         polarizations);
 }
 
-std::vector<DiffractionTotals> compute_stack_totals_for_polarizations(
+std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
     const std::vector<LayerModes>& media,
-    int harmonic_count,
-    int center_idx,
+    int harmonicCount,
+    int centerIdx,
     const std::vector<Polarization>& polarizations) {
-    return compute_stack_efficiencies_impl<false>(
+    return computeStackEfficienciesImpl<false>(
         media,
-        harmonic_count,
-        center_idx,
+        harmonicCount,
+        centerIdx,
         polarizations);
 }
 
-SMatrix compute_stack_smatrix(const std::vector<LayerModes>& media) {
-    return stack_to_full_smatrix(media);
+SMatrix computeStackSmatrix(const std::vector<LayerModes>& media) {
+    return stackToFullSmatrix(media);
 }
 
-ZeroOrderAmplitudes compute_zero_order_amplitudes(const std::vector<LayerModes>& media,
-                                                  int harmonic_count,
-                                                  int center_idx) {
-    return stack_to_zero_order_amplitudes(media, harmonic_count, center_idx);
+ZeroOrderAmplitudes computeZeroOrderAmplitudes(const std::vector<LayerModes>& media,
+                                                  int harmonicCount,
+                                                  int centerIdx) {
+    return stackToZeroOrderAmplitudes(media, harmonicCount, centerIdx);
 }
 
 } // namespace rcwa

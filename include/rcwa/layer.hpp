@@ -24,34 +24,34 @@ struct LayerModes {
     std::vector<Complex> phase;  // Diagonal propagation factors, preferred storage
     std::vector<Complex> gamma;  // normalized kz/k0 for each modal column
     LayerComputationKind kind{LayerComputationKind::UniformTransfer};
-    bool is_isotropic_uniform{false};
+    bool isIsotropicUniform{false};
 };
 
-[[nodiscard]] const std::vector<Complex>& propagation_phase(const LayerModes& modes);
-[[nodiscard]] Matrix propagation_matrix_block(const LayerModes& modes,
+[[nodiscard]] const std::vector<Complex>& propagationPhase(const LayerModes& modes);
+[[nodiscard]] Matrix propagationMatrixBlock(const LayerModes& modes,
                                               std::size_t offset,
                                               std::size_t count);
-[[nodiscard]] Real state_flux_z(const Matrix& state, std::size_t column);
-[[nodiscard]] Real propagating_flux_weight(const LayerModes& modes, std::size_t column);
+[[nodiscard]] Real stateFluxZ(const Matrix& state, std::size_t column);
+[[nodiscard]] Real propagatingFluxWeight(const LayerModes& modes, std::size_t column);
 
-LayerModes compute_uniform_modes(
+LayerModes computeUniformModes(
     const Tensor3& eps,
     const Tensor3& mu,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um
+    Real thicknessUm,
+    Real wavelengthUm
 );
 
-LayerModes compute_periodic_modes(
+LayerModes computePeriodicModes(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um
+    Real thicknessUm,
+    Real wavelengthUm
 );
 
-void annotate_tensor_fourier_metadata(TensorFourierMatrices& tensors,
-                                      std::size_t harmonic_count);
+void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
+                                      std::size_t harmonicCount);
 
 } // namespace rcwa

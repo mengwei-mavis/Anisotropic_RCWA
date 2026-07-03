@@ -1,4 +1,4 @@
-﻿# RCWA API Reference / API 使用文档
+# RCWA API Reference / API 使用文档
 
 This document describes the public C++ and Python interfaces for the RCWA
 solver. Length units are microns unless a parameter name says otherwise.
@@ -40,17 +40,17 @@ Use `rcwa::RcwaSolver` for a single wavelength and polarization:
 
 ```cpp
 rcwa::RcwaSolver solver;
-solver.set_wavelength(1.0);
-solver.set_incidence(5.0, 0.0);
-solver.set_harmonic_count(81, rcwa::LatticeTruncation::Circular);
-solver.set_superstrate(rcwa::Material::air());
-solver.set_substrate(rcwa::Material::air());
-solver.set_polarization(rcwa::Polarization::TE);
+solver.setWavelength(1.0);
+solver.setIncidence(5.0, 0.0);
+solver.setHarmonicCount(81, rcwa::LatticeTruncation::Circular);
+solver.setSuperstrate(rcwa::Material::air());
+solver.setSubstrate(rcwa::Material::air());
+solver.setPolarization(rcwa::Polarization::TE);
 
-const rcwa::SpectrumResult spectrum = solver.solve_spectrum_only();
+const rcwa::SpectrumResult spectrum = solver.solveSpectrumOnly();
 ```
 
-`solve()` is a compatibility alias for `solve_spectrum_only()`.
+`solve()` is a compatibility alias for `solveSpectrumOnly()`.
 
 Space convention: finite layers are stacked along solver `+z`. The
 superstrate is the incident half-space at `z < 0`; by default this is `Air`,
@@ -65,21 +65,21 @@ azimuth from `+x` toward `+y`.
 
 | Method | Description |
 | --- | --- |
-| `set_wavelength(lambda_um)` | Sets the active wavelength. |
-| `set_incidence(theta_deg, phi_deg = 0.0)` | Sets the incident plane-wave angles. |
-| `set_harmonic_count(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders. |
-| `set_harmonic_orders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits. |
-| `set_polarization(pol)` | Sets `TE`, `TM`, `Both`, `LCP`, or `RCP` for single-solve entry points. |
-| `set_superstrate(material)` | Sets the incident half space. |
-| `set_substrate(material)` | Sets the transmission half space. |
-| `add_uniform_layer(material, thickness_um)` | Adds a finite uniform layer. |
-| `add_grating_layer(grating)` | Adds a 1D binary lamellar grating layer. |
-| `add_adaptive_tapered_grating_layer(layer)` | Expands a z-tapered 1D grating into adaptive lamellar midpoint slices. |
-| `add_adaptive_profiled_grating_layer(layer)` | Expands an arbitrary piecewise-linear fill-factor profile into adaptive lamellar slices. |
-| `add_periodic_layer_2d(layer)` | Adds a sampled 2D periodic layer. |
-| `add_patterned_layer_2d(layer)` | Adds a shape-based 2D patterned layer. |
-| `add_precomputed_periodic_layer_2d(layer)` | Adds a precomputed Fourier-block 2D periodic layer. |
-| `clear_layers()` | Removes all finite layers. |
+| `setWavelength(lambda_um)` | Sets the active wavelength. |
+| `setIncidence(theta_deg, phi_deg = 0.0)` | Sets the incident plane-wave angles. |
+| `setHarmonicCount(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders. |
+| `setHarmonicOrders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits. |
+| `setPolarization(pol)` | Sets `TE`, `TM`, `Both`, `LCP`, or `RCP` for single-solve entry points. |
+| `setSuperstrate(material)` | Sets the incident half space. |
+| `setSubstrate(material)` | Sets the transmission half space. |
+| `addUniformLayer(material, thickness_um)` | Adds a finite uniform layer. |
+| `addGratingLayer(grating)` | Adds a 1D binary lamellar grating layer. |
+| `addAdaptiveTaperedGratingLayer(layer)` | Expands a z-tapered 1D grating into adaptive lamellar midpoint slices. |
+| `addAdaptiveProfiledGratingLayer(layer)` | Expands an arbitrary piecewise-linear fill-factor profile into adaptive lamellar slices. |
+| `addPeriodicLayer2d(layer)` | Adds a sampled 2D periodic layer. |
+| `addPatternedLayer2d(layer)` | Adds a shape-based 2D patterned layer. |
+| `addPrecomputedPeriodicLayer2d(layer)` | Adds a precomputed Fourier-block 2D periodic layer. |
+| `clearLayers()` | Removes all finite layers. |
 
 Harmonic count and explicit harmonic orders are mutually exclusive. Calling one
 mode resets the other.
@@ -105,13 +105,13 @@ Common material constructors:
 
 ```cpp
 auto air = rcwa::Material::constant("Air", {1.0, 0.0});
-auto si = rcwa::Material::from_index("Si", {3.48, 0.0});
+auto si = rcwa::Material::fromIndex("Si", {3.48, 0.0});
 auto tensor = rcwa::Material::anisotropic(
     "uniaxial",
     rcwa::Tensor3::diagonal({2.25, 0.0}, {2.25, 0.0}, {2.56, 0.0}));
 ```
 
-Use `Material::dispersive()` or `Material::anisotropic_dispersive()` when the
+Use `Material::dispersive()` or `Material::anisotropicDispersive()` when the
 permittivity depends on wavelength.
 
 ### Layer Types
@@ -153,7 +153,7 @@ std::vector<rcwa::Polarization> pols{
 };
 
 std::vector<rcwa::SpectrumResult> rows =
-    solver.solve_spectrum_batch_only(wavelengths, pols, 20);
+    solver.solveSpectrumBatchOnly(wavelengths, pols, 20);
 ```
 
 The result order is wavelength-major. For each wavelength, results appear in
@@ -161,7 +161,7 @@ the same order as `pols`. Internally each wavelength builds one prepared stack
 and shares it across the requested polarizations.
 
 For one wavelength with multiple polarizations, call
-`solve_spectrum_only_for_polarizations(pols)`.
+`solveSpectrumOnlyForPolarizations(pols)`.
 
 For sparse angle/polarization requests, use the pair batch API. This is useful
 for circular-emission maps where one handedness is sampled on one half-angle
@@ -178,7 +178,7 @@ std::vector<rcwa::SpectrumAnglePolarization> requests{
 };
 
 std::vector<rcwa::SpectrumTotalsResult> rows =
-    solver.solve_spectrum_batch_totals_for_angle_polarizations(
+    solver.solveSpectrumBatchTotalsForAnglePolarizations(
         requests,
         90.0,
         wavelengths,
@@ -190,7 +190,7 @@ order is request-major, then wavelength-major. Internally, equal `theta_deg`
 requests are grouped, so the example above solves the normal direction once
 and computes LCP/RCP from the same prepared stack and TE/TM incident channels.
 The same grouping is available with diffraction-order output through
-`solve_spectrum_batch_for_angle_polarizations()`.
+`solveSpectrumBatchForAnglePolarizations()`.
 
 ### SpectrumResult
 
@@ -210,11 +210,11 @@ Absorption is usually computed by callers as `1 - R_total - T_total`.
 
 ## C++ S-Parameter API
 
-Use `solve_s_parameters()` when complex scattering amplitudes are needed
+Use `solveSParameters()` when complex scattering amplitudes are needed
 without running the spectrum or field-plane entry points:
 
 ```cpp
-const rcwa::SParameterResult s = solver.solve_s_parameters();
+const rcwa::SParameterResult s = solver.solveSParameters();
 ```
 
 The returned `S11`, `S12`, `S21`, and `S22` matrices use the usual two-port
@@ -248,7 +248,7 @@ request.fixed_um = 0.0;
 request.components = {rcwa::FieldComponent::E, rcwa::FieldComponent::H};
 request.workers = 8;
 
-const rcwa::FieldPlaneResult field = solver.solve_field_plane(request);
+const rcwa::FieldPlaneResult field = solver.solveFieldPlane(request);
 ```
 
 The request uses global coordinates, with `z = 0` at the top of the first
@@ -492,6 +492,7 @@ Supported material dictionaries:
 {"kind": "tensor", "epsilon": eps_3x3, "mu": mu_3x3}
 {"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp": 1.39e16, "gamma": 2.7e13}}
 {"kind": "builtin", "model": "WSM", "parameters": {"fermi_energy_ev": 0.15}}
+{"kind": "builtin", "model": "BP", "parameters": {"carrier_density_cm2": 5.0e13, "scattering_rate_mev": 10.0}}
 {"kind": "builtin", "model": "GrapheneKubo", "parameters": {"fermi_energy_ev": 0.3}}
 {"kind": "builtin", "model": "InAsMagneto", "parameters": {"magnetic_field_t": 3.0}}
 {"kind": "builtin", "model": "CdTeLorentzDrude", "parameters": {"magnetic_field_t": 3.0}}
@@ -512,6 +513,7 @@ different parameter sets:
 | Fixed isotropic | `Air`, `Vacuum`, `Si`, `Silicon`, `Ge`, `Germanium` | no parameter dictionary needed |
 | Metal Drude | `Drude`, `MetalDrude`, `Metal_Drude` | use parameters for Ag, Al, or any other Drude metal; element-specific Drude model names from older revisions are not supported |
 | Weyl semimetal | `WSM`, `Weyl_Semimetal`, `Weyl-Semimetal` | tensor orientation is fixed to the solver's xz gyrotropy convention |
+| Black phosphorus Drude sheet | `BP`, `BlackPhosphorus`, `BlackPhosphorusDrude`, `Phosphorene`, `PhosphoreneDrude` | anisotropic BP surface conductivity from the Zanbouri et al. 2025 absorber paper, converted to an effective thin-layer tensor |
 | Magnetized InAs | `InAsMagneto`, `InAs_Magneto`, `InAs` | magnetization is fixed along the y axis; paper-specific n-InAs variants from older revisions were removed |
 | Magnetized CdTe | `CdTeLorentzDrude`, `CdTe_Lorentz_Drude`, `CdTeMagneto`, `CdTe` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
 | Magnetized InSb | `InSbLorentzDrude`, `InSb_Lorentz_Drude`, `InSbMagneto`, `InSb` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
@@ -558,6 +560,20 @@ INAS_PARAMETERS = {
 
 sim.SetMaterialModel("WSM", "WSM", WSM_PARAMETERS)
 sim.SetMaterialModel("InAs", "InAsMagneto", INAS_PARAMETERS)
+```
+
+Example black-phosphorus parameter dictionary:
+
+```python
+BP_PARAMETERS = {
+    # Zanbouri et al. 2025 use N = 1e13 to 10e13 cm^-2 and eta = 10 meV.
+    "carrier_density_cm2": 5.0e13,
+    "scattering_rate_mev": 10.0,
+    # Effective thin-layer thickness used to convert surface conductivity to epsilon.
+    "thickness_nm": 1.0,
+}
+
+sim.SetMaterialModel("BP", "BP", BP_PARAMETERS)
 ```
 
 Example y-magnetized CdTe Lorentz-Drude parameter dictionary:
@@ -641,6 +657,16 @@ WSM parameter keys:
 | Degeneracy | `degeneracy`, `g` | dimensionless | `2.0` |
 | Relaxation time | `relaxation_time_s`, `tau_s`, `tau`, `relaxation_time_fs`, `tau_fs` | s or fs by key | `1000 fs` |
 | Fermi energy | `fermi_energy_ev`, `fermi_ev`, `ef_ev` | eV | `0.15` |
+
+Black phosphorus parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| 2D carrier density | `carrier_density_cm2`, `density_cm2`, `n_cm2`, `N_cm2`, `N`, `carrier_density_m2`, `density_m2`, `n_m2` | cm^-2 or m^-2 by key | `1.0e13 cm^-2` |
+| Scattering rate | `scattering_rate_ev`, `eta_ev`, `damping_ev`, `scattering_rate_mev`, `eta_mev`, `damping_mev` | eV or meV by key | `10 meV` |
+| Effective thickness | `thickness_m`, `bp_thickness_m`, `thickness_nm`, `bp_thickness_nm`, `thickness_um`, `bp_thickness_um` | m, nm, or um by key | `1.0 nm` |
+| Bandgap Delta | `bandgap_ev`, `delta_ev`, `Delta_ev` | eV | `2.0` |
+| Lattice constant a | `lattice_constant_m`, `a_m`, `lattice_constant_nm`, `a_nm` | m or nm by key | `0.223 nm` |
 
 InAsMagneto parameter keys:
 

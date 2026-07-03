@@ -32,18 +32,18 @@ struct FieldValue {
     Complex Hz{};
 };
 
-[[nodiscard]] Complex field_component_value(const FieldValue& value, FieldComponent component);
+[[nodiscard]] Complex fieldComponentValue(const FieldValue& value, FieldComponent component);
 
 struct FieldPlaneRequest {
     FieldPlane plane{FieldPlane::XY};
-    Real u_min_um{};
-    Real u_max_um{};
-    int u_points{1};
-    Real v_min_um{};
-    Real v_max_um{};
-    int v_points{1};
+    Real uMinUm{};
+    Real uMaxUm{};
+    int uPoints{1};
+    Real vMinUm{};
+    Real vMaxUm{};
+    int vPoints{1};
     // Fixed coordinate: z for XY, y for XZ, x for YZ.
-    Real fixed_um{};
+    Real fixedUm{};
     std::vector<FieldComponent> components{FieldComponent::E};
     int workers{1};
 };
@@ -51,11 +51,11 @@ struct FieldPlaneRequest {
 struct FieldPlaneSample {
     int iu{};
     int iv{};
-    int layer_index{};
-    Real x_um{};
-    Real y_um{};
-    Real z_um{};
-    Real z_local_um{};
+    int layerIndex{};
+    Real xUm{};
+    Real yUm{};
+    Real zUm{};
+    Real zLocalUm{};
     FieldComponent component{FieldComponent::E};
     Complex value{};
     Real magnitude{};
@@ -64,15 +64,15 @@ struct FieldPlaneSample {
 struct FieldPlaneResult {
     std::vector<FieldPlaneSample> samples;
     FieldPlane plane{FieldPlane::XY};
-    Real wavelength_um{};
-    Real theta_deg{};
-    Real phi_deg{};
+    Real wavelengthUm{};
+    Real thetaDeg{};
+    Real phiDeg{};
     int N{};
-    int u_points{};
-    int v_points{};
+    int uPoints{};
+    int vPoints{};
 };
 
-[[nodiscard]] const char* field_component_name(FieldComponent component);
-[[nodiscard]] const char* field_plane_name(FieldPlane plane);
+[[nodiscard]] const char* fieldComponentName(FieldComponent component);
+[[nodiscard]] const char* fieldPlaneName(FieldPlane plane);
 
 } // namespace rcwa

@@ -38,11 +38,11 @@ _REQUIRED_MODULE_FUNCTIONS = (
     "MaterialModelTensors",
 )
 _API_SOURCE_PATHS = (
-    ROOT / "bindings" / "rcwa_cpp.cpp",
-    ROOT / "bindings" / "rcwa_binding_utils.cpp",
-    ROOT / "bindings" / "rcwa_binding_utils.hpp",
-    ROOT / "bindings" / "rcwa_simulation.cpp",
-    ROOT / "bindings" / "rcwa_simulation.hpp",
+    ROOT / "bindings" / "rcwaCpp.cpp",
+    ROOT / "bindings" / "rcwaBindingUtils.cpp",
+    ROOT / "bindings" / "rcwaBindingUtils.hpp",
+    ROOT / "bindings" / "rcwaSimulation.cpp",
+    ROOT / "bindings" / "rcwaSimulation.hpp",
     ROOT / "include" / "rcwa" / "geometry.hpp",
     ROOT / "include" / "rcwa" / "layer.hpp",
     ROOT / "include" / "rcwa" / "material.hpp",

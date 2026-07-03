@@ -14,13 +14,13 @@ namespace rcwa {
 // Mutable configuration behind RcwaSolver. It is declared here because solver,
 // spectrum, and field implementations are intentionally split across files.
 struct SolverState {
-    Real wavelength_um{0.633};
-    Real theta_deg{0.0};
-    Real phi_deg{0.0};
-    int harmonic_count{11};
-    int order_x{0};
-    int order_y{0};
-    bool harmonic_count_mode{true};
+    Real wavelengthUm{0.633};
+    Real thetaDeg{0.0};
+    Real phiDeg{0.0};
+    int harmonicCount{11};
+    int orderX{0};
+    int orderY{0};
+    bool harmonicCountMode{true};
     LatticeTruncation truncation{LatticeTruncation::Circular};
     Polarization pol{Polarization::TE};
     Material superstrate{Material::air()};
@@ -30,41 +30,41 @@ struct SolverState {
 
 // Per-order and total diffraction efficiencies for one wavelength/incidence solve.
 struct SpectrumResult {
-    std::vector<Real> R_orders;
-    std::vector<Real> T_orders;
-    int center_idx{};
+    std::vector<Real> rOrders;
+    std::vector<Real> tOrders;
+    int centerIdx{};
 
     Real R0{};
     Real T0{};
-    Real R_total{};
-    Real T_total{};
+    Real rTotal{};
+    Real tTotal{};
     Real conservation{};
 
-    Real wavelength_um{};
-    Real theta_deg{};
-    Real phi_deg{};
+    Real wavelengthUm{};
+    Real thetaDeg{};
+    Real phiDeg{};
     int N{};
 };
 
 // Lightweight spectrum result for scans that only need zero-order and totals.
 struct SpectrumTotalsResult {
-    int center_idx{};
+    int centerIdx{};
 
     Real R0{};
     Real T0{};
-    Real R_total{};
-    Real T_total{};
+    Real rTotal{};
+    Real tTotal{};
     Real conservation{};
 
-    Real wavelength_um{};
-    Real theta_deg{};
-    Real phi_deg{};
+    Real wavelengthUm{};
+    Real thetaDeg{};
+    Real phiDeg{};
     int N{};
 };
 
 // Batch request item for angle scans where each angle can use a different polarization.
 struct SpectrumAnglePolarization {
-    Real theta_deg{};
+    Real thetaDeg{};
     Polarization polarization{Polarization::TE};
 };
 
@@ -75,11 +75,11 @@ struct SParameterResult {
     Matrix S21;
     Matrix S22;
     std::vector<HarmonicIndex> orders;
-    int center_idx{};
+    int centerIdx{};
 
-    Real wavelength_um{};
-    Real theta_deg{};
-    Real phi_deg{};
+    Real wavelengthUm{};
+    Real thetaDeg{};
+    Real phiDeg{};
     int N{};
 };
 
@@ -87,68 +87,68 @@ struct SParameterResult {
 struct ZeroOrderAmplitudeResult {
     Matrix R;
     Matrix T;
-    int center_idx{};
+    int centerIdx{};
 
-    Real wavelength_um{};
-    Real theta_deg{};
-    Real phi_deg{};
+    Real wavelengthUm{};
+    Real thetaDeg{};
+    Real phiDeg{};
     int N{};
 };
 
 // Result shapers and spectrum runners shared by split implementation files.
-[[nodiscard]] SpectrumResult make_spectrum_result(const PreparedStack& stack,
+[[nodiscard]] SpectrumResult makeSpectrumResult(const PreparedStack& stack,
                                                   DiffractionResult d,
-                                                  Real wavelength_um,
-                                                  Real theta_deg,
-                                                  Real phi_deg);
-[[nodiscard]] SpectrumTotalsResult make_spectrum_totals_result(const PreparedStack& stack,
+                                                  Real wavelengthUm,
+                                                  Real thetaDeg,
+                                                  Real phiDeg);
+[[nodiscard]] SpectrumTotalsResult makeSpectrumTotalsResult(const PreparedStack& stack,
                                                                DiffractionTotals d,
-                                                               Real wavelength_um,
-                                                               Real theta_deg,
-                                                               Real phi_deg);
-[[nodiscard]] ZeroOrderAmplitudeResult make_zero_order_amplitude_result(
+                                                               Real wavelengthUm,
+                                                               Real thetaDeg,
+                                                               Real phiDeg);
+[[nodiscard]] ZeroOrderAmplitudeResult makeZeroOrderAmplitudeResult(
     const PreparedStack& stack,
     ZeroOrderAmplitudes amplitudes,
-    Real wavelength_um,
-    Real theta_deg,
-    Real phi_deg);
+    Real wavelengthUm,
+    Real thetaDeg,
+    Real phiDeg);
 
-[[nodiscard]] std::vector<SpectrumResult> run_spectrum_batch(
+[[nodiscard]] std::vector<SpectrumResult> runSpectrumBatch(
     const StackBuilder& builder,
     const Material& superstrate,
     const Material& substrate,
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
     std::vector<Polarization> polarizations,
     int workers);
 
-[[nodiscard]] std::vector<SpectrumResult> run_angle_pol_batch(
+[[nodiscard]] std::vector<SpectrumResult> runAnglePolBatch(
     const StackBuilder& builder,
     const Material& superstrate,
     const Material& substrate,
     const std::vector<SpectrumAnglePolarization>& requests,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
     int workers);
 
-[[nodiscard]] std::vector<SpectrumTotalsResult> run_spectrum_totals_batch(
+[[nodiscard]] std::vector<SpectrumTotalsResult> runSpectrumTotalsBatch(
     const StackBuilder& builder,
     const Material& superstrate,
     const Material& substrate,
-    const std::vector<Real>& theta_degs,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
     std::vector<Polarization> polarizations,
     int workers);
 
-[[nodiscard]] std::vector<SpectrumTotalsResult> run_angle_pol_totals_batch(
+[[nodiscard]] std::vector<SpectrumTotalsResult> runAnglePolTotalsBatch(
     const StackBuilder& builder,
     const Material& superstrate,
     const Material& substrate,
     const std::vector<SpectrumAnglePolarization>& requests,
-    Real phi_deg,
-    const std::vector<Real>& wavelengths_um,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
     int workers);
 
 // Public facade for configuring an RCWA stack and evaluating spectra, amplitudes,
@@ -163,126 +163,126 @@ public:
     RcwaSolver& operator=(RcwaSolver&& other) noexcept;
     ~RcwaSolver();
 
-    void set_wavelength(Real lambda_um);
-    void set_incidence(Real theta_deg, Real phi_deg = 0.0);
-    void set_harmonic_count(
-        int harmonic_count,
+    void setWavelength(Real lambdaUm);
+    void setIncidence(Real thetaDeg, Real phiDeg = 0.0);
+    void setHarmonicCount(
+        int harmonicCount,
         LatticeTruncation truncation = LatticeTruncation::Circular);
-    void set_harmonic_orders(
-        int order_x,
-        int order_y,
+    void setHarmonicOrders(
+        int orderX,
+        int orderY,
         LatticeTruncation truncation = LatticeTruncation::Circular);
-    void set_polarization(Polarization pol);
+    void setPolarization(Polarization pol);
 
-    void set_superstrate(Material m);
-    void set_substrate(Material m);
+    void setSuperstrate(Material m);
+    void setSubstrate(Material m);
 
-    void add_layer(LayerSpec layer);
-    void add_uniform_layer(Material mat, Real thickness_um);
-    void add_grating_layer(GratingLayer g);
-    void add_adaptive_tapered_grating_layer(AdaptiveTaperedGratingLayer layer);
-    void add_adaptive_profiled_grating_layer(AdaptiveProfiledGratingLayer layer);
-    void add_periodic_layer_2d(PeriodicLayer2D layer);
-    void add_patterned_layer_2d(PatternedLayer2D layer);
-    void add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2D layer);
-    void add_precomputed_periodic_layer_2d(PrecomputedPeriodicLayer2DPtr layer);
-    void clear_layers();
+    void addLayer(LayerSpec layer);
+    void addUniformLayer(Material mat, Real thicknessUm);
+    void addGratingLayer(GratingLayer g);
+    void addAdaptiveTaperedGratingLayer(AdaptiveTaperedGratingLayer layer);
+    void addAdaptiveProfiledGratingLayer(AdaptiveProfiledGratingLayer layer);
+    void addPeriodicLayer2d(PeriodicLayer2D layer);
+    void addPatternedLayer2d(PatternedLayer2D layer);
+    void addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2D layer);
+    void addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2DPtr layer);
+    void clearLayers();
 
     [[nodiscard]] SpectrumResult solve() const;
-    [[nodiscard]] SpectrumResult solve_spectrum_only() const;
-    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_only_for_polarizations(
+    [[nodiscard]] SpectrumResult solveSpectrumOnly() const;
+    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumOnlyForPolarizations(
         const std::vector<Polarization>& polarizations) const;
-    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_only(
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchOnly(
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations) const;
-    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_only(
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchOnly(
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
         int workers) const;
-    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angles(
-        const std::vector<Real>& theta_degs,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAngles(
+        const std::vector<Real>& thetaDegs,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations) const;
-    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angles(
-        const std::vector<Real>& theta_degs,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAngles(
+        const std::vector<Real>& thetaDegs,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
         int workers) const;
-    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angle_polarizations(
+    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAnglePolarizations(
         const std::vector<SpectrumAnglePolarization>& requests,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um) const;
-    [[nodiscard]] std::vector<SpectrumResult> solve_spectrum_batch_for_angle_polarizations(
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm) const;
+    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAnglePolarizations(
         const std::vector<SpectrumAnglePolarization>& requests,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         int workers) const;
-    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_only(
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsOnly(
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations) const;
-    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_only(
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsOnly(
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
         int workers) const;
-    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_for_angles(
-        const std::vector<Real>& theta_degs,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsForAngles(
+        const std::vector<Real>& thetaDegs,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations) const;
-    [[nodiscard]] std::vector<SpectrumTotalsResult> solve_spectrum_batch_totals_for_angles(
-        const std::vector<Real>& theta_degs,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsForAngles(
+        const std::vector<Real>& thetaDegs,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
         int workers) const;
     [[nodiscard]] std::vector<SpectrumTotalsResult>
-    solve_spectrum_batch_totals_for_angle_polarizations(
+    solveSpectrumBatchTotalsForAnglePolarizations(
         const std::vector<SpectrumAnglePolarization>& requests,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um) const;
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm) const;
     [[nodiscard]] std::vector<SpectrumTotalsResult>
-    solve_spectrum_batch_totals_for_angle_polarizations(
+    solveSpectrumBatchTotalsForAnglePolarizations(
         const std::vector<SpectrumAnglePolarization>& requests,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         int workers) const;
-    [[nodiscard]] SParameterResult solve_s_parameters() const;
-    [[nodiscard]] ZeroOrderAmplitudeResult solve_zero_order_amplitudes() const;
-    [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solve_zero_order_amplitudes_batch_only(
-        const std::vector<Real>& wavelengths_um) const;
-    [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solve_zero_order_amplitudes_batch_only(
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] SParameterResult solveSParameters() const;
+    [[nodiscard]] ZeroOrderAmplitudeResult solveZeroOrderAmplitudes() const;
+    [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
+        const std::vector<Real>& wavelengthsUm) const;
+    [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
+        const std::vector<Real>& wavelengthsUm,
         int workers) const;
-    [[nodiscard]] FieldPlaneResult solve_field_plane(const FieldPlaneRequest& request) const;
+    [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
 
 private:
     template <typename Result>
-    [[nodiscard]] std::vector<Result> solve_spectrum_batch_only_with(
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<Result> solveSpectrumBatchOnlyWith(
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
         int workers) const;
 
     template <typename Result>
-    [[nodiscard]] std::vector<Result> solve_spectrum_batch_for_angles_with(
-        const std::vector<Real>& theta_degs,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+    [[nodiscard]] std::vector<Result> solveSpectrumBatchForAnglesWith(
+        const std::vector<Real>& thetaDegs,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
         int workers) const;
 
     template <typename Result>
-    [[nodiscard]] std::vector<Result> solve_spectrum_batch_for_angle_polarizations_with(
+    [[nodiscard]] std::vector<Result> solveSpectrumBatchForAnglePolarizationsWith(
         const std::vector<SpectrumAnglePolarization>& requests,
-        Real phi_deg,
-        const std::vector<Real>& wavelengths_um,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
         int workers) const;
 
     [[nodiscard]] SolverState& state();
     [[nodiscard]] const SolverState& state() const;
 
-    std::unique_ptr<SolverState> state_;
+    std::unique_ptr<SolverState> mState;
 };
 
 } // namespace rcwa

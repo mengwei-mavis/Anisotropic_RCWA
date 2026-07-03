@@ -16,28 +16,28 @@ struct Material::TensorCache {
 };
 
 Material::Material(std::string n, Complex e, Complex m)
-    : name_(std::move(n)), eps_(e), mu_(m) {}
+    : mName(std::move(n)), mEps(e), mMu(m) {}
 
 Material::Material(std::string n, DispersionFn fn)
-    : name_(std::move(n)),
-      dispersion_(std::move(fn)),
-      tensor_cache_(std::make_shared<TensorCache>()) {}
+    : mName(std::move(n)),
+      mDispersion(std::move(fn)),
+      mTensorCache(std::make_shared<TensorCache>()) {}
 
 Material::Material(std::string n, Tensor3 e, Tensor3 m)
-    : name_(std::move(n)), eps_tensor_(e), mu_tensor_(m), tensor_material_(true) {}
+    : mName(std::move(n)), mEpsTensor(e), mMuTensor(m), mTensorMaterial(true) {}
 
 Material::Material(std::string n, TensorDispersionFn fn)
-    : name_(std::move(n)),
-      tensor_dispersion_(std::move(fn)),
-      tensor_cache_(std::make_shared<TensorCache>()),
-      tensor_material_(true) {}
+    : mName(std::move(n)),
+      mTensorDispersion(std::move(fn)),
+      mTensorCache(std::make_shared<TensorCache>()),
+      mTensorMaterial(true) {}
 
 Material Material::constant(std::string name, Complex epsilon, Complex mu) {
     return Material(std::move(name), epsilon, mu);
 }
 
-Material Material::from_index(std::string name, Complex n_complex) {
-    return constant(std::move(name), n_complex * n_complex, {1.0, 0.0});
+Material Material::fromIndex(std::string name, Complex nComplex) {
+    return constant(std::move(name), nComplex * nComplex, {1.0, 0.0});
 }
 
 Material Material::dispersive(std::string name, DispersionFn fn) {
@@ -48,101 +48,101 @@ Material Material::anisotropic(std::string name, Tensor3 epsilon, Tensor3 mu) {
     return Material(std::move(name), epsilon, mu);
 }
 
-Material Material::anisotropic_dispersive(std::string name, TensorDispersionFn fn) {
+Material Material::anisotropicDispersive(std::string name, TensorDispersionFn fn) {
     return Material(std::move(name), std::move(fn));
 }
 
-Complex Material::epsilon(Real wavelength_um) const {
-    if (tensor_material_) {
-        const Tensor3 eps = epsilon_tensor(wavelength_um);
+Complex Material::epsilon(Real wavelengthUm) const {
+    if (mTensorMaterial) {
+        const Tensor3 eps = epsilonTensor(wavelengthUm);
         return (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
     }
-    if (dispersion_) {
-        const Tensor3 eps = tensors(wavelength_um).first;
+    if (mDispersion) {
+        const Tensor3 eps = tensors(wavelengthUm).first;
         return (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
     }
-    return eps_;
+    return mEps;
 }
 
-Complex Material::mu(Real wavelength_um) const {
-    if (tensor_material_) {
-        const Tensor3 muv = mu_tensor(wavelength_um);
+Complex Material::mu(Real wavelengthUm) const {
+    if (mTensorMaterial) {
+        const Tensor3 muv = muTensor(wavelengthUm);
         return (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
     }
-    if (dispersion_) {
-        const Tensor3 muv = tensors(wavelength_um).second;
+    if (mDispersion) {
+        const Tensor3 muv = tensors(wavelengthUm).second;
         return (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
     }
-    return mu_;
+    return mMu;
 }
 
-std::pair<Tensor3, Tensor3> Material::tensors(Real wavelength_um) const {
-    if (tensor_dispersion_) {
+std::pair<Tensor3, Tensor3> Material::tensors(Real wavelengthUm) const {
+    if (mTensorDispersion) {
         {
-            std::lock_guard<std::mutex> lock(tensor_cache_->mutex);
-            const auto found = tensor_cache_->values.find(wavelength_um);
-            if (found != tensor_cache_->values.end()) {
+            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
+            const auto found = mTensorCache->values.find(wavelengthUm);
+            if (found != mTensorCache->values.end()) {
                 return found->second;
             }
         }
-        const auto tensors = tensor_dispersion_(wavelength_um);
+        const auto tensors = mTensorDispersion(wavelengthUm);
         {
-            std::lock_guard<std::mutex> lock(tensor_cache_->mutex);
-            const auto [it, inserted] = tensor_cache_->values.emplace(wavelength_um, tensors);
+            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
+            const auto [it, inserted] = mTensorCache->values.emplace(wavelengthUm, tensors);
             (void)inserted;
             return it->second;
         }
     }
-    if (tensor_material_) {
-        return {eps_tensor_, mu_tensor_};
+    if (mTensorMaterial) {
+        return {mEpsTensor, mMuTensor};
     }
-    if (dispersion_) {
+    if (mDispersion) {
         {
-            std::lock_guard<std::mutex> lock(tensor_cache_->mutex);
-            const auto found = tensor_cache_->values.find(wavelength_um);
-            if (found != tensor_cache_->values.end()) {
+            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
+            const auto found = mTensorCache->values.find(wavelengthUm);
+            if (found != mTensorCache->values.end()) {
                 return found->second;
             }
         }
-        const auto dispersion_values = dispersion_(wavelength_um);
+        const auto dispersionValues = mDispersion(wavelengthUm);
         const auto tensors = std::make_pair(
-            Tensor3::isotropic(dispersion_values.first),
-            Tensor3::isotropic(dispersion_values.second));
+            Tensor3::isotropic(dispersionValues.first),
+            Tensor3::isotropic(dispersionValues.second));
         {
-            std::lock_guard<std::mutex> lock(tensor_cache_->mutex);
-            const auto [it, inserted] = tensor_cache_->values.emplace(wavelength_um, tensors);
+            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
+            const auto [it, inserted] = mTensorCache->values.emplace(wavelengthUm, tensors);
             (void)inserted;
             return it->second;
         }
     }
-    return {Tensor3::isotropic(eps_), Tensor3::isotropic(mu_)};
+    return {Tensor3::isotropic(mEps), Tensor3::isotropic(mMu)};
 }
 
-Tensor3 Material::epsilon_tensor(Real wavelength_um) const {
-    if (tensor_dispersion_ || dispersion_) {
-        return tensors(wavelength_um).first;
+Tensor3 Material::epsilonTensor(Real wavelengthUm) const {
+    if (mTensorDispersion || mDispersion) {
+        return tensors(wavelengthUm).first;
     }
-    if (tensor_material_) {
-        return eps_tensor_;
+    if (mTensorMaterial) {
+        return mEpsTensor;
     }
-    return Tensor3::isotropic(epsilon(wavelength_um));
+    return Tensor3::isotropic(epsilon(wavelengthUm));
 }
 
-Tensor3 Material::mu_tensor(Real wavelength_um) const {
-    if (tensor_dispersion_ || dispersion_) {
-        return tensors(wavelength_um).second;
+Tensor3 Material::muTensor(Real wavelengthUm) const {
+    if (mTensorDispersion || mDispersion) {
+        return tensors(wavelengthUm).second;
     }
-    if (tensor_material_) {
-        return mu_tensor_;
+    if (mTensorMaterial) {
+        return mMuTensor;
     }
-    return Tensor3::isotropic(mu(wavelength_um));
+    return Tensor3::isotropic(mu(wavelengthUm));
 }
 
-Complex Material::refractive_index(Real wavelength_um) const {
-    const auto [eps, muv] = tensors(wavelength_um);
-    const Complex eps_scalar = (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
-    const Complex mu_scalar = (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
-    return std::sqrt(eps_scalar * mu_scalar);
+Complex Material::refractiveIndex(Real wavelengthUm) const {
+    const auto [eps, muv] = tensors(wavelengthUm);
+    const Complex epsScalar = (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
+    const Complex muScalar = (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
+    return std::sqrt(epsScalar * muScalar);
 }
 
 } // namespace rcwa
@@ -160,6 +160,7 @@ enum class MaterialModelKind {
     GrapheneKubo,
     Drude,
     Wsm,
+    BlackPhosphorusDrude,
     InAsMagneto,
     CdTeLorentzDrude,
     InSbLorentzDrude,
@@ -173,7 +174,7 @@ std::string lowercase(std::string text) {
     return text;
 }
 
-MaterialModelKind material_model_kind_from_key(const std::string& key) {
+MaterialModelKind materialModelKindFromKey(const std::string& key) {
     if (key == "vacuum" || key == "air") {
         return MaterialModelKind::Air;
     }
@@ -192,6 +193,12 @@ MaterialModelKind material_model_kind_from_key(const std::string& key) {
     if (key == "wsm" || key == "weyl_semimetal" || key == "weyl-semimetal") {
         return MaterialModelKind::Wsm;
     }
+    if (key == "bp" || key == "black_phosphorus" || key == "black-phosphorus" ||
+        key == "blackphosphorus" || key == "black_phosphorus_drude" ||
+        key == "black-phosphorus-drude" || key == "blackphosphorusdrude" ||
+        key == "phosphorene" || key == "phosphorene_drude") {
+        return MaterialModelKind::BlackPhosphorusDrude;
+    }
     if (key == "inas_magneto" || key == "inasmagneto" || key == "inas") {
         return MaterialModelKind::InAsMagneto;
     }
@@ -206,394 +213,475 @@ MaterialModelKind material_model_kind_from_key(const std::string& key) {
     return MaterialModelKind::Unknown;
 }
 
-MaterialModelKind material_model_kind(const std::string& model) {
-    return material_model_kind_from_key(lowercase(model));
+MaterialModelKind materialModelKind(const std::string& model) {
+    return materialModelKindFromKey(lowercase(model));
 }
 
-Real angular_frequency_from_wavelength_um(Real wavelength_um) {
-    return Real{2.0} * rcwa::pi * Real{299792458.0} / (wavelength_um * Real{1e-6});
+Real angularFrequencyFromWavelengthUm(Real wavelengthUm) {
+    return Real{2.0} * rcwa::pi * Real{299792458.0} / (wavelengthUm * Real{1e-6});
 }
 
-Complex fermi_dirac(Complex energy_joule, Real ef_joule, Real temperature_k) {
-    const Real k_b = Real{1.380649e-23};
+Complex fermiDirac(Complex energyJoule, Real efJoule, Real temperatureK) {
+    const Real kB = Real{1.380649e-23};
     return Complex{1.0, 0.0} /
-        (std::exp((energy_joule - Complex{ef_joule, 0.0}) / (k_b * temperature_k)) +
+        (std::exp((energyJoule - Complex{efJoule, 0.0}) / (kB * temperatureK)) +
          Complex{1.0, 0.0});
 }
 
-rcwa::Tensor3 wsm_epsilon_tensor(Real wavelength_um, WsmModelParameters parameters) {
+rcwa::Tensor3 wsmEpsilonTensor(Real wavelengthUm, WsmModelParameters parameters) {
     const Real eps0 = Real{8.8541878128e-12};
     const Real hbar = Real{1.054571817e-34};
-    const Real electron_charge = Real{1.602176634e-19};
-    const Real k_b = Real{1.380649e-23};
-    const Real b = parameters.node_separation_m_inv;
-    const Real v_f = parameters.fermi_velocity_m_s;
-    const Real xi_c = parameters.cutoff_xi;
-    const Real eps_b = parameters.background_epsilon;
-    const Real temperature = parameters.temperature_k;
+    const Real electronCharge = Real{1.602176634e-19};
+    const Real kB = Real{1.380649e-23};
+    const Real b = parameters.nodeSeparationMInv;
+    const Real vF = parameters.fermiVelocityMS;
+    const Real xiC = parameters.cutoffXi;
+    const Real epsB = parameters.backgroundEpsilon;
+    const Real temperature = parameters.temperatureK;
     const Real g = parameters.degeneracy;
-    const Real tau = parameters.relaxation_time_s;
-    const Real ef = parameters.fermi_energy_ev * electron_charge;
-    const Real omega = angular_frequency_from_wavelength_um(wavelength_um);
+    const Real tau = parameters.relaxationTimeS;
+    const Real ef = parameters.fermiEnergyEv * electronCharge;
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
     const Real rs =
-        electron_charge * electron_charge / (Real{4.0} * rcwa::pi * eps0 * hbar * v_f);
+        electronCharge * electronCharge / (Real{4.0} * rcwa::pi * eps0 * hbar * vF);
 
-    const Complex omega_bar =
+    const Complex omegaBar =
         hbar * (Complex{omega, 0.0} + Complex{0.0, 1.0 / tau}) / ef;
     const Complex g1 =
-        fermi_dirac(-ef * omega_bar / Real{2.0}, ef, temperature) -
-        fermi_dirac(ef * omega_bar / Real{2.0}, ef, temperature);
+        fermiDirac(-ef * omegaBar / Real{2.0}, ef, temperature) -
+        fermiDirac(ef * omegaBar / Real{2.0}, ef, temperature);
     const Complex f1 =
-        eps0 * rs * g * ef / (Real{6.0} * hbar) * omega_bar * g1;
+        eps0 * rs * g * ef / (Real{6.0} * hbar) * omegaBar * g1;
     const Complex f2 =
         Complex{0.0, 1.0} * eps0 * rs * g * ef / (Real{6.0} * rcwa::pi * hbar);
     const Complex f3 =
         (Real{1.0} + (rcwa::pi * rcwa::pi / Real{3.0}) *
-                        std::pow(k_b * temperature / ef, Real{2.0})) *
-        Real{4.0} / omega_bar;
+                        std::pow(kB * temperature / ef, Real{2.0})) *
+        Real{4.0} / omegaBar;
 
-    constexpr int xi_count = 1500;
-    const Real dx = xi_c / static_cast<Real>(xi_count - 1);
+    constexpr int xiCount = 1500;
+    const Real dx = xiC / static_cast<Real>(xiCount - 1);
     Complex integral{};
-    for (int i = 0; i < xi_count; ++i) {
+    for (int i = 0; i < xiCount; ++i) {
         const Real xi = dx * static_cast<Real>(i);
         const Complex g2 =
-            fermi_dirac(Complex{-ef * xi, 0.0}, ef, temperature) -
-            fermi_dirac(Complex{ef * xi, 0.0}, ef, temperature);
+            fermiDirac(Complex{-ef * xi, 0.0}, ef, temperature) -
+            fermiDirac(Complex{ef * xi, 0.0}, ef, temperature);
         const Complex integrand =
-            ((g2 - g1) / (omega_bar * omega_bar - Real{4.0} * xi * xi)) * xi;
-        const Real weight = (i == 0 || i == xi_count - 1) ? Real{0.5} : Real{1.0};
+            ((g2 - g1) / (omegaBar * omegaBar - Real{4.0} * xi * xi)) * xi;
+        const Real weight = (i == 0 || i == xiCount - 1) ? Real{0.5} : Real{1.0};
         integral += weight * integrand;
     }
-    const Complex f4 = Real{8.0} * omega_bar * dx * integral;
+    const Complex f4 = Real{8.0} * omegaBar * dx * integral;
     const Complex sigma = f1 + f2 * (f3 + f4);
-    const Complex eps_d = eps_b + Complex{0.0, 1.0} * sigma / (omega * eps0);
-    const Real eps_a =
-        b * electron_charge * electron_charge /
+    const Complex epsD = epsB + Complex{0.0, 1.0} * sigma / (omega * eps0);
+    const Real epsA =
+        b * electronCharge * electronCharge /
         (Real{2.0} * rcwa::pi * rcwa::pi * hbar * eps0 * omega);
 
-    auto eps = rcwa::Tensor3::isotropic(eps_d);
-    eps(0, 2) = Complex{0.0, eps_a};
-    eps(2, 0) = Complex{0.0, -eps_a};
+    auto eps = rcwa::Tensor3::isotropic(epsD);
+    eps(0, 2) = Complex{0.0, epsA};
+    eps(2, 0) = Complex{0.0, -epsA};
     return eps;
 }
 
-Complex drude_epsilon(Real wavelength_um, DrudeModelParameters parameters) {
-    const Real omega = angular_frequency_from_wavelength_um(wavelength_um);
-    return parameters.eps_inf -
-        (parameters.plasma_frequency_rad_s * parameters.plasma_frequency_rad_s) /
+Complex drudeEpsilon(Real wavelengthUm, DrudeModelParameters parameters) {
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
+    return parameters.epsInf -
+        (parameters.plasmaFrequencyRadS * parameters.plasmaFrequencyRadS) /
             Complex{
                 omega * omega,
-                parameters.damping_rate_rad_s * omega,
+                parameters.dampingRateRadS * omega,
             };
 }
 
-void validate_wsm_parameters(const WsmModelParameters& parameters) {
-    if (!std::isfinite(parameters.node_separation_m_inv)) {
+Complex blackPhosphorusSurfaceConductivity(Real wavelengthUm,
+                                              BlackPhosphorusModelParameters parameters,
+                                              Real effectiveMassKg) {
+    const Real hbar = Real{1.054571817e-34};
+    const Real electronCharge = Real{1.602176634e-19};
+    const Real carrierDensityM2 = parameters.carrierDensityCm2 * Real{1.0e4};
+    const Real scatteringRateJoule = parameters.scatteringRateEv * electronCharge;
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
+    const Real drudeWeight =
+        rcwa::pi * carrierDensityM2 * electronCharge * electronCharge /
+        effectiveMassKg;
+    return Complex{0.0, 1.0} * hbar * drudeWeight /
+        (rcwa::pi * Complex{hbar * omega, scatteringRateJoule});
+}
+
+rcwa::Tensor3 blackPhosphorusEpsilonTensor(
+    Real wavelengthUm,
+    BlackPhosphorusModelParameters parameters) {
+    const Real eps0 = Real{8.8541878128e-12};
+    const Real hbar = Real{1.054571817e-34};
+    const Real electronCharge = Real{1.602176634e-19};
+    const Real electronMass = Real{9.1093837015e-31};
+    const Real delta = parameters.bandgapEv * electronCharge;
+    const Real gamma = Real{4.0} * parameters.latticeConstantM / rcwa::pi * electronCharge;
+    const Real etaC = hbar * hbar / electronMass;
+    const Real nuC = hbar * hbar / (Real{1.4} * electronMass);
+    const Real massX = hbar * hbar /
+        (Real{2.0} * gamma * gamma / delta + etaC);
+    const Real massY = hbar * hbar / (Real{2.0} * nuC);
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
+    const Complex sigmaX =
+        blackPhosphorusSurfaceConductivity(wavelengthUm, parameters, massX);
+    const Complex sigmaY =
+        blackPhosphorusSurfaceConductivity(wavelengthUm, parameters, massY);
+    const Complex epsX =
+        Complex{1.0, 0.0} +
+        Complex{0.0, 1.0} * sigmaX / (eps0 * omega * parameters.thicknessM);
+    const Complex epsY =
+        Complex{1.0, 0.0} +
+        Complex{0.0, 1.0} * sigmaY / (eps0 * omega * parameters.thicknessM);
+    return rcwa::Tensor3::diagonal(epsX, epsY, Complex{1.0, 0.0});
+}
+
+void validateWsmParameters(const WsmModelParameters& parameters) {
+    if (!std::isfinite(parameters.nodeSeparationMInv)) {
         throw std::invalid_argument("WSM node_separation_m_inv must be finite");
     }
-    if (!(parameters.fermi_velocity_m_s > Real{0.0}) ||
-        !std::isfinite(parameters.fermi_velocity_m_s)) {
+    if (!(parameters.fermiVelocityMS > Real{0.0}) ||
+        !std::isfinite(parameters.fermiVelocityMS)) {
         throw std::invalid_argument("WSM fermi_velocity_m_s must be positive and finite");
     }
-    if (!(parameters.cutoff_xi > Real{0.0}) || !std::isfinite(parameters.cutoff_xi)) {
+    if (!(parameters.cutoffXi > Real{0.0}) || !std::isfinite(parameters.cutoffXi)) {
         throw std::invalid_argument("WSM cutoff_xi must be positive and finite");
     }
-    if (!std::isfinite(parameters.background_epsilon)) {
+    if (!std::isfinite(parameters.backgroundEpsilon)) {
         throw std::invalid_argument("WSM background_epsilon must be finite");
     }
-    if (!(parameters.temperature_k > Real{0.0}) || !std::isfinite(parameters.temperature_k)) {
+    if (!(parameters.temperatureK > Real{0.0}) || !std::isfinite(parameters.temperatureK)) {
         throw std::invalid_argument("WSM temperature_k must be positive and finite");
     }
     if (!(parameters.degeneracy > Real{0.0}) || !std::isfinite(parameters.degeneracy)) {
         throw std::invalid_argument("WSM degeneracy must be positive and finite");
     }
-    if (!(parameters.relaxation_time_s > Real{0.0}) ||
-        !std::isfinite(parameters.relaxation_time_s)) {
+    if (!(parameters.relaxationTimeS > Real{0.0}) ||
+        !std::isfinite(parameters.relaxationTimeS)) {
         throw std::invalid_argument("WSM relaxation_time_s must be positive and finite");
     }
-    if (!(parameters.fermi_energy_ev > Real{0.0}) ||
-        !std::isfinite(parameters.fermi_energy_ev)) {
+    if (!(parameters.fermiEnergyEv > Real{0.0}) ||
+        !std::isfinite(parameters.fermiEnergyEv)) {
         throw std::invalid_argument("WSM fermi_energy_ev must be positive and finite");
     }
 }
 
-void require_finite_parameter(Real value, const char* model, const char* field) {
+void requireFiniteParameter(Real value, const char* model, const char* field) {
     if (!std::isfinite(value)) {
         throw std::invalid_argument(
             std::string(model) + " " + field + " must be finite");
     }
 }
 
-void require_positive_finite_parameter(Real value, const char* model, const char* field) {
+void requirePositiveFiniteParameter(Real value, const char* model, const char* field) {
     if (!(value > Real{0.0}) || !std::isfinite(value)) {
         throw std::invalid_argument(
             std::string(model) + " " + field + " must be positive and finite");
     }
 }
 
+void validateBlackPhosphorusParameters(
+    const BlackPhosphorusModelParameters& parameters) {
+    requirePositiveFiniteParameter(
+        parameters.carrierDensityCm2,
+        "BlackPhosphorusDrude",
+        "carrier_density_cm2");
+    requirePositiveFiniteParameter(
+        parameters.scatteringRateEv,
+        "BlackPhosphorusDrude",
+        "scattering_rate_ev");
+    requirePositiveFiniteParameter(
+        parameters.thicknessM,
+        "BlackPhosphorusDrude",
+        "thickness_m");
+    requirePositiveFiniteParameter(
+        parameters.bandgapEv,
+        "BlackPhosphorusDrude",
+        "bandgap_ev");
+    requirePositiveFiniteParameter(
+        parameters.latticeConstantM,
+        "BlackPhosphorusDrude",
+        "lattice_constant_m");
+}
+
 template <typename Parameters>
-void validate_carrier_magneto_parameters(const Parameters& parameters, const char* model) {
-    require_finite_parameter(parameters.magnetic_field_t, model, "magnetic_field_t");
-    require_finite_parameter(parameters.eps_inf, model, "eps_inf");
-    require_positive_finite_parameter(
-        parameters.carrier_density_cm3,
+void validateCarrierMagnetoParameters(const Parameters& parameters, const char* model) {
+    requireFiniteParameter(parameters.magneticFieldT, model, "magnetic_field_t");
+    requireFiniteParameter(parameters.epsInf, model, "eps_inf");
+    requirePositiveFiniteParameter(
+        parameters.carrierDensityCm3,
         model,
         "carrier_density_cm3");
-    require_positive_finite_parameter(
-        parameters.effective_mass_ratio,
+    requirePositiveFiniteParameter(
+        parameters.effectiveMassRatio,
         model,
         "effective_mass_ratio");
-    require_positive_finite_parameter(
-        parameters.damping_rate_rad_s,
+    requirePositiveFiniteParameter(
+        parameters.dampingRateRadS,
         model,
         "damping_rate_rad_s");
 }
 
-void validate_inas_parameters(const InAsMagnetoModelParameters& parameters) {
-    validate_carrier_magneto_parameters(parameters, "InAsMagneto");
+void validateInasParameters(const InAsMagnetoModelParameters& parameters) {
+    validateCarrierMagnetoParameters(parameters, "InAsMagneto");
 }
 
 template <typename Parameters>
-void validate_lorentz_drude_parameters(const Parameters& parameters, const char* model) {
-    validate_carrier_magneto_parameters(parameters, model);
-    require_positive_finite_parameter(
-        parameters.transverse_resonance_rad_s,
+void validateLorentzDrudeParameters(const Parameters& parameters, const char* model) {
+    validateCarrierMagnetoParameters(parameters, model);
+    requirePositiveFiniteParameter(
+        parameters.transverseResonanceRadS,
         model,
         "transverse_resonance_rad_s");
 }
 
-void validate_cdte_lorentz_drude_parameters(
+void validateCdteLorentzDrudeParameters(
     const CdTeLorentzDrudeModelParameters& parameters) {
-    validate_lorentz_drude_parameters(parameters, "CdTeLorentzDrude");
+    validateLorentzDrudeParameters(parameters, "CdTeLorentzDrude");
 }
 
-void validate_insb_lorentz_drude_parameters(
+void validateInsbLorentzDrudeParameters(
     const InSbLorentzDrudeModelParameters& parameters) {
-    validate_lorentz_drude_parameters(parameters, "InSbLorentzDrude");
+    validateLorentzDrudeParameters(parameters, "InSbLorentzDrude");
 }
 
-void validate_graphene_parameters(const GrapheneModelParameters& parameters) {
-    if (!(parameters.temperature_k > Real{0.0}) || !std::isfinite(parameters.temperature_k)) {
+void validateGrapheneParameters(const GrapheneModelParameters& parameters) {
+    if (!(parameters.temperatureK > Real{0.0}) || !std::isfinite(parameters.temperatureK)) {
         throw std::invalid_argument("graphene temperature_k must be positive and finite");
     }
-    if (!(parameters.relaxation_time_s > Real{0.0}) ||
-        !std::isfinite(parameters.relaxation_time_s)) {
+    if (!(parameters.relaxationTimeS > Real{0.0}) ||
+        !std::isfinite(parameters.relaxationTimeS)) {
         throw std::invalid_argument("graphene relaxation_time_s must be positive and finite");
     }
-    if (!(parameters.thickness_m > Real{0.0}) || !std::isfinite(parameters.thickness_m)) {
+    if (!(parameters.thicknessM > Real{0.0}) || !std::isfinite(parameters.thicknessM)) {
         throw std::invalid_argument("graphene thickness_m must be positive and finite");
     }
 }
 
-Complex graphene_kubo_epsilon(Real wavelength_um, GrapheneModelParameters parameters) {
-    validate_graphene_parameters(parameters);
+Complex grapheneKuboEpsilon(Real wavelengthUm, GrapheneModelParameters parameters) {
+    validateGrapheneParameters(parameters);
     const Real eps0 = Real{8.8541878128e-12};
     const Real hbar = Real{1.054571817e-34};
-    const Real electron_charge = Real{1.602176634e-19};
-    const Real k_b = Real{1.380649e-23};
-    const Real omega = angular_frequency_from_wavelength_um(wavelength_um);
-    const Real ef_ev = std::isfinite(parameters.fermi_energy_ev)
-        ? parameters.fermi_energy_ev
+    const Real electronCharge = Real{1.602176634e-19};
+    const Real kB = Real{1.380649e-23};
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
+    const Real efEv = std::isfinite(parameters.fermiEnergyEv)
+        ? parameters.fermiEnergyEv
         : Real{1.0};
-    const Real mu_c = ef_ev * electron_charge;
-    const Complex omega_tilde = Complex{omega, Real{1.0} / parameters.relaxation_time_s};
+    const Real muC = efEv * electronCharge;
+    const Complex omegaTilde = Complex{omega, Real{1.0} / parameters.relaxationTimeS};
 
-    const Complex photon_energy = hbar * omega_tilde;
-    Complex interband_log =
-        std::log((Real{2.0} * std::abs(mu_c) - photon_energy) /
-                 (Real{2.0} * std::abs(mu_c) + photon_energy));
+    const Complex photonEnergy = hbar * omegaTilde;
+    Complex interbandLog =
+        std::log((Real{2.0} * std::abs(muC) - photonEnergy) /
+                 (Real{2.0} * std::abs(muC) + photonEnergy));
     // Select the branch continuous with Ef>0 at the logarithm branch cut.
-    if (std::imag(interband_log) > Real{0.0}) {
-        interband_log -= Complex{0.0, Real{2.0} * rcwa::pi};
+    if (std::imag(interbandLog) > Real{0.0}) {
+        interbandLog -= Complex{0.0, Real{2.0} * rcwa::pi};
     }
     Complex sigma =
-        Complex{0.0, 1.0} * electron_charge * electron_charge /
-        (Real{4.0} * rcwa::pi * hbar) * interband_log;
+        Complex{0.0, 1.0} * electronCharge * electronCharge /
+        (Real{4.0} * rcwa::pi * hbar) * interbandLog;
 
-    const Real thermal_energy = k_b * parameters.temperature_k;
-    const Real occupation_factor =
-        mu_c / thermal_energy + Real{2.0} * std::log1p(std::exp(-mu_c / thermal_energy));
+    const Real thermalEnergy = kB * parameters.temperatureK;
+    const Real occupationFactor =
+        muC / thermalEnergy + Real{2.0} * std::log1p(std::exp(-muC / thermalEnergy));
     sigma +=
-        Complex{0.0, 1.0} * electron_charge * electron_charge * thermal_energy /
-        (rcwa::pi * hbar * hbar * omega_tilde) * occupation_factor;
+        Complex{0.0, 1.0} * electronCharge * electronCharge * thermalEnergy /
+        (rcwa::pi * hbar * hbar * omegaTilde) * occupationFactor;
 
     return Complex{1.0, 0.0} +
-        Complex{0.0, 1.0} * sigma / (eps0 * omega * parameters.thickness_m);
+        Complex{0.0, 1.0} * sigma / (eps0 * omega * parameters.thicknessM);
 }
 
-rcwa::Tensor3 inas_epsilon_tensor(Real wavelength_um,
+rcwa::Tensor3 inasEpsilonTensor(Real wavelengthUm,
                                   InAsMagnetoModelParameters parameters) {
-    const Real electron_charge = Real{1.602176634e-19};
-    const Real electron_mass = Real{9.1093837015e-31};
-    const Real effective_mass = parameters.effective_mass_ratio * electron_mass;
+    const Real electronCharge = Real{1.602176634e-19};
+    const Real electronMass = Real{9.1093837015e-31};
+    const Real effectiveMass = parameters.effectiveMassRatio * electronMass;
     const Real eps0 = Real{8.8541878128e-12};
-    const Real density_m3 = parameters.carrier_density_cm3 * Real{1.0e6};
-    const Real omega = angular_frequency_from_wavelength_um(wavelength_um);
-    const Real omega_p = std::sqrt(density_m3 * electron_charge * electron_charge /
-                                   (eps0 * effective_mass));
-    const Real omega_c = electron_charge * parameters.magnetic_field_t / effective_mass;
-    const Complex omega_tilde = Complex{omega, parameters.damping_rate_rad_s};
+    const Real densityM3 = parameters.carrierDensityCm3 * Real{1.0e6};
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
+    const Real omegaP = std::sqrt(densityM3 * electronCharge * electronCharge /
+                                   (eps0 * effectiveMass));
+    const Real omegaC = electronCharge * parameters.magneticFieldT / effectiveMass;
+    const Complex omegaTilde = Complex{omega, parameters.dampingRateRadS};
     const Complex denominator =
-        omega * (omega_tilde * omega_tilde - omega_c * omega_c);
-    const Complex eps_xx =
-        parameters.eps_inf - omega_p * omega_p * omega_tilde / denominator;
-    const Complex eps_parallel =
-        parameters.eps_inf - omega_p * omega_p / (omega * omega_tilde);
+        omega * (omegaTilde * omegaTilde - omegaC * omegaC);
+    const Complex epsXx =
+        parameters.epsInf - omegaP * omegaP * omegaTilde / denominator;
+    const Complex epsParallel =
+        parameters.epsInf - omegaP * omegaP / (omega * omegaTilde);
     const Complex offdiag =
-        Complex{0.0, 1.0} * omega_p * omega_p * omega_c / denominator;
+        Complex{0.0, 1.0} * omegaP * omegaP * omegaC / denominator;
 
-    auto eps = rcwa::Tensor3::isotropic(eps_xx);
-    eps(1, 1) = eps_parallel;
+    auto eps = rcwa::Tensor3::isotropic(epsXx);
+    eps(1, 1) = epsParallel;
     eps(0, 2) = -offdiag;
     eps(2, 0) = offdiag;
     return eps;
 }
 
 template <typename Parameters>
-rcwa::Tensor3 lorentz_drude_epsilon_tensor(Real wavelength_um, Parameters parameters) {
-    const Real electron_charge = Real{1.602176634e-19};
-    const Real electron_mass = Real{9.1093837015e-31};
-    const Real effective_mass = parameters.effective_mass_ratio * electron_mass;
+rcwa::Tensor3 lorentzDrudeEpsilonTensor(Real wavelengthUm, Parameters parameters) {
+    const Real electronCharge = Real{1.602176634e-19};
+    const Real electronMass = Real{9.1093837015e-31};
+    const Real effectiveMass = parameters.effectiveMassRatio * electronMass;
     const Real eps0 = Real{8.8541878128e-12};
-    const Real density_m3 = parameters.carrier_density_cm3 * Real{1.0e6};
-    const Real omega = angular_frequency_from_wavelength_um(wavelength_um);
-    const Real gamma = parameters.damping_rate_rad_s;
-    const Real omega_t = parameters.transverse_resonance_rad_s;
-    const Real omega_p = std::sqrt(density_m3 * electron_charge * electron_charge /
-                                   (eps0 * effective_mass));
-    const Real omega_c = electron_charge * parameters.magnetic_field_t / effective_mass;
-    const Complex omega_tilde = Complex{omega, gamma};
-    const Complex tensor_denominator =
-        omega * (omega_tilde * omega_tilde - omega_c * omega_c) -
-        omega_t * omega_t * omega_tilde;
-    const Complex eps_xx =
-        parameters.eps_inf *
-        (Complex{1.0, 0.0} - omega_p * omega_p * omega_tilde / tensor_denominator);
+    const Real densityM3 = parameters.carrierDensityCm3 * Real{1.0e6};
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
+    const Real gamma = parameters.dampingRateRadS;
+    const Real omegaT = parameters.transverseResonanceRadS;
+    const Real omegaP = std::sqrt(densityM3 * electronCharge * electronCharge /
+                                   (eps0 * effectiveMass));
+    const Real omegaC = electronCharge * parameters.magneticFieldT / effectiveMass;
+    const Complex omegaTilde = Complex{omega, gamma};
+    const Complex tensorDenominator =
+        omega * (omegaTilde * omegaTilde - omegaC * omegaC) -
+        omegaT * omegaT * omegaTilde;
+    const Complex epsXx =
+        parameters.epsInf *
+        (Complex{1.0, 0.0} - omegaP * omegaP * omegaTilde / tensorDenominator);
     const Complex offdiag =
-        Complex{0.0, 1.0} * omega_p * omega_p * omega_c / tensor_denominator;
-    const Complex eps_zz =
-        parameters.eps_inf *
+        Complex{0.0, 1.0} * omegaP * omegaP * omegaC / tensorDenominator;
+    const Complex epsZz =
+        parameters.epsInf *
         (Complex{1.0, 0.0} +
-         omega_p * omega_p /
-             Complex{omega_t * omega_t - omega * omega, -gamma * omega});
+         omegaP * omegaP /
+             Complex{omegaT * omegaT - omega * omega, -gamma * omega});
 
-    auto eps = rcwa::Tensor3::isotropic(eps_xx);
-    eps(1, 1) = eps_zz;
+    auto eps = rcwa::Tensor3::isotropic(epsXx);
+    eps(1, 1) = epsZz;
     eps(0, 2) = offdiag;
     eps(2, 0) = -offdiag;
     return eps;
 }
 
-rcwa::Tensor3 cdte_lorentz_drude_epsilon_tensor(
-    Real wavelength_um,
+rcwa::Tensor3 cdteLorentzDrudeEpsilonTensor(
+    Real wavelengthUm,
     CdTeLorentzDrudeModelParameters parameters) {
-    return lorentz_drude_epsilon_tensor(wavelength_um, parameters);
+    return lorentzDrudeEpsilonTensor(wavelengthUm, parameters);
 }
 
-rcwa::Tensor3 insb_lorentz_drude_epsilon_tensor(
-    Real wavelength_um,
+rcwa::Tensor3 insbLorentzDrudeEpsilonTensor(
+    Real wavelengthUm,
     InSbLorentzDrudeModelParameters parameters) {
-    return lorentz_drude_epsilon_tensor(wavelength_um, parameters);
+    return lorentzDrudeEpsilonTensor(wavelengthUm, parameters);
 }
 
 } // namespace
 
-bool is_graphene_material_model(const std::string& model) {
-    return material_model_kind(model) == MaterialModelKind::GrapheneKubo;
+bool isGrapheneMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::GrapheneKubo;
 }
 
-bool is_drude_material_model(const std::string& model) {
-    return material_model_kind(model) == MaterialModelKind::Drude;
+bool isDrudeMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::Drude;
 }
 
-bool is_wsm_material_model(const std::string& model) {
-    return material_model_kind(model) == MaterialModelKind::Wsm;
+bool isWsmMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::Wsm;
 }
 
-bool is_inas_magneto_material_model(const std::string& model) {
-    return material_model_kind(model) == MaterialModelKind::InAsMagneto;
+bool isBlackPhosphorusMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::BlackPhosphorusDrude;
 }
 
-bool is_cdte_lorentz_drude_material_model(const std::string& model) {
-    return material_model_kind(model) == MaterialModelKind::CdTeLorentzDrude;
+bool isInasMagnetoMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::InAsMagneto;
 }
 
-bool is_insb_lorentz_drude_material_model(const std::string& model) {
-    return material_model_kind(model) == MaterialModelKind::InSbLorentzDrude;
+bool isCdteLorentzDrudeMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::CdTeLorentzDrude;
 }
 
-GrapheneModelParameters default_graphene_model_parameters(const std::string& model) {
+bool isInsbLorentzDrudeMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::InSbLorentzDrude;
+}
+
+GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model) {
     (void)model;
     return {};
 }
 
-DrudeModelParameters default_drude_model_parameters(const std::string& model) {
+DrudeModelParameters defaultDrudeModelParameters(const std::string& model) {
     (void)model;
     return {};
 }
 
-WsmModelParameters default_wsm_model_parameters(const std::string&) {
+WsmModelParameters defaultWsmModelParameters(const std::string&) {
     return {};
 }
 
-InAsMagnetoModelParameters default_inas_magneto_model_parameters(const std::string&) {
-    return {};
-}
-
-CdTeLorentzDrudeModelParameters default_cdte_lorentz_drude_model_parameters(
+BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
     const std::string&) {
     return {};
 }
 
-InSbLorentzDrudeModelParameters default_insb_lorentz_drude_model_parameters(
+InAsMagnetoModelParameters defaultInasMagnetoModelParameters(const std::string&) {
+    return {};
+}
+
+CdTeLorentzDrudeModelParameters defaultCdteLorentzDrudeModelParameters(
     const std::string&) {
     return {};
 }
 
-rcwa::Material builtin_material_model(const std::string& name, const std::string& model) {
-    switch (material_model_kind(model)) {
+InSbLorentzDrudeModelParameters defaultInsbLorentzDrudeModelParameters(
+    const std::string&) {
+    return {};
+}
+
+rcwa::Material builtinMaterialModel(const std::string& name, const std::string& model) {
+    switch (materialModelKind(model)) {
     case MaterialModelKind::Air:
         return rcwa::Material::constant(name, Complex{1.0, 0.0});
     case MaterialModelKind::Silicon:
-        return rcwa::Material::from_index(name, Complex{3.48, 0.0});
+        return rcwa::Material::fromIndex(name, Complex{3.48, 0.0});
     case MaterialModelKind::Germanium:
-        return rcwa::Material::from_index(name, Complex{4.0, 0.0});
+        return rcwa::Material::fromIndex(name, Complex{4.0, 0.0});
     case MaterialModelKind::GrapheneKubo:
-        return builtin_material_model(name, model, default_graphene_model_parameters(model));
+        return builtinMaterialModel(name, model, defaultGrapheneModelParameters(model));
     case MaterialModelKind::Drude:
-        return builtin_material_model(name, model, default_drude_model_parameters(model));
+        return builtinMaterialModel(name, model, defaultDrudeModelParameters(model));
     case MaterialModelKind::Wsm:
-        return builtin_material_model(name, model, default_wsm_model_parameters(model));
+        return builtinMaterialModel(name, model, defaultWsmModelParameters(model));
+    case MaterialModelKind::BlackPhosphorusDrude:
+        return builtinMaterialModel(
+            name,
+            model,
+            defaultBlackPhosphorusModelParameters(model));
     case MaterialModelKind::InAsMagneto:
-        return builtin_material_model(name, model, default_inas_magneto_model_parameters(model));
+        return builtinMaterialModel(name, model, defaultInasMagnetoModelParameters(model));
     case MaterialModelKind::CdTeLorentzDrude:
-        return builtin_material_model(
+        return builtinMaterialModel(
             name,
             model,
-            default_cdte_lorentz_drude_model_parameters(model));
+            defaultCdteLorentzDrudeModelParameters(model));
     case MaterialModelKind::InSbLorentzDrude:
-        return builtin_material_model(
+        return builtinMaterialModel(
             name,
             model,
-            default_insb_lorentz_drude_model_parameters(model));
+            defaultInsbLorentzDrudeModelParameters(model));
     case MaterialModelKind::Unknown:
         break;
     }
     throw std::invalid_argument(
-        "built-in material model must be Air, Si, Ge, WSM, Drude, GrapheneKubo, "
+        "built-in material model must be Air, Si, Ge, WSM, BP, Drude, GrapheneKubo, "
         "InAsMagneto, CdTeLorentzDrude, or InSbLorentzDrude");
 }
 
-rcwa::Material builtin_material_model(const std::string& name,
+rcwa::Material builtinMaterialModel(const std::string& name,
                                       const std::string& model,
                                       const GrapheneModelParameters& parameters) {
-    if (is_graphene_material_model(model)) {
+    if (isGrapheneMaterialModel(model)) {
         return rcwa::Material::dispersive(
             name,
-            [parameters](Real wavelength_um) {
+            [parameters](Real wavelengthUm) {
                 return std::make_pair(
-                    graphene_kubo_epsilon(wavelength_um, parameters),
+                    grapheneKuboEpsilon(wavelengthUm, parameters),
                     Complex{1.0, 0.0});
             });
     }
@@ -601,94 +689,112 @@ rcwa::Material builtin_material_model(const std::string& name,
         "Graphene parameters can only be used with the GrapheneKubo material model");
 }
 
-rcwa::Material builtin_material_model(const std::string& name,
+rcwa::Material builtinMaterialModel(const std::string& name,
                                       const std::string& model,
                                       const DrudeModelParameters& parameters) {
-    if (!is_drude_material_model(model)) {
+    if (!isDrudeMaterialModel(model)) {
         throw std::invalid_argument("Drude parameters can only be used with Drude models");
     }
-    if (!(parameters.plasma_frequency_rad_s > Real{0.0}) ||
-        !std::isfinite(parameters.plasma_frequency_rad_s)) {
+    if (!(parameters.plasmaFrequencyRadS > Real{0.0}) ||
+        !std::isfinite(parameters.plasmaFrequencyRadS)) {
         throw std::invalid_argument("Drude plasma_frequency_rad_s must be positive and finite");
     }
-    if (!(parameters.damping_rate_rad_s > Real{0.0}) ||
-        !std::isfinite(parameters.damping_rate_rad_s)) {
+    if (!(parameters.dampingRateRadS > Real{0.0}) ||
+        !std::isfinite(parameters.dampingRateRadS)) {
         throw std::invalid_argument("Drude damping_rate_rad_s must be positive and finite");
     }
     return rcwa::Material::dispersive(
         name,
-        [parameters](Real wavelength_um) {
+        [parameters](Real wavelengthUm) {
             return std::make_pair(
-                drude_epsilon(wavelength_um, parameters),
+                drudeEpsilon(wavelengthUm, parameters),
                 Complex{1.0, 0.0});
         });
 }
 
-rcwa::Material builtin_material_model(const std::string& name,
+rcwa::Material builtinMaterialModel(const std::string& name,
                                       const std::string& model,
                                       const WsmModelParameters& parameters) {
-    if (!is_wsm_material_model(model)) {
+    if (!isWsmMaterialModel(model)) {
         throw std::invalid_argument("WSM parameters can only be used with WSM models");
     }
-    validate_wsm_parameters(parameters);
-    return rcwa::Material::anisotropic_dispersive(
+    validateWsmParameters(parameters);
+    return rcwa::Material::anisotropicDispersive(
         name,
-        [parameters](Real wavelength_um) {
+        [parameters](Real wavelengthUm) {
             return std::make_pair(
-                wsm_epsilon_tensor(wavelength_um, parameters),
+                wsmEpsilonTensor(wavelengthUm, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
 }
 
-rcwa::Material builtin_material_model(const std::string& name,
+rcwa::Material builtinMaterialModel(
+    const std::string& name,
+    const std::string& model,
+    const BlackPhosphorusModelParameters& parameters) {
+    if (!isBlackPhosphorusMaterialModel(model)) {
+        throw std::invalid_argument(
+            "BlackPhosphorus parameters can only be used with BP models");
+    }
+    validateBlackPhosphorusParameters(parameters);
+    return rcwa::Material::anisotropicDispersive(
+        name,
+        [parameters](Real wavelengthUm) {
+            return std::make_pair(
+                blackPhosphorusEpsilonTensor(wavelengthUm, parameters),
+                rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
+        });
+}
+
+rcwa::Material builtinMaterialModel(const std::string& name,
                                       const std::string& model,
                                       const InAsMagnetoModelParameters& parameters) {
-    if (!is_inas_magneto_material_model(model)) {
+    if (!isInasMagnetoMaterialModel(model)) {
         throw std::invalid_argument(
             "InAsMagneto parameters can only be used with InAsMagneto models");
     }
-    validate_inas_parameters(parameters);
-    return rcwa::Material::anisotropic_dispersive(
+    validateInasParameters(parameters);
+    return rcwa::Material::anisotropicDispersive(
         name,
-        [parameters](Real wavelength_um) {
+        [parameters](Real wavelengthUm) {
             return std::make_pair(
-                inas_epsilon_tensor(wavelength_um, parameters),
+                inasEpsilonTensor(wavelengthUm, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
 }
 
-rcwa::Material builtin_material_model(
+rcwa::Material builtinMaterialModel(
     const std::string& name,
     const std::string& model,
     const CdTeLorentzDrudeModelParameters& parameters) {
-    if (!is_cdte_lorentz_drude_material_model(model)) {
+    if (!isCdteLorentzDrudeMaterialModel(model)) {
         throw std::invalid_argument(
             "CdTeLorentzDrude parameters can only be used with CdTeLorentzDrude models");
     }
-    validate_cdte_lorentz_drude_parameters(parameters);
-    return rcwa::Material::anisotropic_dispersive(
+    validateCdteLorentzDrudeParameters(parameters);
+    return rcwa::Material::anisotropicDispersive(
         name,
-        [parameters](Real wavelength_um) {
+        [parameters](Real wavelengthUm) {
             return std::make_pair(
-                cdte_lorentz_drude_epsilon_tensor(wavelength_um, parameters),
+                cdteLorentzDrudeEpsilonTensor(wavelengthUm, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
 }
 
-rcwa::Material builtin_material_model(
+rcwa::Material builtinMaterialModel(
     const std::string& name,
     const std::string& model,
     const InSbLorentzDrudeModelParameters& parameters) {
-    if (!is_insb_lorentz_drude_material_model(model)) {
+    if (!isInsbLorentzDrudeMaterialModel(model)) {
         throw std::invalid_argument(
             "InSbLorentzDrude parameters can only be used with InSbLorentzDrude models");
     }
-    validate_insb_lorentz_drude_parameters(parameters);
-    return rcwa::Material::anisotropic_dispersive(
+    validateInsbLorentzDrudeParameters(parameters);
+    return rcwa::Material::anisotropicDispersive(
         name,
-        [parameters](Real wavelength_um) {
+        [parameters](Real wavelengthUm) {
             return std::make_pair(
-                insb_lorentz_drude_epsilon_tensor(wavelength_um, parameters),
+                insbLorentzDrudeEpsilonTensor(wavelengthUm, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
 }

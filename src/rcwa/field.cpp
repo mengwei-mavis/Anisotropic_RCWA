@@ -43,13 +43,13 @@ enum class LocatedRegion {
 
 struct LocatedGlobalDepth {
     LocatedRegion region{LocatedRegion::Layer};
-    int layer_index{};
-    Real z_local_um{};
+    int layerIndex{};
+    Real zLocalUm{};
 };
 
 struct LocalFieldPoint {
-    int layer_index{};
-    Real z_um{};
+    int layerIndex{};
+    Real zUm{};
 };
 
 struct ComputedDepthState {
@@ -58,48 +58,48 @@ struct ComputedDepthState {
 };
 
 struct SpatialPhaseCache {
-    std::size_t harmonic_count{};
-    std::vector<Complex> u_phase;
-    std::vector<Complex> v_phase;
-    bool v_varies{};
+    std::size_t harmonicCount{};
+    std::vector<Complex> uPhase;
+    std::vector<Complex> vPhase;
+    bool vVaries{};
 
     [[nodiscard]] Complex phase(std::size_t iu, std::size_t iv, std::size_t h) const {
-        const std::size_t v_index = v_varies ? iv : std::size_t{0};
-        return u_phase[iu * harmonic_count + h] *
-               v_phase[v_index * harmonic_count + h];
+        const std::size_t vIndex = vVaries ? iv : std::size_t{0};
+        return uPhase[iu * harmonicCount + h] *
+               vPhase[vIndex * harmonicCount + h];
     }
 };
 
-bool inverse_matches_block(const Matrix& inverse_block, const Matrix& block) {
-    return !inverse_block.empty() &&
-           inverse_block.rows() == block.rows() &&
-           inverse_block.cols() == block.cols();
+bool inverseMatchesBlock(const Matrix& inverseBlock, const Matrix& block) {
+    return !inverseBlock.empty() &&
+           inverseBlock.rows() == block.rows() &&
+           inverseBlock.cols() == block.cols();
 }
 
-FieldLayerOperators field_layer_operators_from_tensors(const TensorFourierMatrices& tensors) {
-    const Matrix& E31 = tensors.li_eps_q[2][0].empty()
+FieldLayerOperators fieldLayerOperatorsFromTensors(const TensorFourierMatrices& tensors) {
+    const Matrix& E31 = tensors.liEpsQ[2][0].empty()
         ? tensors.eps[2][0]
-        : tensors.li_eps_q[2][0];
-    const Matrix& E32 = tensors.li_eps_q[2][1].empty()
+        : tensors.liEpsQ[2][0];
+    const Matrix& E32 = tensors.liEpsQ[2][1].empty()
         ? tensors.eps[2][1]
-        : tensors.li_eps_q[2][1];
-    const Matrix& E33 = tensors.li_eps_q[2][2].empty()
+        : tensors.liEpsQ[2][1];
+    const Matrix& E33 = tensors.liEpsQ[2][2].empty()
         ? tensors.eps[2][2]
-        : tensors.li_eps_q[2][2];
-    const Matrix& M31 = tensors.li_mu_q[2][0].empty()
+        : tensors.liEpsQ[2][2];
+    const Matrix& M31 = tensors.liMuQ[2][0].empty()
         ? tensors.mu[2][0]
-        : tensors.li_mu_q[2][0];
-    const Matrix& M32 = tensors.li_mu_q[2][1].empty()
+        : tensors.liMuQ[2][0];
+    const Matrix& M32 = tensors.liMuQ[2][1].empty()
         ? tensors.mu[2][1]
-        : tensors.li_mu_q[2][1];
-    const Matrix& M33 = tensors.li_mu_q[2][2].empty()
+        : tensors.liMuQ[2][1];
+    const Matrix& M33 = tensors.liMuQ[2][2].empty()
         ? tensors.mu[2][2]
-        : tensors.li_mu_q[2][2];
-    Matrix invE33 = inverse_matches_block(tensors.li_eps_q_zz_inverse, E33)
-        ? tensors.li_eps_q_zz_inverse
+        : tensors.liMuQ[2][2];
+    Matrix invE33 = inverseMatchesBlock(tensors.liEpsQZzInverse, E33)
+        ? tensors.liEpsQZzInverse
         : inverse(E33);
-    Matrix invM33 = inverse_matches_block(tensors.li_mu_q_zz_inverse, M33)
-        ? tensors.li_mu_q_zz_inverse
+    Matrix invM33 = inverseMatchesBlock(tensors.liMuQZzInverse, M33)
+        ? tensors.liMuQZzInverse
         : inverse(M33);
     return {
         E31,
@@ -111,45 +111,45 @@ FieldLayerOperators field_layer_operators_from_tensors(const TensorFourierMatric
     };
 }
 
-FieldLayerOperators build_field_layer_operators(const LayerSpec& spec,
+FieldLayerOperators buildFieldLayerOperators(const LayerSpec& spec,
                                                 const HarmonicBasis& basis,
-                                                Real wavelength_um,
-                                                const TensorFourierMatrices* cached_tensors) {
-    if (cached_tensors != nullptr) {
-        return field_layer_operators_from_tensors(*cached_tensors);
+                                                Real wavelengthUm,
+                                                const TensorFourierMatrices* cachedTensors) {
+    if (cachedTensors != nullptr) {
+        return fieldLayerOperatorsFromTensors(*cachedTensors);
     }
-    TensorFourierMatrices tensors = tensor_matrices_for_layer(spec, basis, wavelength_um);
-    return field_layer_operators_from_tensors(tensors);
+    TensorFourierMatrices tensors = tensorMatricesForLayer(spec, basis, wavelengthUm);
+    return fieldLayerOperatorsFromTensors(tensors);
 }
 
-FieldHarmonicState harmonic_field_components(const Matrix& state,
+FieldHarmonicState harmonicFieldComponents(const Matrix& state,
                                              const FieldLayerOperators& ops,
                                              const std::vector<Complex>& kx,
                                              const std::vector<Complex>& ky,
-                                             std::size_t harmonic_count) {
+                                             std::size_t harmonicCount) {
     FieldHarmonicState out{
-        state.block(0, 0, harmonic_count, 1),
-        state.block(harmonic_count, 0, harmonic_count, 1),
-        Matrix(harmonic_count, 1),
-        state.block(2 * harmonic_count, 0, harmonic_count, 1),
-        state.block(3 * harmonic_count, 0, harmonic_count, 1),
-        Matrix(harmonic_count, 1),
+        state.block(0, 0, harmonicCount, 1),
+        state.block(harmonicCount, 0, harmonicCount, 1),
+        Matrix(harmonicCount, 1),
+        state.block(2 * harmonicCount, 0, harmonicCount, 1),
+        state.block(3 * harmonicCount, 0, harmonicCount, 1),
+        Matrix(harmonicCount, 1),
     };
 
-    Matrix ez_rhs(harmonic_count, 1);
-    Matrix hz_rhs(harmonic_count, 1);
-    for (std::size_t h = 0; h < harmonic_count; ++h) {
-        ez_rhs(h, 0) = ky[h] * out.Hx(h, 0) - kx[h] * out.Hy(h, 0);
-        hz_rhs(h, 0) = kx[h] * out.Ey(h, 0) - ky[h] * out.Ex(h, 0);
+    Matrix ezRhs(harmonicCount, 1);
+    Matrix hzRhs(harmonicCount, 1);
+    for (std::size_t h = 0; h < harmonicCount; ++h) {
+        ezRhs(h, 0) = ky[h] * out.Hx(h, 0) - kx[h] * out.Hy(h, 0);
+        hzRhs(h, 0) = kx[h] * out.Ey(h, 0) - ky[h] * out.Ex(h, 0);
     }
-    ez_rhs = ez_rhs - ops.E31 * out.Ex - ops.E32 * out.Ey;
-    hz_rhs = hz_rhs - ops.M31 * out.Hx - ops.M32 * out.Hy;
-    out.Ez = ops.invE33 * ez_rhs;
-    out.Hz = ops.invM33 * hz_rhs;
+    ezRhs = ezRhs - ops.E31 * out.Ex - ops.E32 * out.Ey;
+    hzRhs = hzRhs - ops.M31 * out.Hx - ops.M32 * out.Hy;
+    out.Ez = ops.invE33 * ezRhs;
+    out.Hz = ops.invM33 * hzRhs;
     return out;
 }
 
-Complex isotropic_scalar(const Tensor3& tensor, const char* name, Real tol = 1e-12) {
+Complex isotropicScalar(const Tensor3& tensor, const char* name, Real tol = 1e-12) {
     const Complex value = tensor(0, 0);
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
@@ -164,7 +164,7 @@ Complex isotropic_scalar(const Tensor3& tensor, const char* name, Real tol = 1e-
     return value;
 }
 
-Complex forward_sqrt(Complex value) {
+Complex forwardSqrt(Complex value) {
     Complex root = std::sqrt(value);
     if (std::imag(root) < -1e-14 ||
         (std::abs(std::imag(root)) <= 1e-14 && std::real(root) < 0.0)) {
@@ -173,7 +173,7 @@ Complex forward_sqrt(Complex value) {
     return root;
 }
 
-std::array<Complex, 4> physical_plane_wave_tangential_state(Complex kx,
+std::array<Complex, 4> physicalPlaneWaveTangentialState(Complex kx,
                                                             Complex ky,
                                                             Complex kz,
                                                             Complex eps,
@@ -196,7 +196,7 @@ std::array<Complex, 4> physical_plane_wave_tangential_state(Complex kx,
         };
     }
 
-    const Complex n = forward_sqrt(eps * mu);
+    const Complex n = forwardSqrt(eps * mu);
     const Complex px = sy * kz / n;
     const Complex py = -sx * kz / n;
     const Complex pz = (sx * ky - sy * kx) / n;
@@ -208,75 +208,75 @@ std::array<Complex, 4> physical_plane_wave_tangential_state(Complex kx,
     };
 }
 
-Complex physical_channel_scale(const LayerModes& superstrate_modes,
-                               std::size_t harmonic_count,
+Complex physicalChannelScale(const LayerModes& superstrateModes,
+                               std::size_t harmonicCount,
                                std::size_t harmonic,
                                std::size_t column,
                                const std::array<Complex, 4>& target) {
     std::size_t best = 0;
-    Real best_abs = 0.0;
+    Real bestAbs = 0.0;
     for (std::size_t component = 0; component < target.size(); ++component) {
         const Real magnitude = std::abs(target[component]);
-        if (magnitude > best_abs) {
-            best_abs = magnitude;
+        if (magnitude > bestAbs) {
+            bestAbs = magnitude;
             best = component;
         }
     }
-    if (best_abs < 1e-300) {
+    if (bestAbs < 1e-300) {
         return {1.0, 0.0};
     }
-    const std::size_t row = best * harmonic_count + harmonic;
-    const Complex normalized = superstrate_modes.W(row, column);
+    const std::size_t row = best * harmonicCount + harmonic;
+    const Complex normalized = superstrateModes.W(row, column);
     if (std::abs(normalized) < 1e-300) {
         throw std::runtime_error("could not normalize incident field amplitude from modal basis");
     }
     return target[best] / normalized;
 }
 
-Matrix physical_incident_amplitudes(const PreparedStack& stack,
+Matrix physicalIncidentAmplitudes(const PreparedStack& stack,
                                     const Material& superstrate,
-                                    Real wavelength_um,
+                                    Real wavelengthUm,
                                     Polarization pol) {
-    Matrix inc = make_incident_amplitudes(
-        static_cast<std::size_t>(stack.total_harmonics), stack.center_idx, pol);
-    const Tensor3 eps_tensor = superstrate.epsilon_tensor(wavelength_um);
-    const Tensor3 mu_tensor = superstrate.mu_tensor(wavelength_um);
-    const Complex eps = isotropic_scalar(eps_tensor, "superstrate epsilon");
-    const Complex mu = isotropic_scalar(mu_tensor, "superstrate permeability");
-    const auto kx = diagonal_entries(stack.Kx);
-    const auto ky = diagonal_entries(stack.Ky);
-    const std::size_t center = static_cast<std::size_t>(stack.center_idx);
-    const std::size_t harmonic_count = static_cast<std::size_t>(stack.total_harmonics);
-    const Complex kz = forward_sqrt(eps * mu - kx[center] * kx[center] -
+    Matrix inc = makeIncidentAmplitudes(
+        static_cast<std::size_t>(stack.totalHarmonics), stack.centerIdx, pol);
+    const Tensor3 epsTensor = superstrate.epsilonTensor(wavelengthUm);
+    const Tensor3 muTensor = superstrate.muTensor(wavelengthUm);
+    const Complex eps = isotropicScalar(epsTensor, "superstrate epsilon");
+    const Complex mu = isotropicScalar(muTensor, "superstrate permeability");
+    const auto kx = diagonalEntries(stack.Kx);
+    const auto ky = diagonalEntries(stack.Ky);
+    const std::size_t center = static_cast<std::size_t>(stack.centerIdx);
+    const std::size_t harmonicCount = static_cast<std::size_t>(stack.totalHarmonics);
+    const Complex kz = forwardSqrt(eps * mu - kx[center] * kx[center] -
                                     ky[center] * ky[center]);
 
-    const Complex te_scale = physical_channel_scale(
+    const Complex teScale = physicalChannelScale(
         stack.media.front(),
-        harmonic_count,
+        harmonicCount,
         center,
         center,
-        physical_plane_wave_tangential_state(kx[center], ky[center], kz, eps, mu, true));
-    const Complex tm_scale = physical_channel_scale(
+        physicalPlaneWaveTangentialState(kx[center], ky[center], kz, eps, mu, true));
+    const Complex tmScale = physicalChannelScale(
         stack.media.front(),
-        harmonic_count,
+        harmonicCount,
         center,
-        harmonic_count + center,
-        physical_plane_wave_tangential_state(kx[center], ky[center], kz, eps, mu, false));
+        harmonicCount + center,
+        physicalPlaneWaveTangentialState(kx[center], ky[center], kz, eps, mu, false));
 
-    inc(center, 0) *= te_scale;
-    inc(harmonic_count + center, 0) *= tm_scale;
+    inc(center, 0) *= teScale;
+    inc(harmonicCount + center, 0) *= tmScale;
     return inc;
 }
 
-Real interpolate_axis(Real min_value, Real max_value, int count, int index) {
+Real interpolateAxis(Real minValue, Real maxValue, int count, int index) {
     if (count <= 1) {
-        return min_value;
+        return minValue;
     }
     const Real t = static_cast<Real>(index) / static_cast<Real>(count - 1);
-    return min_value + (max_value - min_value) * t;
+    return minValue + (maxValue - minValue) * t;
 }
 
-Real total_stack_thickness(const std::vector<Real>& thicknesses) {
+Real totalStackThickness(const std::vector<Real>& thicknesses) {
     Real total = 0.0;
     for (Real thickness : thicknesses) {
         total += thickness;
@@ -284,173 +284,173 @@ Real total_stack_thickness(const std::vector<Real>& thicknesses) {
     return total;
 }
 
-LocatedGlobalDepth locate_global_depth(const std::vector<Real>& thicknesses, Real z_um) {
-    require_finite(z_um, "field z coordinate");
-    if (z_um < 0.0) {
-        return {LocatedRegion::Superstrate, -1, z_um};
+LocatedGlobalDepth locateGlobalDepth(const std::vector<Real>& thicknesses, Real zUm) {
+    requireFinite(zUm, "field z coordinate");
+    if (zUm < 0.0) {
+        return {LocatedRegion::Superstrate, -1, zUm};
     }
-    const Real total = total_stack_thickness(thicknesses);
-    if (z_um > total) {
-        return {LocatedRegion::Substrate, static_cast<int>(thicknesses.size()), z_um - total};
+    const Real total = totalStackThickness(thicknesses);
+    if (zUm > total) {
+        return {LocatedRegion::Substrate, static_cast<int>(thicknesses.size()), zUm - total};
     }
-    const LocatedDepth depth = locate_depth_in_finite_stack(thicknesses, z_um);
-    return {LocatedRegion::Layer, depth.layer_index, depth.z_local_um};
+    const LocatedDepth depth = locateDepthInFiniteStack(thicknesses, zUm);
+    return {LocatedRegion::Layer, depth.layerIndex, depth.zLocalUm};
 }
 
-Matrix field_state_coefficients(const PreparedStack& stack,
+Matrix fieldStateCoefficients(const PreparedStack& stack,
                                 const StackAmplitudes& amplitudes,
                                 const std::vector<Real>& thicknesses,
                                 const LocalFieldPoint& point,
-                                Real wavelength_um) {
-    if (point.layer_index < 0 ||
-        point.layer_index >= static_cast<int>(stack.media.size()) - 2) {
+                                Real wavelengthUm) {
+    if (point.layerIndex < 0 ||
+        point.layerIndex >= static_cast<int>(stack.media.size()) - 2) {
         throw std::out_of_range("field sample layer_index is outside the finite layer stack");
     }
-    const auto layer_index = static_cast<std::size_t>(point.layer_index);
-    const Real thickness = thicknesses[layer_index];
-    if (point.z_um < -1e-12 || point.z_um > thickness + 1e-12) {
+    const auto layerIndex = static_cast<std::size_t>(point.layerIndex);
+    const Real thickness = thicknesses[layerIndex];
+    if (point.zUm < -1e-12 || point.zUm > thickness + 1e-12) {
         throw std::out_of_range("field sample z_um is outside the requested finite layer");
     }
 
-    const LayerModes& modes = stack.media[layer_index + 1];
-    const std::size_t harmonic_count = static_cast<std::size_t>(stack.total_harmonics);
-    const std::size_t mode_count = 2 * harmonic_count;
-    Matrix state(4 * harmonic_count, 1);
-    const Real k0z = two_pi * point.z_um / wavelength_um;
-    const Real k0_up = two_pi * (thickness - point.z_um) / wavelength_um;
-    for (std::size_t mode = 0; mode < mode_count; ++mode) {
-        const Complex down_phase = bounded_exp(iu * modes.gamma[mode] * k0z);
-        const Complex down_amp = amplitudes.layer_down_top[layer_index](mode, 0) * down_phase;
-        const std::size_t up_col = mode_count + mode;
+    const LayerModes& modes = stack.media[layerIndex + 1];
+    const std::size_t harmonicCount = static_cast<std::size_t>(stack.totalHarmonics);
+    const std::size_t modeCount = 2 * harmonicCount;
+    Matrix state(4 * harmonicCount, 1);
+    const Real k0z = twoPi * point.zUm / wavelengthUm;
+    const Real k0Up = twoPi * (thickness - point.zUm) / wavelengthUm;
+    for (std::size_t mode = 0; mode < modeCount; ++mode) {
+        const Complex downPhase = boundedExp(iu * modes.gamma[mode] * k0z);
+        const Complex downAmp = amplitudes.layerDownTop[layerIndex](mode, 0) * downPhase;
+        const std::size_t upCol = modeCount + mode;
         // Up-mode gamma is stored with the backward sign, so convert it to the
         // bottom-to-point propagation factor.
-        const Complex up_phase = bounded_exp(iu * (-modes.gamma[up_col]) * k0_up);
-        const Complex up_amp = amplitudes.layer_up_bottom[layer_index](mode, 0) * up_phase;
+        const Complex upPhase = boundedExp(iu * (-modes.gamma[upCol]) * k0Up);
+        const Complex upAmp = amplitudes.layerUpBottom[layerIndex](mode, 0) * upPhase;
         for (std::size_t row = 0; row < state.rows(); ++row) {
-            state(row, 0) += modes.W(row, mode) * down_amp +
-                             modes.W(row, up_col) * up_amp;
+            state(row, 0) += modes.W(row, mode) * downAmp +
+                             modes.W(row, upCol) * upAmp;
         }
     }
     return state;
 }
 
-Matrix halfspace_state_coefficients(const LayerModes& modes,
-                                    const Matrix& down_amplitudes,
-                                    const Matrix& up_amplitudes,
-                                    Real z_um,
-                                    Real wavelength_um) {
-    const std::size_t harmonic_count = modes.W.rows() / 4;
-    const std::size_t mode_count = 2 * harmonic_count;
-    Matrix state(4 * harmonic_count, 1);
-    const Real k0z = two_pi * z_um / wavelength_um;
+Matrix halfspaceStateCoefficients(const LayerModes& modes,
+                                    const Matrix& downAmplitudes,
+                                    const Matrix& upAmplitudes,
+                                    Real zUm,
+                                    Real wavelengthUm) {
+    const std::size_t harmonicCount = modes.W.rows() / 4;
+    const std::size_t modeCount = 2 * harmonicCount;
+    Matrix state(4 * harmonicCount, 1);
+    const Real k0z = twoPi * zUm / wavelengthUm;
 
-    for (std::size_t mode = 0; mode < mode_count; ++mode) {
-        const Complex down_phase = bounded_exp(iu * modes.gamma[mode] * k0z);
-        const Complex down_amp = down_amplitudes.empty()
+    for (std::size_t mode = 0; mode < modeCount; ++mode) {
+        const Complex downPhase = boundedExp(iu * modes.gamma[mode] * k0z);
+        const Complex downAmp = downAmplitudes.empty()
             ? Complex{}
-            : down_amplitudes(mode, 0) * down_phase;
-        const std::size_t up_col = mode_count + mode;
-        const Complex up_phase = bounded_exp(iu * modes.gamma[up_col] * k0z);
-        const Complex up_amp = up_amplitudes.empty()
+            : downAmplitudes(mode, 0) * downPhase;
+        const std::size_t upCol = modeCount + mode;
+        const Complex upPhase = boundedExp(iu * modes.gamma[upCol] * k0z);
+        const Complex upAmp = upAmplitudes.empty()
             ? Complex{}
-            : up_amplitudes(mode, 0) * up_phase;
+            : upAmplitudes(mode, 0) * upPhase;
         for (std::size_t row = 0; row < state.rows(); ++row) {
-            state(row, 0) += modes.W(row, mode) * down_amp +
-                             modes.W(row, up_col) * up_amp;
+            state(row, 0) += modes.W(row, mode) * downAmp +
+                             modes.W(row, upCol) * upAmp;
         }
     }
     return state;
 }
 
-Matrix global_field_state_coefficients(const PreparedStack& stack,
+Matrix globalFieldStateCoefficients(const PreparedStack& stack,
                                        const StackAmplitudes& amplitudes,
                                        const std::vector<Real>& thicknesses,
                                        const Matrix& incident,
                                        const LocatedGlobalDepth& depth,
-                                       Real wavelength_um) {
+                                       Real wavelengthUm) {
     if (depth.region == LocatedRegion::Superstrate) {
-        return halfspace_state_coefficients(
-            stack.media.front(), incident, amplitudes.reflected, depth.z_local_um, wavelength_um);
+        return halfspaceStateCoefficients(
+            stack.media.front(), incident, amplitudes.reflected, depth.zLocalUm, wavelengthUm);
     }
     if (depth.region == LocatedRegion::Substrate) {
-        return halfspace_state_coefficients(
+        return halfspaceStateCoefficients(
             stack.media.back(),
             amplitudes.transmitted,
             Matrix{},
-            depth.z_local_um,
-            wavelength_um);
+            depth.zLocalUm,
+            wavelengthUm);
     }
-    const LocalFieldPoint point{depth.layer_index, depth.z_local_um};
-    return field_state_coefficients(stack, amplitudes, thicknesses, point, wavelength_um);
+    const LocalFieldPoint point{depth.layerIndex, depth.zLocalUm};
+    return fieldStateCoefficients(stack, amplitudes, thicknesses, point, wavelengthUm);
 }
 
-void fill_spatial_phase_row(std::vector<Complex>& phases,
+void fillSpatialPhaseRow(std::vector<Complex>& phases,
                             std::size_t row,
                             const std::vector<Complex>& wavevectors,
-                            Real coordinate_um,
-                            Real phase_scale) {
+                            Real coordinateUm,
+                            Real phaseScale) {
     Complex* dst = phases.data() + row * wavevectors.size();
     for (std::size_t h = 0; h < wavevectors.size(); ++h) {
-        dst[h] = std::exp(iu * wavevectors[h] * coordinate_um * phase_scale);
+        dst[h] = std::exp(iu * wavevectors[h] * coordinateUm * phaseScale);
     }
 }
 
-SpatialPhaseCache build_spatial_phase_cache(const FieldPlaneRequest& request,
+SpatialPhaseCache buildSpatialPhaseCache(const FieldPlaneRequest& request,
                                             const std::vector<Complex>& kx,
                                             const std::vector<Complex>& ky,
-                                            Real wavelength_um) {
+                                            Real wavelengthUm) {
     SpatialPhaseCache cache;
-    cache.harmonic_count = kx.size();
-    const Real phase_scale = two_pi / wavelength_um;
-    const auto u_points = static_cast<std::size_t>(request.u_points);
-    const auto v_points = static_cast<std::size_t>(request.v_points);
-    cache.u_phase.resize(u_points * cache.harmonic_count);
+    cache.harmonicCount = kx.size();
+    const Real phaseScale = twoPi / wavelengthUm;
+    const auto uPoints = static_cast<std::size_t>(request.uPoints);
+    const auto vPoints = static_cast<std::size_t>(request.vPoints);
+    cache.uPhase.resize(uPoints * cache.harmonicCount);
 
     switch (request.plane) {
     case FieldPlane::XY:
-        cache.v_varies = true;
-        cache.v_phase.resize(v_points * cache.harmonic_count);
-        for (std::size_t iu = 0; iu < u_points; ++iu) {
-            const Real x = interpolate_axis(
-                request.u_min_um, request.u_max_um, request.u_points, static_cast<int>(iu));
-            fill_spatial_phase_row(cache.u_phase, iu, kx, x, phase_scale);
+        cache.vVaries = true;
+        cache.vPhase.resize(vPoints * cache.harmonicCount);
+        for (std::size_t iu = 0; iu < uPoints; ++iu) {
+            const Real x = interpolateAxis(
+                request.uMinUm, request.uMaxUm, request.uPoints, static_cast<int>(iu));
+            fillSpatialPhaseRow(cache.uPhase, iu, kx, x, phaseScale);
         }
-        for (std::size_t iv = 0; iv < v_points; ++iv) {
-            const Real y = interpolate_axis(
-                request.v_min_um, request.v_max_um, request.v_points, static_cast<int>(iv));
-            fill_spatial_phase_row(cache.v_phase, iv, ky, y, phase_scale);
+        for (std::size_t iv = 0; iv < vPoints; ++iv) {
+            const Real y = interpolateAxis(
+                request.vMinUm, request.vMaxUm, request.vPoints, static_cast<int>(iv));
+            fillSpatialPhaseRow(cache.vPhase, iv, ky, y, phaseScale);
         }
         break;
     case FieldPlane::XZ:
-        cache.v_varies = false;
-        cache.v_phase.resize(cache.harmonic_count);
-        for (std::size_t iu = 0; iu < u_points; ++iu) {
-            const Real x = interpolate_axis(
-                request.u_min_um, request.u_max_um, request.u_points, static_cast<int>(iu));
-            fill_spatial_phase_row(cache.u_phase, iu, kx, x, phase_scale);
+        cache.vVaries = false;
+        cache.vPhase.resize(cache.harmonicCount);
+        for (std::size_t iu = 0; iu < uPoints; ++iu) {
+            const Real x = interpolateAxis(
+                request.uMinUm, request.uMaxUm, request.uPoints, static_cast<int>(iu));
+            fillSpatialPhaseRow(cache.uPhase, iu, kx, x, phaseScale);
         }
-        fill_spatial_phase_row(cache.v_phase, 0, ky, request.fixed_um, phase_scale);
+        fillSpatialPhaseRow(cache.vPhase, 0, ky, request.fixedUm, phaseScale);
         break;
     case FieldPlane::YZ:
-        cache.v_varies = false;
-        cache.v_phase.resize(cache.harmonic_count);
-        for (std::size_t iu = 0; iu < u_points; ++iu) {
-            const Real y = interpolate_axis(
-                request.u_min_um, request.u_max_um, request.u_points, static_cast<int>(iu));
-            fill_spatial_phase_row(cache.u_phase, iu, ky, y, phase_scale);
+        cache.vVaries = false;
+        cache.vPhase.resize(cache.harmonicCount);
+        for (std::size_t iu = 0; iu < uPoints; ++iu) {
+            const Real y = interpolateAxis(
+                request.uMinUm, request.uMaxUm, request.uPoints, static_cast<int>(iu));
+            fillSpatialPhaseRow(cache.uPhase, iu, ky, y, phaseScale);
         }
-        fill_spatial_phase_row(cache.v_phase, 0, kx, request.fixed_um, phase_scale);
+        fillSpatialPhaseRow(cache.vPhase, 0, kx, request.fixedUm, phaseScale);
         break;
     }
     return cache;
 }
 
-FieldValue accumulate_field_value_at(const FieldHarmonicState& state,
+FieldValue accumulateFieldValueAt(const FieldHarmonicState& state,
                                      const SpatialPhaseCache& phases,
                                      std::size_t iu,
                                      std::size_t iv) {
     FieldValue out;
-    for (std::size_t h = 0; h < phases.harmonic_count; ++h) {
+    for (std::size_t h = 0; h < phases.harmonicCount; ++h) {
         const Complex phase = phases.phase(iu, iv, h);
         out.Ex += state.Ex(h, 0) * phase;
         out.Ey += state.Ey(h, 0) * phase;
@@ -462,15 +462,15 @@ FieldValue accumulate_field_value_at(const FieldHarmonicState& state,
     return out;
 }
 
-void validate_field_plane_request(const FieldPlaneRequest& request) {
-    if (request.u_points <= 0 || request.v_points <= 0) {
+void validateFieldPlaneRequest(const FieldPlaneRequest& request) {
+    if (request.uPoints <= 0 || request.vPoints <= 0) {
         throw std::invalid_argument("field plane point counts must be positive");
     }
-    require_finite(request.u_min_um, "field plane u_min_um");
-    require_finite(request.u_max_um, "field plane u_max_um");
-    require_finite(request.v_min_um, "field plane v_min_um");
-    require_finite(request.v_max_um, "field plane v_max_um");
-    require_finite(request.fixed_um, "field plane fixed_um");
+    requireFinite(request.uMinUm, "field plane u_min_um");
+    requireFinite(request.uMaxUm, "field plane u_max_um");
+    requireFinite(request.vMinUm, "field plane v_min_um");
+    requireFinite(request.vMaxUm, "field plane v_max_um");
+    requireFinite(request.fixedUm, "field plane fixed_um");
     if (request.components.empty()) {
         throw std::invalid_argument("field plane component list must not be empty");
     }
@@ -479,60 +479,60 @@ void validate_field_plane_request(const FieldPlaneRequest& request) {
     }
 }
 
-std::vector<FieldLayerOperators> build_field_layer_operators(
+std::vector<FieldLayerOperators> buildFieldLayerOperators(
     const std::vector<LayerSpec>& layers,
     const HarmonicBasis& basis,
-    Real wavelength_um,
-    const PeriodicTensorCache* periodic_cache) {
-    std::vector<FieldLayerOperators> field_layers;
-    field_layers.reserve(layers.size());
-    if (periodic_cache != nullptr && periodic_cache->size() != layers.size()) {
+    Real wavelengthUm,
+    const PeriodicTensorCache* periodicCache) {
+    std::vector<FieldLayerOperators> fieldLayers;
+    fieldLayers.reserve(layers.size());
+    if (periodicCache != nullptr && periodicCache->size() != layers.size()) {
         throw std::invalid_argument("field periodic tensor cache must match layer count");
     }
-    for (std::size_t layer_index = 0; layer_index < layers.size(); ++layer_index) {
-        const TensorFourierMatrices* cached_tensors = periodic_cache == nullptr
+    for (std::size_t layerIndex = 0; layerIndex < layers.size(); ++layerIndex) {
+        const TensorFourierMatrices* cachedTensors = periodicCache == nullptr
             ? nullptr
-            : periodic_cache->at(layer_index).get();
-        field_layers.push_back(build_field_layer_operators(
-            layers[layer_index],
+            : periodicCache->at(layerIndex).get();
+        fieldLayers.push_back(buildFieldLayerOperators(
+            layers[layerIndex],
             basis,
-            wavelength_um,
-            cached_tensors));
+            wavelengthUm,
+            cachedTensors));
     }
-    return field_layers;
+    return fieldLayers;
 }
 
-const FieldLayerOperators& operators_for_depth(
-    const std::vector<FieldLayerOperators>& field_layers,
+const FieldLayerOperators& operatorsForDepth(
+    const std::vector<FieldLayerOperators>& fieldLayers,
     const LocatedGlobalDepth& depth,
-    const FieldLayerOperators& superstrate_ops,
-    const FieldLayerOperators& substrate_ops) {
+    const FieldLayerOperators& superstrateOps,
+    const FieldLayerOperators& substrateOps) {
     if (depth.region == LocatedRegion::Superstrate) {
-        return superstrate_ops;
+        return superstrateOps;
     }
     if (depth.region == LocatedRegion::Substrate) {
-        return substrate_ops;
+        return substrateOps;
     }
-    return field_layers[static_cast<std::size_t>(depth.layer_index)];
+    return fieldLayers[static_cast<std::size_t>(depth.layerIndex)];
 }
 
-Vec3 field_plane_point(const FieldPlaneRequest& request, int iu, int iv) {
-    const Real u = interpolate_axis(request.u_min_um, request.u_max_um, request.u_points, iu);
-    const Real v = interpolate_axis(request.v_min_um, request.v_max_um, request.v_points, iv);
+Vec3 fieldPlanePoint(const FieldPlaneRequest& request, int iu, int iv) {
+    const Real u = interpolateAxis(request.uMinUm, request.uMaxUm, request.uPoints, iu);
+    const Real v = interpolateAxis(request.vMinUm, request.vMaxUm, request.vPoints, iv);
     switch (request.plane) {
     case FieldPlane::XY:
-        return {u, v, request.fixed_um};
+        return {u, v, request.fixedUm};
     case FieldPlane::XZ:
-        return {u, request.fixed_um, v};
+        return {u, request.fixedUm, v};
     case FieldPlane::YZ:
-        return {request.fixed_um, u, v};
+        return {request.fixedUm, u, v};
     }
     throw std::invalid_argument("unsupported field plane");
 }
 
 } // namespace
 
-const char* field_component_name(FieldComponent component) {
+const char* fieldComponentName(FieldComponent component) {
     switch (component) {
     case FieldComponent::Ex:
         return "Ex";
@@ -554,7 +554,7 @@ const char* field_component_name(FieldComponent component) {
     return "Unknown";
 }
 
-const char* field_plane_name(FieldPlane plane) {
+const char* fieldPlaneName(FieldPlane plane) {
     switch (plane) {
     case FieldPlane::XY:
         return "xy";
@@ -566,7 +566,7 @@ const char* field_plane_name(FieldPlane plane) {
     return "unknown";
 }
 
-Complex field_component_value(const FieldValue& value, FieldComponent component) {
+Complex fieldComponentValue(const FieldValue& value, FieldComponent component) {
     switch (component) {
     case FieldComponent::Ex:
         return value.Ex;
@@ -588,117 +588,117 @@ Complex field_component_value(const FieldValue& value, FieldComponent component)
     throw std::invalid_argument("unsupported field component");
 }
 
-FieldPlaneResult RcwaSolver::solve_field_plane(const FieldPlaneRequest& request) const {
-    validate_field_plane_request(request);
+FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) const {
+    validateFieldPlaneRequest(request);
     const SolverState& s = state();
 
     const StackBuilder builder(
-        s.harmonic_count,
-        s.order_x,
-        s.order_y,
-        s.harmonic_count_mode,
+        s.harmonicCount,
+        s.orderX,
+        s.orderY,
+        s.harmonicCountMode,
         s.truncation,
         s.layers);
-    PeriodicTensorCache periodic_cache = builder.has_periodic_layers()
-        ? builder.make_periodic_tensor_cache(s.wavelength_um)
+    PeriodicTensorCache periodicCache = builder.hasPeriodicLayers()
+        ? builder.makePeriodicTensorCache(s.wavelengthUm)
         : PeriodicTensorCache{};
-    const PeriodicTensorCache* periodic_cache_ptr = periodic_cache.empty()
+    const PeriodicTensorCache* periodicCachePtr = periodicCache.empty()
         ? nullptr
-        : &periodic_cache;
+        : &periodicCache;
 
     PreparedStack stack = builder.prepare(
-        s.wavelength_um,
-        s.theta_deg,
-        s.phi_deg,
+        s.wavelengthUm,
+        s.thetaDeg,
+        s.phiDeg,
         s.superstrate,
         s.substrate,
-        periodic_cache_ptr);
-    const Matrix incident = physical_incident_amplitudes(
-        stack, s.superstrate, s.wavelength_um, s.pol);
-    StackAmplitudes amplitudes = solve_stack_amplitudes(stack, incident);
-    const std::vector<Real> thicknesses = finite_layer_thicknesses(s.layers);
+        periodicCachePtr);
+    const Matrix incident = physicalIncidentAmplitudes(
+        stack, s.superstrate, s.wavelengthUm, s.pol);
+    StackAmplitudes amplitudes = solveStackAmplitudes(stack, incident);
+    const std::vector<Real> thicknesses = finiteLayerThicknesses(s.layers);
 
-    std::vector<FieldLayerOperators> field_layers =
-        build_field_layer_operators(s.layers, stack.basis, s.wavelength_um, periodic_cache_ptr);
-    const FieldLayerOperators superstrate_ops = build_field_layer_operators(
-        UniformLayer{s.superstrate, 0.0}, stack.basis, s.wavelength_um, nullptr);
-    const FieldLayerOperators substrate_ops = build_field_layer_operators(
-        UniformLayer{s.substrate, 0.0}, stack.basis, s.wavelength_um, nullptr);
+    std::vector<FieldLayerOperators> fieldLayers =
+        buildFieldLayerOperators(s.layers, stack.basis, s.wavelengthUm, periodicCachePtr);
+    const FieldLayerOperators superstrateOps = buildFieldLayerOperators(
+        UniformLayer{s.superstrate, 0.0}, stack.basis, s.wavelengthUm, nullptr);
+    const FieldLayerOperators substrateOps = buildFieldLayerOperators(
+        UniformLayer{s.substrate, 0.0}, stack.basis, s.wavelengthUm, nullptr);
 
-    const auto kx = diagonal_entries(stack.Kx);
-    const auto ky = diagonal_entries(stack.Ky);
-    const auto harmonic_count = static_cast<std::size_t>(stack.total_harmonics);
-    const SpatialPhaseCache phase_cache =
-        build_spatial_phase_cache(request, kx, ky, s.wavelength_um);
+    const auto kx = diagonalEntries(stack.Kx);
+    const auto ky = diagonalEntries(stack.Ky);
+    const auto harmonicCount = static_cast<std::size_t>(stack.totalHarmonics);
+    const SpatialPhaseCache phaseCache =
+        buildSpatialPhaseCache(request, kx, ky, s.wavelengthUm);
 
     FieldPlaneResult out;
     out.plane = request.plane;
-    out.wavelength_um = s.wavelength_um;
-    out.theta_deg = s.theta_deg;
-    out.phi_deg = s.phi_deg;
-    out.N = stack.total_harmonics;
-    out.u_points = request.u_points;
-    out.v_points = request.v_points;
+    out.wavelengthUm = s.wavelengthUm;
+    out.thetaDeg = s.thetaDeg;
+    out.phiDeg = s.phiDeg;
+    out.N = stack.totalHarmonics;
+    out.uPoints = request.uPoints;
+    out.vPoints = request.vPoints;
 
-    const auto point_count = static_cast<std::size_t>(request.u_points) *
-        static_cast<std::size_t>(request.v_points);
-    const auto component_count = request.components.size();
-    out.samples.resize(checked_product(point_count, component_count, "field plane output sample"));
-    const auto make_depth_state = [&](int iv) {
-        const Vec3 point = field_plane_point(request, 0, iv);
-        const LocatedGlobalDepth depth = locate_global_depth(thicknesses, point.z);
+    const auto pointCount = static_cast<std::size_t>(request.uPoints) *
+        static_cast<std::size_t>(request.vPoints);
+    const auto componentCount = request.components.size();
+    out.samples.resize(checkedProduct(pointCount, componentCount, "field plane output sample"));
+    const auto makeDepthState = [&](int iv) {
+        const Vec3 point = fieldPlanePoint(request, 0, iv);
+        const LocatedGlobalDepth depth = locateGlobalDepth(thicknesses, point.z);
         const Matrix state =
-            global_field_state_coefficients(
-                stack, amplitudes, thicknesses, incident, depth, s.wavelength_um);
-        const FieldLayerOperators& ops = operators_for_depth(field_layers, depth, superstrate_ops, substrate_ops);
-        ComputedDepthState row_state;
-        row_state.depth = depth;
-        row_state.fields = harmonic_field_components(
+            globalFieldStateCoefficients(
+                stack, amplitudes, thicknesses, incident, depth, s.wavelengthUm);
+        const FieldLayerOperators& ops = operatorsForDepth(fieldLayers, depth, superstrateOps, substrateOps);
+        ComputedDepthState rowState;
+        rowState.depth = depth;
+        rowState.fields = harmonicFieldComponents(
             state,
             ops,
             kx,
             ky,
-            harmonic_count);
-        return std::make_shared<const ComputedDepthState>(std::move(row_state));
+            harmonicCount);
+        return std::make_shared<const ComputedDepthState>(std::move(rowState));
     };
 
-    std::vector<std::shared_ptr<const ComputedDepthState>> row_states(
-        static_cast<std::size_t>(request.v_points));
+    std::vector<std::shared_ptr<const ComputedDepthState>> rowStates(
+        static_cast<std::size_t>(request.vPoints));
     if (request.plane == FieldPlane::XY) {
-        const auto shared_state = make_depth_state(0);
-        std::fill(row_states.begin(), row_states.end(), shared_state);
+        const auto sharedState = makeDepthState(0);
+        std::fill(rowStates.begin(), rowStates.end(), sharedState);
     } else {
-        for (int iv = 0; iv < request.v_points; ++iv) {
-            row_states[static_cast<std::size_t>(iv)] = make_depth_state(iv);
+        for (int iv = 0; iv < request.vPoints; ++iv) {
+            rowStates[static_cast<std::size_t>(iv)] = makeDepthState(iv);
         }
     }
 
-    run_indexed_jobs(point_count, request.workers, [&](std::size_t linear) {
-        const int iu = static_cast<int>(linear % static_cast<std::size_t>(request.u_points));
-        const int iv = static_cast<int>(linear / static_cast<std::size_t>(request.u_points));
-        const Vec3 point = field_plane_point(request, iu, iv);
-        const auto& row_state = *row_states[static_cast<std::size_t>(iv)];
-        const FieldValue value = accumulate_field_value_at(
-            row_state.fields,
-            phase_cache,
+    runIndexedJobs(pointCount, request.workers, [&](std::size_t linear) {
+        const int iu = static_cast<int>(linear % static_cast<std::size_t>(request.uPoints));
+        const int iv = static_cast<int>(linear / static_cast<std::size_t>(request.uPoints));
+        const Vec3 point = fieldPlanePoint(request, iu, iv);
+        const auto& rowState = *rowStates[static_cast<std::size_t>(iv)];
+        const FieldValue value = accumulateFieldValueAt(
+            rowState.fields,
+            phaseCache,
             static_cast<std::size_t>(iu),
             static_cast<std::size_t>(iv));
-        const std::size_t sample_base = linear * component_count;
-        for (std::size_t component_index = 0; component_index < component_count;
-             ++component_index) {
-            const FieldComponent component = request.components[component_index];
-            const Complex component_value = field_component_value(value, component);
-            out.samples[sample_base + component_index] = FieldPlaneSample{
+        const std::size_t sampleBase = linear * componentCount;
+        for (std::size_t componentIndex = 0; componentIndex < componentCount;
+             ++componentIndex) {
+            const FieldComponent component = request.components[componentIndex];
+            const Complex componentValue = fieldComponentValue(value, component);
+            out.samples[sampleBase + componentIndex] = FieldPlaneSample{
                 iu,
                 iv,
-                row_state.depth.layer_index,
+                rowState.depth.layerIndex,
                 point.x,
                 point.y,
                 point.z,
-                row_state.depth.z_local_um,
+                rowState.depth.zLocalUm,
                 component,
-                component_value,
-                std::abs(component_value),
+                componentValue,
+                std::abs(componentValue),
             };
         }
     });

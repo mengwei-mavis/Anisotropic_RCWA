@@ -13,14 +13,14 @@ namespace rcwa {
 
 namespace {
 
-inline constexpr Real matrix_scalar_check_tol =
+inline constexpr Real matrixScalarCheckTol =
 #ifdef RCWA_SINGLE_PRECISION
     Real{1e-5f};
 #else
     Real{1e-12};
 #endif
 
-bool matrix_is_zero(const Matrix& m, Real tol = matrix_scalar_check_tol) {
+bool matrixIsZero(const Matrix& m, Real tol = matrixScalarCheckTol) {
     for (const auto& v : m.data()) {
         if (std::abs(v) > tol) {
             return false;
@@ -29,9 +29,9 @@ bool matrix_is_zero(const Matrix& m, Real tol = matrix_scalar_check_tol) {
     return true;
 }
 
-bool matrix_is_scalar_identity(const Matrix& m,
+bool matrixIsScalarIdentity(const Matrix& m,
                                Complex* value,
-                               Real tol = matrix_scalar_check_tol) {
+                               Real tol = matrixScalarCheckTol) {
     if (m.rows() != m.cols()) {
         return false;
     }
@@ -53,30 +53,30 @@ bool matrix_is_scalar_identity(const Matrix& m,
     return true;
 }
 
-Complex scalar_mu_from_tensor_blocks(const TensorFourierMatrices& tensors,
-                                     const char* scalar_error,
-                                     const char* common_error,
-                                     const char* diagonal_error) {
-    Complex mu_x{};
-    Complex mu_y{};
-    Complex mu_z{};
-    if (!matrix_is_scalar_identity(tensors.mu[0][0], &mu_x) ||
-        !matrix_is_scalar_identity(tensors.mu[1][1], &mu_y) ||
-        !matrix_is_scalar_identity(tensors.mu[2][2], &mu_z)) {
-        throw std::runtime_error(scalar_error);
+Complex scalarMuFromTensorBlocks(const TensorFourierMatrices& tensors,
+                                     const char* scalarError,
+                                     const char* commonError,
+                                     const char* diagonalError) {
+    Complex muX{};
+    Complex muY{};
+    Complex muZ{};
+    if (!matrixIsScalarIdentity(tensors.mu[0][0], &muX) ||
+        !matrixIsScalarIdentity(tensors.mu[1][1], &muY) ||
+        !matrixIsScalarIdentity(tensors.mu[2][2], &muZ)) {
+        throw std::runtime_error(scalarError);
     }
-    if (std::abs(mu_x - mu_y) > matrix_scalar_check_tol ||
-        std::abs(mu_x - mu_z) > matrix_scalar_check_tol) {
-        throw std::runtime_error(common_error);
+    if (std::abs(muX - muY) > matrixScalarCheckTol ||
+        std::abs(muX - muZ) > matrixScalarCheckTol) {
+        throw std::runtime_error(commonError);
     }
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            if (r != c && !matrix_is_zero(tensors.mu[r][c])) {
-                throw std::runtime_error(diagonal_error);
+            if (r != c && !matrixIsZero(tensors.mu[r][c])) {
+                throw std::runtime_error(diagonalError);
             }
         }
     }
-    return mu_x;
+    return muX;
 }
 
 Matrix block4(const Matrix& a00, const Matrix& a01, const Matrix& a02, const Matrix& a03,
@@ -85,28 +85,28 @@ Matrix block4(const Matrix& a00, const Matrix& a01, const Matrix& a02, const Mat
               const Matrix& a30, const Matrix& a31, const Matrix& a32, const Matrix& a33) {
     const std::size_t n = a00.rows();
     Matrix out(4 * n, 4 * n);
-    out.set_block(0, 0, a00);         out.set_block(0, n, a01);
-    out.set_block(0, 2 * n, a02);     out.set_block(0, 3 * n, a03);
-    out.set_block(n, 0, a10);         out.set_block(n, n, a11);
-    out.set_block(n, 2 * n, a12);     out.set_block(n, 3 * n, a13);
-    out.set_block(2 * n, 0, a20);     out.set_block(2 * n, n, a21);
-    out.set_block(2 * n, 2 * n, a22); out.set_block(2 * n, 3 * n, a23);
-    out.set_block(3 * n, 0, a30);     out.set_block(3 * n, n, a31);
-    out.set_block(3 * n, 2 * n, a32); out.set_block(3 * n, 3 * n, a33);
+    out.setBlock(0, 0, a00);         out.setBlock(0, n, a01);
+    out.setBlock(0, 2 * n, a02);     out.setBlock(0, 3 * n, a03);
+    out.setBlock(n, 0, a10);         out.setBlock(n, n, a11);
+    out.setBlock(n, 2 * n, a12);     out.setBlock(n, 3 * n, a13);
+    out.setBlock(2 * n, 0, a20);     out.setBlock(2 * n, n, a21);
+    out.setBlock(2 * n, 2 * n, a22); out.setBlock(2 * n, 3 * n, a23);
+    out.setBlock(3 * n, 0, a30);     out.setBlock(3 * n, n, a31);
+    out.setBlock(3 * n, 2 * n, a32); out.setBlock(3 * n, 3 * n, a33);
     return out;
 }
 
 Matrix block2(const Matrix& a00, const Matrix& a01, const Matrix& a10, const Matrix& a11) {
     const std::size_t n = a00.rows();
     Matrix out(2 * n, 2 * n);
-    out.set_block(0, 0, a00);
-    out.set_block(0, n, a01);
-    out.set_block(n, 0, a10);
-    out.set_block(n, n, a11);
+    out.setBlock(0, 0, a00);
+    out.setBlock(0, n, a01);
+    out.setBlock(n, 0, a10);
+    out.setBlock(n, n, a11);
     return out;
 }
 
-Matrix left_scale_rows(const std::vector<Complex>& diag, const Matrix& m) {
+Matrix leftScaleRows(const std::vector<Complex>& diag, const Matrix& m) {
     if (diag.size() != m.rows()) {
         throw std::invalid_argument("left diagonal scale size must match matrix rows");
     }
@@ -124,7 +124,7 @@ Matrix left_scale_rows(const std::vector<Complex>& diag, const Matrix& m) {
     return out;
 }
 
-Matrix right_scale_columns(const Matrix& m, const std::vector<Complex>& diag) {
+Matrix rightScaleColumns(const Matrix& m, const std::vector<Complex>& diag) {
     if (diag.size() != m.cols()) {
         throw std::invalid_argument("right diagonal scale size must match matrix columns");
     }
@@ -141,7 +141,7 @@ Matrix right_scale_columns(const Matrix& m, const std::vector<Complex>& diag) {
     return out;
 }
 
-void require_diagonal_product_size(const std::vector<Complex>& a,
+void requireDiagonalProductSize(const std::vector<Complex>& a,
                                    const std::vector<Complex>& b,
                                    const char* op) {
     if (a.size() != b.size()) {
@@ -149,35 +149,35 @@ void require_diagonal_product_size(const std::vector<Complex>& a,
     }
 }
 
-void require_square_size(const Matrix& m, std::size_t n, const char* op) {
+void requireSquareSize(const Matrix& m, std::size_t n, const char* op) {
     if (m.rows() != n || m.cols() != n) {
         throw std::invalid_argument(std::string(op) + " matrix size must match diagonal size");
     }
 }
 
-void add_diagonal_product_in_place(Matrix& m,
+void addDiagonalProductInPlace(Matrix& m,
                                    const std::vector<Complex>& a,
                                    const std::vector<Complex>& b,
                                    Complex scale = {1.0, 0.0}) {
-    require_diagonal_product_size(a, b, "matrix diagonal update");
-    require_square_size(m, a.size(), "matrix diagonal update");
+    requireDiagonalProductSize(a, b, "matrix diagonal update");
+    requireSquareSize(m, a.size(), "matrix diagonal update");
     const std::size_t n = a.size();
     for (std::size_t i = 0; i < a.size(); ++i) {
         m.data()[i * n + i] += scale * a[i] * b[i];
     }
 }
 
-void subtract_diagonal_product_in_place(Matrix& m,
+void subtractDiagonalProductInPlace(Matrix& m,
                                         const std::vector<Complex>& a,
                                         const std::vector<Complex>& b,
                                         Complex scale = {1.0, 0.0}) {
-    add_diagonal_product_in_place(m, a, b, -scale);
+    addDiagonalProductInPlace(m, a, b, -scale);
 }
 
-Matrix diagonal_product_matrix(const std::vector<Complex>& a,
+Matrix diagonalProductMatrix(const std::vector<Complex>& a,
                                const std::vector<Complex>& b,
                                Complex scale = {1.0, 0.0}) {
-    require_diagonal_product_size(a, b, "diagonal matrix");
+    requireDiagonalProductSize(a, b, "diagonal matrix");
     const std::size_t n = a.size();
     Matrix out(n, n);
     for (std::size_t i = 0; i < n; ++i) {
@@ -186,12 +186,12 @@ Matrix diagonal_product_matrix(const std::vector<Complex>& a,
     return out;
 }
 
-Matrix diagonal_product_minus_matrix(const std::vector<Complex>& a,
+Matrix diagonalProductMinusMatrix(const std::vector<Complex>& a,
                                      const std::vector<Complex>& b,
                                      const Matrix& m,
                                      Complex scale = {1.0, 0.0}) {
-    require_diagonal_product_size(a, b, "diagonal-minus-matrix");
-    require_square_size(m, a.size(), "diagonal-minus-matrix");
+    requireDiagonalProductSize(a, b, "diagonal-minus-matrix");
+    requireSquareSize(m, a.size(), "diagonal-minus-matrix");
     Matrix out(m.rows(), m.cols());
     const auto& src = m.data();
     auto& dst = out.data();
@@ -205,34 +205,34 @@ Matrix diagonal_product_minus_matrix(const std::vector<Complex>& a,
     return out;
 }
 
-Matrix matrix_minus_diagonal_product(const Matrix& m,
+Matrix matrixMinusDiagonalProduct(const Matrix& m,
                                      const std::vector<Complex>& a,
                                      const std::vector<Complex>& b,
                                      Complex scale = {1.0, 0.0}) {
     Matrix out = m;
-    subtract_diagonal_product_in_place(out, a, b, scale);
+    subtractDiagonalProductInPlace(out, a, b, scale);
     return out;
 }
 
-Matrix select_columns(const Matrix& m, const std::vector<std::size_t>& cols) {
+Matrix selectColumns(const Matrix& m, const std::vector<std::size_t>& cols) {
     Matrix out(m.rows(), cols.size());
     const auto& src = m.data();
     auto& dst = out.data();
-    const std::size_t src_cols = m.cols();
-    const std::size_t dst_cols = out.cols();
+    const std::size_t srcCols = m.cols();
+    const std::size_t dstCols = out.cols();
     for (std::size_t c = 0; c < cols.size(); ++c) {
-        const std::size_t source_col = cols[c];
-        if (source_col >= src_cols) {
+        const std::size_t sourceCol = cols[c];
+        if (sourceCol >= srcCols) {
             throw std::invalid_argument("selected matrix column is outside source bounds");
         }
         for (std::size_t r = 0; r < m.rows(); ++r) {
-            dst[r * dst_cols + c] = src[r * src_cols + source_col];
+            dst[r * dstCols + c] = src[r * srcCols + sourceCol];
         }
     }
     return out;
 }
 
-std::vector<Complex> select_values(const std::vector<Complex>& values,
+std::vector<Complex> selectValues(const std::vector<Complex>& values,
                                    const std::vector<std::size_t>& idx) {
     std::vector<Complex> out;
     out.reserve(idx.size());
@@ -245,7 +245,7 @@ std::vector<Complex> select_values(const std::vector<Complex>& values,
     return out;
 }
 
-void normalize_columns(Matrix& m) {
+void normalizeColumns(Matrix& m) {
     auto& data = m.data();
     const std::size_t cols = m.cols();
     for (std::size_t c = 0; c < m.cols(); ++c) {
@@ -262,7 +262,7 @@ void normalize_columns(Matrix& m) {
     }
 }
 
-Real state_flux_z_unchecked(const Matrix& W, std::size_t c) {
+Real stateFluxZUnchecked(const Matrix& W, std::size_t c) {
     const std::size_t N = W.rows() / 4;
     const std::size_t cols = W.cols();
     const auto& data = W.data();
@@ -277,11 +277,11 @@ Real state_flux_z_unchecked(const Matrix& W, std::size_t c) {
     return std::real(flux);
 }
 
-void normalize_state_flux(Matrix& W) {
+void normalizeStateFlux(Matrix& W) {
     auto& data = W.data();
     const std::size_t cols = W.cols();
     for (std::size_t c = 0; c < W.cols(); ++c) {
-        const Real f = std::abs(state_flux_z_unchecked(W, c));
+        const Real f = std::abs(stateFluxZUnchecked(W, c));
         if (f > 1e-300) {
             const Real s = std::sqrt(f);
             for (std::size_t r = 0; r < W.rows(); ++r) {
@@ -291,7 +291,7 @@ void normalize_state_flux(Matrix& W) {
     }
 }
 
-std::vector<std::size_t> flux_mode_order(const std::vector<Complex>& values,
+std::vector<std::size_t> fluxModeOrder(const std::vector<Complex>& values,
                                          const Matrix& W,
                                          std::size_t half) {
     if (W.rows() % 4 != 0 || W.cols() < values.size()) {
@@ -301,7 +301,7 @@ std::vector<std::size_t> flux_mode_order(const std::vector<Complex>& values,
     std::vector<Real> flux(values.size());
     for (std::size_t i = 0; i < idx.size(); ++i) {
         idx[i] = i;
-        flux[i] = state_flux_z_unchecked(W, i);
+        flux[i] = stateFluxZUnchecked(W, i);
     }
     std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
         auto score = [&](std::size_t i) {
@@ -324,8 +324,8 @@ std::vector<std::size_t> flux_mode_order(const std::vector<Complex>& values,
     return idx;
 }
 
-Complex gamma_branch(Complex gamma_sq) {
-    Complex g = std::sqrt(gamma_sq);
+Complex gammaBranch(Complex gammaSq) {
+    Complex g = std::sqrt(gammaSq);
     if (std::imag(g) < -1e-14 ||
         (std::abs(std::imag(g)) <= 1e-14 && std::real(g) < 0.0)) {
         g = -g;
@@ -333,27 +333,27 @@ Complex gamma_branch(Complex gamma_sq) {
     return g;
 }
 
-std::vector<Complex> make_propagation_phases(const std::vector<Complex>& gamma,
-                                             std::size_t forward_count,
-                                             Real thickness_um,
-                                             Real wavelength_um) {
-    if (forward_count > gamma.size()) {
+std::vector<Complex> makePropagationPhases(const std::vector<Complex>& gamma,
+                                             std::size_t forwardCount,
+                                             Real thicknessUm,
+                                             Real wavelengthUm) {
+    if (forwardCount > gamma.size()) {
         throw std::invalid_argument("propagation phase forward block exceeds gamma storage");
     }
-    const Real k0d = two_pi * thickness_um / wavelength_um;
+    const Real k0d = twoPi * thicknessUm / wavelengthUm;
     std::vector<Complex> phase(gamma.size());
     for (std::size_t i = 0; i < gamma.size(); ++i) {
-        const bool down = i < forward_count;
-        phase[i] = bounded_exp(iu * (down ? gamma[i] : -gamma[i]) * k0d);
+        const bool down = i < forwardCount;
+        phase[i] = boundedExp(iu * (down ? gamma[i] : -gamma[i]) * k0d);
     }
     return phase;
 }
 
-bool matrices_close(const Matrix& a, const Matrix& b, Real tol = matrix_scalar_check_tol) {
+bool matricesClose(const Matrix& a, const Matrix& b, Real tol = matrixScalarCheckTol) {
     if (a.rows() != b.rows() || a.cols() != b.cols()) {
         return false;
     }
-    const Real scale = std::max({Real{1.0}, max_abs(a), max_abs(b)});
+    const Real scale = std::max({Real{1.0}, maxAbs(a), maxAbs(b)});
     for (std::size_t i = 0; i < a.size(); ++i) {
         if (std::abs(a.data()[i] - b.data()[i]) > tol * scale) {
             return false;
@@ -362,17 +362,17 @@ bool matrices_close(const Matrix& a, const Matrix& b, Real tol = matrix_scalar_c
     return true;
 }
 
-bool tensor_epsilon_blocks_are_scalar_material(const TensorFourierMatrices& tensors) {
+bool tensorEpsilonBlocksAreScalarMaterial(const TensorFourierMatrices& tensors) {
     if (tensors.eps[0][0].empty()) {
         return false;
     }
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
             if (r == c) {
-                if (!matrices_close(tensors.eps[r][c], tensors.eps[0][0])) {
+                if (!matricesClose(tensors.eps[r][c], tensors.eps[0][0])) {
                     return false;
                 }
-            } else if (!matrix_is_zero(tensors.eps[r][c])) {
+            } else if (!matrixIsZero(tensors.eps[r][c])) {
                 return false;
             }
         }
@@ -380,42 +380,42 @@ bool tensor_epsilon_blocks_are_scalar_material(const TensorFourierMatrices& tens
     return true;
 }
 
-bool tensor_mu_blocks_are_common_scalar_identity(const TensorFourierMatrices& tensors,
-                                                Complex* common_mu = nullptr) {
-    Complex mu_x{};
-    Complex mu_y{};
-    Complex mu_z{};
-    if (!matrix_is_scalar_identity(tensors.mu[0][0], &mu_x) ||
-        !matrix_is_scalar_identity(tensors.mu[1][1], &mu_y) ||
-        !matrix_is_scalar_identity(tensors.mu[2][2], &mu_z)) {
+bool tensorMuBlocksAreCommonScalarIdentity(const TensorFourierMatrices& tensors,
+                                                Complex* commonMu = nullptr) {
+    Complex muX{};
+    Complex muY{};
+    Complex muZ{};
+    if (!matrixIsScalarIdentity(tensors.mu[0][0], &muX) ||
+        !matrixIsScalarIdentity(tensors.mu[1][1], &muY) ||
+        !matrixIsScalarIdentity(tensors.mu[2][2], &muZ)) {
         return false;
     }
-    if (std::abs(mu_x - mu_y) > matrix_scalar_check_tol ||
-        std::abs(mu_x - mu_z) > matrix_scalar_check_tol) {
+    if (std::abs(muX - muY) > matrixScalarCheckTol ||
+        std::abs(muX - muZ) > matrixScalarCheckTol) {
         return false;
     }
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            if (r != c && !matrix_is_zero(tensors.mu[r][c])) {
+            if (r != c && !matrixIsZero(tensors.mu[r][c])) {
                 return false;
             }
         }
     }
-    if (common_mu != nullptr) {
-        *common_mu = mu_x;
+    if (commonMu != nullptr) {
+        *commonMu = muX;
     }
     return true;
 }
 
-bool matrix_has_shape(const Matrix& m, std::size_t N) {
+bool matrixHasShape(const Matrix& m, std::size_t N) {
     return m.rows() == N && m.cols() == N;
 }
 
-bool tensor_q_blocks_complete(const std::array<std::array<Matrix, 3>, 3>& blocks,
+bool tensorQBlocksComplete(const std::array<std::array<Matrix, 3>, 3>& blocks,
                               std::size_t N) {
     for (const auto& row : blocks) {
         for (const auto& block : row) {
-            if (!matrix_has_shape(block, N)) {
+            if (!matrixHasShape(block, N)) {
                 return false;
             }
         }
@@ -423,38 +423,38 @@ bool tensor_q_blocks_complete(const std::array<std::array<Matrix, 3>, 3>& blocks
     return true;
 }
 
-bool inverse_block_needs_completion(const Matrix& m, std::size_t N) {
-    return !m.empty() && !matrix_has_shape(m, N);
+bool inverseBlockNeedsCompletion(const Matrix& m, std::size_t N) {
+    return !m.empty() && !matrixHasShape(m, N);
 }
 
-std::optional<TensorFourierMatrices> completed_factorization_if_needed(
+std::optional<TensorFourierMatrices> completedFactorizationIfNeeded(
     const TensorFourierMatrices& tensors,
     std::size_t N) {
-    const bool eps_q_complete = tensor_q_blocks_complete(tensors.li_eps_q, N);
-    const bool mu_q_complete = tensor_q_blocks_complete(tensors.li_mu_q, N);
-    const bool eps_inv_bad = inverse_block_needs_completion(tensors.li_eps_q_zz_inverse, N);
-    const bool mu_inv_bad = inverse_block_needs_completion(tensors.li_mu_q_zz_inverse, N);
-    if (eps_q_complete && mu_q_complete && !eps_inv_bad && !mu_inv_bad) {
+    const bool epsQComplete = tensorQBlocksComplete(tensors.liEpsQ, N);
+    const bool muQComplete = tensorQBlocksComplete(tensors.liMuQ, N);
+    const bool epsInvBad = inverseBlockNeedsCompletion(tensors.liEpsQZzInverse, N);
+    const bool muInvBad = inverseBlockNeedsCompletion(tensors.liMuQZzInverse, N);
+    if (epsQComplete && muQComplete && !epsInvBad && !muInvBad) {
         return std::nullopt;
     }
 
     TensorFourierMatrices out = tensors;
-    if (!eps_q_complete) {
-        out.li_eps_q = out.eps;
+    if (!epsQComplete) {
+        out.liEpsQ = out.eps;
     }
-    if (!mu_q_complete) {
-        out.li_mu_q = out.mu;
+    if (!muQComplete) {
+        out.liMuQ = out.mu;
     }
-    if (out.li_eps_q_zz_inverse.empty() || eps_inv_bad) {
-        out.li_eps_q_zz_inverse = inverse(out.li_eps_q[2][2]);
+    if (out.liEpsQZzInverse.empty() || epsInvBad) {
+        out.liEpsQZzInverse = inverse(out.liEpsQ[2][2]);
     }
-    if (out.li_mu_q_zz_inverse.empty() || mu_inv_bad) {
-        out.li_mu_q_zz_inverse = inverse(out.li_mu_q[2][2]);
+    if (out.liMuQZzInverse.empty() || muInvBad) {
+        out.liMuQZzInverse = inverse(out.liMuQ[2][2]);
     }
     return out;
 }
 
-void validate_tensor_block_size(const TensorFourierMatrices& tensors, std::size_t N) {
+void validateTensorBlockSize(const TensorFourierMatrices& tensors, std::size_t N) {
     const auto validate = [&](const Matrix& m, const char* name) {
         if (m.rows() != N || m.cols() != N) {
             throw std::invalid_argument(
@@ -465,16 +465,16 @@ void validate_tensor_block_size(const TensorFourierMatrices& tensors, std::size_
         for (std::size_t c = 0; c < 3; ++c) {
             validate(tensors.eps[r][c], "epsilon");
             validate(tensors.mu[r][c], "mu");
-            validate(tensors.li_eps_q[r][c], "Li epsilon");
-            validate(tensors.li_mu_q[r][c], "Li mu");
+            validate(tensors.liEpsQ[r][c], "Li epsilon");
+            validate(tensors.liMuQ[r][c], "Li mu");
         }
     }
 }
 
-bool diagonal_epsilon_blocks_support_reduced_modes(const TensorFourierMatrices& tensors) {
+bool diagonalEpsilonBlocksSupportReducedModes(const TensorFourierMatrices& tensors) {
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            if (r != c && !matrix_is_zero(tensors.li_eps_q[r][c])) {
+            if (r != c && !matrixIsZero(tensors.liEpsQ[r][c])) {
                 return false;
             }
         }
@@ -482,81 +482,81 @@ bool diagonal_epsilon_blocks_support_reduced_modes(const TensorFourierMatrices& 
     return true;
 }
 
-bool in_plane_epsilon_blocks_support_reduced_modes(const TensorFourierMatrices& tensors) {
-    return matrix_is_zero(tensors.li_eps_q[0][2]) &&
-           matrix_is_zero(tensors.li_eps_q[1][2]) &&
-           matrix_is_zero(tensors.li_eps_q[2][0]) &&
-           matrix_is_zero(tensors.li_eps_q[2][1]);
+bool inPlaneEpsilonBlocksSupportReducedModes(const TensorFourierMatrices& tensors) {
+    return matrixIsZero(tensors.liEpsQ[0][2]) &&
+           matrixIsZero(tensors.liEpsQ[1][2]) &&
+           matrixIsZero(tensors.liEpsQ[2][0]) &&
+           matrixIsZero(tensors.liEpsQ[2][1]);
 }
 
-bool tensor_metadata_valid_for(const TensorFourierMatrices& tensors, std::size_t N) {
-    return tensors.metadata.valid && tensors.metadata.harmonic_count == N;
+bool tensorMetadataValidFor(const TensorFourierMatrices& tensors, std::size_t N) {
+    return tensors.metadata.valid && tensors.metadata.harmonicCount == N;
 }
 
-Complex periodic_scalar_mu_from_tensor_blocks(const TensorFourierMatrices& tensors,
-                                              std::size_t harmonic_count) {
-    if (tensor_metadata_valid_for(tensors, harmonic_count) &&
-        tensors.metadata.factorization_complete &&
-        tensors.metadata.common_scalar_mu_identity) {
-        return tensors.metadata.common_scalar_mu;
+Complex periodicScalarMuFromTensorBlocks(const TensorFourierMatrices& tensors,
+                                              std::size_t harmonicCount) {
+    if (tensorMetadataValidFor(tensors, harmonicCount) &&
+        tensors.metadata.factorizationComplete &&
+        tensors.metadata.commonScalarMuIdentity) {
+        return tensors.metadata.commonScalarMu;
     }
-    return scalar_mu_from_tensor_blocks(
+    return scalarMuFromTensorBlocks(
         tensors,
         "reduced periodic RCWA route requires scalar permeability",
         "reduced periodic RCWA route requires one scalar permeability value",
         "reduced periodic RCWA route requires diagonal scalar permeability");
 }
 
-LayerModes make_modes_from_reduced_eigensystem(Matrix electric_modes,
-                                               Matrix magnetic_numerator,
-                                               std::vector<Complex> gamma_sq,
-                                               Real thickness_um,
-                                               Real wavelength_um) {
-    const std::size_t mode_count = electric_modes.rows();
-    if (mode_count == 0 || mode_count % 2 != 0 ||
-        electric_modes.cols() != mode_count ||
-        magnetic_numerator.rows() != mode_count ||
-        magnetic_numerator.cols() != mode_count ||
-        gamma_sq.size() != mode_count) {
+LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
+                                               Matrix magneticNumerator,
+                                               std::vector<Complex> gammaSq,
+                                               Real thicknessUm,
+                                               Real wavelengthUm) {
+    const std::size_t modeCount = electricModes.rows();
+    if (modeCount == 0 || modeCount % 2 != 0 ||
+        electricModes.cols() != modeCount ||
+        magneticNumerator.rows() != modeCount ||
+        magneticNumerator.cols() != modeCount ||
+        gammaSq.size() != modeCount) {
         throw std::invalid_argument("reduced periodic eigensystem has inconsistent dimensions");
     }
-    const std::size_t N = mode_count / 2;
+    const std::size_t N = modeCount / 2;
     Matrix W(4 * N, 4 * N);
     std::vector<Complex> gamma(4 * N);
 
-    for (std::size_t mode = 0; mode < mode_count; ++mode) {
-        const Complex g = gamma_branch(gamma_sq[mode]);
+    for (std::size_t mode = 0; mode < modeCount; ++mode) {
+        const Complex g = gammaBranch(gammaSq[mode]);
         if (std::abs(g) < Real{1e-12} ||
             !std::isfinite(std::real(g)) ||
             !std::isfinite(std::imag(g))) {
             throw std::runtime_error("reduced periodic mode solve encountered a singular mode");
         }
-        const std::size_t up_col = mode_count + mode;
+        const std::size_t upCol = modeCount + mode;
         gamma[mode] = g;
-        gamma[up_col] = -g;
+        gamma[upCol] = -g;
 
         for (std::size_t h = 0; h < N; ++h) {
-            const Complex ex = electric_modes(h, mode);
-            const Complex ey = electric_modes(N + h, mode);
-            const Complex hx = magnetic_numerator(h, mode) / g;
-            const Complex hy = magnetic_numerator(N + h, mode) / g;
+            const Complex ex = electricModes(h, mode);
+            const Complex ey = electricModes(N + h, mode);
+            const Complex hx = magneticNumerator(h, mode) / g;
+            const Complex hy = magneticNumerator(N + h, mode) / g;
 
             W(h, mode) = ex;
             W(N + h, mode) = ey;
             W(2 * N + h, mode) = hx;
             W(3 * N + h, mode) = hy;
 
-            W(h, up_col) = ex;
-            W(N + h, up_col) = ey;
-            W(2 * N + h, up_col) = -hx;
-            W(3 * N + h, up_col) = -hy;
+            W(h, upCol) = ex;
+            W(N + h, upCol) = ey;
+            W(2 * N + h, upCol) = -hx;
+            W(3 * N + h, upCol) = -hy;
         }
     }
 
-    normalize_state_flux(W);
+    normalizeStateFlux(W);
 
     std::vector<Complex> phase =
-        make_propagation_phases(gamma, mode_count, thickness_um, wavelength_um);
+        makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
 
     return {
         std::move(W),
@@ -567,140 +567,140 @@ LayerModes make_modes_from_reduced_eigensystem(Matrix electric_modes,
     };
 }
 
-std::optional<LayerModes> compute_periodic_modes_reduced(
+std::optional<LayerModes> computePeriodicModesReduced(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Complex mu_r,
-    Real thickness_um,
-    Real wavelength_um) {
-    if (!diagonal_epsilon_blocks_support_reduced_modes(tensors)) {
+    Complex muR,
+    Real thicknessUm,
+    Real wavelengthUm) {
+    if (!diagonalEpsilonBlocksSupportReducedModes(tensors)) {
         return std::nullopt;
     }
 
-    const Complex inv_mu = Complex{1.0, 0.0} / mu_r;
-    const auto kx = diagonal_entries(Kx);
-    const auto ky = diagonal_entries(Ky);
+    const Complex invMu = Complex{1.0, 0.0} / muR;
+    const auto kx = diagonalEntries(Kx);
+    const auto ky = diagonalEntries(Ky);
 
-    const Matrix& E11 = tensors.li_eps_q[0][0];
-    const Matrix& E22 = tensors.li_eps_q[1][1];
-    const Matrix& E33 = tensors.li_eps_q[2][2];
+    const Matrix& E11 = tensors.liEpsQ[0][0];
+    const Matrix& E22 = tensors.liEpsQ[1][1];
+    const Matrix& E33 = tensors.liEpsQ[2][2];
 
-    Matrix computed_invE33;
-    const Matrix* invE33 = &tensors.li_eps_q_zz_inverse;
+    Matrix computedInvE33;
+    const Matrix* invE33 = &tensors.liEpsQZzInverse;
     if (invE33->empty()) {
-        computed_invE33 = inverse(E33);
-        invE33 = &computed_invE33;
+        computedInvE33 = inverse(E33);
+        invE33 = &computedInvE33;
     }
-    const Matrix kxInvE33 = left_scale_rows(kx, *invE33);
-    const Matrix kyInvE33 = left_scale_rows(ky, *invE33);
+    const Matrix kxInvE33 = leftScaleRows(kx, *invE33);
+    const Matrix kyInvE33 = leftScaleRows(ky, *invE33);
 
-    const Matrix C00 = diagonal_product_matrix(kx, ky, -inv_mu);
-    const Matrix C01 = diagonal_product_minus_matrix(kx, kx, E22, inv_mu);
-    const Matrix C10 = matrix_minus_diagonal_product(E11, ky, ky, inv_mu);
-    const Matrix C11 = diagonal_product_matrix(ky, kx, inv_mu);
+    const Matrix C00 = diagonalProductMatrix(kx, ky, -invMu);
+    const Matrix C01 = diagonalProductMinusMatrix(kx, kx, E22, invMu);
+    const Matrix C10 = matrixMinusDiagonalProduct(E11, ky, ky, invMu);
+    const Matrix C11 = diagonalProductMatrix(ky, kx, invMu);
     const Matrix C = block2(C00, C01, C10, C11);
 
-    const Matrix kxE11 = left_scale_rows(kx, E11);
-    const Matrix kyE22 = left_scale_rows(ky, E22);
-    Matrix R00 = mu_r * E11 - kxInvE33 * kxE11;
-    subtract_diagonal_product_in_place(R00, ky, ky);
+    const Matrix kxE11 = leftScaleRows(kx, E11);
+    const Matrix kyE22 = leftScaleRows(ky, E22);
+    Matrix R00 = muR * E11 - kxInvE33 * kxE11;
+    subtractDiagonalProductInPlace(R00, ky, ky);
     Matrix R01 = -(kxInvE33 * kyE22);
-    add_diagonal_product_in_place(R01, kx, ky);
+    addDiagonalProductInPlace(R01, kx, ky);
     Matrix R10 = -(kyInvE33 * kxE11);
-    add_diagonal_product_in_place(R10, kx, ky);
-    Matrix R11 = mu_r * E22 - kyInvE33 * kyE22;
-    subtract_diagonal_product_in_place(R11, kx, kx);
-    const Matrix reduced_operator = block2(R00, R01, R10, R11);
+    addDiagonalProductInPlace(R10, kx, ky);
+    Matrix R11 = muR * E22 - kyInvE33 * kyE22;
+    subtractDiagonalProductInPlace(R11, kx, kx);
+    const Matrix reducedOperator = block2(R00, R01, R10, R11);
 
-    Eigensystem er = eig(reduced_operator);
-    normalize_columns(er.vectors);
-    Matrix magnetic_numerator = C * er.vectors;
-    return make_modes_from_reduced_eigensystem(
+    Eigensystem er = eig(reducedOperator);
+    normalizeColumns(er.vectors);
+    Matrix magneticNumerator = C * er.vectors;
+    return makeModesFromReducedEigensystem(
         std::move(er.vectors),
-        std::move(magnetic_numerator),
+        std::move(magneticNumerator),
         std::move(er.values),
-        thickness_um,
-        wavelength_um);
+        thicknessUm,
+        wavelengthUm);
 }
 
-std::optional<LayerModes> compute_periodic_modes_in_plane_reduced(
+std::optional<LayerModes> computePeriodicModesInPlaneReduced(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Complex mu_r,
-    Real thickness_um,
-    Real wavelength_um) {
-    if (!in_plane_epsilon_blocks_support_reduced_modes(tensors)) {
+    Complex muR,
+    Real thicknessUm,
+    Real wavelengthUm) {
+    if (!inPlaneEpsilonBlocksSupportReducedModes(tensors)) {
         return std::nullopt;
     }
 
     const std::size_t N = Kx.rows();
-    const Complex inv_mu = Complex{1.0, 0.0} / mu_r;
-    const auto kx = diagonal_entries(Kx);
-    const auto ky = diagonal_entries(Ky);
+    const Complex invMu = Complex{1.0, 0.0} / muR;
+    const auto kx = diagonalEntries(Kx);
+    const auto ky = diagonalEntries(Ky);
 
-    const Matrix& E11 = tensors.li_eps_q[0][0];
-    const Matrix& E12 = tensors.li_eps_q[0][1];
-    const Matrix& E21 = tensors.li_eps_q[1][0];
-    const Matrix& E22 = tensors.li_eps_q[1][1];
-    const Matrix& E33 = tensors.li_eps_q[2][2];
+    const Matrix& E11 = tensors.liEpsQ[0][0];
+    const Matrix& E12 = tensors.liEpsQ[0][1];
+    const Matrix& E21 = tensors.liEpsQ[1][0];
+    const Matrix& E22 = tensors.liEpsQ[1][1];
+    const Matrix& E33 = tensors.liEpsQ[2][2];
 
-    Matrix computed_invE33;
-    const Matrix* invE33 = &tensors.li_eps_q_zz_inverse;
+    Matrix computedInvE33;
+    const Matrix* invE33 = &tensors.liEpsQZzInverse;
     if (invE33->empty()) {
-        computed_invE33 = inverse(E33);
-        invE33 = &computed_invE33;
+        computedInvE33 = inverse(E33);
+        invE33 = &computedInvE33;
     }
 
-    const Matrix kxInvE33 = left_scale_rows(kx, *invE33);
-    const Matrix kyInvE33 = left_scale_rows(ky, *invE33);
-    const Matrix mu_identity = mu_r * Matrix::identity(N);
+    const Matrix kxInvE33 = leftScaleRows(kx, *invE33);
+    const Matrix kyInvE33 = leftScaleRows(ky, *invE33);
+    const Matrix muIdentity = muR * Matrix::identity(N);
 
     // In-plane tensor epsilon with scalar mu has the block form
     // gamma * E_t = Q * H_t, gamma * H_t = C * E_t.  Solving
     // (Q*C)E_t = gamma^2 E_t avoids the full 4N first-order eigenproblem.
     const Matrix Q = block2(
-        right_scale_columns(kxInvE33, ky),
-        mu_identity - right_scale_columns(kxInvE33, kx),
-        right_scale_columns(kyInvE33, ky) - mu_identity,
-        -right_scale_columns(kyInvE33, kx));
+        rightScaleColumns(kxInvE33, ky),
+        muIdentity - rightScaleColumns(kxInvE33, kx),
+        rightScaleColumns(kyInvE33, ky) - muIdentity,
+        -rightScaleColumns(kyInvE33, kx));
     const Matrix C = block2(
-        diagonal_product_matrix(kx, ky, -inv_mu) - E21,
-        diagonal_product_matrix(kx, kx, inv_mu) - E22,
-        E11 - diagonal_product_matrix(ky, ky, inv_mu),
-        diagonal_product_matrix(ky, kx, inv_mu) + E12);
+        diagonalProductMatrix(kx, ky, -invMu) - E21,
+        diagonalProductMatrix(kx, kx, invMu) - E22,
+        E11 - diagonalProductMatrix(ky, ky, invMu),
+        diagonalProductMatrix(ky, kx, invMu) + E12);
 
     Eigensystem er = eig(Q * C);
-    normalize_columns(er.vectors);
-    Matrix magnetic_numerator = C * er.vectors;
-    return make_modes_from_reduced_eigensystem(
+    normalizeColumns(er.vectors);
+    Matrix magneticNumerator = C * er.vectors;
+    return makeModesFromReducedEigensystem(
         std::move(er.vectors),
-        std::move(magnetic_numerator),
+        std::move(magneticNumerator),
         std::move(er.values),
-        thickness_um,
-        wavelength_um);
+        thicknessUm,
+        wavelengthUm);
 }
 
-LayerModes modes_from_state_matrix(const Matrix& A,
-                                   Real thickness_um,
-                                   Real wavelength_um) {
+LayerModes modesFromStateMatrix(const Matrix& A,
+                                   Real thicknessUm,
+                                   Real wavelengthUm) {
     const std::size_t total = A.rows();
     if (total % 4 != 0 || A.cols() != total) {
         throw std::invalid_argument("layer matrix must be 4N x 4N");
     }
     const std::size_t N = total / 4;
-    const std::size_t mode_count = 2 * N;
+    const std::size_t modeCount = 2 * N;
 
     Eigensystem er = eig(A);
-    normalize_columns(er.vectors);
-    auto order = flux_mode_order(er.values, er.vectors, mode_count);
-    Matrix W = select_columns(er.vectors, order);
-    std::vector<Complex> gamma = select_values(er.values, order);
-    normalize_state_flux(W);
+    normalizeColumns(er.vectors);
+    auto order = fluxModeOrder(er.values, er.vectors, modeCount);
+    Matrix W = selectColumns(er.vectors, order);
+    std::vector<Complex> gamma = selectValues(er.values, order);
+    normalizeStateFlux(W);
 
     std::vector<Complex> phase =
-        make_propagation_phases(gamma, mode_count, thickness_um, wavelength_um);
+        makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
 
     return {
         std::move(W),
@@ -711,7 +711,7 @@ LayerModes modes_from_state_matrix(const Matrix& A,
     };
 }
 
-Matrix anisotropic_order_matrix(const Tensor3& eps,
+Matrix anisotropicOrderMatrix(const Tensor3& eps,
                                 const Tensor3& mu,
                                 Complex kx,
                                 Complex ky) {
@@ -745,57 +745,57 @@ Matrix anisotropic_order_matrix(const Tensor3& eps,
     return A;
 }
 
-void set_order_mode(Matrix& W,
+void setOrderMode(Matrix& W,
                     std::vector<Complex>& gamma,
                     std::size_t harmonic,
-                    std::size_t harmonic_count,
-                    std::size_t global_col,
-                    const Matrix& local_vectors,
-                    std::size_t local_col,
-                    Complex local_gamma) {
-    const Real f = std::abs(state_flux_z(local_vectors, local_col));
+                    std::size_t harmonicCount,
+                    std::size_t globalCol,
+                    const Matrix& localVectors,
+                    std::size_t localCol,
+                    Complex localGamma) {
+    const Real f = std::abs(stateFluxZ(localVectors, localCol));
     const Real scale = f > 1e-300 ? std::sqrt(f) : 1.0;
     auto& dst = W.data();
-    const auto& src = local_vectors.data();
+    const auto& src = localVectors.data();
     const std::size_t cols = W.cols();
-    const std::size_t local_cols = local_vectors.cols();
-    dst[harmonic * cols + global_col] = src[local_col] / scale;
-    dst[(harmonic_count + harmonic) * cols + global_col] =
-        src[local_cols + local_col] / scale;
-    dst[(2 * harmonic_count + harmonic) * cols + global_col] =
-        src[2 * local_cols + local_col] / scale;
-    dst[(3 * harmonic_count + harmonic) * cols + global_col] =
-        src[3 * local_cols + local_col] / scale;
-    gamma[global_col] = local_gamma;
+    const std::size_t localCols = localVectors.cols();
+    dst[harmonic * cols + globalCol] = src[localCol] / scale;
+    dst[(harmonicCount + harmonic) * cols + globalCol] =
+        src[localCols + localCol] / scale;
+    dst[(2 * harmonicCount + harmonic) * cols + globalCol] =
+        src[2 * localCols + localCol] / scale;
+    dst[(3 * harmonicCount + harmonic) * cols + globalCol] =
+        src[3 * localCols + localCol] / scale;
+    gamma[globalCol] = localGamma;
 }
 
-LayerModes anisotropic_uniform_modes(const Tensor3& eps,
+LayerModes anisotropicUniformModes(const Tensor3& eps,
                                      const Tensor3& mu,
                                      const Matrix& Kx,
                                      const Matrix& Ky,
-                                     Real thickness_um,
-                                     Real wavelength_um) {
+                                     Real thicknessUm,
+                                     Real wavelengthUm) {
     const std::size_t N = Kx.rows();
-    const std::size_t mode_count = 2 * N;
+    const std::size_t modeCount = 2 * N;
     Matrix W(4 * N, 4 * N);
     std::vector<Complex> gamma(4 * N);
-    const auto kx = diagonal_entries(Kx);
-    const auto ky = diagonal_entries(Ky);
+    const auto kx = diagonalEntries(Kx);
+    const auto ky = diagonalEntries(Ky);
 
     for (std::size_t h = 0; h < N; ++h) {
-        Eigensystem er = eig(anisotropic_order_matrix(eps, mu, kx[h], ky[h]));
-        normalize_columns(er.vectors);
-        const auto order = flux_mode_order(er.values, er.vectors, 2);
-        set_order_mode(W, gamma, h, N, h, er.vectors, order[0], er.values[order[0]]);
-        set_order_mode(W, gamma, h, N, N + h, er.vectors, order[1], er.values[order[1]]);
-        set_order_mode(
-            W, gamma, h, N, mode_count + h, er.vectors, order[2], er.values[order[2]]);
-        set_order_mode(
-            W, gamma, h, N, mode_count + N + h, er.vectors, order[3], er.values[order[3]]);
+        Eigensystem er = eig(anisotropicOrderMatrix(eps, mu, kx[h], ky[h]));
+        normalizeColumns(er.vectors);
+        const auto order = fluxModeOrder(er.values, er.vectors, 2);
+        setOrderMode(W, gamma, h, N, h, er.vectors, order[0], er.values[order[0]]);
+        setOrderMode(W, gamma, h, N, N + h, er.vectors, order[1], er.values[order[1]]);
+        setOrderMode(
+            W, gamma, h, N, modeCount + h, er.vectors, order[2], er.values[order[2]]);
+        setOrderMode(
+            W, gamma, h, N, modeCount + N + h, er.vectors, order[3], er.values[order[3]]);
     }
 
     std::vector<Complex> phase =
-        make_propagation_phases(gamma, mode_count, thickness_um, wavelength_um);
+        makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
     return {
         std::move(W),
         std::move(phase),
@@ -805,19 +805,19 @@ LayerModes anisotropic_uniform_modes(const Tensor3& eps,
     };
 }
 
-LayerModes isotropic_uniform_modes(Complex eps_r,
-                                   Complex mu_r,
+LayerModes isotropicUniformModes(Complex epsR,
+                                   Complex muR,
                                    const Matrix& Kx,
                                    const Matrix& Ky,
-                                   Real thickness_um,
-                                   Real wavelength_um) {
+                                   Real thicknessUm,
+                                   Real wavelengthUm) {
     const std::size_t N = Kx.rows();
     Matrix W(4 * N, 4 * N);
-    const auto kx = diagonal_entries(Kx);
-    const auto ky = diagonal_entries(Ky);
+    const auto kx = diagonalEntries(Kx);
+    const auto ky = diagonalEntries(Ky);
     std::vector<Complex> gamma(4 * N);
 
-    auto fill_state = [&](std::size_t col, std::size_t i, Complex gz, bool te) {
+    auto fillState = [&](std::size_t col, std::size_t i, Complex gz, bool te) {
         const Complex ax = kx[i];
         const Complex ay = ky[i];
         const Real rho = std::sqrt(std::norm(ax) + std::norm(ay));
@@ -832,8 +832,8 @@ LayerModes isotropic_uniform_modes(Complex eps_r,
             const Complex Ez = std::abs(gz) < Real{1e-14}
                 ? Complex{}
                 : -(ax * Ex + ay * Ey) / gz;
-            Hx = (ay * Ez - gz * Ey) / mu_r;
-            Hy = (gz * Ex - ax * Ez) / mu_r;
+            Hx = (ay * Ez - gz * Ey) / muR;
+            Hy = (gz * Ex - ax * Ez) / muR;
         } else {
             if (rho < 1e-14) {
                 Hy = {1.0, 0.0};
@@ -844,8 +844,8 @@ LayerModes isotropic_uniform_modes(Complex eps_r,
             const Complex Hz = std::abs(gz) < Real{1e-14}
                 ? Complex{}
                 : -(ax * Hx + ay * Hy) / gz;
-            Ex = (gz * Hy - ay * Hz) / eps_r;
-            Ey = (ax * Hz - gz * Hx) / eps_r;
+            Ex = (gz * Hy - ay * Hz) / epsR;
+            Ey = (ax * Hz - gz * Hx) / epsR;
         }
         W(i, col) = Ex;
         W(N + i, col) = Ey;
@@ -855,18 +855,18 @@ LayerModes isotropic_uniform_modes(Complex eps_r,
     };
 
     for (std::size_t i = 0; i < N; ++i) {
-        const Complex gamma2 = eps_r * mu_r - kx[i] * kx[i] - ky[i] * ky[i];
-        const Complex gz = gamma_branch(gamma2);
-        fill_state(i, i, gz, true);
-        fill_state(N + i, i, gz, false);
-        fill_state(2 * N + i, i, -gz, true);
-        fill_state(3 * N + i, i, -gz, false);
+        const Complex gamma2 = epsR * muR - kx[i] * kx[i] - ky[i] * ky[i];
+        const Complex gz = gammaBranch(gamma2);
+        fillState(i, i, gz, true);
+        fillState(N + i, i, gz, false);
+        fillState(2 * N + i, i, -gz, true);
+        fillState(3 * N + i, i, -gz, false);
     }
 
-    normalize_state_flux(W);
+    normalizeStateFlux(W);
 
     std::vector<Complex> phase =
-        make_propagation_phases(gamma, 2 * N, thickness_um, wavelength_um);
+        makePropagationPhases(gamma, 2 * N, thicknessUm, wavelengthUm);
     return {
         std::move(W),
         std::move(phase),
@@ -878,46 +878,46 @@ LayerModes isotropic_uniform_modes(Complex eps_r,
 
 } // namespace
 
-void annotate_tensor_fourier_metadata(TensorFourierMatrices& tensors,
-                                      std::size_t harmonic_count) {
+void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
+                                      std::size_t harmonicCount) {
     tensors.metadata.valid = true;
-    tensors.metadata.harmonic_count = harmonic_count;
-    tensors.metadata.factorization_complete =
-        tensor_q_blocks_complete(tensors.li_eps_q, harmonic_count) &&
-        tensor_q_blocks_complete(tensors.li_mu_q, harmonic_count) &&
-        !inverse_block_needs_completion(tensors.li_eps_q_zz_inverse, harmonic_count) &&
-        !inverse_block_needs_completion(tensors.li_mu_q_zz_inverse, harmonic_count);
-    tensors.metadata.scalar_epsilon_blocks =
-        tensor_epsilon_blocks_are_scalar_material(tensors);
-    Complex common_mu{};
-    tensors.metadata.common_scalar_mu_identity =
-        tensor_mu_blocks_are_common_scalar_identity(tensors, &common_mu);
-    tensors.metadata.common_scalar_mu = common_mu;
-    tensors.metadata.diagonal_epsilon_blocks =
-        diagonal_epsilon_blocks_support_reduced_modes(tensors);
+    tensors.metadata.harmonicCount = harmonicCount;
+    tensors.metadata.factorizationComplete =
+        tensorQBlocksComplete(tensors.liEpsQ, harmonicCount) &&
+        tensorQBlocksComplete(tensors.liMuQ, harmonicCount) &&
+        !inverseBlockNeedsCompletion(tensors.liEpsQZzInverse, harmonicCount) &&
+        !inverseBlockNeedsCompletion(tensors.liMuQZzInverse, harmonicCount);
+    tensors.metadata.scalarEpsilonBlocks =
+        tensorEpsilonBlocksAreScalarMaterial(tensors);
+    Complex commonMu{};
+    tensors.metadata.commonScalarMuIdentity =
+        tensorMuBlocksAreCommonScalarIdentity(tensors, &commonMu);
+    tensors.metadata.commonScalarMu = commonMu;
+    tensors.metadata.diagonalEpsilonBlocks =
+        diagonalEpsilonBlocksSupportReducedModes(tensors);
 }
 
-const std::vector<Complex>& propagation_phase(const LayerModes& modes) {
+const std::vector<Complex>& propagationPhase(const LayerModes& modes) {
     if (!modes.phase.empty()) {
         return modes.phase;
     }
     throw std::invalid_argument("layer modes do not contain propagation phase storage");
 }
 
-Real state_flux_z(const Matrix& W, std::size_t c) {
+Real stateFluxZ(const Matrix& W, std::size_t c) {
     if (W.rows() % 4 != 0 || c >= W.cols()) {
         throw std::invalid_argument("flux calculation expects a 4N state matrix and valid column");
     }
-    return state_flux_z_unchecked(W, c);
+    return stateFluxZUnchecked(W, c);
 }
 
-Real propagating_flux_weight(const LayerModes& modes, std::size_t column) {
-    const Real flux = std::abs(state_flux_z(modes.W, column));
+Real propagatingFluxWeight(const LayerModes& modes, std::size_t column) {
+    const Real flux = std::abs(stateFluxZ(modes.W, column));
     return flux > Real{1e-10} ? flux : Real{0.0};
 }
 
-Matrix propagation_matrix_block(const LayerModes& modes, std::size_t offset, std::size_t count) {
-    const auto& phase = propagation_phase(modes);
+Matrix propagationMatrixBlock(const LayerModes& modes, std::size_t offset, std::size_t count) {
+    const auto& phase = propagationPhase(modes);
     if (offset + count > phase.size()) {
         throw std::invalid_argument("propagation phase block is outside layer mode storage");
     }
@@ -929,184 +929,184 @@ Matrix propagation_matrix_block(const LayerModes& modes, std::size_t offset, std
     return out;
 }
 
-LayerModes compute_uniform_modes(
+LayerModes computeUniformModes(
     const Tensor3& eps,
     const Tensor3& mu,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um) {
+    Real thicknessUm,
+    Real wavelengthUm) {
     if (Kx.rows() != Kx.cols() || Ky.rows() != Ky.cols() || Kx.rows() != Ky.rows()) {
         throw std::invalid_argument("Kx and Ky must be square matrices with equal size");
     }
 
-    Complex eps_scalar{};
-    Complex mu_scalar{};
-    if (tensor_is_scalar(eps, &eps_scalar) && tensor_is_scalar(mu, &mu_scalar)) {
-        return isotropic_uniform_modes(
-            eps_scalar, mu_scalar, Kx, Ky, thickness_um, wavelength_um);
+    Complex epsScalar{};
+    Complex muScalar{};
+    if (tensorIsScalar(eps, &epsScalar) && tensorIsScalar(mu, &muScalar)) {
+        return isotropicUniformModes(
+            epsScalar, muScalar, Kx, Ky, thicknessUm, wavelengthUm);
     }
 
-    return anisotropic_uniform_modes(eps, mu, Kx, Ky, thickness_um, wavelength_um);
+    return anisotropicUniformModes(eps, mu, Kx, Ky, thicknessUm, wavelengthUm);
 }
 
-static LayerModes compute_isotropic_periodic_modes_impl(
+static LayerModes computeIsotropicPeriodicModesImpl(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um);
+    Real thicknessUm,
+    Real wavelengthUm);
 
-static LayerModes compute_anisotropic_tensor_periodic_modes_impl(
+static LayerModes computeAnisotropicTensorPeriodicModesImpl(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um);
+    Real thicknessUm,
+    Real wavelengthUm);
 
-LayerModes compute_periodic_modes(
+LayerModes computePeriodicModes(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um) {
+    Real thicknessUm,
+    Real wavelengthUm) {
     const std::size_t N = Kx.rows();
     std::optional<TensorFourierMatrices> completed;
-    if (!tensor_metadata_valid_for(tensors, N) ||
-        !tensors.metadata.factorization_complete) {
-        completed = completed_factorization_if_needed(tensors, N);
+    if (!tensorMetadataValidFor(tensors, N) ||
+        !tensors.metadata.factorizationComplete) {
+        completed = completedFactorizationIfNeeded(tensors, N);
     }
     const TensorFourierMatrices& effective = completed ? *completed : tensors;
-    const bool use_metadata = !completed &&
-        tensor_metadata_valid_for(effective, N) &&
-        effective.metadata.factorization_complete;
-    const bool scalar_epsilon = use_metadata
-        ? effective.metadata.scalar_epsilon_blocks
-        : tensor_epsilon_blocks_are_scalar_material(effective);
-    const bool common_scalar_mu = use_metadata
-        ? effective.metadata.common_scalar_mu_identity
-        : tensor_mu_blocks_are_common_scalar_identity(effective);
-    const bool diagonal_epsilon = use_metadata
-        ? effective.metadata.diagonal_epsilon_blocks
-        : diagonal_epsilon_blocks_support_reduced_modes(effective);
-    if (scalar_epsilon && common_scalar_mu && diagonal_epsilon) {
-        return compute_isotropic_periodic_modes_impl(
-            effective, Kx, Ky, thickness_um, wavelength_um);
+    const bool useMetadata = !completed &&
+        tensorMetadataValidFor(effective, N) &&
+        effective.metadata.factorizationComplete;
+    const bool scalarEpsilon = useMetadata
+        ? effective.metadata.scalarEpsilonBlocks
+        : tensorEpsilonBlocksAreScalarMaterial(effective);
+    const bool commonScalarMu = useMetadata
+        ? effective.metadata.commonScalarMuIdentity
+        : tensorMuBlocksAreCommonScalarIdentity(effective);
+    const bool diagonalEpsilon = useMetadata
+        ? effective.metadata.diagonalEpsilonBlocks
+        : diagonalEpsilonBlocksSupportReducedModes(effective);
+    if (scalarEpsilon && commonScalarMu && diagonalEpsilon) {
+        return computeIsotropicPeriodicModesImpl(
+            effective, Kx, Ky, thicknessUm, wavelengthUm);
     }
-    if (common_scalar_mu) {
-        const Complex mu_r = periodic_scalar_mu_from_tensor_blocks(effective, N);
-        if (auto reduced = compute_periodic_modes_in_plane_reduced(
-                effective, Kx, Ky, mu_r, thickness_um, wavelength_um)) {
+    if (commonScalarMu) {
+        const Complex muR = periodicScalarMuFromTensorBlocks(effective, N);
+        if (auto reduced = computePeriodicModesInPlaneReduced(
+                effective, Kx, Ky, muR, thicknessUm, wavelengthUm)) {
             return std::move(*reduced);
         }
     }
-    return compute_anisotropic_tensor_periodic_modes_impl(
-        effective, Kx, Ky, thickness_um, wavelength_um);
+    return computeAnisotropicTensorPeriodicModesImpl(
+        effective, Kx, Ky, thicknessUm, wavelengthUm);
 }
 
-static LayerModes compute_isotropic_periodic_modes_impl(
+static LayerModes computeIsotropicPeriodicModesImpl(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um) {
+    Real thicknessUm,
+    Real wavelengthUm) {
     const std::size_t N = Kx.rows();
     if (Kx.cols() != N || Ky.rows() != N || Ky.cols() != N) {
         throw std::invalid_argument("Kx and Ky must be square matrices with equal size");
     }
-    validate_tensor_block_size(tensors, N);
-    if (!tensor_metadata_valid_for(tensors, N) &&
-        !tensor_epsilon_blocks_are_scalar_material(tensors)) {
+    validateTensorBlockSize(tensors, N);
+    if (!tensorMetadataValidFor(tensors, N) &&
+        !tensorEpsilonBlocksAreScalarMaterial(tensors)) {
         throw std::invalid_argument(
             "isotropic periodic RCWA route requires scalar epsilon tensor blocks");
     }
-    const Complex mu_r = periodic_scalar_mu_from_tensor_blocks(tensors, N);
-    if (auto reduced = compute_periodic_modes_reduced(
-            tensors, Kx, Ky, mu_r, thickness_um, wavelength_um)) {
+    const Complex muR = periodicScalarMuFromTensorBlocks(tensors, N);
+    if (auto reduced = computePeriodicModesReduced(
+            tensors, Kx, Ky, muR, thicknessUm, wavelengthUm)) {
         return std::move(*reduced);
     }
     throw std::runtime_error("isotropic periodic RCWA route requires diagonal epsilon blocks");
 }
 
-static LayerModes compute_anisotropic_tensor_periodic_modes_impl(
+static LayerModes computeAnisotropicTensorPeriodicModesImpl(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
-    Real thickness_um,
-    Real wavelength_um) {
+    Real thicknessUm,
+    Real wavelengthUm) {
     const std::size_t N = Kx.rows();
     if (Kx.cols() != N || Ky.rows() != N || Ky.cols() != N) {
         throw std::invalid_argument("Kx and Ky must be square matrices with equal size");
     }
-    validate_tensor_block_size(tensors, N);
-    const auto kx = diagonal_entries(Kx);
-    const auto ky = diagonal_entries(Ky);
+    validateTensorBlockSize(tensors, N);
+    const auto kx = diagonalEntries(Kx);
+    const auto ky = diagonalEntries(Ky);
 
-    const Matrix& E11 = tensors.li_eps_q[0][0];
-    const Matrix& E12 = tensors.li_eps_q[0][1];
-    const Matrix& E13 = tensors.li_eps_q[0][2];
-    const Matrix& E21 = tensors.li_eps_q[1][0];
-    const Matrix& E22 = tensors.li_eps_q[1][1];
-    const Matrix& E23 = tensors.li_eps_q[1][2];
-    const Matrix& E31 = tensors.li_eps_q[2][0];
-    const Matrix& E32 = tensors.li_eps_q[2][1];
-    const Matrix& E33 = tensors.li_eps_q[2][2];
-    const Matrix& M11 = tensors.li_mu_q[0][0];
-    const Matrix& M12 = tensors.li_mu_q[0][1];
-    const Matrix& M13 = tensors.li_mu_q[0][2];
-    const Matrix& M21 = tensors.li_mu_q[1][0];
-    const Matrix& M22 = tensors.li_mu_q[1][1];
-    const Matrix& M23 = tensors.li_mu_q[1][2];
-    const Matrix& M31 = tensors.li_mu_q[2][0];
-    const Matrix& M32 = tensors.li_mu_q[2][1];
-    const Matrix& M33 = tensors.li_mu_q[2][2];
+    const Matrix& E11 = tensors.liEpsQ[0][0];
+    const Matrix& E12 = tensors.liEpsQ[0][1];
+    const Matrix& E13 = tensors.liEpsQ[0][2];
+    const Matrix& E21 = tensors.liEpsQ[1][0];
+    const Matrix& E22 = tensors.liEpsQ[1][1];
+    const Matrix& E23 = tensors.liEpsQ[1][2];
+    const Matrix& E31 = tensors.liEpsQ[2][0];
+    const Matrix& E32 = tensors.liEpsQ[2][1];
+    const Matrix& E33 = tensors.liEpsQ[2][2];
+    const Matrix& M11 = tensors.liMuQ[0][0];
+    const Matrix& M12 = tensors.liMuQ[0][1];
+    const Matrix& M13 = tensors.liMuQ[0][2];
+    const Matrix& M21 = tensors.liMuQ[1][0];
+    const Matrix& M22 = tensors.liMuQ[1][1];
+    const Matrix& M23 = tensors.liMuQ[1][2];
+    const Matrix& M31 = tensors.liMuQ[2][0];
+    const Matrix& M32 = tensors.liMuQ[2][1];
+    const Matrix& M33 = tensors.liMuQ[2][2];
 
-    Matrix computed_invE33;
-    const Matrix* invE33 = &tensors.li_eps_q_zz_inverse;
+    Matrix computedInvE33;
+    const Matrix* invE33 = &tensors.liEpsQZzInverse;
     if (invE33->empty()) {
-        computed_invE33 = inverse(E33);
-        invE33 = &computed_invE33;
+        computedInvE33 = inverse(E33);
+        invE33 = &computedInvE33;
     }
-    Matrix computed_invM33;
-    const Matrix* invM33 = &tensors.li_mu_q_zz_inverse;
+    Matrix computedInvM33;
+    const Matrix* invM33 = &tensors.liMuQZzInverse;
     if (invM33->empty()) {
-        computed_invM33 = inverse(M33);
-        invM33 = &computed_invM33;
+        computedInvM33 = inverse(M33);
+        invM33 = &computedInvM33;
     }
-    const Matrix kxInvE33 = left_scale_rows(kx, *invE33);
-    const Matrix kyInvE33 = left_scale_rows(ky, *invE33);
-    const Matrix kxInvM33 = left_scale_rows(kx, *invM33);
-    const Matrix kyInvM33 = left_scale_rows(ky, *invM33);
+    const Matrix kxInvE33 = leftScaleRows(kx, *invE33);
+    const Matrix kyInvE33 = leftScaleRows(ky, *invE33);
+    const Matrix kxInvM33 = leftScaleRows(kx, *invM33);
+    const Matrix kyInvM33 = leftScaleRows(ky, *invM33);
     const Matrix E23InvE33 = E23 * *invE33;
     const Matrix E13InvE33 = E13 * *invE33;
     const Matrix M23InvM33 = M23 * *invM33;
     const Matrix M13InvM33 = M13 * *invM33;
 
-    const Matrix A00 = -(kxInvE33 * E31) - right_scale_columns(M23InvM33, ky);
-    const Matrix A01 = -(kxInvE33 * E32) + right_scale_columns(M23InvM33, kx);
-    const Matrix A02 = right_scale_columns(kxInvE33, ky) + M21 - M23InvM33 * M31;
-    const Matrix A03 = -right_scale_columns(kxInvE33, kx) + M22 - M23InvM33 * M32;
+    const Matrix A00 = -(kxInvE33 * E31) - rightScaleColumns(M23InvM33, ky);
+    const Matrix A01 = -(kxInvE33 * E32) + rightScaleColumns(M23InvM33, kx);
+    const Matrix A02 = rightScaleColumns(kxInvE33, ky) + M21 - M23InvM33 * M31;
+    const Matrix A03 = -rightScaleColumns(kxInvE33, kx) + M22 - M23InvM33 * M32;
 
-    const Matrix A10 = -(kyInvE33 * E31) + right_scale_columns(M13InvM33, ky);
-    const Matrix A11 = -(kyInvE33 * E32) - right_scale_columns(M13InvM33, kx);
-    const Matrix A12 = right_scale_columns(kyInvE33, ky) - M11 + M13InvM33 * M31;
-    const Matrix A13 = -right_scale_columns(kyInvE33, kx) - M12 + M13InvM33 * M32;
+    const Matrix A10 = -(kyInvE33 * E31) + rightScaleColumns(M13InvM33, ky);
+    const Matrix A11 = -(kyInvE33 * E32) - rightScaleColumns(M13InvM33, kx);
+    const Matrix A12 = rightScaleColumns(kyInvE33, ky) - M11 + M13InvM33 * M31;
+    const Matrix A13 = -rightScaleColumns(kyInvE33, kx) - M12 + M13InvM33 * M32;
 
-    const Matrix A20 = -right_scale_columns(kxInvM33, ky) - E21 + E23InvE33 * E31;
-    const Matrix A21 = right_scale_columns(kxInvM33, kx) - E22 + E23InvE33 * E32;
-    const Matrix A22 = -(kxInvM33 * M31) - right_scale_columns(E23InvE33, ky);
-    const Matrix A23 = -(kxInvM33 * M32) + right_scale_columns(E23InvE33, kx);
+    const Matrix A20 = -rightScaleColumns(kxInvM33, ky) - E21 + E23InvE33 * E31;
+    const Matrix A21 = rightScaleColumns(kxInvM33, kx) - E22 + E23InvE33 * E32;
+    const Matrix A22 = -(kxInvM33 * M31) - rightScaleColumns(E23InvE33, ky);
+    const Matrix A23 = -(kxInvM33 * M32) + rightScaleColumns(E23InvE33, kx);
 
-    const Matrix A30 = -right_scale_columns(kyInvM33, ky) + E11 - E13InvE33 * E31;
-    const Matrix A31 = right_scale_columns(kyInvM33, kx) + E12 - E13InvE33 * E32;
-    const Matrix A32 = -(kyInvM33 * M31) + right_scale_columns(E13InvE33, ky);
-    const Matrix A33 = -(kyInvM33 * M32) - right_scale_columns(E13InvE33, kx);
+    const Matrix A30 = -rightScaleColumns(kyInvM33, ky) + E11 - E13InvE33 * E31;
+    const Matrix A31 = rightScaleColumns(kyInvM33, kx) + E12 - E13InvE33 * E32;
+    const Matrix A32 = -(kyInvM33 * M31) + rightScaleColumns(E13InvE33, ky);
+    const Matrix A33 = -(kyInvM33 * M32) - rightScaleColumns(E13InvE33, kx);
 
     const Matrix A = block4(A00, A01, A02, A03,
                             A10, A11, A12, A13,
                             A20, A21, A22, A23,
                             A30, A31, A32, A33);
-    return modes_from_state_matrix(A, thickness_um, wavelength_um);
+    return modesFromStateMatrix(A, thicknessUm, wavelengthUm);
 }
 
 } // namespace rcwa

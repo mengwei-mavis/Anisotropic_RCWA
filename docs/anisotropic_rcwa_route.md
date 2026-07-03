@@ -1,4 +1,4 @@
-﻿# RCWA 实现路径与算法说明
+# RCWA 实现路径与算法说明
 
 本文档说明整个项目的实现路线、主要算法、源码模块职责和后续扩展位置。公开 API 的具体参数、返回字段和 Python 调用示例见 `docs/rcwa_api_reference.md`；内置图案结构见 `docs/builtin_pattern_structures.md`。
 
@@ -49,8 +49,8 @@ Python examples / C++ caller
 
 调用者可用两种方式设置谐波：
 
-- `set_harmonic_count(N, truncation)` 或 Python `Harmonics=N`：生成近似数量为 `N` 的保留级次。
-- `set_harmonic_orders(order_x, order_y, truncation)` 或 Python `Orders=(Nx, Ny)`：显式给出 `m/n` 方向阶数。
+- `setHarmonicCount(N, truncation)` 或 Python `Harmonics=N`：生成近似数量为 `N` 的保留级次。
+- `setHarmonicOrders(order_x, order_y, truncation)` 或 Python `Orders=(Nx, Ny)`：显式给出 `m/n` 方向阶数。
 
 截断方式：
 
@@ -59,7 +59,7 @@ Python examples / C++ caller
 
 `StackBuilder` 会推断所有周期层共享的 `period_x/period_y`。如果一个 stack 中出现多个不一致周期，`infer_stack_lattice()` 会抛错，而不是静默复用第一个周期。
 
-对每个 retained order，归一化横向波矢由 `make_kx_matrix()` 和 `make_ky_matrix()` 构造。概念上：
+对每个 retained order，归一化横向波矢由 `makeKxMatrix()` 和 `makeKyMatrix()` 构造。概念上：
 
 ```text
 kx_h = Re(n_inc) * sin(theta) * cos(phi) + m * lambda / period_x
@@ -70,23 +70,24 @@ ky_h = Re(n_inc) * sin(theta) * sin(phi) + n * lambda / period_y
 
 ## 材料路径
 
-实现位置：`src/rcwa/material.cpp`、`include/rcwa/material.hpp`、`bindings/rcwa_binding_utils.cpp`。
+实现位置：`src/rcwa/material.cpp`、`include/rcwa/material.hpp`、`bindings/rcwaBindingUtils.cpp`。
 
 C++ 材料支持：
 
 - `Material::constant(name, epsilon, mu)`
-- `Material::from_index(name, n)`
+- `Material::fromIndex(name, n)`
 - `Material::dispersive(name, fn)`
 - `Material::anisotropic(name, epsilon_tensor, mu_tensor)`
-- `Material::anisotropic_dispersive(name, fn)`
+- `Material::anisotropicDispersive(name, fn)`
 
 内置材料模型属于 C++ 后端，Python 绑定只负责把 Python dict 参数解析成后端参数结构。Python 绑定支持 scalar、`3 x 3` NumPy tensor、材料字典和内置材料模型。内置模型按计算模型分组：
 
 | 模型 | 路径 | 特点 |
 | --- | --- | --- |
-| `Air`, `Vacuum`, `Si`, `Ge` | `builtin_material_model()` | 固定 isotropic 材料。 |
+| `Air`, `Vacuum`, `Si`, `Ge` | `builtinMaterialModel()` | 固定 isotropic 材料。 |
 | `Drude` | `drude_epsilon()` | 金属 Drude 色散。 |
 | `WSM` | `wsm_epsilon_tensor()` | Weyl semimetal 张量色散，xz gyrotropy。 |
+| `BP` / `BlackPhosphorusDrude` | `black_phosphorus_epsilon_tensor()` | 黑磷二维各向异性 Drude 面电导率，换算为薄层介电张量。 |
 | `GrapheneKubo` | `graphene_kubo_epsilon()` | local Kubo conductivity 转等效 epsilon。 |
 | `InAsMagneto` | `inas_epsilon_tensor()` | y 方向磁化 InAs 张量。 |
 | `CdTeLorentzDrude` | `cdte_lorentz_drude_epsilon_tensor()` | 磁化 CdTe Lorentz-Drude 张量。 |
@@ -255,10 +256,10 @@ blocks 的情况。Pol/NVF 产生横向 off-diagonal blocks 时，后端会自�
 批量入口：
 
 ```text
-solve_spectrum_batch_only(wavelengths, polarizations, workers)
-solve_spectrum_batch_for_angles(theta_degs, phi_deg, wavelengths, polarizations, workers)
-solve_spectrum_batch_totals_only(...)
-solve_spectrum_batch_totals_for_angles(...)
+solveSpectrumBatchOnly(wavelengths, polarizations, workers)
+solveSpectrumBatchForAngles(theta_degs, phi_deg, wavelengths, polarizations, workers)
+solveSpectrumBatchTotalsOnly(...)
+solveSpectrumBatchTotalsForAngles(...)
 ```
 
 结果排序：
@@ -275,7 +276,7 @@ angle-major -> wavelength-major -> polarization-major
 - cached flat jobs：多 worker 时先并行预取每个 wavelength 的 periodic tensor cache，再并行求解 flat jobs。
 - wavelength-grouped jobs：当多角度并且存在可缓存周期层时，按 wavelength 分组。这样同一波长下多个角度可共享 patterned layer Fourier cache。
 
-`run_indexed_jobs()` 用 `std::thread` 做简单 work queue，并捕获第一个异常后在主线程重新抛出。
+`runIndexedJobs()` 用 `std::thread` 做简单 work queue，并捕获第一个异常后在主线程重新抛出。
 
 圆偏振和 pair 批量入口使用同一套 S-matrix 光谱核心：
 
@@ -290,8 +291,8 @@ RCP = (TE - i TM) / sqrt(2)
 `compute_stack_efficiencies_impl()` 中按复振幅相干叠加，再做反射/透射功率求和。
 
 `AnglePolarizationPlan` 服务
-`solve_spectrum_batch_for_angle_polarizations()` 和
-`solve_spectrum_batch_totals_for_angle_polarizations()`。它先按完全相同的
+`solveSpectrumBatchForAnglePolarizations()` 和
+`solveSpectrumBatchTotalsForAnglePolarizations()`。它先按完全相同的
 `theta_deg` 分组，每个角度组只保留该角度真正需要的 polarization 列表。输出顺序仍按
 调用者传入的 request-major、wavelength-major 写回；重复角度和重复 polarization
 请求会复用同一份结果。对于 LCP/RCP 半角扫描，这能避免把 `theta=0` 或其他共享角度拆成
@@ -303,7 +304,7 @@ RCP = (TE - i TM) / sqrt(2)
 
 近场和远场是分离入口。光谱只需要 S-matrix；场图才会额外求层内振幅和空间场。
 
-`RcwaSolver::solve_field_plane()` 的流程：
+`RcwaSolver::solveFieldPlane()` 的流程：
 
 1. 验证 `FieldPlaneRequest`。
 2. 用 `StackBuilder` 准备同一 stack。
@@ -324,7 +325,7 @@ F(x, y, z) = sum_h F_h(z) * exp(i * (kx_h * x + ky_h * y) * 2*pi/lambda)
 
 ## Python 绑定实现路径
 
-实现位置：`bindings/rcwa_simulation.cpp`。
+实现位置：`bindings/rcwaSimulation.cpp`。
 
 Python `Simulation` 保存：
 
@@ -377,7 +378,7 @@ NumPy 输出由 `make_structured_array()` 和 dtype 字段手动组装。谱输�
 
 ## 回归测试覆盖
 
-实现位置：`tests/rcwa_tests.cpp`。
+实现位置：`tests/rcwaTests.cpp`。
 
 测试覆盖：
 
@@ -399,7 +400,7 @@ NumPy 输出由 `make_structured_array()` 和 dtype 字段手动组装。谱输�
 修改算法后至少运行：
 
 ```powershell
-cmake --build build --config Release --target rcwa_tests rcwa_cpp
+cmake --build build --config Release --target rcwaTests rcwa_cpp
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -408,14 +409,14 @@ ctest --test-dir build -C Release --output-on-failure
 ### 添加新的材料模型
 
 1. 在 `include/rcwa/material.hpp` 添加参数结构或复用现有结构。
-2. 在 `src/rcwa/material.cpp` 添加识别函数、默认参数、公式函数和 `builtin_material_model()` overload。
-3. 在 `bindings/rcwa_binding_utils.cpp` 添加参数字典解析别名。
+2. 在 `src/rcwa/material.cpp` 添加识别函数、默认参数、公式函数和 `builtinMaterialModel()` overload。
+3. 在 `bindings/rcwaBindingUtils.cpp` 添加参数字典解析别名。
 4. 在 `docs/rcwa_api_reference.md` 更新模型名、参数和单位。
 5. 添加一个小测试或示例，确认模型能随 wavelength 更新。
 
 ### 添加新的图案快捷接口
 
-1. 如果底层可用 circle/rectangle/polygon 表示，优先只在 `bindings/rcwa_simulation.cpp` 添加 `SetRegion...` 方法，把几何转换为已有 region。
+1. 如果底层可用 circle/rectangle/polygon 表示，优先只在 `bindings/rcwaSimulation.cpp` 添加 `SetRegion...` 方法，把几何转换为已有 region。
 2. 如果需要新的 analytic Fourier route，再修改 `src/rcwa/pattern.cpp`。
 3. 更新 `docs/builtin_pattern_structures.md`。
 4. 添加 gallery 绘图或最小谱测试。
@@ -424,7 +425,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 1. 在 `LayerSpec` variant 中加入新类型。
 2. 更新 `infer_stack_lattice()`、`tensor_matrices_for_layer()`、`compute_layer_modes()`、`finite_layer_thicknesses()`。
-3. 如果 Python 也需要支持，在 `bindings/rcwa_simulation.cpp` 增加 layer 描述和转换。
+3. 如果 Python 也需要支持，在 `bindings/rcwaSimulation.cpp` 增加 layer 描述和转换。
 4. 添加 C++ 回归测试和 API 文档。
 
 ### 修改 S 矩阵或本征模式算法

@@ -40,7 +40,7 @@ struct Tensor3 {
     }
 };
 
-inline bool tensor_is_scalar(const Tensor3& tensor,
+inline bool tensorIsScalar(const Tensor3& tensor,
                              Complex* value = nullptr,
                              Real tol =
 #ifdef RCWA_SINGLE_PRECISION
@@ -64,8 +64,8 @@ inline bool tensor_is_scalar(const Tensor3& tensor,
     return true;
 }
 
-using DispersionFn = std::function<std::pair<Complex, Complex>(Real wavelength_um)>;
-using TensorDispersionFn = std::function<std::pair<Tensor3, Tensor3>(Real wavelength_um)>;
+using DispersionFn = std::function<std::pair<Complex, Complex>(Real wavelengthUm)>;
+using TensorDispersionFn = std::function<std::pair<Tensor3, Tensor3>(Real wavelengthUm)>;
 
 class Material {
 public:
@@ -75,7 +75,7 @@ public:
                              Complex epsilon,
                              Complex mu = {1.0, 0.0});
 
-    static Material from_index(std::string name, Complex n_complex);
+    static Material fromIndex(std::string name, Complex nComplex);
 
     static Material dispersive(std::string name, DispersionFn fn);
 
@@ -83,21 +83,21 @@ public:
                                 Tensor3 epsilon,
                                 Tensor3 mu = Tensor3::isotropic({1.0, 0.0}));
 
-    static Material anisotropic_dispersive(std::string name, TensorDispersionFn fn);
+    static Material anisotropicDispersive(std::string name, TensorDispersionFn fn);
 
     static Material vacuum() { return constant("vacuum", {1.0, 0.0}); }
 
     static Material air() { return constant("Air", {1.0, 0.0}); }
 
-    [[nodiscard]] const std::string& name() const noexcept { return name_; }
-    [[nodiscard]] Complex epsilon(Real wavelength_um = 1.0) const;
-    [[nodiscard]] Complex mu(Real wavelength_um = 1.0) const;
-    [[nodiscard]] std::pair<Tensor3, Tensor3> tensors(Real wavelength_um = 1.0) const;
-    [[nodiscard]] Tensor3 epsilon_tensor(Real wavelength_um = 1.0) const;
-    [[nodiscard]] Tensor3 mu_tensor(Real wavelength_um = 1.0) const;
-    [[nodiscard]] Complex refractive_index(Real wavelength_um = 1.0) const;
-    [[nodiscard]] bool is_dispersive() const noexcept {
-        return static_cast<bool>(dispersion_) || static_cast<bool>(tensor_dispersion_);
+    [[nodiscard]] const std::string& name() const noexcept { return mName; }
+    [[nodiscard]] Complex epsilon(Real wavelengthUm = 1.0) const;
+    [[nodiscard]] Complex mu(Real wavelengthUm = 1.0) const;
+    [[nodiscard]] std::pair<Tensor3, Tensor3> tensors(Real wavelengthUm = 1.0) const;
+    [[nodiscard]] Tensor3 epsilonTensor(Real wavelengthUm = 1.0) const;
+    [[nodiscard]] Tensor3 muTensor(Real wavelengthUm = 1.0) const;
+    [[nodiscard]] Complex refractiveIndex(Real wavelengthUm = 1.0) const;
+    [[nodiscard]] bool isDispersive() const noexcept {
+        return static_cast<bool>(mDispersion) || static_cast<bool>(mTensorDispersion);
     }
 
 private:
@@ -108,100 +108,114 @@ private:
     Material(std::string n, Tensor3 e, Tensor3 m);
     Material(std::string n, TensorDispersionFn fn);
 
-    std::string name_{"unnamed"};
-    Complex eps_{1.0, 0.0};
-    Complex mu_{1.0, 0.0};
-    DispersionFn dispersion_{};
-    Tensor3 eps_tensor_{Tensor3::isotropic({1.0, 0.0})};
-    Tensor3 mu_tensor_{Tensor3::isotropic({1.0, 0.0})};
-    TensorDispersionFn tensor_dispersion_{};
-    std::shared_ptr<TensorCache> tensor_cache_{};
-    bool tensor_material_{false};
+    std::string mName{"unnamed"};
+    Complex mEps{1.0, 0.0};
+    Complex mMu{1.0, 0.0};
+    DispersionFn mDispersion{};
+    Tensor3 mEpsTensor{Tensor3::isotropic({1.0, 0.0})};
+    Tensor3 mMuTensor{Tensor3::isotropic({1.0, 0.0})};
+    TensorDispersionFn mTensorDispersion{};
+    std::shared_ptr<TensorCache> mTensorCache{};
+    bool mTensorMaterial{false};
 };
 
 struct GrapheneModelParameters {
-    Real fermi_energy_ev = std::numeric_limits<Real>::quiet_NaN();
-    Real temperature_k = 300.0;
-    Real relaxation_time_s = 0.5e-12;
-    Real thickness_m = 0.34e-9;
+    Real fermiEnergyEv = std::numeric_limits<Real>::quiet_NaN();
+    Real temperatureK = 300.0;
+    Real relaxationTimeS = 0.5e-12;
+    Real thicknessM = 0.34e-9;
 };
 
 struct DrudeModelParameters {
-    Real eps_inf = 1.0;
-    Real plasma_frequency_rad_s = std::numeric_limits<Real>::quiet_NaN();
-    Real damping_rate_rad_s = std::numeric_limits<Real>::quiet_NaN();
+    Real epsInf = 1.0;
+    Real plasmaFrequencyRadS = std::numeric_limits<Real>::quiet_NaN();
+    Real dampingRateRadS = std::numeric_limits<Real>::quiet_NaN();
 };
 
 struct WsmModelParameters {
-    Real node_separation_m_inv = 2.0e9;
-    Real fermi_velocity_m_s = 0.83e5;
-    Real cutoff_xi = 3.0;
-    Real background_epsilon = 6.2;
-    Real temperature_k = 300.0;
+    Real nodeSeparationMInv = 2.0e9;
+    Real fermiVelocityMS = 0.83e5;
+    Real cutoffXi = 3.0;
+    Real backgroundEpsilon = 6.2;
+    Real temperatureK = 300.0;
     Real degeneracy = 2.0;
-    Real relaxation_time_s = 1000.0e-15;
-    Real fermi_energy_ev = 0.15;
+    Real relaxationTimeS = 1000.0e-15;
+    Real fermiEnergyEv = 0.15;
+};
+
+struct BlackPhosphorusModelParameters {
+    Real carrierDensityCm2 = 1.0e13;
+    Real scatteringRateEv = 0.010;
+    Real thicknessM = 1.0e-9;
+    Real bandgapEv = 2.0;
+    Real latticeConstantM = 0.223e-9;
 };
 
 struct InAsMagnetoModelParameters {
-    Real magnetic_field_t = 0.0;
-    Real eps_inf = 12.37;
-    Real carrier_density_cm3 = 7.8e17;
-    Real effective_mass_ratio = 0.033;
-    Real damping_rate_rad_s = 1.55e11;
+    Real magneticFieldT = 0.0;
+    Real epsInf = 12.37;
+    Real carrierDensityCm3 = 7.8e17;
+    Real effectiveMassRatio = 0.033;
+    Real dampingRateRadS = 1.55e11;
 };
 
 struct CdTeLorentzDrudeModelParameters {
-    Real magnetic_field_t = 0.0;
-    Real eps_inf = 7.1;
-    Real carrier_density_cm3 = 3.0e17;
-    Real effective_mass_ratio = 0.09;
-    Real transverse_resonance_rad_s = 2.652e13;
-    Real damping_rate_rad_s = 1.24e12;
+    Real magneticFieldT = 0.0;
+    Real epsInf = 7.1;
+    Real carrierDensityCm3 = 3.0e17;
+    Real effectiveMassRatio = 0.09;
+    Real transverseResonanceRadS = 2.652e13;
+    Real dampingRateRadS = 1.24e12;
 };
 
 struct InSbLorentzDrudeModelParameters {
-    Real magnetic_field_t = 0.0;
-    Real eps_inf = 15.68;
-    Real carrier_density_cm3 = 5.8e17;
-    Real effective_mass_ratio = 0.014;
-    Real transverse_resonance_rad_s = 3.376e13;
-    Real damping_rate_rad_s = 2.017e12;
+    Real magneticFieldT = 0.0;
+    Real epsInf = 15.68;
+    Real carrierDensityCm3 = 5.8e17;
+    Real effectiveMassRatio = 0.014;
+    Real transverseResonanceRadS = 3.376e13;
+    Real dampingRateRadS = 2.017e12;
 };
 
-bool is_graphene_material_model(const std::string& model);
-bool is_drude_material_model(const std::string& model);
-bool is_wsm_material_model(const std::string& model);
-bool is_inas_magneto_material_model(const std::string& model);
-bool is_cdte_lorentz_drude_material_model(const std::string& model);
-bool is_insb_lorentz_drude_material_model(const std::string& model);
+bool isGrapheneMaterialModel(const std::string& model);
+bool isDrudeMaterialModel(const std::string& model);
+bool isWsmMaterialModel(const std::string& model);
+bool isBlackPhosphorusMaterialModel(const std::string& model);
+bool isInasMagnetoMaterialModel(const std::string& model);
+bool isCdteLorentzDrudeMaterialModel(const std::string& model);
+bool isInsbLorentzDrudeMaterialModel(const std::string& model);
 
-GrapheneModelParameters default_graphene_model_parameters(const std::string& model);
-DrudeModelParameters default_drude_model_parameters(const std::string& model);
-WsmModelParameters default_wsm_model_parameters(const std::string& model);
-InAsMagnetoModelParameters default_inas_magneto_model_parameters(const std::string& model);
-CdTeLorentzDrudeModelParameters default_cdte_lorentz_drude_model_parameters(
+GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model);
+DrudeModelParameters defaultDrudeModelParameters(const std::string& model);
+WsmModelParameters defaultWsmModelParameters(const std::string& model);
+BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
     const std::string& model);
-InSbLorentzDrudeModelParameters default_insb_lorentz_drude_model_parameters(
+InAsMagnetoModelParameters defaultInasMagnetoModelParameters(const std::string& model);
+CdTeLorentzDrudeModelParameters defaultCdteLorentzDrudeModelParameters(
+    const std::string& model);
+InSbLorentzDrudeModelParameters defaultInsbLorentzDrudeModelParameters(
     const std::string& model);
 
-Material builtin_material_model(const std::string& name, const std::string& model);
-Material builtin_material_model(const std::string& name,
+Material builtinMaterialModel(const std::string& name, const std::string& model);
+Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const GrapheneModelParameters& parameters);
-Material builtin_material_model(const std::string& name,
+Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const DrudeModelParameters& parameters);
-Material builtin_material_model(const std::string& name,
+Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const WsmModelParameters& parameters);
-Material builtin_material_model(const std::string& name,
+Material builtinMaterialModel(const std::string& name,
+                                const std::string& model,
+                                const BlackPhosphorusModelParameters& parameters);
+Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const InAsMagnetoModelParameters& parameters);
-Material builtin_material_model(const std::string& name,
+Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const CdTeLorentzDrudeModelParameters& parameters);
-Material builtin_material_model(const std::string& name,
+Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const InSbLorentzDrudeModelParameters& parameters);
 

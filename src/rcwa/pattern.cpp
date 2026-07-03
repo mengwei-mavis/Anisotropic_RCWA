@@ -17,13 +17,13 @@ namespace rcwa {
 
 namespace {
 
-void require_positive_finite(Real value, const char* name) {
+void requirePositiveFinite(Real value, const char* name) {
     if (!(value > Real{0.0}) || !std::isfinite(value)) {
         throw std::invalid_argument(std::string(name) + " must be positive and finite");
     }
 }
 
-int checked_vertex_count(int count, int multiplier = 1) {
+int checkedVertexCount(int count, int multiplier = 1) {
     if (count < 3 || count > 4096) {
         throw std::invalid_argument("polygon approximation vertex count must be in [3, 4096]");
     }
@@ -33,27 +33,27 @@ int checked_vertex_count(int count, int multiplier = 1) {
     return count;
 }
 
-Real polygon_signed_area(const std::vector<Vec2>& vertices) {
-    Real twice_area{};
+Real polygonSignedArea(const std::vector<Vec2>& vertices) {
+    Real twiceArea{};
     const std::size_t count = vertices.size();
     for (std::size_t i = 0; i < count; ++i) {
         const Vec2& a = vertices[i];
         const Vec2& b = vertices[(i + 1) % count];
-        twice_area += a.x * b.y - b.x * a.y;
+        twiceArea += a.x * b.y - b.x * a.y;
     }
-    return Real{0.5} * twice_area;
+    return Real{0.5} * twiceArea;
 }
 
-void validate_region(const PatternRegion& region) {
+void validateRegion(const PatternRegion& region) {
     switch (region.shape) {
     case PatternRegionShape::Circle:
-        if (!(region.radius_um >= 0.0) || !std::isfinite(region.radius_um)) {
+        if (!(region.radiusUm >= 0.0) || !std::isfinite(region.radiusUm)) {
             throw std::invalid_argument("pattern circle radius must be finite and non-negative");
         }
         break;
     case PatternRegionShape::Rectangle:
-        if (!(region.halfwidth_x_um >= 0.0) || !(region.halfwidth_y_um >= 0.0) ||
-            !std::isfinite(region.halfwidth_x_um) || !std::isfinite(region.halfwidth_y_um)) {
+        if (!(region.halfwidthXUm >= 0.0) || !(region.halfwidthYUm >= 0.0) ||
+            !std::isfinite(region.halfwidthXUm) || !std::isfinite(region.halfwidthYUm)) {
             throw std::invalid_argument("pattern rectangle halfwidths must be finite and non-negative");
         }
         break;
@@ -67,21 +67,21 @@ void validate_region(const PatternRegion& region) {
             }
         }
         {
-            Real min_x = region.vertices.front().x;
-            Real max_x = region.vertices.front().x;
-            Real min_y = region.vertices.front().y;
-            Real max_y = region.vertices.front().y;
+            Real minX = region.vertices.front().x;
+            Real maxX = region.vertices.front().x;
+            Real minY = region.vertices.front().y;
+            Real maxY = region.vertices.front().y;
             for (const auto& vertex : region.vertices) {
-                min_x = std::min(min_x, vertex.x);
-                max_x = std::max(max_x, vertex.x);
-                min_y = std::min(min_y, vertex.y);
-                max_y = std::max(max_y, vertex.y);
+                minX = std::min(minX, vertex.x);
+                maxX = std::max(maxX, vertex.x);
+                minY = std::min(minY, vertex.y);
+                maxY = std::max(maxY, vertex.y);
             }
-            const Real area = std::abs(polygon_signed_area(region.vertices));
-            const Real area_scale = std::max(
-                (max_x - min_x) * (max_y - min_y),
+            const Real area = std::abs(polygonSignedArea(region.vertices));
+            const Real areaScale = std::max(
+                (maxX - minX) * (maxY - minY),
                 std::numeric_limits<Real>::min());
-            if (area <= Real{64.0} * std::numeric_limits<Real>::epsilon() * area_scale) {
+            if (area <= Real{64.0} * std::numeric_limits<Real>::epsilon() * areaScale) {
                 throw std::invalid_argument("pattern polygon area must be non-zero");
             }
         }
@@ -89,22 +89,22 @@ void validate_region(const PatternRegion& region) {
     }
 }
 
-bool inside_circle(const PatternRegion& region, Real x, Real y) {
+bool insideCircle(const PatternRegion& region, Real x, Real y) {
     const Real dx = x - region.center.x;
     const Real dy = y - region.center.y;
-    return dx * dx + dy * dy <= region.radius_um * region.radius_um;
+    return dx * dx + dy * dy <= region.radiusUm * region.radiusUm;
 }
 
-bool inside_rectangle(const PatternRegion& region, Real x, Real y) {
-    const Real theta = -deg_to_rad(region.angle_deg);
+bool insideRectangle(const PatternRegion& region, Real x, Real y) {
+    const Real theta = -degToRad(region.angleDeg);
     const Real dx = x - region.center.x;
     const Real dy = y - region.center.y;
     const Real xr = dx * std::cos(theta) - dy * std::sin(theta);
     const Real yr = dx * std::sin(theta) + dy * std::cos(theta);
-    return std::abs(xr) <= region.halfwidth_x_um && std::abs(yr) <= region.halfwidth_y_um;
+    return std::abs(xr) <= region.halfwidthXUm && std::abs(yr) <= region.halfwidthYUm;
 }
 
-bool inside_polygon(const PatternRegion& region, Real x, Real y) {
+bool insidePolygon(const PatternRegion& region, Real x, Real y) {
     bool inside = false;
     const std::size_t count = region.vertices.size();
     if (count < 3) {
@@ -122,7 +122,7 @@ bool inside_polygon(const PatternRegion& region, Real x, Real y) {
     return inside;
 }
 
-Real bessel_ratio_j1(Real x) {
+Real besselRatioJ1(Real x) {
     const Real ax = std::abs(x);
     if (ax < Real{1e-5}) {
         const Real x2 = x * x;
@@ -131,7 +131,7 @@ Real bessel_ratio_j1(Real x) {
     return Real{2.0} * std::cyl_bessel_j(Real{1.0}, x) / x;
 }
 
-Real sinc_unscaled(Real x) {
+Real sincUnscaled(Real x) {
     const Real ax = std::abs(x);
     if (ax < Real{1e-6}) {
         const Real x2 = x * x;
@@ -141,124 +141,124 @@ Real sinc_unscaled(Real x) {
     return std::sin(x) / x;
 }
 
-Complex disk_indicator_coefficient(int dm,
+Complex diskIndicatorCoefficient(int dm,
                                    int dn,
-                                   Real period_x_um,
-                                   Real period_y_um,
-                                   Real radius_um,
-                                   Real center_x_um,
-                                   Real center_y_um) {
-    const Real gx = two_pi * static_cast<Real>(dm) / period_x_um;
-    const Real gy = two_pi * static_cast<Real>(dn) / period_y_um;
-    const Real fill = pi * radius_um * radius_um / (period_x_um * period_y_um);
-    const Real argument = std::sqrt(gx * gx + gy * gy) * radius_um;
-    const Real ratio = bessel_ratio_j1(argument);
-    const Real phase = -(gx * center_x_um + gy * center_y_um);
+                                   Real periodXUm,
+                                   Real periodYUm,
+                                   Real radiusUm,
+                                   Real centerXUm,
+                                   Real centerYUm) {
+    const Real gx = twoPi * static_cast<Real>(dm) / periodXUm;
+    const Real gy = twoPi * static_cast<Real>(dn) / periodYUm;
+    const Real fill = pi * radiusUm * radiusUm / (periodXUm * periodYUm);
+    const Real argument = std::sqrt(gx * gx + gy * gy) * radiusUm;
+    const Real ratio = besselRatioJ1(argument);
+    const Real phase = -(gx * centerXUm + gy * centerYUm);
     return Complex{fill * ratio * std::cos(phase), fill * ratio * std::sin(phase)};
 }
 
-Complex rectangle_indicator_coefficient(int dm,
+Complex rectangleIndicatorCoefficient(int dm,
                                         int dn,
-                                        Real period_x_um,
-                                        Real period_y_um,
-                                        Real center_x_um,
-                                        Real center_y_um,
-                                        Real angle_deg,
-                                        Real halfwidth_x_um,
-                                        Real halfwidth_y_um) {
-    if (halfwidth_x_um < Real{0.0} || halfwidth_y_um < Real{0.0}) {
+                                        Real periodXUm,
+                                        Real periodYUm,
+                                        Real centerXUm,
+                                        Real centerYUm,
+                                        Real angleDeg,
+                                        Real halfwidthXUm,
+                                        Real halfwidthYUm) {
+    if (halfwidthXUm < Real{0.0} || halfwidthYUm < Real{0.0}) {
         throw std::invalid_argument("rectangle halfwidths must be non-negative");
     }
-    const Real gx = two_pi * static_cast<Real>(dm) / period_x_um;
-    const Real gy = two_pi * static_cast<Real>(dn) / period_y_um;
-    const Real angle = deg_to_rad(angle_deg);
+    const Real gx = twoPi * static_cast<Real>(dm) / periodXUm;
+    const Real gy = twoPi * static_cast<Real>(dn) / periodYUm;
+    const Real angle = degToRad(angleDeg);
     const Real ca = std::cos(angle);
     const Real sa = std::sin(angle);
-    const Real g_local_x = gx * ca + gy * sa;
-    const Real g_local_y = -gx * sa + gy * ca;
-    const Real fill = Real{4.0} * halfwidth_x_um * halfwidth_y_um / (period_x_um * period_y_um);
+    const Real gLocalX = gx * ca + gy * sa;
+    const Real gLocalY = -gx * sa + gy * ca;
+    const Real fill = Real{4.0} * halfwidthXUm * halfwidthYUm / (periodXUm * periodYUm);
     const Real window =
-        sinc_unscaled(g_local_x * halfwidth_x_um) *
-        sinc_unscaled(g_local_y * halfwidth_y_um);
-    const Real phase = -(gx * center_x_um + gy * center_y_um);
+        sincUnscaled(gLocalX * halfwidthXUm) *
+        sincUnscaled(gLocalY * halfwidthYUm);
+    const Real phase = -(gx * centerXUm + gy * centerYUm);
     return Complex{fill * window * std::cos(phase), fill * window * std::sin(phase)};
 }
 
-Complex polygon_indicator_coefficient(int dm,
+Complex polygonIndicatorCoefficient(int dm,
                                       int dn,
-                                      Real period_x_um,
-                                      Real period_y_um,
+                                      Real periodXUm,
+                                      Real periodYUm,
                                       const std::vector<Vec2>& vertices) {
     if (vertices.size() < 3) {
         return {};
     }
-    const Real cell_area = period_x_um * period_y_um;
-    const Real signed_area = polygon_signed_area(vertices);
-    if (std::abs(signed_area) <= Real{0.0}) {
+    const Real cellArea = periodXUm * periodYUm;
+    const Real signedArea = polygonSignedArea(vertices);
+    if (std::abs(signedArea) <= Real{0.0}) {
         return {};
     }
     if (dm == 0 && dn == 0) {
-        return {std::abs(signed_area) / cell_area, Real{0.0}};
+        return {std::abs(signedArea) / cellArea, Real{0.0}};
     }
 
-    const Real gx = two_pi * static_cast<Real>(dm) / period_x_um;
-    const Real gy = two_pi * static_cast<Real>(dn) / period_y_um;
+    const Real gx = twoPi * static_cast<Real>(dm) / periodXUm;
+    const Real gy = twoPi * static_cast<Real>(dn) / periodYUm;
     const Real g2 = gx * gx + gy * gy;
-    const bool reverse = signed_area < Real{0.0};
+    const bool reverse = signedArea < Real{0.0};
     const std::size_t count = vertices.size();
-    const auto vertex_at = [&](std::size_t i) -> const Vec2& {
+    const auto vertexAt = [&](std::size_t i) -> const Vec2& {
         return reverse ? vertices[count - 1 - i] : vertices[i];
     };
 
-    Complex boundary_sum{};
+    Complex boundarySum{};
     for (std::size_t i = 0; i < count; ++i) {
-        const Vec2& a = vertex_at(i);
-        const Vec2& b = vertex_at((i + 1) % count);
+        const Vec2& a = vertexAt(i);
+        const Vec2& b = vertexAt((i + 1) % count);
         const Real dx = b.x - a.x;
         const Real dy = b.y - a.y;
         const Real phase0 = gx * a.x + gy * a.y;
-        const Real phase_delta = gx * dx + gy * dy;
-        const Real phase = -(phase0 + Real{0.5} * phase_delta);
-        const Complex edge_average{
-            std::cos(phase) * sinc_unscaled(Real{0.5} * phase_delta),
-            std::sin(phase) * sinc_unscaled(Real{0.5} * phase_delta)};
-        boundary_sum += (gx * dy - gy * dx) * edge_average;
+        const Real phaseDelta = gx * dx + gy * dy;
+        const Real phase = -(phase0 + Real{0.5} * phaseDelta);
+        const Complex edgeAverage{
+            std::cos(phase) * sincUnscaled(Real{0.5} * phaseDelta),
+            std::sin(phase) * sincUnscaled(Real{0.5} * phaseDelta)};
+        boundarySum += (gx * dy - gy * dx) * edgeAverage;
     }
-    return (iu * boundary_sum) / Complex{g2 * cell_area, Real{0.0}};
+    return (iu * boundarySum) / Complex{g2 * cellArea, Real{0.0}};
 }
 
-Complex region_indicator_coefficient(int dm,
+Complex regionIndicatorCoefficient(int dm,
                                      int dn,
-                                     Real period_x_um,
-                                     Real period_y_um,
+                                     Real periodXUm,
+                                     Real periodYUm,
                                      const PatternRegion& region) {
     switch (region.shape) {
     case PatternRegionShape::Circle:
-        return disk_indicator_coefficient(
+        return diskIndicatorCoefficient(
             dm,
             dn,
-            period_x_um,
-            period_y_um,
-            region.radius_um,
+            periodXUm,
+            periodYUm,
+            region.radiusUm,
             region.center.x,
             region.center.y);
     case PatternRegionShape::Rectangle:
-        return rectangle_indicator_coefficient(
+        return rectangleIndicatorCoefficient(
             dm,
             dn,
-            period_x_um,
-            period_y_um,
+            periodXUm,
+            periodYUm,
             region.center.x,
             region.center.y,
-            region.angle_deg,
-            region.halfwidth_x_um,
-            region.halfwidth_y_um);
+            region.angleDeg,
+            region.halfwidthXUm,
+            region.halfwidthYUm);
     case PatternRegionShape::Polygon:
-        return polygon_indicator_coefficient(
+        return polygonIndicatorCoefficient(
             dm,
             dn,
-            period_x_um,
-            period_y_um,
+            periodXUm,
+            periodYUm,
             region.vertices);
     }
     return {};
@@ -268,7 +268,7 @@ Real cross(Vec2 a, Vec2 b, Vec2 c) {
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 }
 
-bool segments_have_proper_intersection(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
+bool segmentsHaveProperIntersection(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
     const Real scale = std::max({
         Real{1.0},
         std::abs(a.x), std::abs(a.y),
@@ -284,20 +284,20 @@ bool segments_have_proper_intersection(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
            ((o3 > tol && o4 < -tol) || (o3 < -tol && o4 > tol));
 }
 
-bool polygon_has_proper_self_intersection(const std::vector<Vec2>& vertices) {
+bool polygonHasProperSelfIntersection(const std::vector<Vec2>& vertices) {
     const std::size_t count = vertices.size();
     for (std::size_t i = 0; i < count; ++i) {
-        const std::size_t i_next = (i + 1) % count;
+        const std::size_t iNext = (i + 1) % count;
         for (std::size_t j = i + 1; j < count; ++j) {
-            const std::size_t j_next = (j + 1) % count;
-            if (i == j || i_next == j || j_next == i) {
+            const std::size_t jNext = (j + 1) % count;
+            if (i == j || iNext == j || jNext == i) {
                 continue;
             }
-            if (segments_have_proper_intersection(
+            if (segmentsHaveProperIntersection(
                     vertices[i],
-                    vertices[i_next],
+                    vertices[iNext],
                     vertices[j],
-                    vertices[j_next])) {
+                    vertices[jNext])) {
                 return true;
             }
         }
@@ -305,7 +305,7 @@ bool polygon_has_proper_self_intersection(const std::vector<Vec2>& vertices) {
     return false;
 }
 
-bool point_is_on_segment(Vec2 a, Vec2 b, Vec2 p) {
+bool pointIsOnSegment(Vec2 a, Vec2 b, Vec2 p) {
     const Real scale = std::max({
         Real{1.0},
         std::abs(a.x), std::abs(a.y),
@@ -319,13 +319,13 @@ bool point_is_on_segment(Vec2 a, Vec2 b, Vec2 p) {
            p.y >= std::min(a.y, b.y) - tol && p.y <= std::max(a.y, b.y) + tol;
 }
 
-bool point_inside_or_on_polygon(const std::vector<Vec2>& vertices, Vec2 point) {
+bool pointInsideOrOnPolygon(const std::vector<Vec2>& vertices, Vec2 point) {
     const std::size_t count = vertices.size();
     bool inside = false;
     for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
         const Vec2& a = vertices[i];
         const Vec2& b = vertices[j];
-        if (point_is_on_segment(a, b, point)) {
+        if (pointIsOnSegment(a, b, point)) {
             return true;
         }
         const bool crosses = ((a.y > point.y) != (b.y > point.y)) &&
@@ -337,42 +337,42 @@ bool point_inside_or_on_polygon(const std::vector<Vec2>& vertices, Vec2 point) {
     return inside;
 }
 
-bool polygons_touch_or_overlap(const std::vector<Vec2>& a, const std::vector<Vec2>& b) {
+bool polygonsTouchOrOverlap(const std::vector<Vec2>& a, const std::vector<Vec2>& b) {
     for (std::size_t ia = 0; ia < a.size(); ++ia) {
         const Vec2& a0 = a[ia];
         const Vec2& a1 = a[(ia + 1) % a.size()];
         for (std::size_t ib = 0; ib < b.size(); ++ib) {
             const Vec2& b0 = b[ib];
             const Vec2& b1 = b[(ib + 1) % b.size()];
-            if (segments_have_proper_intersection(a0, a1, b0, b1) ||
-                point_is_on_segment(a0, a1, b0) ||
-                point_is_on_segment(a0, a1, b1) ||
-                point_is_on_segment(b0, b1, a0) ||
-                point_is_on_segment(b0, b1, a1)) {
+            if (segmentsHaveProperIntersection(a0, a1, b0, b1) ||
+                pointIsOnSegment(a0, a1, b0) ||
+                pointIsOnSegment(a0, a1, b1) ||
+                pointIsOnSegment(b0, b1, a0) ||
+                pointIsOnSegment(b0, b1, a1)) {
                 return true;
             }
         }
     }
     for (const Vec2& vertex : a) {
-        if (point_inside_or_on_polygon(b, vertex)) {
+        if (pointInsideOrOnPolygon(b, vertex)) {
             return true;
         }
     }
     for (const Vec2& vertex : b) {
-        if (point_inside_or_on_polygon(a, vertex)) {
+        if (pointInsideOrOnPolygon(a, vertex)) {
             return true;
         }
     }
     return false;
 }
 
-std::size_t local_coeff_index_2d(int p, int q, int coeff_count_x, int coeff_count_y) {
-    const int span_x = (coeff_count_x - 1) / 2;
-    const int span_y = (coeff_count_y - 1) / 2;
-    return static_cast<std::size_t>((q + span_y) * coeff_count_x + (p + span_x));
+std::size_t localCoeffIndex2d(int p, int q, int coeffCountX, int coeffCountY) {
+    const int spanX = (coeffCountX - 1) / 2;
+    const int spanY = (coeffCountY - 1) / 2;
+    return static_cast<std::size_t>((q + spanY) * coeffCountX + (p + spanX));
 }
 
-Matrix scalar_identity_matrix(Complex value, std::size_t n) {
+Matrix scalarIdentityMatrix(Complex value, std::size_t n) {
     Matrix out(n, n);
     auto& data = out.data();
     for (std::size_t i = 0; i < n; ++i) {
@@ -381,69 +381,69 @@ Matrix scalar_identity_matrix(Complex value, std::size_t n) {
     return out;
 }
 
-bool complex_close(Complex a, Complex b, Real tol = Real{1e-12}) {
+bool complexClose(Complex a, Complex b, Real tol = Real{1e-12}) {
     const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
     return std::abs(a - b) <= tol * scale;
 }
 
-std::uint64_t hash_mix(std::uint64_t seed, std::uint64_t value) {
+std::uint64_t hashMix(std::uint64_t seed, std::uint64_t value) {
     seed ^= value + std::uint64_t{0x9e3779b97f4a7c15} + (seed << 6) + (seed >> 2);
     return seed;
 }
 
-std::uint64_t hash_real(Real value) {
+std::uint64_t hashReal(Real value) {
     std::uint64_t bits{};
     std::memcpy(&bits, &value, std::min(sizeof(bits), sizeof(value)));
     return bits;
 }
 
-std::uint64_t hash_int(std::uint64_t seed, std::uint64_t value) {
-    return hash_mix(seed, value);
+std::uint64_t hashInt(std::uint64_t seed, std::uint64_t value) {
+    return hashMix(seed, value);
 }
 
-std::uint64_t hash_real_value(std::uint64_t seed, Real value) {
-    return hash_mix(seed, hash_real(value));
+std::uint64_t hashRealValue(std::uint64_t seed, Real value) {
+    return hashMix(seed, hashReal(value));
 }
 
-std::uint64_t pattern_geometry_fingerprint(const PatternedLayer2D& layer,
-                                           int sample_count_x,
-                                           int sample_count_y,
-                                           int coeff_count_x,
-                                           int coeff_count_y) {
+std::uint64_t patternGeometryFingerprint(const PatternedLayer2D& layer,
+                                           int sampleCountX,
+                                           int sampleCountY,
+                                           int coeffCountX,
+                                           int coeffCountY) {
     std::uint64_t seed = std::uint64_t{1469598103934665603};
-    seed = hash_int(seed, static_cast<std::uint64_t>(sample_count_x));
-    seed = hash_int(seed, static_cast<std::uint64_t>(sample_count_y));
-    seed = hash_int(seed, static_cast<std::uint64_t>(coeff_count_x));
-    seed = hash_int(seed, static_cast<std::uint64_t>(coeff_count_y));
-    seed = hash_real_value(seed, layer.period_x_um);
-    seed = hash_real_value(seed, layer.period_y_um);
-    seed = hash_int(seed, static_cast<std::uint64_t>(layer.regions.size()));
+    seed = hashInt(seed, static_cast<std::uint64_t>(sampleCountX));
+    seed = hashInt(seed, static_cast<std::uint64_t>(sampleCountY));
+    seed = hashInt(seed, static_cast<std::uint64_t>(coeffCountX));
+    seed = hashInt(seed, static_cast<std::uint64_t>(coeffCountY));
+    seed = hashRealValue(seed, layer.periodXUm);
+    seed = hashRealValue(seed, layer.periodYUm);
+    seed = hashInt(seed, static_cast<std::uint64_t>(layer.regions.size()));
     for (const auto& region : layer.regions) {
-        seed = hash_int(seed, static_cast<std::uint64_t>(region.shape));
-        seed = hash_real_value(seed, region.center.x);
-        seed = hash_real_value(seed, region.center.y);
-        seed = hash_real_value(seed, region.angle_deg);
-        seed = hash_real_value(seed, region.radius_um);
-        seed = hash_real_value(seed, region.halfwidth_x_um);
-        seed = hash_real_value(seed, region.halfwidth_y_um);
-        seed = hash_int(seed, static_cast<std::uint64_t>(region.vertices.size()));
+        seed = hashInt(seed, static_cast<std::uint64_t>(region.shape));
+        seed = hashRealValue(seed, region.center.x);
+        seed = hashRealValue(seed, region.center.y);
+        seed = hashRealValue(seed, region.angleDeg);
+        seed = hashRealValue(seed, region.radiusUm);
+        seed = hashRealValue(seed, region.halfwidthXUm);
+        seed = hashRealValue(seed, region.halfwidthYUm);
+        seed = hashInt(seed, static_cast<std::uint64_t>(region.vertices.size()));
         for (const auto& vertex : region.vertices) {
-            seed = hash_real_value(seed, vertex.x);
-            seed = hash_real_value(seed, vertex.y);
+            seed = hashRealValue(seed, vertex.x);
+            seed = hashRealValue(seed, vertex.y);
         }
     }
     return seed;
 }
 
-int patterned_coeff_count_x(const HarmonicBasis& basis) {
-    return 4 * basis.order_x + 1;
+int patternedCoeffCountX(const HarmonicBasis& basis) {
+    return 4 * basis.orderX + 1;
 }
 
-int patterned_coeff_count_y(const HarmonicBasis& basis) {
-    return 4 * basis.order_y + 1;
+int patternedCoeffCountY(const HarmonicBasis& basis) {
+    return 4 * basis.orderY + 1;
 }
 
-Complex reciprocal_scalar_value(Complex value, const char* context) {
+Complex reciprocalScalarValue(Complex value, const char* context) {
     if (std::abs(value) == Real{0.0}) {
         throw std::runtime_error(std::string(context) + " scalar value is singular");
     }
@@ -451,21 +451,21 @@ Complex reciprocal_scalar_value(Complex value, const char* context) {
 }
 
 template <typename CoeffFn>
-Matrix scalar_convolution_from_coefficients(const HarmonicBasis& basis, CoeffFn&& coeff_fn) {
-    const int coeff_count_x = 4 * basis.order_x + 1;
-    const int coeff_count_y = 4 * basis.order_y + 1;
-    const int span_x = (coeff_count_x - 1) / 2;
-    const int span_y = (coeff_count_y - 1) / 2;
+Matrix scalarConvolutionFromCoefficients(const HarmonicBasis& basis, CoeffFn&& coeffFn) {
+    const int coeffCountX = 4 * basis.orderX + 1;
+    const int coeffCountY = 4 * basis.orderY + 1;
+    const int spanX = (coeffCountX - 1) / 2;
+    const int spanY = (coeffCountY - 1) / 2;
     std::vector<Complex> coeffs(
-        static_cast<std::size_t>(coeff_count_x * coeff_count_y),
+        static_cast<std::size_t>(coeffCountX * coeffCountY),
         Complex{});
-    for (int q = -span_y; q <= span_y; ++q) {
-        for (int p = -span_x; p <= span_x; ++p) {
-            coeffs[local_coeff_index_2d(p, q, coeff_count_x, coeff_count_y)] =
-                coeff_fn(p, q);
+    for (int q = -spanY; q <= spanY; ++q) {
+        for (int p = -spanX; p <= spanX; ++p) {
+            coeffs[localCoeffIndex2d(p, q, coeffCountX, coeffCountY)] =
+                coeffFn(p, q);
         }
     }
-    return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
+    return convMatrix2d(coeffs, coeffCountX, coeffCountY, basis);
 }
 
 struct ScalarRegionValue {
@@ -480,11 +480,11 @@ struct ScalarRegionDelta {
 
 struct TensorRegionDelta {
     const PatternRegion* region{};
-    Tensor3 eps_delta{};
-    Tensor3 mu_delta{};
+    Tensor3 epsDelta{};
+    Tensor3 muDelta{};
 };
 
-Tensor3 tensor_difference(const Tensor3& a, const Tensor3& b) {
+Tensor3 tensorDifference(const Tensor3& a, const Tensor3& b) {
     Tensor3 out;
     for (std::size_t i = 0; i < out.v.size(); ++i) {
         out.v[i] = a.v[i] - b.v[i];
@@ -492,161 +492,161 @@ Tensor3 tensor_difference(const Tensor3& a, const Tensor3& b) {
     return out;
 }
 
-void add_tensor_in_place(Tensor3& a, const Tensor3& b) {
+void addTensorInPlace(Tensor3& a, const Tensor3& b) {
     for (std::size_t i = 0; i < a.v.size(); ++i) {
         a.v[i] += b.v[i];
     }
 }
 
-Matrix scalar_region_deltas_convolution(const HarmonicBasis& basis,
-                                        Real period_x_um,
-                                        Real period_y_um,
+Matrix scalarRegionDeltasConvolution(const HarmonicBasis& basis,
+                                        Real periodXUm,
+                                        Real periodYUm,
                                         const std::vector<ScalarRegionDelta>& terms,
                                         Complex background) {
-    const int coeff_count_x = 4 * basis.order_x + 1;
-    const int coeff_count_y = 4 * basis.order_y + 1;
-    const int span_x = (coeff_count_x - 1) / 2;
-    const int span_y = (coeff_count_y - 1) / 2;
+    const int coeffCountX = 4 * basis.orderX + 1;
+    const int coeffCountY = 4 * basis.orderY + 1;
+    const int spanX = (coeffCountX - 1) / 2;
+    const int spanY = (coeffCountY - 1) / 2;
     std::vector<Complex> coeffs(
-        static_cast<std::size_t>(coeff_count_x * coeff_count_y),
+        static_cast<std::size_t>(coeffCountX * coeffCountY),
         Complex{});
-    for (int q = -span_y; q <= span_y; ++q) {
-        for (int p = -span_x; p <= span_x; ++p) {
+    for (int q = -spanY; q <= spanY; ++q) {
+        for (int p = -spanX; p <= spanX; ++p) {
             Complex value = (p == 0 && q == 0) ? background : Complex{};
             for (const auto& term : terms) {
-                value += term.delta * region_indicator_coefficient(
+                value += term.delta * regionIndicatorCoefficient(
                     p,
                     q,
-                    period_x_um,
-                    period_y_um,
+                    periodXUm,
+                    periodYUm,
                     *term.region);
             }
-            coeffs[local_coeff_index_2d(p, q, coeff_count_x, coeff_count_y)] = value;
+            coeffs[localCoeffIndex2d(p, q, coeffCountX, coeffCountY)] = value;
         }
     }
-    return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
+    return convMatrix2d(coeffs, coeffCountX, coeffCountY, basis);
 }
 
-Matrix tensor_region_deltas_component_convolution(const HarmonicBasis& basis,
-                                                  Real period_x_um,
-                                                  Real period_y_um,
+Matrix tensorRegionDeltasComponentConvolution(const HarmonicBasis& basis,
+                                                  Real periodXUm,
+                                                  Real periodYUm,
                                                   const std::vector<TensorRegionDelta>& terms,
                                                   const Tensor3& background,
                                                   std::size_t row,
                                                   std::size_t col,
-                                                  bool epsilon_component) {
-    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+                                                  bool epsilonComponent) {
+    return scalarConvolutionFromCoefficients(basis, [&](int dm, int dn) {
         Complex value = (dm == 0 && dn == 0) ? background(row, col) : Complex{};
         for (const auto& term : terms) {
-            const Tensor3& delta = epsilon_component ? term.eps_delta : term.mu_delta;
-            value += delta(row, col) * region_indicator_coefficient(
+            const Tensor3& delta = epsilonComponent ? term.epsDelta : term.muDelta;
+            value += delta(row, col) * regionIndicatorCoefficient(
                 dm,
                 dn,
-                period_x_um,
-                period_y_um,
+                periodXUm,
+                periodYUm,
                 *term.region);
         }
         return value;
     });
 }
 
-void fill_direct_tensor_factorization(TensorFourierMatrices& tensors) {
-    tensors.li_eps_q = tensors.eps;
-    tensors.li_mu_q = tensors.mu;
-    tensors.li_eps_q_zz_inverse = inverse(tensors.li_eps_q[2][2]);
-    tensors.li_mu_q_zz_inverse = inverse(tensors.li_mu_q[2][2]);
+void fillDirectTensorFactorization(TensorFourierMatrices& tensors) {
+    tensors.liEpsQ = tensors.eps;
+    tensors.liMuQ = tensors.mu;
+    tensors.liEpsQZzInverse = inverse(tensors.liEpsQ[2][2]);
+    tensors.liMuQZzInverse = inverse(tensors.liMuQ[2][2]);
 }
 
-TensorFourierMatrices tensor_region_deltas_tensors(const HarmonicBasis& basis,
-                                                   Real period_x_um,
-                                                   Real period_y_um,
-                                                   const Tensor3& eps_background,
-                                                   const Tensor3& mu_background,
+TensorFourierMatrices tensorRegionDeltasTensors(const HarmonicBasis& basis,
+                                                   Real periodXUm,
+                                                   Real periodYUm,
+                                                   const Tensor3& epsBackground,
+                                                   const Tensor3& muBackground,
                                                    const std::vector<TensorRegionDelta>& terms) {
     TensorFourierMatrices tensors;
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            tensors.eps[r][c] = tensor_region_deltas_component_convolution(
+            tensors.eps[r][c] = tensorRegionDeltasComponentConvolution(
                 basis,
-                period_x_um,
-                period_y_um,
+                periodXUm,
+                periodYUm,
                 terms,
-                eps_background,
+                epsBackground,
                 r,
                 c,
                 true);
-            tensors.mu[r][c] = tensor_region_deltas_component_convolution(
+            tensors.mu[r][c] = tensorRegionDeltasComponentConvolution(
                 basis,
-                period_x_um,
-                period_y_um,
+                periodXUm,
+                periodYUm,
                 terms,
-                mu_background,
+                muBackground,
                 r,
                 c,
                 false);
         }
     }
-    fill_direct_tensor_factorization(tensors);
+    fillDirectTensorFactorization(tensors);
     return tensors;
 }
 
-Matrix scalar_regions_convolution(const HarmonicBasis& basis,
-                                  Real period_x_um,
-                                  Real period_y_um,
+Matrix scalarRegionsConvolution(const HarmonicBasis& basis,
+                                  Real periodXUm,
+                                  Real periodYUm,
                                   const std::vector<ScalarRegionValue>& regions,
                                   Complex background) {
-    const int coeff_count_x = 4 * basis.order_x + 1;
-    const int coeff_count_y = 4 * basis.order_y + 1;
-    const int span_x = (coeff_count_x - 1) / 2;
-    const int span_y = (coeff_count_y - 1) / 2;
+    const int coeffCountX = 4 * basis.orderX + 1;
+    const int coeffCountY = 4 * basis.orderY + 1;
+    const int spanX = (coeffCountX - 1) / 2;
+    const int spanY = (coeffCountY - 1) / 2;
     std::vector<Complex> coeffs(
-        static_cast<std::size_t>(coeff_count_x * coeff_count_y),
+        static_cast<std::size_t>(coeffCountX * coeffCountY),
         Complex{});
-    for (int q = -span_y; q <= span_y; ++q) {
-        for (int p = -span_x; p <= span_x; ++p) {
+    for (int q = -spanY; q <= spanY; ++q) {
+        for (int p = -spanX; p <= spanX; ++p) {
             Complex value = (p == 0 && q == 0) ? background : Complex{};
             for (const auto& region : regions) {
-                value += (region.value - background) * region_indicator_coefficient(
+                value += (region.value - background) * regionIndicatorCoefficient(
                     p,
                     q,
-                    period_x_um,
-                    period_y_um,
+                    periodXUm,
+                    periodYUm,
                     *region.region);
             }
-            coeffs[local_coeff_index_2d(p, q, coeff_count_x, coeff_count_y)] = value;
+            coeffs[localCoeffIndex2d(p, q, coeffCountX, coeffCountY)] = value;
         }
     }
-    return conv_matrix_2d(coeffs, coeff_count_x, coeff_count_y, basis);
+    return convMatrix2d(coeffs, coeffCountX, coeffCountY, basis);
 }
 
-Matrix scalar_region_convolution(const HarmonicBasis& basis,
-                                 Real period_x_um,
-                                 Real period_y_um,
+Matrix scalarRegionConvolution(const HarmonicBasis& basis,
+                                 Real periodXUm,
+                                 Real periodYUm,
                                  const PatternRegion& region,
                                  Complex background,
                                  Complex inclusion) {
-    return scalar_regions_convolution(
+    return scalarRegionsConvolution(
         basis,
-        period_x_um,
-        period_y_um,
+        periodXUm,
+        periodYUm,
         std::vector<ScalarRegionValue>{{&region, inclusion}},
         background);
 }
 
-bool circle_is_inside_axis_aligned_rectangle(const PatternRegion& circle,
+bool circleIsInsideAxisAlignedRectangle(const PatternRegion& circle,
                                              const PatternRegion& rectangle) {
     if (rectangle.shape != PatternRegionShape::Rectangle ||
         circle.shape != PatternRegionShape::Circle ||
-        std::abs(rectangle.angle_deg) > Real{1e-12}) {
+        std::abs(rectangle.angleDeg) > Real{1e-12}) {
         return false;
     }
-    return std::abs(circle.center.x - rectangle.center.x) + circle.radius_um <=
-               rectangle.halfwidth_x_um + Real{1e-12} &&
-           std::abs(circle.center.y - rectangle.center.y) + circle.radius_um <=
-               rectangle.halfwidth_y_um + Real{1e-12};
+    return std::abs(circle.center.x - rectangle.center.x) + circle.radiusUm <=
+               rectangle.halfwidthXUm + Real{1e-12} &&
+           std::abs(circle.center.y - rectangle.center.y) + circle.radiusUm <=
+               rectangle.halfwidthYUm + Real{1e-12};
 }
 
-bool circle_is_inside_circle(const PatternRegion& inner,
+bool circleIsInsideCircle(const PatternRegion& inner,
                              const PatternRegion& outer) {
     if (inner.shape != PatternRegionShape::Circle ||
         outer.shape != PatternRegionShape::Circle) {
@@ -661,13 +661,13 @@ bool circle_is_inside_circle(const PatternRegion& inner,
         std::abs(inner.center.y),
         std::abs(outer.center.x),
         std::abs(outer.center.y),
-        inner.radius_um,
-        outer.radius_um});
-    return distance + inner.radius_um <= outer.radius_um + Real{1e-12} * scale;
+        inner.radiusUm,
+        outer.radiusUm});
+    return distance + inner.radiusUm <= outer.radiusUm + Real{1e-12} * scale;
 }
 
-bool point_is_inside_rectangle_with_tolerance(const PatternRegion& rectangle, Vec2 point) {
-    const Real theta = -deg_to_rad(rectangle.angle_deg);
+bool pointIsInsideRectangleWithTolerance(const PatternRegion& rectangle, Vec2 point) {
+    const Real theta = -degToRad(rectangle.angleDeg);
     const Real dx = point.x - rectangle.center.x;
     const Real dy = point.y - rectangle.center.y;
     const Real xr = dx * std::cos(theta) - dy * std::sin(theta);
@@ -676,34 +676,34 @@ bool point_is_inside_rectangle_with_tolerance(const PatternRegion& rectangle, Ve
         Real{1.0},
         std::abs(rectangle.center.x),
         std::abs(rectangle.center.y),
-        rectangle.halfwidth_x_um,
-        rectangle.halfwidth_y_um});
+        rectangle.halfwidthXUm,
+        rectangle.halfwidthYUm});
     const Real tol = Real{1e-12} * scale;
-    return std::abs(xr) <= rectangle.halfwidth_x_um + tol &&
-           std::abs(yr) <= rectangle.halfwidth_y_um + tol;
+    return std::abs(xr) <= rectangle.halfwidthXUm + tol &&
+           std::abs(yr) <= rectangle.halfwidthYUm + tol;
 }
 
-Vec2 rectangle_corner(const PatternRegion& rectangle, Real sx, Real sy) {
-    const Real theta = deg_to_rad(rectangle.angle_deg);
+Vec2 rectangleCorner(const PatternRegion& rectangle, Real sx, Real sy) {
+    const Real theta = degToRad(rectangle.angleDeg);
     const Real ca = std::cos(theta);
     const Real sa = std::sin(theta);
-    const Real local_x = sx * rectangle.halfwidth_x_um;
-    const Real local_y = sy * rectangle.halfwidth_y_um;
+    const Real localX = sx * rectangle.halfwidthXUm;
+    const Real localY = sy * rectangle.halfwidthYUm;
     return {
-        rectangle.center.x + local_x * ca - local_y * sa,
-        rectangle.center.y + local_x * sa + local_y * ca};
+        rectangle.center.x + localX * ca - localY * sa,
+        rectangle.center.y + localX * sa + localY * ca};
 }
 
-std::vector<Vec2> rectangle_vertices(const PatternRegion& rectangle) {
+std::vector<Vec2> rectangleVertices(const PatternRegion& rectangle) {
     return {
-        rectangle_corner(rectangle, Real{-1.0}, Real{-1.0}),
-        rectangle_corner(rectangle, Real{1.0}, Real{-1.0}),
-        rectangle_corner(rectangle, Real{1.0}, Real{1.0}),
-        rectangle_corner(rectangle, Real{-1.0}, Real{1.0}),
+        rectangleCorner(rectangle, Real{-1.0}, Real{-1.0}),
+        rectangleCorner(rectangle, Real{1.0}, Real{-1.0}),
+        rectangleCorner(rectangle, Real{1.0}, Real{1.0}),
+        rectangleCorner(rectangle, Real{-1.0}, Real{1.0}),
     };
 }
 
-Real point_segment_distance(Vec2 a, Vec2 b, Vec2 p) {
+Real pointSegmentDistance(Vec2 a, Vec2 b, Vec2 p) {
     const Real dx = b.x - a.x;
     const Real dy = b.y - a.y;
     const Real length2 = dx * dx + dy * dy;
@@ -717,9 +717,9 @@ Real point_segment_distance(Vec2 a, Vec2 b, Vec2 p) {
     return std::hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-std::vector<Vec2> region_boundary_vertices(const PatternRegion& region) {
+std::vector<Vec2> regionBoundaryVertices(const PatternRegion& region) {
     if (region.shape == PatternRegionShape::Rectangle) {
-        return rectangle_vertices(region);
+        return rectangleVertices(region);
     }
     if (region.shape == PatternRegionShape::Polygon) {
         return region.vertices;
@@ -727,35 +727,35 @@ std::vector<Vec2> region_boundary_vertices(const PatternRegion& region) {
     return {};
 }
 
-bool circle_touches_or_overlaps_polygon(const PatternRegion& circle,
+bool circleTouchesOrOverlapsPolygon(const PatternRegion& circle,
                                         const std::vector<Vec2>& vertices) {
     const Real scale = std::max({
         Real{1.0},
         std::abs(circle.center.x),
         std::abs(circle.center.y),
-        circle.radius_um});
+        circle.radiusUm});
     const Real tol = Real{1e-12} * scale;
-    if (point_inside_or_on_polygon(vertices, circle.center)) {
+    if (pointInsideOrOnPolygon(vertices, circle.center)) {
         return true;
     }
     for (const Vec2& vertex : vertices) {
         if (std::hypot(vertex.x - circle.center.x, vertex.y - circle.center.y) <=
-            circle.radius_um + tol) {
+            circle.radiusUm + tol) {
             return true;
         }
     }
     for (std::size_t i = 0; i < vertices.size(); ++i) {
-        if (point_segment_distance(
+        if (pointSegmentDistance(
                 vertices[i],
                 vertices[(i + 1) % vertices.size()],
-                circle.center) <= circle.radius_um + tol) {
+                circle.center) <= circle.radiusUm + tol) {
             return true;
         }
     }
     return false;
 }
 
-bool regions_touch_or_overlap(const PatternRegion& a, const PatternRegion& b) {
+bool regionsTouchOrOverlap(const PatternRegion& a, const PatternRegion& b) {
     if (a.shape == PatternRegionShape::Circle && b.shape == PatternRegionShape::Circle) {
         const Real scale = std::max({
             Real{1.0},
@@ -763,80 +763,80 @@ bool regions_touch_or_overlap(const PatternRegion& a, const PatternRegion& b) {
             std::abs(a.center.y),
             std::abs(b.center.x),
             std::abs(b.center.y),
-            a.radius_um,
-            b.radius_um});
+            a.radiusUm,
+            b.radiusUm});
         const Real tol = Real{1e-12} * scale;
         return std::hypot(a.center.x - b.center.x, a.center.y - b.center.y) <=
-               a.radius_um + b.radius_um + tol;
+               a.radiusUm + b.radiusUm + tol;
     }
     if (a.shape == PatternRegionShape::Circle) {
-        return circle_touches_or_overlaps_polygon(a, region_boundary_vertices(b));
+        return circleTouchesOrOverlapsPolygon(a, regionBoundaryVertices(b));
     }
     if (b.shape == PatternRegionShape::Circle) {
-        return circle_touches_or_overlaps_polygon(b, region_boundary_vertices(a));
+        return circleTouchesOrOverlapsPolygon(b, regionBoundaryVertices(a));
     }
-    return polygons_touch_or_overlap(region_boundary_vertices(a), region_boundary_vertices(b));
+    return polygonsTouchOrOverlap(regionBoundaryVertices(a), regionBoundaryVertices(b));
 }
 
-bool region_fits_periodic_cell(const PatternRegion& region,
-                               Real period_x_um,
-                               Real period_y_um) {
-    const Real tol = Real{1e-12} * std::max({Real{1.0}, period_x_um, period_y_um});
-    const Real x_min = -Real{0.5} * period_x_um;
-    const Real x_max = Real{0.5} * period_x_um;
-    const Real y_min = -Real{0.5} * period_y_um;
-    const Real y_max = Real{0.5} * period_y_um;
+bool regionFitsPeriodicCell(const PatternRegion& region,
+                               Real periodXUm,
+                               Real periodYUm) {
+    const Real tol = Real{1e-12} * std::max({Real{1.0}, periodXUm, periodYUm});
+    const Real xMin = -Real{0.5} * periodXUm;
+    const Real xMax = Real{0.5} * periodXUm;
+    const Real yMin = -Real{0.5} * periodYUm;
+    const Real yMax = Real{0.5} * periodYUm;
     if (region.shape == PatternRegionShape::Circle) {
-        return region.center.x - region.radius_um >= x_min - tol &&
-               region.center.x + region.radius_um <= x_max + tol &&
-               region.center.y - region.radius_um >= y_min - tol &&
-               region.center.y + region.radius_um <= y_max + tol;
+        return region.center.x - region.radiusUm >= xMin - tol &&
+               region.center.x + region.radiusUm <= xMax + tol &&
+               region.center.y - region.radiusUm >= yMin - tol &&
+               region.center.y + region.radiusUm <= yMax + tol;
     }
-    const std::vector<Vec2> vertices = region_boundary_vertices(region);
+    const std::vector<Vec2> vertices = regionBoundaryVertices(region);
     for (const auto& vertex : vertices) {
-        if (vertex.x < x_min - tol || vertex.x > x_max + tol ||
-            vertex.y < y_min - tol || vertex.y > y_max + tol) {
+        if (vertex.x < xMin - tol || vertex.x > xMax + tol ||
+            vertex.y < yMin - tol || vertex.y > yMax + tol) {
             return false;
         }
     }
     return true;
 }
 
-bool region_is_simple_for_analytic_union(const PatternRegion& region,
-                                         Real period_x_um,
-                                         Real period_y_um) {
-    if (!region_fits_periodic_cell(region, period_x_um, period_y_um)) {
+bool regionIsSimpleForAnalyticUnion(const PatternRegion& region,
+                                         Real periodXUm,
+                                         Real periodYUm) {
+    if (!regionFitsPeriodicCell(region, periodXUm, periodYUm)) {
         return false;
     }
     if (region.shape == PatternRegionShape::Polygon) {
-        return !polygon_has_proper_self_intersection(region.vertices);
+        return !polygonHasProperSelfIntersection(region.vertices);
     }
     return true;
 }
 
-bool all_regions_are_simple_for_analytic(const PatternedLayer2D& layer) {
+bool allRegionsAreSimpleForAnalytic(const PatternedLayer2D& layer) {
     for (const auto& region : layer.regions) {
-        if (!region_is_simple_for_analytic_union(
+        if (!regionIsSimpleForAnalyticUnion(
                 region,
-                layer.period_x_um,
-                layer.period_y_um)) {
+                layer.periodXUm,
+                layer.periodYUm)) {
             return false;
         }
     }
     return true;
 }
 
-bool can_use_disjoint_regions_analytic(const PatternedLayer2D& layer) {
+bool canUseDisjointRegionsAnalytic(const PatternedLayer2D& layer) {
     for (std::size_t i = 0; i < layer.regions.size(); ++i) {
         const PatternRegion& region = layer.regions[i];
-        if (!region_is_simple_for_analytic_union(
+        if (!regionIsSimpleForAnalyticUnion(
                 region,
-                layer.period_x_um,
-                layer.period_y_um)) {
+                layer.periodXUm,
+                layer.periodYUm)) {
             return false;
         }
         for (std::size_t j = 0; j < i; ++j) {
-            if (regions_touch_or_overlap(layer.regions[j], region)) {
+            if (regionsTouchOrOverlap(layer.regions[j], region)) {
                 return false;
             }
         }
@@ -844,12 +844,12 @@ bool can_use_disjoint_regions_analytic(const PatternedLayer2D& layer) {
     return true;
 }
 
-bool circle_is_inside_rectangle(const PatternRegion& circle, const PatternRegion& rectangle) {
+bool circleIsInsideRectangle(const PatternRegion& circle, const PatternRegion& rectangle) {
     if (circle.shape != PatternRegionShape::Circle ||
         rectangle.shape != PatternRegionShape::Rectangle) {
         return false;
     }
-    const Real theta = -deg_to_rad(rectangle.angle_deg);
+    const Real theta = -degToRad(rectangle.angleDeg);
     const Real dx = circle.center.x - rectangle.center.x;
     const Real dy = circle.center.y - rectangle.center.y;
     const Real xr = dx * std::cos(theta) - dy * std::sin(theta);
@@ -858,44 +858,44 @@ bool circle_is_inside_rectangle(const PatternRegion& circle, const PatternRegion
         Real{1.0},
         std::abs(rectangle.center.x),
         std::abs(rectangle.center.y),
-        rectangle.halfwidth_x_um,
-        rectangle.halfwidth_y_um,
-        circle.radius_um});
+        rectangle.halfwidthXUm,
+        rectangle.halfwidthYUm,
+        circle.radiusUm});
     const Real tol = Real{1e-12} * scale;
-    return std::abs(xr) + circle.radius_um <= rectangle.halfwidth_x_um + tol &&
-           std::abs(yr) + circle.radius_um <= rectangle.halfwidth_y_um + tol;
+    return std::abs(xr) + circle.radiusUm <= rectangle.halfwidthXUm + tol &&
+           std::abs(yr) + circle.radiusUm <= rectangle.halfwidthYUm + tol;
 }
 
-bool vertices_are_inside_circle(const std::vector<Vec2>& vertices, const PatternRegion& circle) {
+bool verticesAreInsideCircle(const std::vector<Vec2>& vertices, const PatternRegion& circle) {
     const Real scale = std::max({
         Real{1.0},
         std::abs(circle.center.x),
         std::abs(circle.center.y),
-        circle.radius_um});
+        circle.radiusUm});
     const Real tol = Real{1e-12} * scale;
     for (const Vec2& vertex : vertices) {
         if (std::hypot(vertex.x - circle.center.x, vertex.y - circle.center.y) >
-            circle.radius_um + tol) {
+            circle.radiusUm + tol) {
             return false;
         }
     }
     return true;
 }
 
-bool vertices_are_inside_rectangle(const std::vector<Vec2>& vertices,
+bool verticesAreInsideRectangle(const std::vector<Vec2>& vertices,
                                    const PatternRegion& rectangle) {
     for (const Vec2& vertex : vertices) {
-        if (!point_is_inside_rectangle_with_tolerance(rectangle, vertex)) {
+        if (!pointIsInsideRectangleWithTolerance(rectangle, vertex)) {
             return false;
         }
     }
     return true;
 }
 
-bool polygon_vertices_are_inside_polygon(const std::vector<Vec2>& inner,
+bool polygonVerticesAreInsidePolygon(const std::vector<Vec2>& inner,
                                          const std::vector<Vec2>& outer) {
     for (const Vec2& vertex : inner) {
-        if (!point_inside_or_on_polygon(outer, vertex)) {
+        if (!pointInsideOrOnPolygon(outer, vertex)) {
             return false;
         }
     }
@@ -905,7 +905,7 @@ bool polygon_vertices_are_inside_polygon(const std::vector<Vec2>& inner,
         for (std::size_t j = 0; j < outer.size(); ++j) {
             const Vec2& b0 = outer[j];
             const Vec2& b1 = outer[(j + 1) % outer.size()];
-            if (segments_have_proper_intersection(a0, a1, b0, b1)) {
+            if (segmentsHaveProperIntersection(a0, a1, b0, b1)) {
                 return false;
             }
         }
@@ -913,112 +913,112 @@ bool polygon_vertices_are_inside_polygon(const std::vector<Vec2>& inner,
     return true;
 }
 
-bool circle_is_inside_polygon(const PatternRegion& circle,
-                              const std::vector<Vec2>& polygon_vertices) {
+bool circleIsInsidePolygon(const PatternRegion& circle,
+                              const std::vector<Vec2>& polygonVertices) {
     const Real scale = std::max({
         Real{1.0},
         std::abs(circle.center.x),
         std::abs(circle.center.y),
-        circle.radius_um});
+        circle.radiusUm});
     const Real tol = Real{1e-12} * scale;
-    if (!point_inside_or_on_polygon(polygon_vertices, circle.center)) {
+    if (!pointInsideOrOnPolygon(polygonVertices, circle.center)) {
         return false;
     }
-    for (std::size_t i = 0; i < polygon_vertices.size(); ++i) {
-        if (point_segment_distance(
-                polygon_vertices[i],
-                polygon_vertices[(i + 1) % polygon_vertices.size()],
-                circle.center) < circle.radius_um - tol) {
+    for (std::size_t i = 0; i < polygonVertices.size(); ++i) {
+        if (pointSegmentDistance(
+                polygonVertices[i],
+                polygonVertices[(i + 1) % polygonVertices.size()],
+                circle.center) < circle.radiusUm - tol) {
             return false;
         }
     }
     return true;
 }
 
-bool region_contains_region(const PatternRegion& inner, const PatternRegion& outer) {
+bool regionContainsRegion(const PatternRegion& inner, const PatternRegion& outer) {
     if (outer.shape == PatternRegionShape::Circle) {
         if (inner.shape == PatternRegionShape::Circle) {
-            return circle_is_inside_circle(inner, outer);
+            return circleIsInsideCircle(inner, outer);
         }
-        return vertices_are_inside_circle(region_boundary_vertices(inner), outer);
+        return verticesAreInsideCircle(regionBoundaryVertices(inner), outer);
     }
 
     if (outer.shape == PatternRegionShape::Rectangle) {
         if (inner.shape == PatternRegionShape::Circle) {
-            return circle_is_inside_rectangle(inner, outer);
+            return circleIsInsideRectangle(inner, outer);
         }
-        return vertices_are_inside_rectangle(region_boundary_vertices(inner), outer);
+        return verticesAreInsideRectangle(regionBoundaryVertices(inner), outer);
     }
 
-    const std::vector<Vec2>& outer_vertices = outer.vertices;
+    const std::vector<Vec2>& outerVertices = outer.vertices;
     if (inner.shape == PatternRegionShape::Circle) {
-        return circle_is_inside_polygon(inner, outer_vertices);
+        return circleIsInsidePolygon(inner, outerVertices);
     }
-    return polygon_vertices_are_inside_polygon(region_boundary_vertices(inner), outer_vertices);
+    return polygonVerticesAreInsidePolygon(regionBoundaryVertices(inner), outerVertices);
 }
 
-bool build_tensor_laminar_region_terms(const PatternedLayer2D& layer,
-                                       Real wavelength_um,
-                                       Tensor3* eps_background,
-                                       Tensor3* mu_background,
+bool buildTensorLaminarRegionTerms(const PatternedLayer2D& layer,
+                                       Real wavelengthUm,
+                                       Tensor3* epsBackground,
+                                       Tensor3* muBackground,
                                        std::vector<TensorRegionDelta>* terms) {
-    const auto [background_eps_tensor, background_mu_tensor] =
-        layer.background.tensors(wavelength_um);
-    *eps_background = background_eps_tensor;
-    *mu_background = background_mu_tensor;
+    const auto [backgroundEpsTensor, backgroundMuTensor] =
+        layer.background.tensors(wavelengthUm);
+    *epsBackground = backgroundEpsTensor;
+    *muBackground = backgroundMuTensor;
     terms->clear();
     terms->reserve(layer.regions.size());
 
     for (const auto& region : layer.regions) {
-        if (!region_is_simple_for_analytic_union(
+        if (!regionIsSimpleForAnalyticUnion(
                 region,
-                layer.period_x_um,
-                layer.period_y_um)) {
+                layer.periodXUm,
+                layer.periodYUm)) {
             return false;
         }
 
-        const auto [eps_region, mu_region] = region.material.tensors(wavelength_um);
-        Tensor3 eps_base = *eps_background;
-        Tensor3 mu_base = *mu_background;
-        std::vector<TensorRegionDelta> next_terms;
-        next_terms.reserve(terms->size() + 1);
+        const auto [epsRegion, muRegion] = region.material.tensors(wavelengthUm);
+        Tensor3 epsBase = *epsBackground;
+        Tensor3 muBase = *muBackground;
+        std::vector<TensorRegionDelta> nextTerms;
+        nextTerms.reserve(terms->size() + 1);
 
         for (const auto& term : *terms) {
             const PatternRegion& existing = *term.region;
-            if (!regions_touch_or_overlap(existing, region)) {
-                next_terms.push_back(term);
+            if (!regionsTouchOrOverlap(existing, region)) {
+                nextTerms.push_back(term);
                 continue;
             }
-            if (region_contains_region(existing, region)) {
+            if (regionContainsRegion(existing, region)) {
                 continue;
             }
-            if (region_contains_region(region, existing)) {
-                add_tensor_in_place(eps_base, term.eps_delta);
-                add_tensor_in_place(mu_base, term.mu_delta);
-                next_terms.push_back(term);
+            if (regionContainsRegion(region, existing)) {
+                addTensorInPlace(epsBase, term.epsDelta);
+                addTensorInPlace(muBase, term.muDelta);
+                nextTerms.push_back(term);
                 continue;
             }
             return false;
         }
 
-        next_terms.push_back({
+        nextTerms.push_back({
             &region,
-            tensor_difference(eps_region, eps_base),
-            tensor_difference(mu_region, mu_base),
+            tensorDifference(epsRegion, epsBase),
+            tensorDifference(muRegion, muBase),
         });
-        *terms = std::move(next_terms);
+        *terms = std::move(nextTerms);
     }
 
     return true;
 }
 
-std::vector<ScalarRegionValue> reciprocal_region_values(
+std::vector<ScalarRegionValue> reciprocalRegionValues(
     const std::vector<ScalarRegionValue>& regions,
     const char* context) {
     std::vector<ScalarRegionValue> out;
     out.reserve(regions.size());
     for (const auto& region : regions) {
-        out.push_back({region.region, reciprocal_scalar_value(region.value, context)});
+        out.push_back({region.region, reciprocalScalarValue(region.value, context)});
     }
     return out;
 }
@@ -1028,38 +1028,38 @@ enum class ScalarMaterialQuantity {
     Mu,
 };
 
-bool scalar_material_quantity_value(const Material& material,
-                                    Real wavelength_um,
+bool scalarMaterialQuantityValue(const Material& material,
+                                    Real wavelengthUm,
                                     ScalarMaterialQuantity quantity,
                                     Complex* value) {
-    const auto [eps, mu] = material.tensors(wavelength_um);
+    const auto [eps, mu] = material.tensors(wavelengthUm);
     if (quantity == ScalarMaterialQuantity::Epsilon) {
-        return tensor_is_scalar(eps, value);
+        return tensorIsScalar(eps, value);
     }
-    return tensor_is_scalar(mu, value);
+    return tensorIsScalar(mu, value);
 }
 
-bool scalar_material_reciprocal_quantity_value(const Material& material,
-                                               Real wavelength_um,
+bool scalarMaterialReciprocalQuantityValue(const Material& material,
+                                               Real wavelengthUm,
                                                ScalarMaterialQuantity quantity,
                                                Complex* value) {
     Complex raw{};
-    if (!scalar_material_quantity_value(material, wavelength_um, quantity, &raw)) {
+    if (!scalarMaterialQuantityValue(material, wavelengthUm, quantity, &raw)) {
         return false;
     }
-    *value = reciprocal_scalar_value(
+    *value = reciprocalScalarValue(
         raw,
         quantity == ScalarMaterialQuantity::Epsilon ? "epsilon" : "mu");
     return true;
 }
 
 template <typename ValueFn>
-bool build_scalar_laminar_value_terms(const PatternedLayer2D& layer,
-                                      Real wavelength_um,
-                                      ValueFn&& value_fn,
+bool buildScalarLaminarValueTerms(const PatternedLayer2D& layer,
+                                      Real wavelengthUm,
+                                      ValueFn&& valueFn,
                                       Complex* background,
                                       std::vector<ScalarRegionDelta>* terms) {
-    if (!value_fn(layer.background, wavelength_um, background)) {
+    if (!valueFn(layer.background, wavelengthUm, background)) {
         return false;
     }
 
@@ -1067,117 +1067,117 @@ bool build_scalar_laminar_value_terms(const PatternedLayer2D& layer,
     terms->reserve(layer.regions.size());
 
     for (const auto& region : layer.regions) {
-        if (!region_is_simple_for_analytic_union(
+        if (!regionIsSimpleForAnalyticUnion(
                 region,
-                layer.period_x_um,
-                layer.period_y_um)) {
+                layer.periodXUm,
+                layer.periodYUm)) {
             return false;
         }
 
-        Complex region_value{};
-        if (!value_fn(region.material, wavelength_um, &region_value)) {
+        Complex regionValue{};
+        if (!valueFn(region.material, wavelengthUm, &regionValue)) {
             return false;
         }
 
         Complex base = *background;
-        std::vector<ScalarRegionDelta> next_terms;
-        next_terms.reserve(terms->size() + 1);
+        std::vector<ScalarRegionDelta> nextTerms;
+        nextTerms.reserve(terms->size() + 1);
 
         for (const auto& term : *terms) {
             const PatternRegion& existing = *term.region;
-            if (!regions_touch_or_overlap(existing, region)) {
-                next_terms.push_back(term);
+            if (!regionsTouchOrOverlap(existing, region)) {
+                nextTerms.push_back(term);
                 continue;
             }
-            if (region_contains_region(existing, region)) {
+            if (regionContainsRegion(existing, region)) {
                 continue;
             }
-            if (region_contains_region(region, existing)) {
+            if (regionContainsRegion(region, existing)) {
                 base += term.delta;
-                next_terms.push_back(term);
+                nextTerms.push_back(term);
                 continue;
             }
             return false;
         }
 
-        next_terms.push_back({&region, region_value - base});
-        *terms = std::move(next_terms);
+        nextTerms.push_back({&region, regionValue - base});
+        *terms = std::move(nextTerms);
     }
 
     return true;
 }
 
-bool build_scalar_laminar_region_terms(const PatternedLayer2D& layer,
-                                       Real wavelength_um,
-                                       Complex* eps_background,
-                                       Complex* mu_background,
-                                       std::vector<ScalarRegionDelta>* eps_terms,
-                                       std::vector<ScalarRegionDelta>* mu_terms) {
-    const auto [background_eps_tensor, background_mu_tensor] =
-        layer.background.tensors(wavelength_um);
-    if (!tensor_is_scalar(background_eps_tensor, eps_background) ||
-        !tensor_is_scalar(background_mu_tensor, mu_background)) {
+bool buildScalarLaminarRegionTerms(const PatternedLayer2D& layer,
+                                       Real wavelengthUm,
+                                       Complex* epsBackground,
+                                       Complex* muBackground,
+                                       std::vector<ScalarRegionDelta>* epsTerms,
+                                       std::vector<ScalarRegionDelta>* muTerms) {
+    const auto [backgroundEpsTensor, backgroundMuTensor] =
+        layer.background.tensors(wavelengthUm);
+    if (!tensorIsScalar(backgroundEpsTensor, epsBackground) ||
+        !tensorIsScalar(backgroundMuTensor, muBackground)) {
         return false;
     }
 
-    eps_terms->clear();
-    mu_terms->clear();
-    eps_terms->reserve(layer.regions.size());
-    mu_terms->reserve(layer.regions.size());
+    epsTerms->clear();
+    muTerms->clear();
+    epsTerms->reserve(layer.regions.size());
+    muTerms->reserve(layer.regions.size());
 
     for (const auto& region : layer.regions) {
-        if (!region_is_simple_for_analytic_union(
+        if (!regionIsSimpleForAnalyticUnion(
                 region,
-                layer.period_x_um,
-                layer.period_y_um)) {
+                layer.periodXUm,
+                layer.periodYUm)) {
             return false;
         }
 
-        Complex eps_region{};
-        Complex mu_region{};
-        const auto [eps_tensor, mu_tensor] = region.material.tensors(wavelength_um);
-        if (!tensor_is_scalar(eps_tensor, &eps_region) ||
-            !tensor_is_scalar(mu_tensor, &mu_region)) {
+        Complex epsRegion{};
+        Complex muRegion{};
+        const auto [epsTensor, muTensor] = region.material.tensors(wavelengthUm);
+        if (!tensorIsScalar(epsTensor, &epsRegion) ||
+            !tensorIsScalar(muTensor, &muRegion)) {
             return false;
         }
 
-        Complex eps_base = *eps_background;
-        Complex mu_base = *mu_background;
-        std::vector<ScalarRegionDelta> next_eps_terms;
-        std::vector<ScalarRegionDelta> next_mu_terms;
-        next_eps_terms.reserve(eps_terms->size() + 1);
-        next_mu_terms.reserve(mu_terms->size() + 1);
+        Complex epsBase = *epsBackground;
+        Complex muBase = *muBackground;
+        std::vector<ScalarRegionDelta> nextEpsTerms;
+        std::vector<ScalarRegionDelta> nextMuTerms;
+        nextEpsTerms.reserve(epsTerms->size() + 1);
+        nextMuTerms.reserve(muTerms->size() + 1);
 
-        for (std::size_t i = 0; i < eps_terms->size(); ++i) {
-            const PatternRegion& existing = *(*eps_terms)[i].region;
-            if (!regions_touch_or_overlap(existing, region)) {
-                next_eps_terms.push_back((*eps_terms)[i]);
-                next_mu_terms.push_back((*mu_terms)[i]);
+        for (std::size_t i = 0; i < epsTerms->size(); ++i) {
+            const PatternRegion& existing = *(*epsTerms)[i].region;
+            if (!regionsTouchOrOverlap(existing, region)) {
+                nextEpsTerms.push_back((*epsTerms)[i]);
+                nextMuTerms.push_back((*muTerms)[i]);
                 continue;
             }
-            if (region_contains_region(existing, region)) {
+            if (regionContainsRegion(existing, region)) {
                 continue;
             }
-            if (region_contains_region(region, existing)) {
-                eps_base += (*eps_terms)[i].delta;
-                mu_base += (*mu_terms)[i].delta;
-                next_eps_terms.push_back((*eps_terms)[i]);
-                next_mu_terms.push_back((*mu_terms)[i]);
+            if (regionContainsRegion(region, existing)) {
+                epsBase += (*epsTerms)[i].delta;
+                muBase += (*muTerms)[i].delta;
+                nextEpsTerms.push_back((*epsTerms)[i]);
+                nextMuTerms.push_back((*muTerms)[i]);
                 continue;
             }
             return false;
         }
 
-        next_eps_terms.push_back({&region, eps_region - eps_base});
-        next_mu_terms.push_back({&region, mu_region - mu_base});
-        *eps_terms = std::move(next_eps_terms);
-        *mu_terms = std::move(next_mu_terms);
+        nextEpsTerms.push_back({&region, epsRegion - epsBase});
+        nextMuTerms.push_back({&region, muRegion - muBase});
+        *epsTerms = std::move(nextEpsTerms);
+        *muTerms = std::move(nextMuTerms);
     }
 
     return true;
 }
 
-bool rectangle_is_inside_rectangle(const PatternRegion& inner,
+bool rectangleIsInsideRectangle(const PatternRegion& inner,
                                    const PatternRegion& outer) {
     if (inner.shape != PatternRegionShape::Rectangle ||
         outer.shape != PatternRegionShape::Rectangle) {
@@ -1185,9 +1185,9 @@ bool rectangle_is_inside_rectangle(const PatternRegion& inner,
     }
     for (const Real sx : {Real{-1.0}, Real{1.0}}) {
         for (const Real sy : {Real{-1.0}, Real{1.0}}) {
-            if (!point_is_inside_rectangle_with_tolerance(
+            if (!pointIsInsideRectangleWithTolerance(
                     outer,
-                    rectangle_corner(inner, sx, sy))) {
+                    rectangleCorner(inner, sx, sy))) {
                 return false;
             }
         }
@@ -1195,66 +1195,66 @@ bool rectangle_is_inside_rectangle(const PatternRegion& inner,
     return true;
 }
 
-Matrix scalar_rectangle_with_rectangle_convolution(const HarmonicBasis& basis,
-                                                   Real period_x_um,
-                                                   Real period_y_um,
-                                                   const PatternRegion& outer_rectangle,
-                                                   const PatternRegion& inner_rectangle,
+Matrix scalarRectangleWithRectangleConvolution(const HarmonicBasis& basis,
+                                                   Real periodXUm,
+                                                   Real periodYUm,
+                                                   const PatternRegion& outerRectangle,
+                                                   const PatternRegion& innerRectangle,
                                                    Complex background,
-                                                   Complex outer_value,
-                                                   Complex inner_value) {
-    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+                                                   Complex outerValue,
+                                                   Complex innerValue) {
+    return scalarConvolutionFromCoefficients(basis, [&](int dm, int dn) {
         Complex value{};
         if (dm == 0 && dn == 0) {
             value = background;
         }
-        value += (outer_value - background) * rectangle_indicator_coefficient(
+        value += (outerValue - background) * rectangleIndicatorCoefficient(
                 dm,
                 dn,
-                period_x_um,
-                period_y_um,
-                outer_rectangle.center.x,
-                outer_rectangle.center.y,
-                outer_rectangle.angle_deg,
-                outer_rectangle.halfwidth_x_um,
-                outer_rectangle.halfwidth_y_um);
-        value += (inner_value - outer_value) * rectangle_indicator_coefficient(
+                periodXUm,
+                periodYUm,
+                outerRectangle.center.x,
+                outerRectangle.center.y,
+                outerRectangle.angleDeg,
+                outerRectangle.halfwidthXUm,
+                outerRectangle.halfwidthYUm);
+        value += (innerValue - outerValue) * rectangleIndicatorCoefficient(
                 dm,
                 dn,
-                period_x_um,
-                period_y_um,
-                inner_rectangle.center.x,
-                inner_rectangle.center.y,
-                inner_rectangle.angle_deg,
-                inner_rectangle.halfwidth_x_um,
-                inner_rectangle.halfwidth_y_um);
+                periodXUm,
+                periodYUm,
+                innerRectangle.center.x,
+                innerRectangle.center.y,
+                innerRectangle.angleDeg,
+                innerRectangle.halfwidthXUm,
+                innerRectangle.halfwidthYUm);
         return value;
     });
 }
 
-bool axis_aligned_rectangle_intersection(const PatternRegion& a,
+bool axisAlignedRectangleIntersection(const PatternRegion& a,
                                          const PatternRegion& b,
                                          PatternRegion* intersection) {
     constexpr Real tol = Real{1e-12};
     if (a.shape != PatternRegionShape::Rectangle ||
         b.shape != PatternRegionShape::Rectangle ||
-        std::abs(a.angle_deg) > tol ||
-        std::abs(b.angle_deg) > tol) {
+        std::abs(a.angleDeg) > tol ||
+        std::abs(b.angleDeg) > tol) {
         return false;
     }
 
     const Real left = std::max(
-        a.center.x - a.halfwidth_x_um,
-        b.center.x - b.halfwidth_x_um);
+        a.center.x - a.halfwidthXUm,
+        b.center.x - b.halfwidthXUm);
     const Real right = std::min(
-        a.center.x + a.halfwidth_x_um,
-        b.center.x + b.halfwidth_x_um);
+        a.center.x + a.halfwidthXUm,
+        b.center.x + b.halfwidthXUm);
     const Real bottom = std::max(
-        a.center.y - a.halfwidth_y_um,
-        b.center.y - b.halfwidth_y_um);
+        a.center.y - a.halfwidthYUm,
+        b.center.y - b.halfwidthYUm);
     const Real top = std::min(
-        a.center.y + a.halfwidth_y_um,
-        b.center.y + b.halfwidth_y_um);
+        a.center.y + a.halfwidthYUm,
+        b.center.y + b.halfwidthYUm);
     if (right <= left + tol || top <= bottom + tol) {
         return false;
     }
@@ -1267,47 +1267,47 @@ bool axis_aligned_rectangle_intersection(const PatternRegion& a,
     return true;
 }
 
-Matrix scalar_same_value_rectangle_union_convolution(const HarmonicBasis& basis,
-                                                     Real period_x_um,
-                                                     Real period_y_um,
+Matrix scalarSameValueRectangleUnionConvolution(const HarmonicBasis& basis,
+                                                     Real periodXUm,
+                                                     Real periodYUm,
                                                      const PatternRegion& first,
                                                      const PatternRegion& second,
                                                      const PatternRegion* intersection,
                                                      Complex background,
                                                      Complex inclusion) {
-    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+    return scalarConvolutionFromCoefficients(basis, [&](int dm, int dn) {
         Complex indicator =
-            rectangle_indicator_coefficient(
+            rectangleIndicatorCoefficient(
                     dm,
                     dn,
-                    period_x_um,
-                    period_y_um,
+                    periodXUm,
+                    periodYUm,
                     first.center.x,
                     first.center.y,
-                    first.angle_deg,
-                    first.halfwidth_x_um,
-                    first.halfwidth_y_um) +
-            rectangle_indicator_coefficient(
+                    first.angleDeg,
+                    first.halfwidthXUm,
+                    first.halfwidthYUm) +
+            rectangleIndicatorCoefficient(
                     dm,
                     dn,
-                    period_x_um,
-                    period_y_um,
+                    periodXUm,
+                    periodYUm,
                     second.center.x,
                     second.center.y,
-                    second.angle_deg,
-                    second.halfwidth_x_um,
-                    second.halfwidth_y_um);
+                    second.angleDeg,
+                    second.halfwidthXUm,
+                    second.halfwidthYUm);
         if (intersection != nullptr) {
-            indicator -= rectangle_indicator_coefficient(
+            indicator -= rectangleIndicatorCoefficient(
                     dm,
                     dn,
-                    period_x_um,
-                    period_y_um,
+                    periodXUm,
+                    periodYUm,
                     intersection->center.x,
                     intersection->center.y,
-                    intersection->angle_deg,
-                    intersection->halfwidth_x_um,
-                    intersection->halfwidth_y_um);
+                    intersection->angleDeg,
+                    intersection->halfwidthXUm,
+                    intersection->halfwidthYUm);
         }
 
         Complex value{};
@@ -1319,26 +1319,26 @@ Matrix scalar_same_value_rectangle_union_convolution(const HarmonicBasis& basis,
     });
 }
 
-Matrix scalar_same_value_disjoint_rectangles_convolution(
+Matrix scalarSameValueDisjointRectanglesConvolution(
     const HarmonicBasis& basis,
-    Real period_x_um,
-    Real period_y_um,
+    Real periodXUm,
+    Real periodYUm,
     const std::vector<const PatternRegion*>& rectangles,
     Complex background,
     Complex inclusion) {
-    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+    return scalarConvolutionFromCoefficients(basis, [&](int dm, int dn) {
         Complex indicator{};
         for (const PatternRegion* rectangle : rectangles) {
-            indicator += rectangle_indicator_coefficient(
+            indicator += rectangleIndicatorCoefficient(
                     dm,
                     dn,
-                    period_x_um,
-                    period_y_um,
+                    periodXUm,
+                    periodYUm,
                     rectangle->center.x,
                     rectangle->center.y,
-                    rectangle->angle_deg,
-                    rectangle->halfwidth_x_um,
-                    rectangle->halfwidth_y_um);
+                    rectangle->angleDeg,
+                    rectangle->halfwidthXUm,
+                    rectangle->halfwidthYUm);
         }
 
         Complex value{};
@@ -1350,75 +1350,75 @@ Matrix scalar_same_value_disjoint_rectangles_convolution(
     });
 }
 
-Matrix scalar_circle_with_circle_convolution(const HarmonicBasis& basis,
-                                             Real period_x_um,
-                                             Real period_y_um,
-                                             const PatternRegion& outer_circle,
-                                             const PatternRegion& inner_circle,
+Matrix scalarCircleWithCircleConvolution(const HarmonicBasis& basis,
+                                             Real periodXUm,
+                                             Real periodYUm,
+                                             const PatternRegion& outerCircle,
+                                             const PatternRegion& innerCircle,
                                              Complex background,
-                                             Complex outer_value,
-                                             Complex inner_value) {
-    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+                                             Complex outerValue,
+                                             Complex innerValue) {
+    return scalarConvolutionFromCoefficients(basis, [&](int dm, int dn) {
         Complex value{};
         if (dm == 0 && dn == 0) {
             value = background;
         }
-        value += (outer_value - background) * disk_indicator_coefficient(
+        value += (outerValue - background) * diskIndicatorCoefficient(
                 dm,
                 dn,
-                period_x_um,
-                period_y_um,
-                outer_circle.radius_um,
-                outer_circle.center.x,
-                outer_circle.center.y);
-        value += (inner_value - outer_value) * disk_indicator_coefficient(
+                periodXUm,
+                periodYUm,
+                outerCircle.radiusUm,
+                outerCircle.center.x,
+                outerCircle.center.y);
+        value += (innerValue - outerValue) * diskIndicatorCoefficient(
                 dm,
                 dn,
-                period_x_um,
-                period_y_um,
-                inner_circle.radius_um,
-                inner_circle.center.x,
-                inner_circle.center.y);
+                periodXUm,
+                periodYUm,
+                innerCircle.radiusUm,
+                innerCircle.center.x,
+                innerCircle.center.y);
         return value;
     });
 }
 
-Matrix scalar_rectangle_with_circle_convolution(const HarmonicBasis& basis,
-                                                Real period_x_um,
-                                                Real period_y_um,
+Matrix scalarRectangleWithCircleConvolution(const HarmonicBasis& basis,
+                                                Real periodXUm,
+                                                Real periodYUm,
                                                 const PatternRegion& rectangle,
                                                 const PatternRegion& circle,
                                                 Complex background,
-                                                Complex rectangle_value,
-                                                Complex circle_value) {
-    return scalar_convolution_from_coefficients(basis, [&](int dm, int dn) {
+                                                Complex rectangleValue,
+                                                Complex circleValue) {
+    return scalarConvolutionFromCoefficients(basis, [&](int dm, int dn) {
         Complex value{};
         if (dm == 0 && dn == 0) {
             value = background;
         }
-        value += (rectangle_value - background) * rectangle_indicator_coefficient(
+        value += (rectangleValue - background) * rectangleIndicatorCoefficient(
                 dm,
                 dn,
-                period_x_um,
-                period_y_um,
+                periodXUm,
+                periodYUm,
                 rectangle.center.x,
                 rectangle.center.y,
-                rectangle.angle_deg,
-                rectangle.halfwidth_x_um,
-                rectangle.halfwidth_y_um);
-        value += (circle_value - rectangle_value) * disk_indicator_coefficient(
+                rectangle.angleDeg,
+                rectangle.halfwidthXUm,
+                rectangle.halfwidthYUm);
+        value += (circleValue - rectangleValue) * diskIndicatorCoefficient(
                 dm,
                 dn,
-                period_x_um,
-                period_y_um,
-                circle.radius_um,
+                periodXUm,
+                periodYUm,
+                circle.radiusUm,
                 circle.center.x,
                 circle.center.y);
         return value;
     });
 }
 
-void fill_isotropic_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& blocks,
+void fillIsotropicTensorBlocks(std::array<std::array<Matrix, 3>, 3>& blocks,
                                   const Matrix& scalar,
                                   std::size_t n) {
     const Matrix zero(n, n);
@@ -1429,111 +1429,111 @@ void fill_isotropic_tensor_blocks(std::array<std::array<Matrix, 3>, 3>& blocks,
     }
 }
 
-void fill_scalar_li_2d_blocks(std::array<std::array<Matrix, 3>, 3>& q,
-                              Matrix& zz_inverse,
-                              const Matrix& direct_conv,
-                              const Matrix& inverse_conv,
-                              bool factorize_x,
-                              bool factorize_y,
+void fillScalarLi2dBlocks(std::array<std::array<Matrix, 3>, 3>& q,
+                              Matrix& zzInverse,
+                              const Matrix& directConv,
+                              const Matrix& inverseConv,
+                              bool factorizeX,
+                              bool factorizeY,
                               std::size_t n) {
-    const Matrix inverse_rule = (factorize_x || factorize_y)
-        ? inverse(inverse_conv)
-        : direct_conv;
+    const Matrix inverseRule = (factorizeX || factorizeY)
+        ? inverse(inverseConv)
+        : directConv;
     const Matrix zero(n, n);
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
             q[r][c] = zero;
         }
     }
-    q[0][0] = factorize_x ? inverse_rule : direct_conv;
-    q[1][1] = factorize_y ? inverse_rule : direct_conv;
-    q[2][2] = direct_conv;
-    zz_inverse = inverse(direct_conv);
+    q[0][0] = factorizeX ? inverseRule : directConv;
+    q[1][1] = factorizeY ? inverseRule : directConv;
+    q[2][2] = directConv;
+    zzInverse = inverse(directConv);
 }
 
-void fill_tensor_blocks_from_scalar_shapes(TensorFourierMatrices& tensors,
-                                           const Matrix& eps_conv,
-                                           const Matrix& inv_eps_conv,
-                                           const Matrix& mu_conv,
-                                           const Matrix& inv_mu_conv,
-                                           bool factorize_x,
-                                           bool factorize_y) {
-    const std::size_t n = eps_conv.rows();
-    fill_isotropic_tensor_blocks(tensors.eps, eps_conv, n);
-    fill_isotropic_tensor_blocks(tensors.mu, mu_conv, n);
-    fill_scalar_li_2d_blocks(
-        tensors.li_eps_q,
-        tensors.li_eps_q_zz_inverse,
-        eps_conv,
-        inv_eps_conv,
-        factorize_x,
-        factorize_y,
+void fillTensorBlocksFromScalarShapes(TensorFourierMatrices& tensors,
+                                           const Matrix& epsConv,
+                                           const Matrix& invEpsConv,
+                                           const Matrix& muConv,
+                                           const Matrix& invMuConv,
+                                           bool factorizeX,
+                                           bool factorizeY) {
+    const std::size_t n = epsConv.rows();
+    fillIsotropicTensorBlocks(tensors.eps, epsConv, n);
+    fillIsotropicTensorBlocks(tensors.mu, muConv, n);
+    fillScalarLi2dBlocks(
+        tensors.liEpsQ,
+        tensors.liEpsQZzInverse,
+        epsConv,
+        invEpsConv,
+        factorizeX,
+        factorizeY,
         n);
-    fill_scalar_li_2d_blocks(
-        tensors.li_mu_q,
-        tensors.li_mu_q_zz_inverse,
-        mu_conv,
-        inv_mu_conv,
-        factorize_x,
-        factorize_y,
+    fillScalarLi2dBlocks(
+        tensors.liMuQ,
+        tensors.liMuQZzInverse,
+        muConv,
+        invMuConv,
+        factorizeX,
+        factorizeY,
         n);
 }
 
-void fill_tensor_blocks_from_scalar_shapes_uniform_mu(TensorFourierMatrices& tensors,
-                                                      const Matrix& eps_conv,
-                                                      const Matrix& inv_eps_conv,
+void fillTensorBlocksFromScalarShapesUniformMu(TensorFourierMatrices& tensors,
+                                                      const Matrix& epsConv,
+                                                      const Matrix& invEpsConv,
                                                       Complex mu,
-                                                      bool factorize_x,
-                                                      bool factorize_y) {
+                                                      bool factorizeX,
+                                                      bool factorizeY) {
     if (std::abs(mu) == Real{0.0}) {
         throw std::runtime_error("uniform scalar mu block is singular");
     }
-    const std::size_t n = eps_conv.rows();
-    const Matrix mu_identity = scalar_identity_matrix(mu, n);
-    const Matrix inv_mu_identity = scalar_identity_matrix(Complex{1.0, 0.0} / mu, n);
-    fill_isotropic_tensor_blocks(tensors.eps, eps_conv, n);
-    fill_isotropic_tensor_blocks(tensors.mu, mu_identity, n);
-    fill_scalar_li_2d_blocks(
-        tensors.li_eps_q,
-        tensors.li_eps_q_zz_inverse,
-        eps_conv,
-        inv_eps_conv,
-        factorize_x,
-        factorize_y,
+    const std::size_t n = epsConv.rows();
+    const Matrix muIdentity = scalarIdentityMatrix(mu, n);
+    const Matrix invMuIdentity = scalarIdentityMatrix(Complex{1.0, 0.0} / mu, n);
+    fillIsotropicTensorBlocks(tensors.eps, epsConv, n);
+    fillIsotropicTensorBlocks(tensors.mu, muIdentity, n);
+    fillScalarLi2dBlocks(
+        tensors.liEpsQ,
+        tensors.liEpsQZzInverse,
+        epsConv,
+        invEpsConv,
+        factorizeX,
+        factorizeY,
         n);
-    fill_isotropic_tensor_blocks(tensors.li_mu_q, mu_identity, n);
-    tensors.li_mu_q_zz_inverse = inv_mu_identity;
+    fillIsotropicTensorBlocks(tensors.liMuQ, muIdentity, n);
+    tensors.liMuQZzInverse = invMuIdentity;
 }
 
 template <typename MuConvFn, typename InvMuConvFn>
-TensorFourierMatrices scalar_shape_tensors(const Matrix& eps_conv,
-                                           const Matrix& inv_eps_conv,
-                                           bool has_uniform_mu,
-                                           Complex uniform_mu,
-                                           bool factorize_x,
-                                           bool factorize_y,
-                                           MuConvFn&& mu_conv_fn,
-                                           InvMuConvFn&& inv_mu_conv_fn) {
+TensorFourierMatrices scalarShapeTensors(const Matrix& epsConv,
+                                           const Matrix& invEpsConv,
+                                           bool hasUniformMu,
+                                           Complex uniformMu,
+                                           bool factorizeX,
+                                           bool factorizeY,
+                                           MuConvFn&& muConvFn,
+                                           InvMuConvFn&& invMuConvFn) {
     TensorFourierMatrices tensors;
-    if (has_uniform_mu) {
-        fill_tensor_blocks_from_scalar_shapes_uniform_mu(
+    if (hasUniformMu) {
+        fillTensorBlocksFromScalarShapesUniformMu(
             tensors,
-            eps_conv,
-            inv_eps_conv,
-            uniform_mu,
-            factorize_x,
-            factorize_y);
+            epsConv,
+            invEpsConv,
+            uniformMu,
+            factorizeX,
+            factorizeY);
     } else {
-        const Matrix mu_conv = mu_conv_fn();
-        const Matrix inv_mu_conv = (factorize_x || factorize_y) ? inv_mu_conv_fn() : mu_conv;
-        fill_tensor_blocks_from_scalar_shapes(
+        const Matrix muConv = muConvFn();
+        const Matrix invMuConv = (factorizeX || factorizeY) ? invMuConvFn() : muConv;
+        fillTensorBlocksFromScalarShapes(
             tensors,
-            eps_conv,
-            inv_eps_conv,
-            mu_conv,
-            inv_mu_conv,
-            factorize_x,
-            factorize_y);
+            epsConv,
+            invEpsConv,
+            muConv,
+            invMuConv,
+            factorizeX,
+            factorizeY);
     }
     return tensors;
 }
@@ -1548,109 +1548,109 @@ enum class LamellarAxis {
     Y,
 };
 
-Complex centered_interval_indicator_coefficient(int p,
-                                                Real center_um,
-                                                Real width_um,
-                                                Real period_um) {
-    const Real fill = width_um / period_um;
+Complex centeredIntervalIndicatorCoefficient(int p,
+                                                Real centerUm,
+                                                Real widthUm,
+                                                Real periodUm) {
+    const Real fill = widthUm / periodUm;
     if (p == 0) {
         return {fill, 0.0};
     }
     const Real x = pi * static_cast<Real>(p) * fill;
     const Real amplitude = std::sin(x) / (pi * static_cast<Real>(p));
-    const Real phase = -two_pi * static_cast<Real>(p) * center_um / period_um;
+    const Real phase = -twoPi * static_cast<Real>(p) * centerUm / periodUm;
     return {amplitude * std::cos(phase), amplitude * std::sin(phase)};
 }
 
-std::vector<Complex> interval_coefficients_2d(const std::vector<Interval1D>& intervals,
-                                              Real period_um,
-                                              int coeff_count_x,
-                                              int coeff_count_y,
+std::vector<Complex> intervalCoefficients2d(const std::vector<Interval1D>& intervals,
+                                              Real periodUm,
+                                              int coeffCountX,
+                                              int coeffCountY,
                                               Complex background,
                                               Complex inclusion,
                                               LamellarAxis axis) {
-    const int span = ((axis == LamellarAxis::X) ? coeff_count_x : coeff_count_y) / 2;
+    const int span = ((axis == LamellarAxis::X) ? coeffCountX : coeffCountY) / 2;
     std::vector<Complex> coeffs(
-        static_cast<std::size_t>(coeff_count_x * coeff_count_y),
+        static_cast<std::size_t>(coeffCountX * coeffCountY),
         Complex{});
     for (int h = -span; h <= span; ++h) {
         Complex indicator{};
         for (const auto& interval : intervals) {
             const Real width = interval.end - interval.start;
             const Real center = Real{0.5} * (interval.start + interval.end);
-            indicator += centered_interval_indicator_coefficient(
-                h, center, width, period_um);
+            indicator += centeredIntervalIndicatorCoefficient(
+                h, center, width, periodUm);
         }
         Complex value = h == 0 ? background : Complex{};
         value += (inclusion - background) * indicator;
         const int p = axis == LamellarAxis::X ? h : 0;
         const int q = axis == LamellarAxis::Y ? h : 0;
-        coeffs[local_coeff_index_2d(p, q, coeff_count_x, coeff_count_y)] = value;
+        coeffs[localCoeffIndex2d(p, q, coeffCountX, coeffCountY)] = value;
     }
     return coeffs;
 }
 
-bool try_full_height_binary_lamellar_rectangles(const PatternedLayer2D& layer,
+bool tryFullHeightBinaryLamellarRectangles(const PatternedLayer2D& layer,
                                                 const HarmonicBasis& basis,
-                                                Real wavelength_um,
+                                                Real wavelengthUm,
                                                 TensorFourierMatrices* out) {
     if (layer.regions.empty()) {
         return false;
     }
 
-    Complex eps_background{};
-    Complex mu_background{};
-    const auto [background_eps_tensor, background_mu_tensor] =
-        layer.background.tensors(wavelength_um);
-    if (!tensor_is_scalar(background_eps_tensor, &eps_background) ||
-        !tensor_is_scalar(background_mu_tensor, &mu_background)) {
+    Complex epsBackground{};
+    Complex muBackground{};
+    const auto [backgroundEpsTensor, backgroundMuTensor] =
+        layer.background.tensors(wavelengthUm);
+    if (!tensorIsScalar(backgroundEpsTensor, &epsBackground) ||
+        !tensorIsScalar(backgroundMuTensor, &muBackground)) {
         return false;
     }
 
     constexpr Real tol = Real{1e-12};
-    const Real x_min = -Real{0.5} * layer.period_x_um;
-    const Real x_max = Real{0.5} * layer.period_x_um;
-    const Real full_height = Real{0.5} * layer.period_y_um;
+    const Real xMin = -Real{0.5} * layer.periodXUm;
+    const Real xMax = Real{0.5} * layer.periodXUm;
+    const Real fullHeight = Real{0.5} * layer.periodYUm;
     std::vector<Interval1D> intervals;
-    Complex eps_inclusion{};
-    Complex mu_inclusion{};
-    bool has_inclusion = false;
+    Complex epsInclusion{};
+    Complex muInclusion{};
+    bool hasInclusion = false;
 
     for (const auto& region : layer.regions) {
         if (region.shape != PatternRegionShape::Rectangle ||
-            std::abs(region.angle_deg) > tol ||
-            std::abs(region.halfwidth_y_um - full_height) >
-                tol * std::max(Real{1.0}, full_height) ||
-            region.halfwidth_x_um < Real{0.0}) {
+            std::abs(region.angleDeg) > tol ||
+            std::abs(region.halfwidthYUm - fullHeight) >
+                tol * std::max(Real{1.0}, fullHeight) ||
+            region.halfwidthXUm < Real{0.0}) {
             return false;
         }
-        const auto [eps_tensor, mu_tensor] = region.material.tensors(wavelength_um);
-        Complex eps_region{};
-        Complex mu_region{};
-        if (!tensor_is_scalar(eps_tensor, &eps_region) ||
-            !tensor_is_scalar(mu_tensor, &mu_region)) {
+        const auto [epsTensor, muTensor] = region.material.tensors(wavelengthUm);
+        Complex epsRegion{};
+        Complex muRegion{};
+        if (!tensorIsScalar(epsTensor, &epsRegion) ||
+            !tensorIsScalar(muTensor, &muRegion)) {
             return false;
         }
-        if (!has_inclusion) {
-            eps_inclusion = eps_region;
-            mu_inclusion = mu_region;
-            has_inclusion = true;
-        } else if (std::abs(eps_region - eps_inclusion) > tol ||
-                   std::abs(mu_region - mu_inclusion) > tol) {
+        if (!hasInclusion) {
+            epsInclusion = epsRegion;
+            muInclusion = muRegion;
+            hasInclusion = true;
+        } else if (std::abs(epsRegion - epsInclusion) > tol ||
+                   std::abs(muRegion - muInclusion) > tol) {
             return false;
         }
-        if (region.halfwidth_x_um == Real{0.0}) {
+        if (region.halfwidthXUm == Real{0.0}) {
             continue;
         }
         Interval1D interval{
-            region.center.x - region.halfwidth_x_um,
-            region.center.x + region.halfwidth_x_um,
+            region.center.x - region.halfwidthXUm,
+            region.center.x + region.halfwidthXUm,
         };
-        if (interval.start < x_min - tol || interval.end > x_max + tol) {
+        if (interval.start < xMin - tol || interval.end > xMax + tol) {
             return false;
         }
-        interval.start = std::max(interval.start, x_min);
-        interval.end = std::min(interval.end, x_max);
+        interval.start = std::max(interval.start, xMin);
+        interval.end = std::min(interval.end, xMax);
         intervals.push_back(interval);
     }
     if (intervals.empty()) {
@@ -1665,141 +1665,141 @@ bool try_full_height_binary_lamellar_rectangles(const PatternedLayer2D& layer,
         }
     }
 
-    const int coeff_count_x = 4 * basis.order_x + 1;
-    const int coeff_count_y = 4 * basis.order_y + 1;
-    const auto eps_coeffs = interval_coefficients_2d(
+    const int coeffCountX = 4 * basis.orderX + 1;
+    const int coeffCountY = 4 * basis.orderY + 1;
+    const auto epsCoeffs = intervalCoefficients2d(
         intervals,
-        layer.period_x_um,
-        coeff_count_x,
-        coeff_count_y,
-        eps_background,
-        eps_inclusion,
+        layer.periodXUm,
+        coeffCountX,
+        coeffCountY,
+        epsBackground,
+        epsInclusion,
         LamellarAxis::X);
-    const auto inv_eps_coeffs = interval_coefficients_2d(
+    const auto invEpsCoeffs = intervalCoefficients2d(
         intervals,
-        layer.period_x_um,
-        coeff_count_x,
-        coeff_count_y,
-        Complex{1.0, 0.0} / eps_background,
-        Complex{1.0, 0.0} / eps_inclusion,
+        layer.periodXUm,
+        coeffCountX,
+        coeffCountY,
+        Complex{1.0, 0.0} / epsBackground,
+        Complex{1.0, 0.0} / epsInclusion,
         LamellarAxis::X);
 
-    const Matrix eps_conv = conv_matrix_2d(eps_coeffs, coeff_count_x, coeff_count_y, basis);
-    const Matrix inv_eps_conv =
-        conv_matrix_2d(inv_eps_coeffs, coeff_count_x, coeff_count_y, basis);
+    const Matrix epsConv = convMatrix2d(epsCoeffs, coeffCountX, coeffCountY, basis);
+    const Matrix invEpsConv =
+        convMatrix2d(invEpsCoeffs, coeffCountX, coeffCountY, basis);
 
-    fill_isotropic_tensor_blocks(out->eps, eps_conv, basis.size());
+    fillIsotropicTensorBlocks(out->eps, epsConv, basis.size());
     const Matrix zero(basis.size(), basis.size());
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            out->li_eps_q[r][c] = zero;
-            out->li_mu_q[r][c] = zero;
+            out->liEpsQ[r][c] = zero;
+            out->liMuQ[r][c] = zero;
         }
     }
-    out->li_eps_q[0][0] = inverse(inv_eps_conv);
-    out->li_eps_q[1][1] = eps_conv;
-    out->li_eps_q[2][2] = eps_conv;
-    out->li_eps_q_zz_inverse = inverse(eps_conv);
+    out->liEpsQ[0][0] = inverse(invEpsConv);
+    out->liEpsQ[1][1] = epsConv;
+    out->liEpsQ[2][2] = epsConv;
+    out->liEpsQZzInverse = inverse(epsConv);
 
-    if (complex_close(mu_background, mu_inclusion)) {
-        const Matrix mu_identity = scalar_identity_matrix(mu_background, basis.size());
-        const Matrix inv_mu_identity =
-            scalar_identity_matrix(Complex{1.0, 0.0} / mu_background, basis.size());
-        fill_isotropic_tensor_blocks(out->mu, mu_identity, basis.size());
-        out->li_mu_q[0][0] = mu_identity;
-        out->li_mu_q[1][1] = mu_identity;
-        out->li_mu_q[2][2] = mu_identity;
-        out->li_mu_q_zz_inverse = inv_mu_identity;
+    if (complexClose(muBackground, muInclusion)) {
+        const Matrix muIdentity = scalarIdentityMatrix(muBackground, basis.size());
+        const Matrix invMuIdentity =
+            scalarIdentityMatrix(Complex{1.0, 0.0} / muBackground, basis.size());
+        fillIsotropicTensorBlocks(out->mu, muIdentity, basis.size());
+        out->liMuQ[0][0] = muIdentity;
+        out->liMuQ[1][1] = muIdentity;
+        out->liMuQ[2][2] = muIdentity;
+        out->liMuQZzInverse = invMuIdentity;
     } else {
-        const auto mu_coeffs = interval_coefficients_2d(
+        const auto muCoeffs = intervalCoefficients2d(
             intervals,
-            layer.period_x_um,
-            coeff_count_x,
-            coeff_count_y,
-            mu_background,
-            mu_inclusion,
+            layer.periodXUm,
+            coeffCountX,
+            coeffCountY,
+            muBackground,
+            muInclusion,
             LamellarAxis::X);
-        const auto inv_mu_coeffs = interval_coefficients_2d(
+        const auto invMuCoeffs = intervalCoefficients2d(
             intervals,
-            layer.period_x_um,
-            coeff_count_x,
-            coeff_count_y,
-            Complex{1.0, 0.0} / mu_background,
-            Complex{1.0, 0.0} / mu_inclusion,
+            layer.periodXUm,
+            coeffCountX,
+            coeffCountY,
+            Complex{1.0, 0.0} / muBackground,
+            Complex{1.0, 0.0} / muInclusion,
             LamellarAxis::X);
-        const Matrix mu_conv = conv_matrix_2d(mu_coeffs, coeff_count_x, coeff_count_y, basis);
-        const Matrix inv_mu_conv =
-            conv_matrix_2d(inv_mu_coeffs, coeff_count_x, coeff_count_y, basis);
-        fill_isotropic_tensor_blocks(out->mu, mu_conv, basis.size());
-        out->li_mu_q[0][0] = inverse(inv_mu_conv);
-        out->li_mu_q[1][1] = mu_conv;
-        out->li_mu_q[2][2] = mu_conv;
-        out->li_mu_q_zz_inverse = inverse(mu_conv);
+        const Matrix muConv = convMatrix2d(muCoeffs, coeffCountX, coeffCountY, basis);
+        const Matrix invMuConv =
+            convMatrix2d(invMuCoeffs, coeffCountX, coeffCountY, basis);
+        fillIsotropicTensorBlocks(out->mu, muConv, basis.size());
+        out->liMuQ[0][0] = inverse(invMuConv);
+        out->liMuQ[1][1] = muConv;
+        out->liMuQ[2][2] = muConv;
+        out->liMuQZzInverse = inverse(muConv);
     }
     return true;
 }
 
-bool try_full_width_binary_lamellar_rectangles(const PatternedLayer2D& layer,
+bool tryFullWidthBinaryLamellarRectangles(const PatternedLayer2D& layer,
                                                const HarmonicBasis& basis,
-                                               Real wavelength_um,
+                                               Real wavelengthUm,
                                                TensorFourierMatrices* out) {
     if (layer.regions.empty()) {
         return false;
     }
 
-    Complex eps_background{};
-    Complex mu_background{};
-    const auto [background_eps_tensor, background_mu_tensor] =
-        layer.background.tensors(wavelength_um);
-    if (!tensor_is_scalar(background_eps_tensor, &eps_background) ||
-        !tensor_is_scalar(background_mu_tensor, &mu_background)) {
+    Complex epsBackground{};
+    Complex muBackground{};
+    const auto [backgroundEpsTensor, backgroundMuTensor] =
+        layer.background.tensors(wavelengthUm);
+    if (!tensorIsScalar(backgroundEpsTensor, &epsBackground) ||
+        !tensorIsScalar(backgroundMuTensor, &muBackground)) {
         return false;
     }
 
     constexpr Real tol = Real{1e-12};
-    const Real y_min = -Real{0.5} * layer.period_y_um;
-    const Real y_max = Real{0.5} * layer.period_y_um;
-    const Real full_width = Real{0.5} * layer.period_x_um;
+    const Real yMin = -Real{0.5} * layer.periodYUm;
+    const Real yMax = Real{0.5} * layer.periodYUm;
+    const Real fullWidth = Real{0.5} * layer.periodXUm;
     std::vector<Interval1D> intervals;
-    Complex eps_inclusion{};
-    Complex mu_inclusion{};
-    bool has_inclusion = false;
+    Complex epsInclusion{};
+    Complex muInclusion{};
+    bool hasInclusion = false;
 
     for (const auto& region : layer.regions) {
         if (region.shape != PatternRegionShape::Rectangle ||
-            std::abs(region.angle_deg) > tol ||
-            std::abs(region.halfwidth_x_um - full_width) >
-                tol * std::max(Real{1.0}, full_width) ||
-            region.halfwidth_y_um < Real{0.0}) {
+            std::abs(region.angleDeg) > tol ||
+            std::abs(region.halfwidthXUm - fullWidth) >
+                tol * std::max(Real{1.0}, fullWidth) ||
+            region.halfwidthYUm < Real{0.0}) {
             return false;
         }
-        const auto [eps_tensor, mu_tensor] = region.material.tensors(wavelength_um);
-        Complex eps_region{};
-        Complex mu_region{};
-        if (!tensor_is_scalar(eps_tensor, &eps_region) ||
-            !tensor_is_scalar(mu_tensor, &mu_region)) {
+        const auto [epsTensor, muTensor] = region.material.tensors(wavelengthUm);
+        Complex epsRegion{};
+        Complex muRegion{};
+        if (!tensorIsScalar(epsTensor, &epsRegion) ||
+            !tensorIsScalar(muTensor, &muRegion)) {
             return false;
         }
-        if (!has_inclusion) {
-            eps_inclusion = eps_region;
-            mu_inclusion = mu_region;
-            has_inclusion = true;
-        } else if (std::abs(eps_region - eps_inclusion) > tol ||
-                   std::abs(mu_region - mu_inclusion) > tol) {
+        if (!hasInclusion) {
+            epsInclusion = epsRegion;
+            muInclusion = muRegion;
+            hasInclusion = true;
+        } else if (std::abs(epsRegion - epsInclusion) > tol ||
+                   std::abs(muRegion - muInclusion) > tol) {
             return false;
         }
-        if (region.halfwidth_y_um == Real{0.0}) {
+        if (region.halfwidthYUm == Real{0.0}) {
             continue;
         }
         Interval1D interval{
-            region.center.y - region.halfwidth_y_um,
-            region.center.y + region.halfwidth_y_um,
+            region.center.y - region.halfwidthYUm,
+            region.center.y + region.halfwidthYUm,
         };
-        if (interval.start < y_min - tol || interval.end > y_max + tol) {
+        if (interval.start < yMin - tol || interval.end > yMax + tol) {
             return false;
         }
-        interval.start = std::max(interval.start, y_min);
-        interval.end = std::min(interval.end, y_max);
+        interval.start = std::max(interval.start, yMin);
+        interval.end = std::min(interval.end, yMax);
         intervals.push_back(interval);
     }
     if (intervals.empty()) {
@@ -1814,632 +1814,632 @@ bool try_full_width_binary_lamellar_rectangles(const PatternedLayer2D& layer,
         }
     }
 
-    const int coeff_count_x = 4 * basis.order_x + 1;
-    const int coeff_count_y = 4 * basis.order_y + 1;
-    const auto eps_coeffs = interval_coefficients_2d(
+    const int coeffCountX = 4 * basis.orderX + 1;
+    const int coeffCountY = 4 * basis.orderY + 1;
+    const auto epsCoeffs = intervalCoefficients2d(
         intervals,
-        layer.period_y_um,
-        coeff_count_x,
-        coeff_count_y,
-        eps_background,
-        eps_inclusion,
+        layer.periodYUm,
+        coeffCountX,
+        coeffCountY,
+        epsBackground,
+        epsInclusion,
         LamellarAxis::Y);
-    const auto inv_eps_coeffs = interval_coefficients_2d(
+    const auto invEpsCoeffs = intervalCoefficients2d(
         intervals,
-        layer.period_y_um,
-        coeff_count_x,
-        coeff_count_y,
-        Complex{1.0, 0.0} / eps_background,
-        Complex{1.0, 0.0} / eps_inclusion,
+        layer.periodYUm,
+        coeffCountX,
+        coeffCountY,
+        Complex{1.0, 0.0} / epsBackground,
+        Complex{1.0, 0.0} / epsInclusion,
         LamellarAxis::Y);
 
-    const Matrix eps_conv = conv_matrix_2d(eps_coeffs, coeff_count_x, coeff_count_y, basis);
-    const Matrix inv_eps_conv =
-        conv_matrix_2d(inv_eps_coeffs, coeff_count_x, coeff_count_y, basis);
+    const Matrix epsConv = convMatrix2d(epsCoeffs, coeffCountX, coeffCountY, basis);
+    const Matrix invEpsConv =
+        convMatrix2d(invEpsCoeffs, coeffCountX, coeffCountY, basis);
 
-    fill_isotropic_tensor_blocks(out->eps, eps_conv, basis.size());
+    fillIsotropicTensorBlocks(out->eps, epsConv, basis.size());
     const Matrix zero(basis.size(), basis.size());
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            out->li_eps_q[r][c] = zero;
-            out->li_mu_q[r][c] = zero;
+            out->liEpsQ[r][c] = zero;
+            out->liMuQ[r][c] = zero;
         }
     }
-    out->li_eps_q[0][0] = eps_conv;
-    out->li_eps_q[1][1] = inverse(inv_eps_conv);
-    out->li_eps_q[2][2] = eps_conv;
-    out->li_eps_q_zz_inverse = inverse(eps_conv);
+    out->liEpsQ[0][0] = epsConv;
+    out->liEpsQ[1][1] = inverse(invEpsConv);
+    out->liEpsQ[2][2] = epsConv;
+    out->liEpsQZzInverse = inverse(epsConv);
 
-    if (complex_close(mu_background, mu_inclusion)) {
-        const Matrix mu_identity = scalar_identity_matrix(mu_background, basis.size());
-        const Matrix inv_mu_identity =
-            scalar_identity_matrix(Complex{1.0, 0.0} / mu_background, basis.size());
-        fill_isotropic_tensor_blocks(out->mu, mu_identity, basis.size());
-        out->li_mu_q[0][0] = mu_identity;
-        out->li_mu_q[1][1] = mu_identity;
-        out->li_mu_q[2][2] = mu_identity;
-        out->li_mu_q_zz_inverse = inv_mu_identity;
+    if (complexClose(muBackground, muInclusion)) {
+        const Matrix muIdentity = scalarIdentityMatrix(muBackground, basis.size());
+        const Matrix invMuIdentity =
+            scalarIdentityMatrix(Complex{1.0, 0.0} / muBackground, basis.size());
+        fillIsotropicTensorBlocks(out->mu, muIdentity, basis.size());
+        out->liMuQ[0][0] = muIdentity;
+        out->liMuQ[1][1] = muIdentity;
+        out->liMuQ[2][2] = muIdentity;
+        out->liMuQZzInverse = invMuIdentity;
     } else {
-        const auto mu_coeffs = interval_coefficients_2d(
+        const auto muCoeffs = intervalCoefficients2d(
             intervals,
-            layer.period_y_um,
-            coeff_count_x,
-            coeff_count_y,
-            mu_background,
-            mu_inclusion,
+            layer.periodYUm,
+            coeffCountX,
+            coeffCountY,
+            muBackground,
+            muInclusion,
             LamellarAxis::Y);
-        const auto inv_mu_coeffs = interval_coefficients_2d(
+        const auto invMuCoeffs = intervalCoefficients2d(
             intervals,
-            layer.period_y_um,
-            coeff_count_x,
-            coeff_count_y,
-            Complex{1.0, 0.0} / mu_background,
-            Complex{1.0, 0.0} / mu_inclusion,
+            layer.periodYUm,
+            coeffCountX,
+            coeffCountY,
+            Complex{1.0, 0.0} / muBackground,
+            Complex{1.0, 0.0} / muInclusion,
             LamellarAxis::Y);
-        const Matrix mu_conv = conv_matrix_2d(mu_coeffs, coeff_count_x, coeff_count_y, basis);
-        const Matrix inv_mu_conv =
-            conv_matrix_2d(inv_mu_coeffs, coeff_count_x, coeff_count_y, basis);
-        fill_isotropic_tensor_blocks(out->mu, mu_conv, basis.size());
-        out->li_mu_q[0][0] = mu_conv;
-        out->li_mu_q[1][1] = inverse(inv_mu_conv);
-        out->li_mu_q[2][2] = mu_conv;
-        out->li_mu_q_zz_inverse = inverse(mu_conv);
+        const Matrix muConv = convMatrix2d(muCoeffs, coeffCountX, coeffCountY, basis);
+        const Matrix invMuConv =
+            convMatrix2d(invMuCoeffs, coeffCountX, coeffCountY, basis);
+        fillIsotropicTensorBlocks(out->mu, muConv, basis.size());
+        out->liMuQ[0][0] = muConv;
+        out->liMuQ[1][1] = inverse(invMuConv);
+        out->liMuQ[2][2] = muConv;
+        out->liMuQZzInverse = inverse(muConv);
     }
     return true;
 }
 
 } // namespace
 
-std::vector<Vec2> regular_ellipse_vertices(Real radius_x_um,
-                                           Real radius_y_um,
+std::vector<Vec2> regularEllipseVertices(Real radiusXUm,
+                                           Real radiusYUm,
                                            int vertices) {
-    require_positive_finite(radius_x_um, "ellipse radius_x");
-    require_positive_finite(radius_y_um, "ellipse radius_y");
-    checked_vertex_count(vertices);
+    requirePositiveFinite(radiusXUm, "ellipse radius_x");
+    requirePositiveFinite(radiusYUm, "ellipse radius_y");
+    checkedVertexCount(vertices);
     std::vector<Vec2> out;
     out.reserve(static_cast<std::size_t>(vertices));
     for (int i = 0; i < vertices; ++i) {
-        const Real t = two_pi * static_cast<Real>(i) / static_cast<Real>(vertices);
-        out.push_back({radius_x_um * std::cos(t), radius_y_um * std::sin(t)});
+        const Real t = twoPi * static_cast<Real>(i) / static_cast<Real>(vertices);
+        out.push_back({radiusXUm * std::cos(t), radiusYUm * std::sin(t)});
     }
     return out;
 }
 
-std::vector<Vec2> regular_polygon_vertices(int sides, Real radius_um) {
+std::vector<Vec2> regularPolygonVertices(int sides, Real radiusUm) {
     if (sides < 3 || sides > 4096) {
         throw std::invalid_argument("regular polygon sides must be in [3, 4096]");
     }
-    require_positive_finite(radius_um, "regular polygon radius");
+    requirePositiveFinite(radiusUm, "regular polygon radius");
     std::vector<Vec2> out;
     out.reserve(static_cast<std::size_t>(sides));
     for (int i = 0; i < sides; ++i) {
-        const Real t = two_pi * static_cast<Real>(i) / static_cast<Real>(sides);
-        out.push_back({radius_um * std::cos(t), radius_um * std::sin(t)});
+        const Real t = twoPi * static_cast<Real>(i) / static_cast<Real>(sides);
+        out.push_back({radiusUm * std::cos(t), radiusUm * std::sin(t)});
     }
     return out;
 }
 
-std::vector<Vec2> rounded_rectangle_vertices(Real halfwidth_x_um,
-                                             Real halfwidth_y_um,
-                                             Real corner_radius_um,
-                                             int vertices_per_corner) {
-    require_positive_finite(halfwidth_x_um, "rounded rectangle halfwidth_x");
-    require_positive_finite(halfwidth_y_um, "rounded rectangle halfwidth_y");
-    if (!(corner_radius_um >= Real{0.0}) || !std::isfinite(corner_radius_um)) {
+std::vector<Vec2> roundedRectangleVertices(Real halfwidthXUm,
+                                             Real halfwidthYUm,
+                                             Real cornerRadiusUm,
+                                             int verticesPerCorner) {
+    requirePositiveFinite(halfwidthXUm, "rounded rectangle halfwidth_x");
+    requirePositiveFinite(halfwidthYUm, "rounded rectangle halfwidth_y");
+    if (!(cornerRadiusUm >= Real{0.0}) || !std::isfinite(cornerRadiusUm)) {
         throw std::invalid_argument(
             "rounded rectangle corner_radius must be finite and non-negative");
     }
-    const Real max_radius = std::min(halfwidth_x_um, halfwidth_y_um);
-    if (corner_radius_um > max_radius) {
+    const Real maxRadius = std::min(halfwidthXUm, halfwidthYUm);
+    if (cornerRadiusUm > maxRadius) {
         throw std::invalid_argument("rounded rectangle corner_radius exceeds the smaller halfwidth");
     }
-    checked_vertex_count(vertices_per_corner, 4);
-    if (corner_radius_um == Real{0.0}) {
+    checkedVertexCount(verticesPerCorner, 4);
+    if (cornerRadiusUm == Real{0.0}) {
         return {
-            {halfwidth_x_um, halfwidth_y_um},
-            {-halfwidth_x_um, halfwidth_y_um},
-            {-halfwidth_x_um, -halfwidth_y_um},
-            {halfwidth_x_um, -halfwidth_y_um},
+            {halfwidthXUm, halfwidthYUm},
+            {-halfwidthXUm, halfwidthYUm},
+            {-halfwidthXUm, -halfwidthYUm},
+            {halfwidthXUm, -halfwidthYUm},
         };
     }
 
     std::vector<Vec2> out;
-    out.reserve(static_cast<std::size_t>(4 * vertices_per_corner));
+    out.reserve(static_cast<std::size_t>(4 * verticesPerCorner));
     const std::array<Vec2, 4> centers = {{
-        {halfwidth_x_um - corner_radius_um, halfwidth_y_um - corner_radius_um},
-        {-halfwidth_x_um + corner_radius_um, halfwidth_y_um - corner_radius_um},
-        {-halfwidth_x_um + corner_radius_um, -halfwidth_y_um + corner_radius_um},
-        {halfwidth_x_um - corner_radius_um, -halfwidth_y_um + corner_radius_um},
+        {halfwidthXUm - cornerRadiusUm, halfwidthYUm - cornerRadiusUm},
+        {-halfwidthXUm + cornerRadiusUm, halfwidthYUm - cornerRadiusUm},
+        {-halfwidthXUm + cornerRadiusUm, -halfwidthYUm + cornerRadiusUm},
+        {halfwidthXUm - cornerRadiusUm, -halfwidthYUm + cornerRadiusUm},
     }};
-    const std::array<Real, 4> start_angles = {{
+    const std::array<Real, 4> startAngles = {{
         Real{0.0},
         Real{0.5} * pi,
         pi,
         Real{1.5} * pi,
     }};
     for (std::size_t corner = 0; corner < centers.size(); ++corner) {
-        for (int i = 0; i < vertices_per_corner; ++i) {
-            const Real t = start_angles[corner] +
+        for (int i = 0; i < verticesPerCorner; ++i) {
+            const Real t = startAngles[corner] +
                 Real{0.5} * pi * static_cast<Real>(i) /
-                    static_cast<Real>(std::max(vertices_per_corner - 1, 1));
+                    static_cast<Real>(std::max(verticesPerCorner - 1, 1));
             out.push_back({
-                centers[corner].x + corner_radius_um * std::cos(t),
-                centers[corner].y + corner_radius_um * std::sin(t),
+                centers[corner].x + cornerRadiusUm * std::cos(t),
+                centers[corner].y + cornerRadiusUm * std::sin(t),
             });
         }
     }
     return out;
 }
 
-std::vector<Vec2> capsule_vertices(Real length_um,
-                                   Real radius_um,
-                                   int vertices_per_cap) {
-    require_positive_finite(length_um, "capsule length");
-    require_positive_finite(radius_um, "capsule radius");
-    if (length_um < Real{2.0} * radius_um) {
+std::vector<Vec2> capsuleVertices(Real lengthUm,
+                                   Real radiusUm,
+                                   int verticesPerCap) {
+    requirePositiveFinite(lengthUm, "capsule length");
+    requirePositiveFinite(radiusUm, "capsule radius");
+    if (lengthUm < Real{2.0} * radiusUm) {
         throw std::invalid_argument("capsule length must be at least 2 * radius");
     }
-    checked_vertex_count(vertices_per_cap, 2);
-    const Real center = Real{0.5} * length_um - radius_um;
+    checkedVertexCount(verticesPerCap, 2);
+    const Real center = Real{0.5} * lengthUm - radiusUm;
     std::vector<Vec2> out;
-    out.reserve(static_cast<std::size_t>(2 * vertices_per_cap));
-    for (int i = 0; i < vertices_per_cap; ++i) {
+    out.reserve(static_cast<std::size_t>(2 * verticesPerCap));
+    for (int i = 0; i < verticesPerCap; ++i) {
         const Real t = -Real{0.5} * pi +
             pi * static_cast<Real>(i) /
-                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
-        out.push_back({center + radius_um * std::cos(t), radius_um * std::sin(t)});
+                static_cast<Real>(std::max(verticesPerCap - 1, 1));
+        out.push_back({center + radiusUm * std::cos(t), radiusUm * std::sin(t)});
     }
-    for (int i = 0; i < vertices_per_cap; ++i) {
+    for (int i = 0; i < verticesPerCap; ++i) {
         const Real t = Real{0.5} * pi +
             pi * static_cast<Real>(i) /
-                static_cast<Real>(std::max(vertices_per_cap - 1, 1));
-        out.push_back({-center + radius_um * std::cos(t), radius_um * std::sin(t)});
+                static_cast<Real>(std::max(verticesPerCap - 1, 1));
+        out.push_back({-center + radiusUm * std::cos(t), radiusUm * std::sin(t)});
     }
     return out;
 }
 
-PatternRegion PatternRegion::circle(Material material, Vec2 center, Real radius_um) {
+PatternRegion PatternRegion::circle(Material material, Vec2 center, Real radiusUm) {
     PatternRegion out;
     out.shape = PatternRegionShape::Circle;
     out.material = std::move(material);
     out.center = center;
-    out.radius_um = radius_um;
-    validate_region(out);
+    out.radiusUm = radiusUm;
+    validateRegion(out);
     return out;
 }
 
 PatternRegion PatternRegion::rectangle(Material material,
                                        Vec2 center,
-                                       Real angle_deg,
-                                       Vec2 halfwidths_um) {
+                                       Real angleDeg,
+                                       Vec2 halfwidthsUm) {
     PatternRegion out;
     out.shape = PatternRegionShape::Rectangle;
     out.material = std::move(material);
     out.center = center;
-    out.angle_deg = angle_deg;
-    out.halfwidth_x_um = halfwidths_um.x;
-    out.halfwidth_y_um = halfwidths_um.y;
-    validate_region(out);
+    out.angleDeg = angleDeg;
+    out.halfwidthXUm = halfwidthsUm.x;
+    out.halfwidthYUm = halfwidthsUm.y;
+    validateRegion(out);
     return out;
 }
 
 PatternRegion PatternRegion::polygon(Material material,
                                      Vec2 center,
-                                     Real angle_deg,
+                                     Real angleDeg,
                                      std::vector<Vec2> vertices) {
     PatternRegion out;
     out.shape = PatternRegionShape::Polygon;
     out.material = std::move(material);
     out.center = center;
-    out.angle_deg = angle_deg;
+    out.angleDeg = angleDeg;
     out.vertices.reserve(vertices.size());
-    const Real theta = deg_to_rad(angle_deg);
+    const Real theta = degToRad(angleDeg);
     for (const auto& v : vertices) {
         const Real xr = v.x * std::cos(theta) - v.y * std::sin(theta);
         const Real yr = v.x * std::sin(theta) + v.y * std::cos(theta);
         out.vertices.push_back({center.x + xr, center.y + yr});
     }
-    validate_region(out);
+    validateRegion(out);
     return out;
 }
 
-bool point_inside_region(const PatternRegion& region, Real x_um, Real y_um) {
+bool pointInsideRegion(const PatternRegion& region, Real xUm, Real yUm) {
     switch (region.shape) {
     case PatternRegionShape::Circle:
-        return inside_circle(region, x_um, y_um);
+        return insideCircle(region, xUm, yUm);
     case PatternRegionShape::Rectangle:
-        return inside_rectangle(region, x_um, y_um);
+        return insideRectangle(region, xUm, yUm);
     case PatternRegionShape::Polygon:
-        return inside_polygon(region, x_um, y_um);
+        return insidePolygon(region, xUm, yUm);
     }
     return false;
 }
 
-int recommended_pattern_sample_count(const HarmonicBasis& basis) {
-    const int required_x = 4 * basis.order_x + 1;
-    const int required_y = 4 * basis.order_y + 1;
-    const int recommended_x = 8 * basis.order_x + 1;
-    const int recommended_y = 8 * basis.order_y + 1;
-    return std::max({required_x, required_y, recommended_x, recommended_y, 65});
+int recommendedPatternSampleCount(const HarmonicBasis& basis) {
+    const int requiredX = 4 * basis.orderX + 1;
+    const int requiredY = 4 * basis.orderY + 1;
+    const int recommendedX = 8 * basis.orderX + 1;
+    const int recommendedY = 8 * basis.orderY + 1;
+    return std::max({requiredX, requiredY, recommendedX, recommendedY, 65});
 }
 
-bool tensor_material_boundary_at_wavelength(const PatternedLayer2D& layer, Real wavelength_um) {
+bool tensorMaterialBoundaryAtWavelength(const PatternedLayer2D& layer, Real wavelengthUm) {
     if (layer.regions.empty()) {
         return false;
     }
-    const auto [background_eps, background_mu] = layer.background.tensors(wavelength_um);
-    if (!tensor_is_scalar(background_eps) || !tensor_is_scalar(background_mu)) {
+    const auto [backgroundEps, backgroundMu] = layer.background.tensors(wavelengthUm);
+    if (!tensorIsScalar(backgroundEps) || !tensorIsScalar(backgroundMu)) {
         return true;
     }
     for (const auto& region : layer.regions) {
-        const auto [eps, mu] = region.material.tensors(wavelength_um);
-        if (!tensor_is_scalar(eps) || !tensor_is_scalar(mu)) {
+        const auto [eps, mu] = region.material.tensors(wavelengthUm);
+        if (!tensorIsScalar(eps) || !tensorIsScalar(mu)) {
             return true;
         }
     }
     return false;
 }
 
-int recommended_tensor_pattern_sample_count(const HarmonicBasis& basis) {
-    const int order = std::max(basis.order_x, basis.order_y);
-    return std::max({recommended_pattern_sample_count(basis), 16 * order + 1, 129});
+int recommendedTensorPatternSampleCount(const HarmonicBasis& basis) {
+    const int order = std::max(basis.orderX, basis.orderY);
+    return std::max({recommendedPatternSampleCount(basis), 16 * order + 1, 129});
 }
 
-int recommended_pol_pattern_sample_count(const HarmonicBasis& basis) {
-    const int order = std::max(basis.order_x, basis.order_y);
-    return std::max({recommended_pattern_sample_count(basis), 16 * order + 1, 129});
+int recommendedPolPatternSampleCount(const HarmonicBasis& basis) {
+    const int order = std::max(basis.orderX, basis.orderY);
+    return std::max({recommendedPatternSampleCount(basis), 16 * order + 1, 129});
 }
 
-int recommended_pattern_sample_count(const PatternedLayer2D& layer,
+int recommendedPatternSampleCount(const PatternedLayer2D& layer,
                                      const HarmonicBasis& basis,
-                                     Real wavelength_um) {
-    if (tensor_material_boundary_at_wavelength(layer, wavelength_um)) {
-        return recommended_tensor_pattern_sample_count(basis);
+                                     Real wavelengthUm) {
+    if (tensorMaterialBoundaryAtWavelength(layer, wavelengthUm)) {
+        return recommendedTensorPatternSampleCount(basis);
     }
-    if (basis.order_x > 0 && basis.order_y > 0 && !layer.regions.empty()) {
-        return recommended_pol_pattern_sample_count(basis);
+    if (basis.orderX > 0 && basis.orderY > 0 && !layer.regions.empty()) {
+        return recommendedPolPatternSampleCount(basis);
     }
-    return recommended_pattern_sample_count(basis);
+    return recommendedPatternSampleCount(basis);
 }
 
-std::size_t checked_pattern_sample_total(int samples_x, int samples_y) {
-    if (samples_x <= 0 || samples_y <= 0) {
+std::size_t checkedPatternSampleTotal(int samplesX, int samplesY) {
+    if (samplesX <= 0 || samplesY <= 0) {
         throw std::invalid_argument("patterned layer sample counts must be positive");
     }
-    return checked_product(
-        static_cast<std::size_t>(samples_x),
-        static_cast<std::size_t>(samples_y),
+    return checkedProduct(
+        static_cast<std::size_t>(samplesX),
+        static_cast<std::size_t>(samplesY),
         "patterned layer sample grid");
 }
 
-const Material& patterned_material_at(const PatternedLayer2D& layer, Real x, Real y) {
+const Material& patternedMaterialAt(const PatternedLayer2D& layer, Real x, Real y) {
     for (auto it = layer.regions.rbegin(); it != layer.regions.rend(); ++it) {
-        if (point_inside_region(*it, x, y)) {
+        if (pointInsideRegion(*it, x, y)) {
             return it->material;
         }
     }
     return layer.background;
 }
 
-std::size_t patterned_material_slot_at(const PatternedLayer2D& layer, Real x, Real y) {
+std::size_t patternedMaterialSlotAt(const PatternedLayer2D& layer, Real x, Real y) {
     for (std::size_t offset = 0; offset < layer.regions.size(); ++offset) {
-        const std::size_t region_index = layer.regions.size() - 1 - offset;
-        if (point_inside_region(layer.regions[region_index], x, y)) {
-            return region_index + 1;
+        const std::size_t regionIndex = layer.regions.size() - 1 - offset;
+        if (pointInsideRegion(layer.regions[regionIndex], x, y)) {
+            return regionIndex + 1;
         }
     }
     return 0;
 }
 
-std::pair<std::vector<Tensor3>, std::vector<Tensor3>> patterned_slot_tensors(
+std::pair<std::vector<Tensor3>, std::vector<Tensor3>> patternedSlotTensors(
     const PatternedLayer2D& layer,
-    Real wavelength_um) {
+    Real wavelengthUm) {
     std::vector<Tensor3> eps;
     std::vector<Tensor3> mu;
     eps.reserve(layer.regions.size() + 1);
     mu.reserve(layer.regions.size() + 1);
-    const auto [background_eps, background_mu] = layer.background.tensors(wavelength_um);
-    eps.push_back(background_eps);
-    mu.push_back(background_mu);
+    const auto [backgroundEps, backgroundMu] = layer.background.tensors(wavelengthUm);
+    eps.push_back(backgroundEps);
+    mu.push_back(backgroundMu);
     for (const auto& region : layer.regions) {
-        const auto [region_eps, region_mu] = region.material.tensors(wavelength_um);
-        eps.push_back(region_eps);
-        mu.push_back(region_mu);
+        const auto [regionEps, regionMu] = region.material.tensors(wavelengthUm);
+        eps.push_back(regionEps);
+        mu.push_back(regionMu);
     }
     return {std::move(eps), std::move(mu)};
 }
 
-bool geometry_cache_matches_layer(const PatternedLayer2D& layer,
+bool geometryCacheMatchesLayer(const PatternedLayer2D& layer,
                                   const HarmonicBasis& basis,
-                                  Real wavelength_um,
+                                  Real wavelengthUm,
                                   const PatternedLayer2DGeometryCache& cache) {
-    const int coeff_count_x = patterned_coeff_count_x(basis);
-    const int coeff_count_y = patterned_coeff_count_y(basis);
-    const int recommended = recommended_pattern_sample_count(layer, basis, wavelength_um);
-    const int samples_x = layer.sample_count_x > 0 ? layer.sample_count_x : recommended;
-    const int samples_y = layer.sample_count_y > 0 ? layer.sample_count_y : recommended;
-    return cache.material_slot_count == layer.regions.size() + 1 &&
-           cache.sample_count_x == samples_x &&
-           cache.sample_count_y == samples_y &&
-           cache.coeff_count_x == coeff_count_x &&
-           cache.coeff_count_y == coeff_count_y &&
-           cache.sample_material_indices.size() ==
-               checked_pattern_sample_total(cache.sample_count_x, cache.sample_count_y) &&
-           cache.material_indicator_coeffs.size() == cache.material_slot_count &&
-           cache.geometry_fingerprint == pattern_geometry_fingerprint(
+    const int coeffCountX = patternedCoeffCountX(basis);
+    const int coeffCountY = patternedCoeffCountY(basis);
+    const int recommended = recommendedPatternSampleCount(layer, basis, wavelengthUm);
+    const int samplesX = layer.sampleCountX > 0 ? layer.sampleCountX : recommended;
+    const int samplesY = layer.sampleCountY > 0 ? layer.sampleCountY : recommended;
+    return cache.materialSlotCount == layer.regions.size() + 1 &&
+           cache.sampleCountX == samplesX &&
+           cache.sampleCountY == samplesY &&
+           cache.coeffCountX == coeffCountX &&
+           cache.coeffCountY == coeffCountY &&
+           cache.sampleMaterialIndices.size() ==
+               checkedPatternSampleTotal(cache.sampleCountX, cache.sampleCountY) &&
+           cache.materialIndicatorCoeffs.size() == cache.materialSlotCount &&
+           cache.geometryFingerprint == patternGeometryFingerprint(
                layer,
-               cache.sample_count_x,
-               cache.sample_count_y,
-               coeff_count_x,
-               coeff_count_y);
+               cache.sampleCountX,
+               cache.sampleCountY,
+               coeffCountX,
+               coeffCountY);
 }
 
-PeriodicLayer2D sample_patterned_layer_2d_with_counts(const PatternedLayer2D& layer,
-                                                      int samples_x,
-                                                      int samples_y) {
-    require_positive(layer.period_x_um, "patterned layer period_x");
-    require_positive(layer.period_y_um, "patterned layer period_y");
-    if (!std::isfinite(layer.thickness_um) || layer.thickness_um < 0.0) {
+PeriodicLayer2D samplePatternedLayer2dWithCounts(const PatternedLayer2D& layer,
+                                                      int samplesX,
+                                                      int samplesY) {
+    requirePositive(layer.periodXUm, "patterned layer period_x");
+    requirePositive(layer.periodYUm, "patterned layer period_y");
+    if (!std::isfinite(layer.thicknessUm) || layer.thicknessUm < 0.0) {
         throw std::invalid_argument("patterned layer thickness must be finite and non-negative");
     }
-    const auto sample_total = checked_pattern_sample_total(samples_x, samples_y);
+    const auto sampleTotal = checkedPatternSampleTotal(samplesX, samplesY);
     PeriodicLayer2D sampled;
-    sampled.sample_count_x = samples_x;
-    sampled.sample_count_y = samples_y;
-    sampled.period_x_um = layer.period_x_um;
-    sampled.period_y_um = layer.period_y_um;
-    sampled.thickness_um = layer.thickness_um;
-    sampled.cells.reserve(sample_total);
+    sampled.sampleCountX = samplesX;
+    sampled.sampleCountY = samplesY;
+    sampled.periodXUm = layer.periodXUm;
+    sampled.periodYUm = layer.periodYUm;
+    sampled.thicknessUm = layer.thicknessUm;
+    sampled.cells.reserve(sampleTotal);
     for (const auto& region : layer.regions) {
-        validate_region(region);
+        validateRegion(region);
     }
 
-    for (int iy = 0; iy < samples_y; ++iy) {
-        const Real y = ((iy + Real{0.5}) / samples_y - Real{0.5}) * layer.period_y_um;
-        for (int ix = 0; ix < samples_x; ++ix) {
-            const Real x = ((ix + Real{0.5}) / samples_x - Real{0.5}) * layer.period_x_um;
-            sampled.cells.push_back(patterned_material_at(layer, x, y));
+    for (int iy = 0; iy < samplesY; ++iy) {
+        const Real y = ((iy + Real{0.5}) / samplesY - Real{0.5}) * layer.periodYUm;
+        for (int ix = 0; ix < samplesX; ++ix) {
+            const Real x = ((ix + Real{0.5}) / samplesX - Real{0.5}) * layer.periodXUm;
+            sampled.cells.push_back(patternedMaterialAt(layer, x, y));
         }
     }
     return sampled;
 }
 
-PeriodicLayer2D sample_patterned_layer_2d(const PatternedLayer2D& layer,
+PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,
                                           const HarmonicBasis& basis) {
-    const int samples_x = layer.sample_count_x > 0 ? layer.sample_count_x :
-        recommended_pattern_sample_count(basis);
-    const int samples_y = layer.sample_count_y > 0 ? layer.sample_count_y :
-        recommended_pattern_sample_count(basis);
-    return sample_patterned_layer_2d_with_counts(layer, samples_x, samples_y);
+    const int samplesX = layer.sampleCountX > 0 ? layer.sampleCountX :
+        recommendedPatternSampleCount(basis);
+    const int samplesY = layer.sampleCountY > 0 ? layer.sampleCountY :
+        recommendedPatternSampleCount(basis);
+    return samplePatternedLayer2dWithCounts(layer, samplesX, samplesY);
 }
 
-PeriodicLayer2D sample_patterned_layer_2d(const PatternedLayer2D& layer,
+PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,
                                           const HarmonicBasis& basis,
-                                          Real wavelength_um) {
-    const int recommended = recommended_pattern_sample_count(layer, basis, wavelength_um);
-    const int samples_x = layer.sample_count_x > 0 ? layer.sample_count_x : recommended;
-    const int samples_y = layer.sample_count_y > 0 ? layer.sample_count_y : recommended;
-    return sample_patterned_layer_2d_with_counts(layer, samples_x, samples_y);
+                                          Real wavelengthUm) {
+    const int recommended = recommendedPatternSampleCount(layer, basis, wavelengthUm);
+    const int samplesX = layer.sampleCountX > 0 ? layer.sampleCountX : recommended;
+    const int samplesY = layer.sampleCountY > 0 ? layer.sampleCountY : recommended;
+    return samplePatternedLayer2dWithCounts(layer, samplesX, samplesY);
 }
 
-TensorFourierMatrices sampled_patterned_layer_tensors(const PatternedLayer2D& layer,
+TensorFourierMatrices sampledPatternedLayerTensors(const PatternedLayer2D& layer,
                                                       const HarmonicBasis& basis,
-                                                      Real wavelength_um) {
-    const int recommended = recommended_pattern_sample_count(layer, basis, wavelength_um);
-    const int samples_x = layer.sample_count_x > 0 ? layer.sample_count_x : recommended;
-    const int samples_y = layer.sample_count_y > 0 ? layer.sample_count_y : recommended;
-    const auto sample_total = checked_pattern_sample_total(samples_x, samples_y);
-    std::vector<Tensor3> eps_samples(sample_total);
-    std::vector<Tensor3> mu_samples(sample_total);
+                                                      Real wavelengthUm) {
+    const int recommended = recommendedPatternSampleCount(layer, basis, wavelengthUm);
+    const int samplesX = layer.sampleCountX > 0 ? layer.sampleCountX : recommended;
+    const int samplesY = layer.sampleCountY > 0 ? layer.sampleCountY : recommended;
+    const auto sampleTotal = checkedPatternSampleTotal(samplesX, samplesY);
+    std::vector<Tensor3> epsSamples(sampleTotal);
+    std::vector<Tensor3> muSamples(sampleTotal);
     std::size_t index = 0;
-    for (int iy = 0; iy < samples_y; ++iy) {
-        const Real y = ((iy + Real{0.5}) / samples_y - Real{0.5}) * layer.period_y_um;
-        for (int ix = 0; ix < samples_x; ++ix) {
-            const Real x = ((ix + Real{0.5}) / samples_x - Real{0.5}) * layer.period_x_um;
-            const auto [eps, mu] = patterned_material_at(layer, x, y).tensors(wavelength_um);
-            eps_samples[index] = eps;
-            mu_samples[index] = mu;
+    for (int iy = 0; iy < samplesY; ++iy) {
+        const Real y = ((iy + Real{0.5}) / samplesY - Real{0.5}) * layer.periodYUm;
+        for (int ix = 0; ix < samplesX; ++ix) {
+            const Real x = ((ix + Real{0.5}) / samplesX - Real{0.5}) * layer.periodXUm;
+            const auto [eps, mu] = patternedMaterialAt(layer, x, y).tensors(wavelengthUm);
+            epsSamples[index] = eps;
+            muSamples[index] = mu;
             ++index;
         }
     }
-    return tensor_fourier_matrices_from_samples_2d(
-        eps_samples,
-        mu_samples,
-        samples_x,
-        samples_y,
+    return tensorFourierMatricesFromSamples2d(
+        epsSamples,
+        muSamples,
+        samplesX,
+        samplesY,
         basis);
 }
 
-TensorFourierMatrices cached_sampled_patterned_layer_tensors(
+TensorFourierMatrices cachedSampledPatternedLayerTensors(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
-    Real wavelength_um,
+    Real wavelengthUm,
     const PatternedLayer2DGeometryCache& cache) {
-    if (!geometry_cache_matches_layer(layer, basis, wavelength_um, cache)) {
-        return sampled_patterned_layer_tensors(layer, basis, wavelength_um);
+    if (!geometryCacheMatchesLayer(layer, basis, wavelengthUm, cache)) {
+        return sampledPatternedLayerTensors(layer, basis, wavelengthUm);
     }
-    auto [eps_by_slot, mu_by_slot] = patterned_slot_tensors(layer, wavelength_um);
-    return tensor_fourier_matrices_from_indexed_samples_2d(
-        eps_by_slot,
-        mu_by_slot,
-        cache.sample_material_indices,
-        cache.material_indicator_coeffs,
-        cache.sample_count_x,
-        cache.sample_count_y,
-        cache.coeff_count_x,
-        cache.coeff_count_y,
+    auto [epsBySlot, muBySlot] = patternedSlotTensors(layer, wavelengthUm);
+    return tensorFourierMatricesFromIndexedSamples2d(
+        epsBySlot,
+        muBySlot,
+        cache.sampleMaterialIndices,
+        cache.materialIndicatorCoeffs,
+        cache.sampleCountX,
+        cache.sampleCountY,
+        cache.coeffCountX,
+        cache.coeffCountY,
         basis);
 }
 
-PatternedLayer2DGeometryCache precompute_patterned_layer_2d_geometry(
+PatternedLayer2DGeometryCache precomputePatternedLayer2dGeometry(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
-    Real wavelength_um) {
-    require_positive(layer.period_x_um, "patterned layer period_x");
-    require_positive(layer.period_y_um, "patterned layer period_y");
-    if (!std::isfinite(layer.thickness_um) || layer.thickness_um < Real{0.0}) {
+    Real wavelengthUm) {
+    requirePositive(layer.periodXUm, "patterned layer period_x");
+    requirePositive(layer.periodYUm, "patterned layer period_y");
+    if (!std::isfinite(layer.thicknessUm) || layer.thicknessUm < Real{0.0}) {
         throw std::invalid_argument("patterned layer thickness must be finite and non-negative");
     }
     for (const auto& region : layer.regions) {
-        validate_region(region);
+        validateRegion(region);
     }
 
-    const int recommended = recommended_pattern_sample_count(layer, basis, wavelength_um);
-    const int samples_x = layer.sample_count_x > 0 ? layer.sample_count_x : recommended;
-    const int samples_y = layer.sample_count_y > 0 ? layer.sample_count_y : recommended;
-    const auto sample_total = checked_pattern_sample_total(samples_x, samples_y);
-    const int coeff_count_x = patterned_coeff_count_x(basis);
-    const int coeff_count_y = patterned_coeff_count_y(basis);
-    const auto coeff_total = static_cast<std::size_t>(coeff_count_x) *
-        static_cast<std::size_t>(coeff_count_y);
+    const int recommended = recommendedPatternSampleCount(layer, basis, wavelengthUm);
+    const int samplesX = layer.sampleCountX > 0 ? layer.sampleCountX : recommended;
+    const int samplesY = layer.sampleCountY > 0 ? layer.sampleCountY : recommended;
+    const auto sampleTotal = checkedPatternSampleTotal(samplesX, samplesY);
+    const int coeffCountX = patternedCoeffCountX(basis);
+    const int coeffCountY = patternedCoeffCountY(basis);
+    const auto coeffTotal = static_cast<std::size_t>(coeffCountX) *
+        static_cast<std::size_t>(coeffCountY);
 
     PatternedLayer2DGeometryCache cache;
-    cache.material_slot_count = layer.regions.size() + 1;
-    cache.sample_count_x = samples_x;
-    cache.sample_count_y = samples_y;
-    cache.coeff_count_x = coeff_count_x;
-    cache.coeff_count_y = coeff_count_y;
-    cache.geometry_fingerprint =
-        pattern_geometry_fingerprint(layer, samples_x, samples_y, coeff_count_x, coeff_count_y);
-    cache.sample_material_indices.reserve(sample_total);
+    cache.materialSlotCount = layer.regions.size() + 1;
+    cache.sampleCountX = samplesX;
+    cache.sampleCountY = samplesY;
+    cache.coeffCountX = coeffCountX;
+    cache.coeffCountY = coeffCountY;
+    cache.geometryFingerprint =
+        patternGeometryFingerprint(layer, samplesX, samplesY, coeffCountX, coeffCountY);
+    cache.sampleMaterialIndices.reserve(sampleTotal);
 
-    for (int iy = 0; iy < samples_y; ++iy) {
-        const Real y = ((iy + Real{0.5}) / samples_y - Real{0.5}) * layer.period_y_um;
-        for (int ix = 0; ix < samples_x; ++ix) {
-            const Real x = ((ix + Real{0.5}) / samples_x - Real{0.5}) * layer.period_x_um;
-            cache.sample_material_indices.push_back(patterned_material_slot_at(layer, x, y));
+    for (int iy = 0; iy < samplesY; ++iy) {
+        const Real y = ((iy + Real{0.5}) / samplesY - Real{0.5}) * layer.periodYUm;
+        for (int ix = 0; ix < samplesX; ++ix) {
+            const Real x = ((ix + Real{0.5}) / samplesX - Real{0.5}) * layer.periodXUm;
+            cache.sampleMaterialIndices.push_back(patternedMaterialSlotAt(layer, x, y));
         }
     }
 
-    cache.material_indicator_coeffs.reserve(cache.material_slot_count);
-    std::vector<Complex> indicator(sample_total);
-    for (std::size_t slot = 0; slot < cache.material_slot_count; ++slot) {
+    cache.materialIndicatorCoeffs.reserve(cache.materialSlotCount);
+    std::vector<Complex> indicator(sampleTotal);
+    for (std::size_t slot = 0; slot < cache.materialSlotCount; ++slot) {
         std::fill(indicator.begin(), indicator.end(), Complex{});
-        for (std::size_t i = 0; i < sample_total; ++i) {
-            if (cache.sample_material_indices[i] == slot) {
+        for (std::size_t i = 0; i < sampleTotal; ++i) {
+            if (cache.sampleMaterialIndices[i] == slot) {
                 indicator[i] = Complex{1.0, 0.0};
             }
         }
-        auto coeffs = fourier_coeffs_from_samples_2d(
+        auto coeffs = fourierCoeffsFromSamples2d(
             indicator,
-            samples_x,
-            samples_y,
-            coeff_count_x,
-            coeff_count_y);
-        if (coeffs.size() != coeff_total) {
+            samplesX,
+            samplesY,
+            coeffCountX,
+            coeffCountY);
+        if (coeffs.size() != coeffTotal) {
             throw std::runtime_error("patterned layer geometry cache coefficient size mismatch");
         }
-        cache.material_indicator_coeffs.push_back(std::move(coeffs));
+        cache.materialIndicatorCoeffs.push_back(std::move(coeffs));
     }
     return cache;
 }
 
-TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
+TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
-    Real wavelength_um) {
-    require_positive(layer.period_x_um, "patterned layer period_x");
-    require_positive(layer.period_y_um, "patterned layer period_y");
-    if (!std::isfinite(layer.thickness_um) || layer.thickness_um < 0.0) {
+    Real wavelengthUm) {
+    requirePositive(layer.periodXUm, "patterned layer period_x");
+    requirePositive(layer.periodYUm, "patterned layer period_y");
+    if (!std::isfinite(layer.thicknessUm) || layer.thicknessUm < 0.0) {
         throw std::invalid_argument("patterned layer thickness must be finite and non-negative");
     }
 
     for (const auto& region : layer.regions) {
-        validate_region(region);
+        validateRegion(region);
     }
-    const bool factorize_x = false;
-    const bool factorize_y = false;
+    const bool factorizeX = false;
+    const bool factorizeY = false;
 
     if (layer.regions.empty()) {
-        const auto [eps, mu] = layer.background.tensors(wavelength_um);
-        return tensor_fourier_matrices_uniform(eps, mu, basis);
+        const auto [eps, mu] = layer.background.tensors(wavelengthUm);
+        return tensorFourierMatricesUniform(eps, mu, basis);
     }
 
-    if (layer.prefer_analytic) {
-        TensorFourierMatrices lamellar_tensors;
-        if (try_full_height_binary_lamellar_rectangles(
+    if (layer.preferAnalytic) {
+        TensorFourierMatrices lamellarTensors;
+        if (tryFullHeightBinaryLamellarRectangles(
                 layer,
                 basis,
-                wavelength_um,
-                &lamellar_tensors)) {
-            return lamellar_tensors;
+                wavelengthUm,
+                &lamellarTensors)) {
+            return lamellarTensors;
         }
-        if (try_full_width_binary_lamellar_rectangles(
+        if (tryFullWidthBinaryLamellarRectangles(
                 layer,
                 basis,
-                wavelength_um,
-                &lamellar_tensors)) {
-            return lamellar_tensors;
+                wavelengthUm,
+                &lamellarTensors)) {
+            return lamellarTensors;
         }
 
-        Tensor3 eps_background;
-        Tensor3 mu_background;
-        std::vector<TensorRegionDelta> tensor_terms;
-        if (build_tensor_laminar_region_terms(
+        Tensor3 epsBackground;
+        Tensor3 muBackground;
+        std::vector<TensorRegionDelta> tensorTerms;
+        if (buildTensorLaminarRegionTerms(
                 layer,
-                wavelength_um,
-                &eps_background,
-                &mu_background,
-                &tensor_terms)) {
-            return tensor_region_deltas_tensors(
+                wavelengthUm,
+                &epsBackground,
+                &muBackground,
+                &tensorTerms)) {
+            return tensorRegionDeltasTensors(
                 basis,
-                layer.period_x_um,
-                layer.period_y_um,
-                eps_background,
-                mu_background,
-                tensor_terms);
+                layer.periodXUm,
+                layer.periodYUm,
+                epsBackground,
+                muBackground,
+                tensorTerms);
         }
 
         if (layer.regions.size() == 1) {
             const PatternRegion& region = layer.regions.front();
-            Complex eps_background{};
-            Complex eps_inclusion{};
-            Complex mu_background{};
-            Complex mu_inclusion{};
-            const auto [background_eps_tensor, background_mu_tensor] =
-                layer.background.tensors(wavelength_um);
-            const auto [inclusion_eps_tensor, inclusion_mu_tensor] =
-                region.material.tensors(wavelength_um);
-            if (tensor_is_scalar(background_eps_tensor, &eps_background) &&
-                tensor_is_scalar(inclusion_eps_tensor, &eps_inclusion) &&
-                tensor_is_scalar(background_mu_tensor, &mu_background) &&
-                tensor_is_scalar(inclusion_mu_tensor, &mu_inclusion) &&
-                region_is_simple_for_analytic_union(
+            Complex epsBackground{};
+            Complex epsInclusion{};
+            Complex muBackground{};
+            Complex muInclusion{};
+            const auto [backgroundEpsTensor, backgroundMuTensor] =
+                layer.background.tensors(wavelengthUm);
+            const auto [inclusionEpsTensor, inclusionMuTensor] =
+                region.material.tensors(wavelengthUm);
+            if (tensorIsScalar(backgroundEpsTensor, &epsBackground) &&
+                tensorIsScalar(inclusionEpsTensor, &epsInclusion) &&
+                tensorIsScalar(backgroundMuTensor, &muBackground) &&
+                tensorIsScalar(inclusionMuTensor, &muInclusion) &&
+                regionIsSimpleForAnalyticUnion(
                     region,
-                    layer.period_x_um,
-                    layer.period_y_um)) {
-                const Matrix eps_conv = scalar_region_convolution(
+                    layer.periodXUm,
+                    layer.periodYUm)) {
+                const Matrix epsConv = scalarRegionConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
+                    layer.periodXUm,
+                    layer.periodYUm,
                     region,
-                    eps_background,
-                    eps_inclusion);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    complex_close(mu_background, mu_inclusion),
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    epsBackground,
+                    epsInclusion);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    complexClose(muBackground, muInclusion),
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_region_convolution(
+                        return scalarRegionConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
+                            layer.periodXUm,
+                            layer.periodYUm,
                             region,
-                            mu_background,
-                            mu_inclusion);
+                            muBackground,
+                            muInclusion);
                     },
                     [&] {
-                        return scalar_region_convolution(
+                        return scalarRegionConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
+                            layer.periodXUm,
+                            layer.periodYUm,
                             region,
-                            reciprocal_scalar_value(mu_background, "mu"),
-                            reciprocal_scalar_value(mu_inclusion, "mu"));
+                            reciprocalScalarValue(muBackground, "mu"),
+                            reciprocalScalarValue(muInclusion, "mu"));
                     });
             }
         }
@@ -2447,74 +2447,74 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
         if (layer.regions.size() == 2 &&
             layer.regions[0].shape == PatternRegionShape::Rectangle &&
             layer.regions[1].shape == PatternRegionShape::Rectangle &&
-            std::abs(layer.regions[0].angle_deg) <= Real{1e-12} &&
-            std::abs(layer.regions[1].angle_deg) <= Real{1e-12} &&
-            all_regions_are_simple_for_analytic(layer)) {
-            const PatternRegion& first_rectangle = layer.regions[0];
-            const PatternRegion& second_rectangle = layer.regions[1];
-            Complex eps_background{};
-            Complex eps_first{};
-            Complex eps_second{};
-            Complex mu_background{};
-            Complex mu_first{};
-            Complex mu_second{};
-            const auto [background_eps_tensor, background_mu_tensor] =
-                layer.background.tensors(wavelength_um);
-            const auto [first_eps_tensor, first_mu_tensor] =
-                first_rectangle.material.tensors(wavelength_um);
-            const auto [second_eps_tensor, second_mu_tensor] =
-                second_rectangle.material.tensors(wavelength_um);
-            if (tensor_is_scalar(background_eps_tensor, &eps_background) &&
-                tensor_is_scalar(first_eps_tensor, &eps_first) &&
-                tensor_is_scalar(second_eps_tensor, &eps_second) &&
-                tensor_is_scalar(background_mu_tensor, &mu_background) &&
-                tensor_is_scalar(first_mu_tensor, &mu_first) &&
-                tensor_is_scalar(second_mu_tensor, &mu_second) &&
-                std::abs(eps_first - eps_second) <= Real{1e-12} &&
-                std::abs(mu_first - mu_second) <= Real{1e-12}) {
+            std::abs(layer.regions[0].angleDeg) <= Real{1e-12} &&
+            std::abs(layer.regions[1].angleDeg) <= Real{1e-12} &&
+            allRegionsAreSimpleForAnalytic(layer)) {
+            const PatternRegion& firstRectangle = layer.regions[0];
+            const PatternRegion& secondRectangle = layer.regions[1];
+            Complex epsBackground{};
+            Complex epsFirst{};
+            Complex epsSecond{};
+            Complex muBackground{};
+            Complex muFirst{};
+            Complex muSecond{};
+            const auto [backgroundEpsTensor, backgroundMuTensor] =
+                layer.background.tensors(wavelengthUm);
+            const auto [firstEpsTensor, firstMuTensor] =
+                firstRectangle.material.tensors(wavelengthUm);
+            const auto [secondEpsTensor, secondMuTensor] =
+                secondRectangle.material.tensors(wavelengthUm);
+            if (tensorIsScalar(backgroundEpsTensor, &epsBackground) &&
+                tensorIsScalar(firstEpsTensor, &epsFirst) &&
+                tensorIsScalar(secondEpsTensor, &epsSecond) &&
+                tensorIsScalar(backgroundMuTensor, &muBackground) &&
+                tensorIsScalar(firstMuTensor, &muFirst) &&
+                tensorIsScalar(secondMuTensor, &muSecond) &&
+                std::abs(epsFirst - epsSecond) <= Real{1e-12} &&
+                std::abs(muFirst - muSecond) <= Real{1e-12}) {
                 PatternRegion intersection;
-                const bool has_intersection = axis_aligned_rectangle_intersection(
-                    first_rectangle,
-                    second_rectangle,
+                const bool hasIntersection = axisAlignedRectangleIntersection(
+                    firstRectangle,
+                    secondRectangle,
                     &intersection);
-                const Matrix eps_conv = scalar_same_value_rectangle_union_convolution(
+                const Matrix epsConv = scalarSameValueRectangleUnionConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    first_rectangle,
-                    second_rectangle,
-                    has_intersection ? &intersection : nullptr,
-                    eps_background,
-                    eps_first);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    complex_close(mu_background, mu_first),
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    layer.periodXUm,
+                    layer.periodYUm,
+                    firstRectangle,
+                    secondRectangle,
+                    hasIntersection ? &intersection : nullptr,
+                    epsBackground,
+                    epsFirst);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    complexClose(muBackground, muFirst),
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_same_value_rectangle_union_convolution(
+                        return scalarSameValueRectangleUnionConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            first_rectangle,
-                            second_rectangle,
-                            has_intersection ? &intersection : nullptr,
-                            mu_background,
-                            mu_first);
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            firstRectangle,
+                            secondRectangle,
+                            hasIntersection ? &intersection : nullptr,
+                            muBackground,
+                            muFirst);
                     },
                     [&] {
-                        return scalar_same_value_rectangle_union_convolution(
+                        return scalarSameValueRectangleUnionConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            first_rectangle,
-                            second_rectangle,
-                            has_intersection ? &intersection : nullptr,
-                            reciprocal_scalar_value(mu_background, "mu"),
-                            reciprocal_scalar_value(mu_first, "mu"));
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            firstRectangle,
+                            secondRectangle,
+                            hasIntersection ? &intersection : nullptr,
+                            reciprocalScalarValue(muBackground, "mu"),
+                            reciprocalScalarValue(muFirst, "mu"));
                     });
             }
         }
@@ -2522,235 +2522,235 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
         if (layer.regions.size() >= 2) {
             std::vector<const PatternRegion*> rectangles;
             rectangles.reserve(layer.regions.size());
-            bool all_axis_aligned_rectangles = true;
-            bool has_positive_area_overlap = false;
+            bool allAxisAlignedRectangles = true;
+            bool hasPositiveAreaOverlap = false;
             for (const auto& region : layer.regions) {
                 if (region.shape != PatternRegionShape::Rectangle ||
-                    std::abs(region.angle_deg) > Real{1e-12}) {
-                    all_axis_aligned_rectangles = false;
+                    std::abs(region.angleDeg) > Real{1e-12}) {
+                    allAxisAlignedRectangles = false;
                     break;
                 }
                 rectangles.push_back(&region);
             }
-            if (all_axis_aligned_rectangles) {
+            if (allAxisAlignedRectangles) {
                 for (std::size_t i = 0; i < rectangles.size(); ++i) {
                     for (std::size_t j = i + 1; j < rectangles.size(); ++j) {
                         PatternRegion ignored;
-                        if (axis_aligned_rectangle_intersection(
+                        if (axisAlignedRectangleIntersection(
                                 *rectangles[i],
                                 *rectangles[j],
                                 &ignored)) {
-                            has_positive_area_overlap = true;
+                            hasPositiveAreaOverlap = true;
                         }
                     }
                 }
             }
 
-            Complex eps_background{};
-            Complex eps_inclusion{};
-            Complex mu_background{};
-            Complex mu_inclusion{};
-            bool same_scalar_inclusion = all_axis_aligned_rectangles &&
-                !has_positive_area_overlap &&
-                all_regions_are_simple_for_analytic(layer);
-            if (same_scalar_inclusion) {
-                const auto [background_eps_tensor, background_mu_tensor] =
-                    layer.background.tensors(wavelength_um);
-                same_scalar_inclusion =
-                    tensor_is_scalar(background_eps_tensor, &eps_background) &&
-                    tensor_is_scalar(background_mu_tensor, &mu_background);
+            Complex epsBackground{};
+            Complex epsInclusion{};
+            Complex muBackground{};
+            Complex muInclusion{};
+            bool sameScalarInclusion = allAxisAlignedRectangles &&
+                !hasPositiveAreaOverlap &&
+                allRegionsAreSimpleForAnalytic(layer);
+            if (sameScalarInclusion) {
+                const auto [backgroundEpsTensor, backgroundMuTensor] =
+                    layer.background.tensors(wavelengthUm);
+                sameScalarInclusion =
+                    tensorIsScalar(backgroundEpsTensor, &epsBackground) &&
+                    tensorIsScalar(backgroundMuTensor, &muBackground);
             }
-            if (same_scalar_inclusion) {
-                const auto [first_eps_tensor, first_mu_tensor] =
-                    rectangles.front()->material.tensors(wavelength_um);
-                same_scalar_inclusion =
-                    tensor_is_scalar(first_eps_tensor, &eps_inclusion) &&
-                    tensor_is_scalar(first_mu_tensor, &mu_inclusion);
+            if (sameScalarInclusion) {
+                const auto [firstEpsTensor, firstMuTensor] =
+                    rectangles.front()->material.tensors(wavelengthUm);
+                sameScalarInclusion =
+                    tensorIsScalar(firstEpsTensor, &epsInclusion) &&
+                    tensorIsScalar(firstMuTensor, &muInclusion);
             }
-            if (same_scalar_inclusion) {
+            if (sameScalarInclusion) {
                 for (const PatternRegion* rectangle : rectangles) {
-                    Complex eps_region{};
-                    Complex mu_region{};
-                    const auto [eps_tensor, mu_tensor] =
-                        rectangle->material.tensors(wavelength_um);
-                    same_scalar_inclusion =
-                        tensor_is_scalar(eps_tensor, &eps_region) &&
-                        tensor_is_scalar(mu_tensor, &mu_region) &&
-                        std::abs(eps_region - eps_inclusion) <= Real{1e-12} &&
-                        std::abs(mu_region - mu_inclusion) <= Real{1e-12};
-                    if (!same_scalar_inclusion) {
+                    Complex epsRegion{};
+                    Complex muRegion{};
+                    const auto [epsTensor, muTensor] =
+                        rectangle->material.tensors(wavelengthUm);
+                    sameScalarInclusion =
+                        tensorIsScalar(epsTensor, &epsRegion) &&
+                        tensorIsScalar(muTensor, &muRegion) &&
+                        std::abs(epsRegion - epsInclusion) <= Real{1e-12} &&
+                        std::abs(muRegion - muInclusion) <= Real{1e-12};
+                    if (!sameScalarInclusion) {
                         break;
                     }
                 }
             }
-            if (same_scalar_inclusion) {
-                const Matrix eps_conv = scalar_same_value_disjoint_rectangles_convolution(
+            if (sameScalarInclusion) {
+                const Matrix epsConv = scalarSameValueDisjointRectanglesConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
+                    layer.periodXUm,
+                    layer.periodYUm,
                     rectangles,
-                    eps_background,
-                    eps_inclusion);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    complex_close(mu_background, mu_inclusion),
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    epsBackground,
+                    epsInclusion);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    complexClose(muBackground, muInclusion),
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_same_value_disjoint_rectangles_convolution(
+                        return scalarSameValueDisjointRectanglesConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
+                            layer.periodXUm,
+                            layer.periodYUm,
                             rectangles,
-                            mu_background,
-                            mu_inclusion);
+                            muBackground,
+                            muInclusion);
                     },
                     [&] {
-                        return scalar_same_value_disjoint_rectangles_convolution(
+                        return scalarSameValueDisjointRectanglesConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
+                            layer.periodXUm,
+                            layer.periodYUm,
                             rectangles,
-                            reciprocal_scalar_value(mu_background, "mu"),
-                            reciprocal_scalar_value(mu_inclusion, "mu"));
+                            reciprocalScalarValue(muBackground, "mu"),
+                            reciprocalScalarValue(muInclusion, "mu"));
                     });
             }
         }
 
-        if (layer.regions.size() >= 2 && can_use_disjoint_regions_analytic(layer)) {
-            Complex eps_background{};
-            Complex mu_background{};
-            const auto [background_eps_tensor, background_mu_tensor] =
-                layer.background.tensors(wavelength_um);
-            bool scalar_regions =
-                tensor_is_scalar(background_eps_tensor, &eps_background) &&
-                tensor_is_scalar(background_mu_tensor, &mu_background);
-            std::vector<ScalarRegionValue> eps_regions;
-            std::vector<ScalarRegionValue> mu_regions;
-            eps_regions.reserve(layer.regions.size());
-            mu_regions.reserve(layer.regions.size());
-            if (scalar_regions) {
+        if (layer.regions.size() >= 2 && canUseDisjointRegionsAnalytic(layer)) {
+            Complex epsBackground{};
+            Complex muBackground{};
+            const auto [backgroundEpsTensor, backgroundMuTensor] =
+                layer.background.tensors(wavelengthUm);
+            bool scalarRegions =
+                tensorIsScalar(backgroundEpsTensor, &epsBackground) &&
+                tensorIsScalar(backgroundMuTensor, &muBackground);
+            std::vector<ScalarRegionValue> epsRegions;
+            std::vector<ScalarRegionValue> muRegions;
+            epsRegions.reserve(layer.regions.size());
+            muRegions.reserve(layer.regions.size());
+            if (scalarRegions) {
                 for (const auto& region : layer.regions) {
-                    Complex eps_region{};
-                    Complex mu_region{};
-                    const auto [eps_tensor, mu_tensor] = region.material.tensors(wavelength_um);
-                    if (!tensor_is_scalar(eps_tensor, &eps_region) ||
-                        !tensor_is_scalar(mu_tensor, &mu_region)) {
-                        scalar_regions = false;
+                    Complex epsRegion{};
+                    Complex muRegion{};
+                    const auto [epsTensor, muTensor] = region.material.tensors(wavelengthUm);
+                    if (!tensorIsScalar(epsTensor, &epsRegion) ||
+                        !tensorIsScalar(muTensor, &muRegion)) {
+                        scalarRegions = false;
                         break;
                     }
-                    eps_regions.push_back({&region, eps_region});
-                    mu_regions.push_back({&region, mu_region});
+                    epsRegions.push_back({&region, epsRegion});
+                    muRegions.push_back({&region, muRegion});
                 }
             }
-            if (scalar_regions) {
-                bool has_uniform_mu = true;
-                for (const auto& region : mu_regions) {
-                    if (!complex_close(region.value, mu_background)) {
-                        has_uniform_mu = false;
+            if (scalarRegions) {
+                bool hasUniformMu = true;
+                for (const auto& region : muRegions) {
+                    if (!complexClose(region.value, muBackground)) {
+                        hasUniformMu = false;
                         break;
                     }
                 }
-                const Matrix eps_conv = scalar_regions_convolution(
+                const Matrix epsConv = scalarRegionsConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    eps_regions,
-                    eps_background);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    has_uniform_mu,
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    layer.periodXUm,
+                    layer.periodYUm,
+                    epsRegions,
+                    epsBackground);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    hasUniformMu,
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_regions_convolution(
+                        return scalarRegionsConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            mu_regions,
-                            mu_background);
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            muRegions,
+                            muBackground);
                     },
                     [&] {
-                        return scalar_regions_convolution(
+                        return scalarRegionsConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            reciprocal_region_values(mu_regions, "mu"),
-                            reciprocal_scalar_value(mu_background, "mu"));
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            reciprocalRegionValues(muRegions, "mu"),
+                            reciprocalScalarValue(muBackground, "mu"));
                     });
             }
         }
 
         if (layer.regions.size() >= 2) {
-            Complex eps_background{};
-            Complex mu_background{};
-            std::vector<ScalarRegionDelta> eps_terms;
-            std::vector<ScalarRegionDelta> mu_terms;
-            if (build_scalar_laminar_region_terms(
+            Complex epsBackground{};
+            Complex muBackground{};
+            std::vector<ScalarRegionDelta> epsTerms;
+            std::vector<ScalarRegionDelta> muTerms;
+            if (buildScalarLaminarRegionTerms(
                     layer,
-                    wavelength_um,
-                    &eps_background,
-                    &mu_background,
-                    &eps_terms,
-                    &mu_terms)) {
-                bool has_uniform_mu = true;
-                for (const auto& term : mu_terms) {
-                    if (!complex_close(term.delta, Complex{})) {
-                        has_uniform_mu = false;
+                    wavelengthUm,
+                    &epsBackground,
+                    &muBackground,
+                    &epsTerms,
+                    &muTerms)) {
+                bool hasUniformMu = true;
+                for (const auto& term : muTerms) {
+                    if (!complexClose(term.delta, Complex{})) {
+                        hasUniformMu = false;
                         break;
                     }
                 }
-                const Matrix eps_conv = scalar_region_deltas_convolution(
+                const Matrix epsConv = scalarRegionDeltasConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    eps_terms,
-                    eps_background);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    has_uniform_mu,
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    layer.periodXUm,
+                    layer.periodYUm,
+                    epsTerms,
+                    epsBackground);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    hasUniformMu,
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_region_deltas_convolution(
+                        return scalarRegionDeltasConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            mu_terms,
-                            mu_background);
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            muTerms,
+                            muBackground);
                     },
                     [&] {
-                        Complex inv_mu_background{};
-                        std::vector<ScalarRegionDelta> inv_mu_terms;
-                        if (!build_scalar_laminar_value_terms(
+                        Complex invMuBackground{};
+                        std::vector<ScalarRegionDelta> invMuTerms;
+                        if (!buildScalarLaminarValueTerms(
                                 layer,
-                                wavelength_um,
+                                wavelengthUm,
                                 [](const Material& material, Real wavelength, Complex* value) {
-                                    return scalar_material_reciprocal_quantity_value(
+                                    return scalarMaterialReciprocalQuantityValue(
                                         material,
                                         wavelength,
                                         ScalarMaterialQuantity::Mu,
                                         value);
                                 },
-                                &inv_mu_background,
-                                &inv_mu_terms)) {
+                                &invMuBackground,
+                                &invMuTerms)) {
                             throw std::runtime_error("failed to build inverse mu terms");
                         }
-                        return scalar_region_deltas_convolution(
+                        return scalarRegionDeltasConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            inv_mu_terms,
-                            inv_mu_background);
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            invMuTerms,
+                            invMuBackground);
                     });
             }
         }
@@ -2758,67 +2758,67 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
         if (layer.regions.size() == 2 &&
             layer.regions[0].shape == PatternRegionShape::Rectangle &&
             layer.regions[1].shape == PatternRegionShape::Rectangle &&
-            rectangle_is_inside_rectangle(layer.regions[1], layer.regions[0]) &&
-            all_regions_are_simple_for_analytic(layer)) {
-            const PatternRegion& outer_rectangle = layer.regions[0];
-            const PatternRegion& inner_rectangle = layer.regions[1];
-            Complex eps_background{};
-            Complex eps_outer{};
-            Complex eps_inner{};
-            Complex mu_background{};
-            Complex mu_outer{};
-            Complex mu_inner{};
-            const auto [background_eps_tensor, background_mu_tensor] =
-                layer.background.tensors(wavelength_um);
-            const auto [outer_eps_tensor, outer_mu_tensor] =
-                outer_rectangle.material.tensors(wavelength_um);
-            const auto [inner_eps_tensor, inner_mu_tensor] =
-                inner_rectangle.material.tensors(wavelength_um);
-            if (tensor_is_scalar(background_eps_tensor, &eps_background) &&
-                tensor_is_scalar(outer_eps_tensor, &eps_outer) &&
-                tensor_is_scalar(inner_eps_tensor, &eps_inner) &&
-                tensor_is_scalar(background_mu_tensor, &mu_background) &&
-                tensor_is_scalar(outer_mu_tensor, &mu_outer) &&
-                tensor_is_scalar(inner_mu_tensor, &mu_inner)) {
-                const Matrix eps_conv = scalar_rectangle_with_rectangle_convolution(
+            rectangleIsInsideRectangle(layer.regions[1], layer.regions[0]) &&
+            allRegionsAreSimpleForAnalytic(layer)) {
+            const PatternRegion& outerRectangle = layer.regions[0];
+            const PatternRegion& innerRectangle = layer.regions[1];
+            Complex epsBackground{};
+            Complex epsOuter{};
+            Complex epsInner{};
+            Complex muBackground{};
+            Complex muOuter{};
+            Complex muInner{};
+            const auto [backgroundEpsTensor, backgroundMuTensor] =
+                layer.background.tensors(wavelengthUm);
+            const auto [outerEpsTensor, outerMuTensor] =
+                outerRectangle.material.tensors(wavelengthUm);
+            const auto [innerEpsTensor, innerMuTensor] =
+                innerRectangle.material.tensors(wavelengthUm);
+            if (tensorIsScalar(backgroundEpsTensor, &epsBackground) &&
+                tensorIsScalar(outerEpsTensor, &epsOuter) &&
+                tensorIsScalar(innerEpsTensor, &epsInner) &&
+                tensorIsScalar(backgroundMuTensor, &muBackground) &&
+                tensorIsScalar(outerMuTensor, &muOuter) &&
+                tensorIsScalar(innerMuTensor, &muInner)) {
+                const Matrix epsConv = scalarRectangleWithRectangleConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    outer_rectangle,
-                    inner_rectangle,
-                    eps_background,
-                    eps_outer,
-                    eps_inner);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    complex_close(mu_background, mu_outer) &&
-                        complex_close(mu_background, mu_inner),
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    layer.periodXUm,
+                    layer.periodYUm,
+                    outerRectangle,
+                    innerRectangle,
+                    epsBackground,
+                    epsOuter,
+                    epsInner);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    complexClose(muBackground, muOuter) &&
+                        complexClose(muBackground, muInner),
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_rectangle_with_rectangle_convolution(
+                        return scalarRectangleWithRectangleConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            outer_rectangle,
-                            inner_rectangle,
-                            mu_background,
-                            mu_outer,
-                            mu_inner);
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            outerRectangle,
+                            innerRectangle,
+                            muBackground,
+                            muOuter,
+                            muInner);
                     },
                     [&] {
-                        return scalar_rectangle_with_rectangle_convolution(
+                        return scalarRectangleWithRectangleConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            outer_rectangle,
-                            inner_rectangle,
-                            reciprocal_scalar_value(mu_background, "mu"),
-                            reciprocal_scalar_value(mu_outer, "mu"),
-                            reciprocal_scalar_value(mu_inner, "mu"));
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            outerRectangle,
+                            innerRectangle,
+                            reciprocalScalarValue(muBackground, "mu"),
+                            reciprocalScalarValue(muOuter, "mu"),
+                            reciprocalScalarValue(muInner, "mu"));
                     });
             }
         }
@@ -2826,67 +2826,67 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
         if (layer.regions.size() == 2 &&
             layer.regions[0].shape == PatternRegionShape::Circle &&
             layer.regions[1].shape == PatternRegionShape::Circle &&
-            circle_is_inside_circle(layer.regions[1], layer.regions[0]) &&
-            all_regions_are_simple_for_analytic(layer)) {
-            const PatternRegion& outer_circle = layer.regions[0];
-            const PatternRegion& inner_circle = layer.regions[1];
-            Complex eps_background{};
-            Complex eps_outer{};
-            Complex eps_inner{};
-            Complex mu_background{};
-            Complex mu_outer{};
-            Complex mu_inner{};
-            const auto [background_eps_tensor, background_mu_tensor] =
-                layer.background.tensors(wavelength_um);
-            const auto [outer_eps_tensor, outer_mu_tensor] =
-                outer_circle.material.tensors(wavelength_um);
-            const auto [inner_eps_tensor, inner_mu_tensor] =
-                inner_circle.material.tensors(wavelength_um);
-            if (tensor_is_scalar(background_eps_tensor, &eps_background) &&
-                tensor_is_scalar(outer_eps_tensor, &eps_outer) &&
-                tensor_is_scalar(inner_eps_tensor, &eps_inner) &&
-                tensor_is_scalar(background_mu_tensor, &mu_background) &&
-                tensor_is_scalar(outer_mu_tensor, &mu_outer) &&
-                tensor_is_scalar(inner_mu_tensor, &mu_inner)) {
-                const Matrix eps_conv = scalar_circle_with_circle_convolution(
+            circleIsInsideCircle(layer.regions[1], layer.regions[0]) &&
+            allRegionsAreSimpleForAnalytic(layer)) {
+            const PatternRegion& outerCircle = layer.regions[0];
+            const PatternRegion& innerCircle = layer.regions[1];
+            Complex epsBackground{};
+            Complex epsOuter{};
+            Complex epsInner{};
+            Complex muBackground{};
+            Complex muOuter{};
+            Complex muInner{};
+            const auto [backgroundEpsTensor, backgroundMuTensor] =
+                layer.background.tensors(wavelengthUm);
+            const auto [outerEpsTensor, outerMuTensor] =
+                outerCircle.material.tensors(wavelengthUm);
+            const auto [innerEpsTensor, innerMuTensor] =
+                innerCircle.material.tensors(wavelengthUm);
+            if (tensorIsScalar(backgroundEpsTensor, &epsBackground) &&
+                tensorIsScalar(outerEpsTensor, &epsOuter) &&
+                tensorIsScalar(innerEpsTensor, &epsInner) &&
+                tensorIsScalar(backgroundMuTensor, &muBackground) &&
+                tensorIsScalar(outerMuTensor, &muOuter) &&
+                tensorIsScalar(innerMuTensor, &muInner)) {
+                const Matrix epsConv = scalarCircleWithCircleConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
-                    outer_circle,
-                    inner_circle,
-                    eps_background,
-                    eps_outer,
-                    eps_inner);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    complex_close(mu_background, mu_outer) &&
-                        complex_close(mu_background, mu_inner),
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    layer.periodXUm,
+                    layer.periodYUm,
+                    outerCircle,
+                    innerCircle,
+                    epsBackground,
+                    epsOuter,
+                    epsInner);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    complexClose(muBackground, muOuter) &&
+                        complexClose(muBackground, muInner),
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_circle_with_circle_convolution(
+                        return scalarCircleWithCircleConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            outer_circle,
-                            inner_circle,
-                            mu_background,
-                            mu_outer,
-                            mu_inner);
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            outerCircle,
+                            innerCircle,
+                            muBackground,
+                            muOuter,
+                            muInner);
                     },
                     [&] {
-                        return scalar_circle_with_circle_convolution(
+                        return scalarCircleWithCircleConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
-                            outer_circle,
-                            inner_circle,
-                            reciprocal_scalar_value(mu_background, "mu"),
-                            reciprocal_scalar_value(mu_outer, "mu"),
-                            reciprocal_scalar_value(mu_inner, "mu"));
+                            layer.periodXUm,
+                            layer.periodYUm,
+                            outerCircle,
+                            innerCircle,
+                            reciprocalScalarValue(muBackground, "mu"),
+                            reciprocalScalarValue(muOuter, "mu"),
+                            reciprocalScalarValue(muInner, "mu"));
                     });
             }
         }
@@ -2894,90 +2894,90 @@ TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
         if (layer.regions.size() == 2 &&
             layer.regions[0].shape == PatternRegionShape::Rectangle &&
             layer.regions[1].shape == PatternRegionShape::Circle &&
-            circle_is_inside_axis_aligned_rectangle(layer.regions[1], layer.regions[0]) &&
-            all_regions_are_simple_for_analytic(layer)) {
+            circleIsInsideAxisAlignedRectangle(layer.regions[1], layer.regions[0]) &&
+            allRegionsAreSimpleForAnalytic(layer)) {
             const PatternRegion& rectangle = layer.regions[0];
             const PatternRegion& circle = layer.regions[1];
-            Complex eps_background{};
-            Complex eps_rectangle{};
-            Complex eps_circle{};
-            Complex mu_background{};
-            Complex mu_rectangle{};
-            Complex mu_circle{};
-            const auto [background_eps_tensor, background_mu_tensor] =
-                layer.background.tensors(wavelength_um);
-            const auto [rectangle_eps_tensor, rectangle_mu_tensor] =
-                rectangle.material.tensors(wavelength_um);
-            const auto [circle_eps_tensor, circle_mu_tensor] =
-                circle.material.tensors(wavelength_um);
-            if (tensor_is_scalar(background_eps_tensor, &eps_background) &&
-                tensor_is_scalar(rectangle_eps_tensor, &eps_rectangle) &&
-                tensor_is_scalar(circle_eps_tensor, &eps_circle) &&
-                tensor_is_scalar(background_mu_tensor, &mu_background) &&
-                tensor_is_scalar(rectangle_mu_tensor, &mu_rectangle) &&
-                tensor_is_scalar(circle_mu_tensor, &mu_circle)) {
-                const Matrix eps_conv = scalar_rectangle_with_circle_convolution(
+            Complex epsBackground{};
+            Complex epsRectangle{};
+            Complex epsCircle{};
+            Complex muBackground{};
+            Complex muRectangle{};
+            Complex muCircle{};
+            const auto [backgroundEpsTensor, backgroundMuTensor] =
+                layer.background.tensors(wavelengthUm);
+            const auto [rectangleEpsTensor, rectangleMuTensor] =
+                rectangle.material.tensors(wavelengthUm);
+            const auto [circleEpsTensor, circleMuTensor] =
+                circle.material.tensors(wavelengthUm);
+            if (tensorIsScalar(backgroundEpsTensor, &epsBackground) &&
+                tensorIsScalar(rectangleEpsTensor, &epsRectangle) &&
+                tensorIsScalar(circleEpsTensor, &epsCircle) &&
+                tensorIsScalar(backgroundMuTensor, &muBackground) &&
+                tensorIsScalar(rectangleMuTensor, &muRectangle) &&
+                tensorIsScalar(circleMuTensor, &muCircle)) {
+                const Matrix epsConv = scalarRectangleWithCircleConvolution(
                     basis,
-                    layer.period_x_um,
-                    layer.period_y_um,
+                    layer.periodXUm,
+                    layer.periodYUm,
                     rectangle,
                     circle,
-                    eps_background,
-                    eps_rectangle,
-                    eps_circle);
-                const Matrix inv_eps_conv = eps_conv;
-                return scalar_shape_tensors(
-                    eps_conv,
-                    inv_eps_conv,
-                    complex_close(mu_background, mu_rectangle) &&
-                        complex_close(mu_background, mu_circle),
-                    mu_background,
-                    factorize_x,
-                    factorize_y,
+                    epsBackground,
+                    epsRectangle,
+                    epsCircle);
+                const Matrix invEpsConv = epsConv;
+                return scalarShapeTensors(
+                    epsConv,
+                    invEpsConv,
+                    complexClose(muBackground, muRectangle) &&
+                        complexClose(muBackground, muCircle),
+                    muBackground,
+                    factorizeX,
+                    factorizeY,
                     [&] {
-                        return scalar_rectangle_with_circle_convolution(
+                        return scalarRectangleWithCircleConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
+                            layer.periodXUm,
+                            layer.periodYUm,
                             rectangle,
                             circle,
-                            mu_background,
-                            mu_rectangle,
-                            mu_circle);
+                            muBackground,
+                            muRectangle,
+                            muCircle);
                     },
                     [&] {
-                        return scalar_rectangle_with_circle_convolution(
+                        return scalarRectangleWithCircleConvolution(
                             basis,
-                            layer.period_x_um,
-                            layer.period_y_um,
+                            layer.periodXUm,
+                            layer.periodYUm,
                             rectangle,
                             circle,
-                            reciprocal_scalar_value(mu_background, "mu"),
-                            reciprocal_scalar_value(mu_rectangle, "mu"),
-                            reciprocal_scalar_value(mu_circle, "mu"));
+                            reciprocalScalarValue(muBackground, "mu"),
+                            reciprocalScalarValue(muRectangle, "mu"),
+                            reciprocalScalarValue(muCircle, "mu"));
                     });
             }
         }
     }
 
-    if (layer.geometry_cache) {
-        return cached_sampled_patterned_layer_tensors(
+    if (layer.geometryCache) {
+        return cachedSampledPatternedLayerTensors(
             layer,
             basis,
-            wavelength_um,
-            *layer.geometry_cache);
+            wavelengthUm,
+            *layer.geometryCache);
     }
-    return sampled_patterned_layer_tensors(layer, basis, wavelength_um);
+    return sampledPatternedLayerTensors(layer, basis, wavelengthUm);
 }
 
-PrecomputedPeriodicLayer2D precompute_patterned_layer_2d(const PatternedLayer2D& layer,
+PrecomputedPeriodicLayer2D precomputePatternedLayer2d(const PatternedLayer2D& layer,
                                                          const HarmonicBasis& basis,
-                                                         Real wavelength_um) {
+                                                         Real wavelengthUm) {
     PrecomputedPeriodicLayer2D out;
-    out.tensors = tensor_fourier_matrices_patterned_layer_2d(layer, basis, wavelength_um);
-    out.period_x_um = layer.period_x_um;
-    out.period_y_um = layer.period_y_um;
-    out.thickness_um = layer.thickness_um;
+    out.tensors = tensorFourierMatricesPatternedLayer2d(layer, basis, wavelengthUm);
+    out.periodXUm = layer.periodXUm;
+    out.periodYUm = layer.periodYUm;
+    out.thicknessUm = layer.thicknessUm;
     return out;
 }
 

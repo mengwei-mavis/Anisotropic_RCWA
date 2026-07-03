@@ -12,29 +12,29 @@ namespace rcwa {
 
 struct PeriodicLayer2D {
     std::vector<Material> cells;
-    int sample_count_x{};
-    int sample_count_y{};
-    Real period_x_um{1.0};
-    Real period_y_um{1.0};
-    Real thickness_um{0.3};
+    int sampleCountX{};
+    int sampleCountY{};
+    Real periodXUm{1.0};
+    Real periodYUm{1.0};
+    Real thicknessUm{0.3};
 };
 
 struct PrecomputedPeriodicLayer2D {
     TensorFourierMatrices tensors;
-    Real period_x_um{1.0};
-    Real period_y_um{1.0};
-    Real thickness_um{0.3};
+    Real periodXUm{1.0};
+    Real periodYUm{1.0};
+    Real thicknessUm{0.3};
 };
 
 struct PatternedLayer2DGeometryCache {
-    std::vector<std::size_t> sample_material_indices;
-    std::vector<std::vector<Complex>> material_indicator_coeffs;
-    std::size_t material_slot_count{};
-    int sample_count_x{};
-    int sample_count_y{};
-    int coeff_count_x{};
-    int coeff_count_y{};
-    std::uint64_t geometry_fingerprint{};
+    std::vector<std::size_t> sampleMaterialIndices;
+    std::vector<std::vector<Complex>> materialIndicatorCoeffs;
+    std::size_t materialSlotCount{};
+    int sampleCountX{};
+    int sampleCountY{};
+    int coeffCountX{};
+    int coeffCountY{};
+    std::uint64_t geometryFingerprint{};
 };
 
 enum class PatternRegionShape {
@@ -47,75 +47,75 @@ struct PatternRegion {
     PatternRegionShape shape{PatternRegionShape::Circle};
     Material material;
     Vec2 center{};
-    Real angle_deg{};
-    Real radius_um{};
-    Real halfwidth_x_um{};
-    Real halfwidth_y_um{};
+    Real angleDeg{};
+    Real radiusUm{};
+    Real halfwidthXUm{};
+    Real halfwidthYUm{};
     std::vector<Vec2> vertices;
 
-    [[nodiscard]] static PatternRegion circle(Material material, Vec2 center, Real radius_um);
+    [[nodiscard]] static PatternRegion circle(Material material, Vec2 center, Real radiusUm);
     [[nodiscard]] static PatternRegion rectangle(Material material,
                                                  Vec2 center,
-                                                 Real angle_deg,
-                                                 Vec2 halfwidths_um);
+                                                 Real angleDeg,
+                                                 Vec2 halfwidthsUm);
     [[nodiscard]] static PatternRegion polygon(Material material,
                                                Vec2 center,
-                                               Real angle_deg,
+                                               Real angleDeg,
                                                std::vector<Vec2> vertices);
 };
 
 struct PatternedLayer2D {
     Material background;
     std::vector<PatternRegion> regions;
-    Real period_x_um{1.0};
-    Real period_y_um{1.0};
-    Real thickness_um{0.3};
+    Real periodXUm{1.0};
+    Real periodYUm{1.0};
+    Real thicknessUm{0.3};
 
     // If left non-positive, a conservative sample grid is chosen from the
     // retained harmonic basis. With prefer_analytic enabled, analytic Fourier
     // indicators are tried first; sampling is only the fallback for arbitrary
     // compositions that do not have a safe analytic route.
-    int sample_count_x{};
-    int sample_count_y{};
-    bool prefer_analytic{true};
-    std::shared_ptr<const PatternedLayer2DGeometryCache> geometry_cache;
+    int sampleCountX{};
+    int sampleCountY{};
+    bool preferAnalytic{true};
+    std::shared_ptr<const PatternedLayer2DGeometryCache> geometryCache;
 };
 
 using PrecomputedPeriodicLayer2DPtr = std::shared_ptr<const PrecomputedPeriodicLayer2D>;
 using PatternedLayer2DGeometryCachePtr = std::shared_ptr<const PatternedLayer2DGeometryCache>;
 
-[[nodiscard]] std::vector<Vec2> regular_ellipse_vertices(Real radius_x_um,
-                                                         Real radius_y_um,
+[[nodiscard]] std::vector<Vec2> regularEllipseVertices(Real radiusXUm,
+                                                         Real radiusYUm,
                                                          int vertices);
-[[nodiscard]] std::vector<Vec2> regular_polygon_vertices(int sides, Real radius_um);
-[[nodiscard]] std::vector<Vec2> rounded_rectangle_vertices(Real halfwidth_x_um,
-                                                           Real halfwidth_y_um,
-                                                           Real corner_radius_um,
-                                                           int vertices_per_corner);
-[[nodiscard]] std::vector<Vec2> capsule_vertices(Real length_um,
-                                                 Real radius_um,
-                                                 int vertices_per_cap);
-[[nodiscard]] bool point_inside_region(const PatternRegion& region, Real x_um, Real y_um);
-[[nodiscard]] int recommended_pattern_sample_count(const HarmonicBasis& basis);
-[[nodiscard]] int recommended_pattern_sample_count(const PatternedLayer2D& layer,
+[[nodiscard]] std::vector<Vec2> regularPolygonVertices(int sides, Real radiusUm);
+[[nodiscard]] std::vector<Vec2> roundedRectangleVertices(Real halfwidthXUm,
+                                                           Real halfwidthYUm,
+                                                           Real cornerRadiusUm,
+                                                           int verticesPerCorner);
+[[nodiscard]] std::vector<Vec2> capsuleVertices(Real lengthUm,
+                                                 Real radiusUm,
+                                                 int verticesPerCap);
+[[nodiscard]] bool pointInsideRegion(const PatternRegion& region, Real xUm, Real yUm);
+[[nodiscard]] int recommendedPatternSampleCount(const HarmonicBasis& basis);
+[[nodiscard]] int recommendedPatternSampleCount(const PatternedLayer2D& layer,
                                                    const HarmonicBasis& basis,
-                                                   Real wavelength_um);
-[[nodiscard]] PeriodicLayer2D sample_patterned_layer_2d(const PatternedLayer2D& layer,
+                                                   Real wavelengthUm);
+[[nodiscard]] PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,
                                                         const HarmonicBasis& basis);
-[[nodiscard]] PeriodicLayer2D sample_patterned_layer_2d(const PatternedLayer2D& layer,
+[[nodiscard]] PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,
                                                         const HarmonicBasis& basis,
-                                                        Real wavelength_um);
-[[nodiscard]] TensorFourierMatrices tensor_fourier_matrices_patterned_layer_2d(
+                                                        Real wavelengthUm);
+[[nodiscard]] TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
-    Real wavelength_um);
-[[nodiscard]] PatternedLayer2DGeometryCache precompute_patterned_layer_2d_geometry(
+    Real wavelengthUm);
+[[nodiscard]] PatternedLayer2DGeometryCache precomputePatternedLayer2dGeometry(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
-    Real wavelength_um);
-[[nodiscard]] PrecomputedPeriodicLayer2D precompute_patterned_layer_2d(
+    Real wavelengthUm);
+[[nodiscard]] PrecomputedPeriodicLayer2D precomputePatternedLayer2d(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
-    Real wavelength_um);
+    Real wavelengthUm);
 
 } // namespace rcwa
