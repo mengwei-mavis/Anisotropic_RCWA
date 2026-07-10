@@ -149,6 +149,8 @@ public:
 
     [[nodiscard]] const StackGeometry& geometry() const noexcept { return mGeometry; }
     [[nodiscard]] bool hasPeriodicLayers() const;
+    [[nodiscard]] bool hasDynamicPeriodicLayers() const;
+    [[nodiscard]] bool hasDispersiveMaterials() const;
     [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(Real wavelengthUm) const;
     [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(
         Real wavelengthUm,

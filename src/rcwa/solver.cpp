@@ -530,13 +530,16 @@ std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchO
     const PeriodicTensorCache* staticCachePtr = staticCache.empty()
         ? nullptr
         : &staticCache;
+    const bool hasDynamicPeriodicLayers = builder.hasDynamicPeriodicLayers();
     std::vector<ZeroOrderAmplitudeResult> out(wavelengthsUm.size());
     runIndexedJobs(wavelengthsUm.size(), workers, [&](std::size_t index) {
         const Real wavelengthUm = wavelengthsUm[index];
-        PeriodicTensorCache cache = builder.hasPeriodicLayers()
+        PeriodicTensorCache cache = hasDynamicPeriodicLayers
             ? builder.makePeriodicTensorCache(wavelengthUm, staticCachePtr)
             : PeriodicTensorCache{};
-        const PeriodicTensorCache* cachePtr = cache.empty() ? nullptr : &cache;
+        const PeriodicTensorCache* cachePtr = hasDynamicPeriodicLayers
+            ? (cache.empty() ? nullptr : &cache)
+            : staticCachePtr;
         PreparedStack stack = prepareStackFromState(
             s,
             builder,

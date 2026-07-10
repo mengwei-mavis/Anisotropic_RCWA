@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -448,37 +449,114 @@ Real lapackImag(LapackComplex z) {
 #endif
 }
 
-lapack_int lapackGesv(int matrixLayout,
-                       lapack_int n,
-                       lapack_int nrhs,
-                       LapackComplex* a,
-                       lapack_int lda,
-                       lapack_int* ipiv,
-                       LapackComplex* b,
-                       lapack_int ldb) {
+lapack_int lapackGetrf(int matrixLayout,
+                        lapack_int m,
+                        lapack_int n,
+                        LapackComplex* a,
+                        lapack_int lda,
+                        lapack_int* ipiv) {
 #ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgesv(matrixLayout, n, nrhs, a, lda, ipiv, b, ldb);
+    return LAPACKE_cgetrf(matrixLayout, m, n, a, lda, ipiv);
 #else
-    return LAPACKE_zgesv(matrixLayout, n, nrhs, a, lda, ipiv, b, ldb);
+    return LAPACKE_zgetrf(matrixLayout, m, n, a, lda, ipiv);
 #endif
 }
 
-lapack_int lapackGeev(lapack_int n,
-                       LapackComplex* a,
-                       lapack_int lda,
-                       LapackComplex* w,
-                       LapackComplex* vr,
-                       lapack_int ldvr) {
+lapack_int lapackGetrs(int matrixLayout,
+                        lapack_int n,
+                        lapack_int nrhs,
+                        const LapackComplex* a,
+                        lapack_int lda,
+                        const lapack_int* ipiv,
+                        LapackComplex* b,
+                        lapack_int ldb) {
 #ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgeev(LAPACK_COL_MAJOR, 'N', 'V', n, a, lda, w, nullptr, n, vr, ldvr);
+    return LAPACKE_cgetrs(
+        matrixLayout, 'N', n, nrhs, a, lda, ipiv, b, ldb);
 #else
-    return LAPACKE_zgeev(LAPACK_COL_MAJOR, 'N', 'V', n, a, lda, w, nullptr, n, vr, ldvr);
+    return LAPACKE_zgetrs(
+        matrixLayout, 'N', n, nrhs, a, lda, ipiv, b, ldb);
 #endif
+}
+
+lapack_int lapackGecon(int matrixLayout,
+                        lapack_int n,
+                        const LapackComplex* a,
+                        lapack_int lda,
+                        Real anorm,
+                        Real* reciprocalCondition) {
+#ifdef RCWA_SINGLE_PRECISION
+    return LAPACKE_cgecon(
+        matrixLayout, '1', n, a, lda, anorm, reciprocalCondition);
+#else
+    return LAPACKE_zgecon(
+        matrixLayout, '1', n, a, lda, anorm, reciprocalCondition);
+#endif
+}
+
+lapack_int lapackGeevWork(lapack_int n,
+                           LapackComplex* a,
+                           lapack_int lda,
+                           LapackComplex* w,
+                           LapackComplex* vr,
+                           lapack_int ldvr,
+                           LapackComplex* work,
+                           lapack_int lwork,
+                           Real* rwork) {
+#ifdef RCWA_SINGLE_PRECISION
+    return LAPACKE_cgeev_work(
+        LAPACK_COL_MAJOR,
+        'N',
+        'V',
+        n,
+        a,
+        lda,
+        w,
+        nullptr,
+        n,
+        vr,
+        ldvr,
+        work,
+        lwork,
+        rwork);
+#else
+    return LAPACKE_zgeev_work(
+        LAPACK_COL_MAJOR,
+        'N',
+        'V',
+        n,
+        a,
+        lda,
+        w,
+        nullptr,
+        n,
+        vr,
+        ldvr,
+        work,
+        lwork,
+        rwork);
+#endif
+}
+
+void copyToColMajorLapack(const Matrix& source,
+                           std::vector<LapackComplex>& destination) {
+    const std::size_t rows = source.rows();
+    const std::size_t cols = source.cols();
+    destination.resize(rows * cols);
+    const auto& src = source.data();
+    for (std::size_t c = 0; c < cols; ++c) {
+        const std::size_t dstBase = c * rows;
+        for (std::size_t r = 0; r < rows; ++r) {
+            const Complex z = src[r * cols + c];
+            destination[dstBase + r] =
+                makeLapackComplex(std::real(z), std::imag(z));
+        }
+    }
 }
 
 Matrix fromColMajorLapack(const std::vector<LapackComplex>& data,
-                             std::size_t rows,
-                             std::size_t cols) {
+                           std::size_t rows,
+                           std::size_t cols) {
     Matrix out(rows, cols);
     auto& dst = out.data();
     for (std::size_t c = 0; c < cols; ++c) {
@@ -490,48 +568,6 @@ Matrix fromColMajorLapack(const std::vector<LapackComplex>& data,
     return out;
 }
 
-std::vector<LapackComplex> toColMajorLapack(const Matrix& a) {
-    const std::size_t rows = a.rows();
-    const std::size_t cols = a.cols();
-    std::vector<LapackComplex> out(rows * cols);
-    const auto& src = a.data();
-    for (std::size_t c = 0; c < cols; ++c) {
-        const std::size_t dstBase = c * rows;
-        for (std::size_t r = 0; r < rows; ++r) {
-            const Complex z = src[r * cols + c];
-            out[dstBase + r] = makeLapackComplex(std::real(z), std::imag(z));
-        }
-    }
-    return out;
-}
-
-Matrix fromRowMajorLapack(std::vector<LapackComplex>&& data,
-                             std::size_t rows,
-                             std::size_t cols) {
-    if constexpr (std::is_same_v<LapackComplex, Complex>) {
-        return Matrix(rows, cols, std::move(data));
-    }
-    Matrix out(rows, cols);
-    auto& dst = out.data();
-    for (std::size_t i = 0; i < dst.size(); ++i) {
-        const auto z = data[i];
-        dst[i] = Complex{lapackReal(z), lapackImag(z)};
-    }
-    return out;
-}
-
-std::vector<LapackComplex> toRowMajorLapack(const Matrix& a) {
-    const auto& src = a.data();
-    if constexpr (std::is_same_v<LapackComplex, Complex>) {
-        return std::vector<LapackComplex>(src.begin(), src.end());
-    }
-    std::vector<LapackComplex> out(a.size());
-    for (std::size_t i = 0; i < src.size(); ++i) {
-        out[i] = makeLapackComplex(std::real(src[i]), std::imag(src[i]));
-    }
-    return out;
-}
-
 bool allFinite(const Matrix& m) {
     for (const auto& z : m.data()) {
         if (!std::isfinite(std::real(z)) || !std::isfinite(std::imag(z))) {
@@ -539,6 +575,130 @@ bool allFinite(const Matrix& m) {
         }
     }
     return true;
+}
+
+Real matrixOneNorm(const Matrix& matrix) {
+    Real norm = 0.0;
+    for (std::size_t col = 0; col < matrix.cols(); ++col) {
+        Real sum = 0.0;
+        for (std::size_t row = 0; row < matrix.rows(); ++row) {
+            sum += std::abs(matrix(row, col));
+        }
+        norm = std::max(norm, sum);
+    }
+    return norm;
+}
+
+struct LinearSolveWorkspace {
+    std::vector<LapackComplex> a;
+    std::vector<LapackComplex> b;
+    std::vector<lapack_int> pivots;
+};
+
+struct EigenWorkspace {
+    std::vector<LapackComplex> a;
+    std::vector<LapackComplex> values;
+    std::vector<LapackComplex> vectors;
+    std::vector<LapackComplex> work;
+    std::vector<Real> realWork;
+    std::vector<std::pair<lapack_int, lapack_int>> optimalWorkSizes;
+};
+
+thread_local LinearSolveWorkspace linearSolveWorkspace;
+thread_local EigenWorkspace eigenWorkspace;
+
+lapack_int optimalGeevWorkSize(EigenWorkspace& workspace,
+                                lapack_int n,
+                                LapackComplex* a,
+                                LapackComplex* values,
+                                LapackComplex* vectors) {
+    for (const auto& [cachedN, cachedSize] : workspace.optimalWorkSizes) {
+        if (cachedN == n) {
+            return cachedSize;
+        }
+    }
+
+    LapackComplex query{};
+    workspace.realWork.resize(std::max<std::size_t>(1, 2 * static_cast<std::size_t>(n)));
+    const lapack_int info = lapackGeevWork(
+        n,
+        a,
+        n,
+        values,
+        vectors,
+        n,
+        &query,
+        -1,
+        workspace.realWork.data());
+    if (info != 0) {
+        throw std::runtime_error("LAPACKE geev workspace query failed");
+    }
+    const auto requested = static_cast<lapack_int>(std::max<Real>(
+        Real{2} * static_cast<Real>(n),
+        lapackReal(query)));
+    workspace.optimalWorkSizes.emplace_back(n, requested);
+    return requested;
+}
+
+std::optional<Matrix> solveLinearImpl(const Matrix& A,
+                                       const Matrix& B,
+                                       std::optional<Real> minimumReciprocalCondition) {
+    const auto n = static_cast<lapack_int>(A.rows());
+    const auto nrhs = static_cast<lapack_int>(B.cols());
+    auto& workspace = linearSolveWorkspace;
+    copyToColMajorLapack(A, workspace.a);
+    copyToColMajorLapack(B, workspace.b);
+    workspace.pivots.resize(static_cast<std::size_t>(n));
+
+    const lapack_int factorInfo = lapackGetrf(
+        LAPACK_COL_MAJOR,
+        n,
+        n,
+        workspace.a.data(),
+        n,
+        workspace.pivots.data());
+    if (factorInfo < 0) {
+        throw std::runtime_error("LAPACKE getrf received an invalid argument");
+    }
+    if (factorInfo > 0) {
+        if (minimumReciprocalCondition) {
+            return std::nullopt;
+        }
+        throw std::runtime_error("linear solve failed: matrix is singular");
+    }
+
+    if (minimumReciprocalCondition) {
+        Real reciprocalCondition{};
+        const lapack_int conditionInfo = lapackGecon(
+            LAPACK_COL_MAJOR,
+            n,
+            workspace.a.data(),
+            n,
+            matrixOneNorm(A),
+            &reciprocalCondition);
+        if (conditionInfo != 0 || !std::isfinite(reciprocalCondition) ||
+            reciprocalCondition < *minimumReciprocalCondition) {
+            return std::nullopt;
+        }
+    }
+
+    const lapack_int solveInfo = lapackGetrs(
+        LAPACK_COL_MAJOR,
+        n,
+        nrhs,
+        workspace.a.data(),
+        n,
+        workspace.pivots.data(),
+        workspace.b.data(),
+        n);
+    if (solveInfo != 0) {
+        throw std::runtime_error("LAPACKE getrs failed to solve the factored system");
+    }
+    Matrix solution = fromColMajorLapack(workspace.b, A.rows(), B.cols());
+    if (!allFinite(solution)) {
+        throw std::runtime_error("linear solve failed: non-finite result");
+    }
+    return solution;
 }
 
 } // namespace
@@ -558,35 +718,33 @@ Matrix solveLinear(const Matrix& A, const Matrix& B) {
         throw std::runtime_error("linear solve failed: input matrix contains non-finite values");
     }
 
-    const auto n = static_cast<lapack_int>(A.rows());
-    const auto nrhs = static_cast<lapack_int>(B.cols());
-    auto a = toRowMajorLapack(A);
-    auto b = toRowMajorLapack(B);
-    std::vector<lapack_int> ipiv(static_cast<std::size_t>(n));
-    const lapack_int info = lapackGesv(
-        LAPACK_ROW_MAJOR,
-        n,
-        nrhs,
-        a.data(),
-        n,
-        ipiv.data(),
-        b.data(),
-        nrhs);
-    if (info < 0) {
-        std::ostringstream message;
-        message << "LAPACKE gesv received an invalid argument " << -info
-                << " for A=" << A.rows() << "x" << A.cols()
-                << ", B=" << B.rows() << "x" << B.cols();
-        throw std::runtime_error(message.str());
+    return std::move(*solveLinearImpl(A, B, std::nullopt));
+}
+
+std::optional<Matrix> trySolveLinearWellConditioned(
+    const Matrix& A,
+    const Matrix& B,
+    Real minimumReciprocalCondition) {
+    if (A.rows() != A.cols() || A.rows() != B.rows()) {
+        throw std::invalid_argument(
+            "conditioned linear solve expects A square and compatible with B");
     }
-    if (info > 0) {
-        throw std::runtime_error("linear solve failed: matrix is singular");
+    if (!(minimumReciprocalCondition >= Real{0}) ||
+        !std::isfinite(minimumReciprocalCondition)) {
+        throw std::invalid_argument(
+            "minimum reciprocal condition must be finite and non-negative");
     }
-    Matrix x = fromRowMajorLapack(std::move(b), A.rows(), B.cols());
-    if (!allFinite(x)) {
-        throw std::runtime_error("linear solve failed: non-finite result");
+    if (A.rows() > static_cast<std::size_t>(std::numeric_limits<lapack_int>::max()) ||
+        B.cols() > static_cast<std::size_t>(std::numeric_limits<lapack_int>::max())) {
+        throw std::invalid_argument("matrix dimensions exceed LAPACK integer range");
     }
-    return x;
+    if (B.cols() == 0) {
+        return Matrix(A.rows(), 0);
+    }
+    if (!allFinite(A) || !allFinite(B)) {
+        return std::nullopt;
+    }
+    return solveLinearImpl(A, B, minimumReciprocalCondition);
 }
 
 Eigensystem eig(const Matrix& A) {
@@ -598,10 +756,31 @@ Eigensystem eig(const Matrix& A) {
     }
 
     const auto n = static_cast<lapack_int>(A.rows());
-    auto a = toColMajorLapack(A);
-    std::vector<LapackComplex> w(static_cast<std::size_t>(n));
-    std::vector<LapackComplex> vr(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
-    const lapack_int info = lapackGeev(n, a.data(), n, w.data(), vr.data(), n);
+    auto& workspace = eigenWorkspace;
+    copyToColMajorLapack(A, workspace.a);
+    workspace.values.resize(static_cast<std::size_t>(n));
+    workspace.vectors.resize(
+        static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
+    const lapack_int lwork = optimalGeevWorkSize(
+        workspace,
+        n,
+        workspace.a.data(),
+        workspace.values.data(),
+        workspace.vectors.data());
+    workspace.work.resize(static_cast<std::size_t>(lwork));
+    workspace.realWork.resize(std::max<std::size_t>(
+        1,
+        2 * static_cast<std::size_t>(n)));
+    const lapack_int info = lapackGeevWork(
+        n,
+        workspace.a.data(),
+        n,
+        workspace.values.data(),
+        workspace.vectors.data(),
+        n,
+        workspace.work.data(),
+        lwork,
+        workspace.realWork.data());
     if (info < 0) {
         throw std::runtime_error("LAPACKE geev received an invalid argument");
     }
@@ -612,11 +791,11 @@ Eigensystem eig(const Matrix& A) {
     Eigensystem out;
     out.values.resize(static_cast<std::size_t>(n));
     for (lapack_int i = 0; i < n; ++i) {
-        const auto z = w[static_cast<std::size_t>(i)];
+        const auto z = workspace.values[static_cast<std::size_t>(i)];
         out.values[static_cast<std::size_t>(i)] =
             Complex{lapackReal(z), lapackImag(z)};
     }
-    out.vectors = fromColMajorLapack(vr, A.rows(), A.rows());
+    out.vectors = fromColMajorLapack(workspace.vectors, A.rows(), A.rows());
     if (!allFinite(out.vectors)) {
         throw std::runtime_error("complex eigenvalue decomposition produced non-finite vectors");
     }

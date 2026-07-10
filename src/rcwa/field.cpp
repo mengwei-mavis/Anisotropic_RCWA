@@ -226,7 +226,7 @@ Complex physicalChannelScale(const LayerModes& superstrateModes,
         return {1.0, 0.0};
     }
     const std::size_t row = best * harmonicCount + harmonic;
-    const Complex normalized = superstrateModes.W(row, column);
+    const Complex normalized = modeStateValue(superstrateModes, row, column);
     if (std::abs(normalized) < 1e-300) {
         throw std::runtime_error("could not normalize incident field amplitude from modal basis");
     }
@@ -327,8 +327,8 @@ Matrix fieldStateCoefficients(const PreparedStack& stack,
         const Complex upPhase = boundedExp(iu * (-modes.gamma[upCol]) * k0Up);
         const Complex upAmp = amplitudes.layerUpBottom[layerIndex](mode, 0) * upPhase;
         for (std::size_t row = 0; row < state.rows(); ++row) {
-            state(row, 0) += modes.W(row, mode) * downAmp +
-                             modes.W(row, upCol) * upAmp;
+            state(row, 0) += modeStateValue(modes, row, mode) * downAmp +
+                             modeStateValue(modes, row, upCol) * upAmp;
         }
     }
     return state;
@@ -339,7 +339,7 @@ Matrix halfspaceStateCoefficients(const LayerModes& modes,
                                     const Matrix& upAmplitudes,
                                     Real zUm,
                                     Real wavelengthUm) {
-    const std::size_t harmonicCount = modes.W.rows() / 4;
+    const std::size_t harmonicCount = layerHarmonicCount(modes);
     const std::size_t modeCount = 2 * harmonicCount;
     Matrix state(4 * harmonicCount, 1);
     const Real k0z = twoPi * zUm / wavelengthUm;
@@ -355,8 +355,8 @@ Matrix halfspaceStateCoefficients(const LayerModes& modes,
             ? Complex{}
             : upAmplitudes(mode, 0) * upPhase;
         for (std::size_t row = 0; row < state.rows(); ++row) {
-            state(row, 0) += modes.W(row, mode) * downAmp +
-                             modes.W(row, upCol) * upAmp;
+            state(row, 0) += modeStateValue(modes, row, mode) * downAmp +
+                             modeStateValue(modes, row, upCol) * upAmp;
         }
     }
     return state;

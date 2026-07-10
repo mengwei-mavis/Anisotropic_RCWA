@@ -890,7 +890,9 @@ public:
         out[py::str("harmonics")] = static_cast<int>(basis.size());
         out[py::str("kind")] = layerModeKindName(modes.kind);
         out[py::str("is_isotropic_uniform")] = modes.isIsotropicUniform;
-        out[py::str("W")] = matrixToArray(modes.W);
+        out[py::str("used_y_mirror_symmetry_split")] =
+            modes.usedYMirrorSymmetrySplit;
+        out[py::str("W")] = matrixToArray(rcwa::materializeModeMatrix(modes));
         out[py::str("gamma")] = complexVectorToArray(modes.gamma);
         out[py::str("phase")] = complexVectorToArray(modes.phase);
         return out;

@@ -221,6 +221,22 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(std::isfinite(std::real(metal.epsilon(1.55))));
     REQUIRE(std::isfinite(std::imag(metal.epsilon(1.55))));
 
+    PhononPolaritonModelParameters moo3;
+    moo3.epsilonInf = {4.0, 5.2, 2.4};
+    moo3.transverseWavenumberCmInv = {818.0, 545.0, 962.0};
+    moo3.longitudinalWavenumberCmInv = {974.0, 851.0, 1010.0};
+    moo3.dampingWavenumberCmInv = {4.0, 4.0, 2.0};
+    const Material phononPolariton =
+        builtinMaterialModel("alpha-MoO3", "PhononPolariton", moo3);
+    REQUIRE(phononPolariton.isDispersive());
+    const auto epsMoo3 = phononPolariton.epsilonTensor(16.0);
+    REQUIRE(std::real(epsMoo3(0, 0)) > 0.0);
+    REQUIRE(std::real(epsMoo3(1, 1)) < 0.0);
+    REQUIRE(std::real(epsMoo3(2, 2)) > 0.0);
+    REQUIRE(std::imag(epsMoo3(0, 0)) > 0.0);
+    REQUIRE(std::imag(epsMoo3(1, 1)) > 0.0);
+    REQUIRE(std::imag(epsMoo3(2, 2)) > 0.0);
+
     InSbLorentzDrudeModelParameters insb;
     insb.magneticFieldT = 3.0;
     const Material magnetizedInsb = builtinMaterialModel("InSb", "InSbLorentzDrude", insb);
@@ -244,6 +260,18 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(std::isfinite(std::imag(epsBp(1, 1))));
     REQUIRE(std::abs(epsBp(0, 0) - epsBp(1, 1)) > 0.0);
     REQUIRE(std::abs(epsBp(2, 2) - Complex{1.0, 0.0}) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    bp.twistDeg = 45.0;
+    const Material twistedBlackPhosphorus =
+        builtinMaterialModel("BP twisted", "BP", bp);
+    const auto epsTwistedBp = twistedBlackPhosphorus.epsilonTensor(10.0);
+    REQUIRE(std::abs(epsTwistedBp(0, 1)) > 0.0);
+    REQUIRE(std::abs(epsTwistedBp(0, 1) - epsTwistedBp(1, 0)) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsTwistedBp(0, 0) - epsTwistedBp(1, 1)) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsTwistedBp(2, 2) - Complex{1.0, 0.0}) ==
             Catch::Approx(0.0).margin(1e-12));
 
     const Material bpAlias = builtinMaterialModel("BP alias", "BP");
@@ -297,6 +325,35 @@ TEST_CASE("matrix shape errors throw in release builds") {
     REQUIRE(throwsContaining(
         [&] { (void)solveLinear(singularInput, rhs); },
         "non-finite"));
+}
+
+TEST_CASE("conditioned linear solve rejects unstable Schur complements") {
+    using namespace rcwa;
+
+    Matrix wellConditioned = Matrix::identity(3);
+    wellConditioned(0, 1) = {0.2, -0.1};
+    wellConditioned(1, 2) = {-0.15, 0.05};
+    Matrix rhs(3, 2);
+    rhs(0, 0) = {1.0, 0.2};
+    rhs(1, 0) = {-0.3, 0.1};
+    rhs(2, 0) = {0.7, -0.4};
+    rhs(0, 1) = {-0.2, 0.0};
+    rhs(1, 1) = {0.5, 0.3};
+    rhs(2, 1) = {0.1, -0.6};
+
+    const auto checked = trySolveLinearWellConditioned(
+        wellConditioned,
+        rhs,
+        1e-12);
+    REQUIRE(checked.has_value());
+    requireMatrixClose(*checked, solveLinear(wellConditioned, rhs), 1e-12);
+
+    Matrix illConditioned = Matrix::identity(3);
+    illConditioned(2, 2) = {1e-16, 0.0};
+    REQUIRE_FALSE(trySolveLinearWellConditioned(
+        illConditioned,
+        rhs,
+        1e-12).has_value());
 }
 
 TEST_CASE("sampled Fourier coefficients use FFTW convention") {
@@ -972,6 +1029,336 @@ TEST_CASE("uniform anisotropic modes match periodic tensor route") {
         computePeriodicModes(tensors, Kx, Ky, 0.19, wavelengthUm);
 
     requireComplexMultisetClose(uniformModes.gamma, periodicModes.gamma, 2e-9);
+}
+
+TEST_CASE("y-mirror periodic eigenproblems split generically and fall back strictly") {
+    using namespace rcwa;
+
+    const Real wavelengthUm = 0.78;
+    const Real periodXUm = 1.20;
+    const Real periodYUm = 0.90;
+    const auto basis =
+        makeHarmonicBasisOrders(2, 2, LatticeTruncation::Circular);
+    const Matrix Kx = makeKxMatrix(
+        0.11,
+        wavelengthUm / periodXUm,
+        basis);
+    const Matrix Ky = makeKyMatrix(
+        0.0,
+        wavelengthUm / periodYUm,
+        basis);
+
+    // The x offset deliberately prevents relying on x symmetry. Only the
+    // centered y coordinate and unrotated rectangle provide y-mirror symmetry.
+    PatternedLayer2D symmetricLayer;
+    symmetricLayer.background =
+        Material::constant("generic background", {4.4, 0.03});
+    symmetricLayer.periodXUm = periodXUm;
+    symmetricLayer.periodYUm = periodYUm;
+    symmetricLayer.thicknessUm = 0.23;
+    symmetricLayer.regions.push_back(PatternRegion::rectangle(
+        Material::constant("generic inclusion", {1.7, 0.01}),
+        {0.13, 0.0},
+        0.0,
+        {0.18, 0.12}));
+
+    const TensorFourierMatrices tensors =
+        tensorFourierMatricesPatternedLayer2d(
+            symmetricLayer,
+            basis,
+            wavelengthUm);
+    const LayerModes split = computePeriodicModes(
+        tensors,
+        Kx,
+        Ky,
+        symmetricLayer.thicknessUm,
+        wavelengthUm);
+    const LayerModes full = computePeriodicModes(
+        tensors,
+        Kx,
+        Ky,
+        symmetricLayer.thicknessUm,
+        wavelengthUm,
+        false);
+    REQUIRE(split.usedYMirrorSymmetrySplit);
+    REQUIRE_FALSE(full.usedYMirrorSymmetrySplit);
+    requireComplexMultisetClose(split.gamma, full.gamma, 2e-9);
+
+    const Tensor3 vacuum = Tensor3::isotropic({1.0, 0.0});
+    const Tensor3 glass = Tensor3::isotropic({2.25, 0.0});
+    const Tensor3 mu = Tensor3::isotropic({1.0, 0.0});
+    const LayerModes superstrate =
+        computeUniformModes(vacuum, mu, Kx, Ky, 0.0, wavelengthUm);
+    const LayerModes substrate =
+        computeUniformModes(glass, mu, Kx, Ky, 0.0, wavelengthUm);
+    const std::vector<Polarization> polarizations{
+        Polarization::TE,
+        Polarization::TM,
+        Polarization::LCP,
+        Polarization::RCP,
+    };
+    const auto splitTotals = computeStackTotalsForPolarizations(
+        {superstrate, split, substrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    const auto fullTotals = computeStackTotalsForPolarizations(
+        {superstrate, full, substrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    REQUIRE(splitTotals.size() == fullTotals.size());
+    for (std::size_t i = 0; i < splitTotals.size(); ++i) {
+        REQUIRE(splitTotals[i].R0 ==
+                Catch::Approx(fullTotals[i].R0).margin(2e-9));
+        REQUIRE(splitTotals[i].T0 ==
+                Catch::Approx(fullTotals[i].T0).margin(2e-9));
+        REQUIRE(splitTotals[i].rTotal ==
+                Catch::Approx(fullTotals[i].rTotal).margin(2e-9));
+        REQUIRE(splitTotals[i].tTotal ==
+                Catch::Approx(fullTotals[i].tTotal).margin(2e-9));
+    }
+
+    const Matrix offPlaneKy = makeKyMatrix(
+        0.025,
+        wavelengthUm / periodYUm,
+        basis);
+    const LayerModes offPlane = computePeriodicModes(
+        tensors,
+        Kx,
+        offPlaneKy,
+        symmetricLayer.thicknessUm,
+        wavelengthUm);
+    REQUIRE_FALSE(offPlane.usedYMirrorSymmetrySplit);
+
+    TensorFourierMatrices perturbed = tensors;
+    std::size_t positiveY = basis.size();
+    for (std::size_t i = 0; i < basis.orders.size(); ++i) {
+        if (basis.orders[i].n > 0) {
+            positiveY = i;
+            break;
+        }
+    }
+    REQUIRE(positiveY < basis.size());
+    perturbed.liEpsQ[0][0](positiveY, positiveY) +=
+        Complex{1e-5, 2e-6};
+    const LayerModes nonMirrorFourier = computePeriodicModes(
+        perturbed,
+        Kx,
+        Ky,
+        symmetricLayer.thicknessUm,
+        wavelengthUm);
+    REQUIRE_FALSE(nonMirrorFourier.usedYMirrorSymmetrySplit);
+}
+
+TEST_CASE("compact uniform modes preserve dense stack scattering results") {
+    using namespace rcwa;
+
+    Tensor3 leftEps =
+        Tensor3::diagonal({2.25, 0.03}, {2.65, 0.02}, {2.95, 0.01});
+    leftEps(0, 1) = {0.07, 0.02};
+    leftEps(1, 0) = {-0.04, -0.01};
+    leftEps(0, 2) = {0.08, -0.01};
+    leftEps(2, 0) = {0.08, -0.01};
+
+    Tensor3 rightEps =
+        Tensor3::diagonal({3.10, 0.04}, {2.80, 0.03}, {3.35, 0.02});
+    rightEps(0, 1) = {-0.05, 0.015};
+    rightEps(1, 0) = {0.03, -0.01};
+
+    PatternedLayer2D patterned;
+    patterned.background = Material::constant("pattern background", {5.2, 0.04});
+    patterned.periodXUm = 1.1;
+    patterned.periodYUm = 0.9;
+    patterned.thicknessUm = 0.24;
+    patterned.regions.push_back(PatternRegion::rectangle(
+        Material::vacuum(),
+        {0.03, -0.04},
+        13.0,
+        {0.21, 0.16}));
+
+    std::vector<LayerSpec> layers;
+    layers.push_back(UniformLayer{
+        Material::anisotropic("left tensor", leftEps),
+        0.17});
+    layers.push_back(patterned);
+    layers.push_back(UniformLayer{
+        Material::anisotropic("right tensor", rightEps),
+        0.13});
+
+    const StackBuilder builder(
+        1,
+        2,
+        2,
+        false,
+        LatticeTruncation::Circular,
+        layers);
+    PreparedStack compact = builder.prepare(
+        0.83,
+        19.0,
+        11.0,
+        Material::vacuum(),
+        Material::fromIndex("glass", {1.47, 0.01}));
+
+    REQUIRE(hasCompactUniformModes(compact.media.front()));
+    REQUIRE(compact.media.front().W.empty());
+    REQUIRE(compact.media.front().uniformBlocks.size() ==
+            static_cast<std::size_t>(compact.totalHarmonics));
+    const Matrix materialized = materializeModeMatrix(compact.media.front());
+    REQUIRE(materialized.rows() ==
+            4 * static_cast<std::size_t>(compact.totalHarmonics));
+    REQUIRE(materialized.cols() == materialized.rows());
+
+    PreparedStack dense = compact;
+    for (LayerModes& modes : dense.media) {
+        if (!hasCompactUniformModes(modes)) {
+            continue;
+        }
+        modes.W = materializeModeMatrix(modes);
+        modes.uniformBlocks.clear();
+    }
+
+    const std::vector<Polarization> polarizations{
+        Polarization::TE,
+        Polarization::TM,
+        Polarization::LCP,
+        Polarization::RCP,
+    };
+    const auto compactTotals = computeStackTotalsForPolarizations(
+        compact.media,
+        compact.totalHarmonics,
+        compact.centerIdx,
+        polarizations);
+    const auto denseTotals = computeStackTotalsForPolarizations(
+        dense.media,
+        dense.totalHarmonics,
+        dense.centerIdx,
+        polarizations);
+    REQUIRE(compactTotals.size() == denseTotals.size());
+    for (std::size_t i = 0; i < compactTotals.size(); ++i) {
+        REQUIRE(compactTotals[i].R0 ==
+                Catch::Approx(denseTotals[i].R0).margin(2e-10));
+        REQUIRE(compactTotals[i].T0 ==
+                Catch::Approx(denseTotals[i].T0).margin(2e-10));
+        REQUIRE(compactTotals[i].rTotal ==
+                Catch::Approx(denseTotals[i].rTotal).margin(2e-10));
+        REQUIRE(compactTotals[i].tTotal ==
+                Catch::Approx(denseTotals[i].tTotal).margin(2e-10));
+    }
+
+    const SMatrix compactS = computeStackSmatrix(compact.media);
+    const SMatrix denseS = computeStackSmatrix(dense.media);
+    requireMatrixClose(compactS.S11, denseS.S11, 5e-9);
+    requireMatrixClose(compactS.S12, denseS.S12, 5e-9);
+    requireMatrixClose(compactS.S21, denseS.S21, 5e-9);
+    requireMatrixClose(compactS.S22, denseS.S22, 5e-9);
+}
+
+TEST_CASE("compact Schur route matches dense route for the WSM square-hole stack") {
+    using namespace rcwa;
+
+    BlackPhosphorusModelParameters bp;
+    bp.carrierDensityCm2 = 3.0e13;
+    bp.scatteringRateEv = 0.010;
+    bp.thicknessM = 0.5e-9;
+    bp.twistDeg = 80.0;
+
+    PhononPolaritonModelParameters moo3;
+    moo3.epsilonInf = {4.0, 5.2, 2.4};
+    moo3.transverseWavenumberCmInv = {818.0, 545.0, 962.0};
+    moo3.longitudinalWavenumberCmInv = {974.0, 851.0, 1010.0};
+    moo3.dampingWavenumberCmInv = {4.0, 4.0, 2.0};
+
+    WsmModelParameters wsm;
+    wsm.nodeSeparationMInv = 2.0e9;
+    wsm.fermiVelocityMS = 0.83e5;
+    wsm.cutoffXi = 3.0;
+    wsm.backgroundEpsilon = 6.2;
+    wsm.temperatureK = 300.0;
+    wsm.degeneracy = 2.0;
+    wsm.relaxationTimeS = 1000.0e-15;
+    wsm.fermiEnergyEv = 0.15;
+
+    DrudeModelParameters silver;
+    silver.epsInf = 3.4;
+    silver.plasmaFrequencyRadS = 1.39e16;
+    silver.dampingRateRadS = 2.7e13;
+
+    PatternedLayer2D squareHole;
+    squareHole.background = Material::constant("Ge", {16.0, 0.0});
+    squareHole.periodXUm = 5.54;
+    squareHole.periodYUm = 5.54;
+    squareHole.thicknessUm = 2.8;
+    squareHole.regions.push_back(PatternRegion::rectangle(
+        Material::air(),
+        {0.0, 0.0},
+        0.0,
+        {0.77, 0.77}));
+
+    std::vector<LayerSpec> layers;
+    layers.push_back(UniformLayer{
+        builtinMaterialModel("BP", "BP", bp),
+        0.0005});
+    layers.push_back(squareHole);
+    layers.push_back(UniformLayer{
+        builtinMaterialModel("MoO3", "PhononPolariton", moo3),
+        0.3});
+    layers.push_back(UniformLayer{
+        builtinMaterialModel("WSM", "WSM", wsm),
+        1.6});
+    layers.push_back(UniformLayer{
+        builtinMaterialModel("Ag", "Drude", silver),
+        0.5});
+
+    const StackBuilder builder(
+        1,
+        5,
+        5,
+        false,
+        LatticeTruncation::Circular,
+        layers);
+    for (const Real thetaDeg : {Real{1.0}, Real{-1.0}}) {
+        PreparedStack compact = builder.prepare(
+            12.345,
+            thetaDeg,
+            0.0,
+            Material::air(),
+            Material::air());
+        PreparedStack dense = compact;
+        for (LayerModes& modes : dense.media) {
+            if (!hasCompactUniformModes(modes)) {
+                continue;
+            }
+            modes.W = materializeModeMatrix(modes);
+            modes.uniformBlocks.clear();
+        }
+
+        const std::vector<Polarization> polarizations{
+            Polarization::TE,
+            Polarization::TM,
+        };
+        const auto compactTotals = computeStackTotalsForPolarizations(
+            compact.media,
+            compact.totalHarmonics,
+            compact.centerIdx,
+            polarizations);
+        const auto denseTotals = computeStackTotalsForPolarizations(
+            dense.media,
+            dense.totalHarmonics,
+            dense.centerIdx,
+            polarizations);
+        REQUIRE(compactTotals.size() == denseTotals.size());
+        for (std::size_t i = 0; i < compactTotals.size(); ++i) {
+            REQUIRE(compactTotals[i].R0 ==
+                    Catch::Approx(denseTotals[i].R0).margin(5e-11));
+            REQUIRE(compactTotals[i].T0 ==
+                    Catch::Approx(denseTotals[i].T0).margin(5e-11));
+            REQUIRE(compactTotals[i].rTotal ==
+                    Catch::Approx(denseTotals[i].rTotal).margin(5e-11));
+            REQUIRE(compactTotals[i].tTotal ==
+                    Catch::Approx(denseTotals[i].tTotal).margin(5e-11));
+        }
+    }
 }
 
 TEST_CASE("anisotropic spectra use the spectrum-only path consistently") {

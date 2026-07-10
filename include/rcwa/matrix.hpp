@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <iosfwd>
+#include <optional>
 #include <vector>
 
 #include "rcwa/types.hpp"
@@ -56,6 +57,10 @@ private:
                                            const Matrix& b);
 
 [[nodiscard]] Matrix solveLinear(const Matrix& A, const Matrix& B);
+[[nodiscard]] std::optional<Matrix> trySolveLinearWellConditioned(
+    const Matrix& A,
+    const Matrix& B,
+    Real minimumReciprocalCondition);
 [[nodiscard]] Matrix inverse(const Matrix& A);
 
 struct Eigensystem {

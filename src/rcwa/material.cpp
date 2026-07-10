@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace rcwa {
 
@@ -159,6 +161,7 @@ enum class MaterialModelKind {
     Germanium,
     GrapheneKubo,
     Drude,
+    PhononPolariton,
     Wsm,
     BlackPhosphorusDrude,
     InAsMagneto,
@@ -189,6 +192,10 @@ MaterialModelKind materialModelKindFromKey(const std::string& key) {
     }
     if (key == "drude" || key == "metal_drude" || key == "metaldrude") {
         return MaterialModelKind::Drude;
+    }
+    if (key == "phonon_polariton" || key == "phononpolariton" ||
+        key == "lorentz_phonon" || key == "lorentzphonon") {
+        return MaterialModelKind::PhononPolariton;
     }
     if (key == "wsm" || key == "weyl_semimetal" || key == "weyl-semimetal") {
         return MaterialModelKind::Wsm;
@@ -228,61 +235,118 @@ Complex fermiDirac(Complex energyJoule, Real efJoule, Real temperatureK) {
          Complex{1.0, 0.0});
 }
 
-rcwa::Tensor3 wsmEpsilonTensor(Real wavelengthUm, WsmModelParameters parameters) {
+struct WsmQuadratureNode {
+    Real xi{};
+    Real fourXiSquared{};
+    Real weight{};
+    Complex g2{};
+};
+
+struct WsmQuadrature {
+    Real dx{};
+    std::vector<WsmQuadratureNode> nodes;
+};
+
+struct WsmModelCache {
+    Real eps0{};
+    Real hbar{};
+    Real ef{};
+    Real tauInv{};
+    Real temperatureK{};
+    Real epsB{};
+    Real f1Scale{};
+    Complex f2{};
+    Real f3Scale{};
+    Real epsAPrefactor{};
+    WsmQuadrature quadrature;
+};
+
+WsmQuadrature makeWsmQuadrature(WsmModelParameters parameters, Real efJoule) {
+    constexpr int xiCount = 1500;
+
+    WsmQuadrature out;
+    out.dx = parameters.cutoffXi / static_cast<Real>(xiCount - 1);
+    out.nodes.reserve(xiCount);
+
+    for (int i = 0; i < xiCount; ++i) {
+        const Real xi = out.dx * static_cast<Real>(i);
+        out.nodes.push_back({
+            xi,
+            Real{4.0} * xi * xi,
+            (i == 0 || i == xiCount - 1) ? Real{0.5} : Real{1.0},
+            fermiDirac(Complex{-efJoule * xi, 0.0}, efJoule, parameters.temperatureK) -
+                fermiDirac(Complex{efJoule * xi, 0.0}, efJoule, parameters.temperatureK),
+        });
+    }
+    return out;
+}
+
+WsmModelCache makeWsmModelCache(WsmModelParameters parameters) {
     const Real eps0 = Real{8.8541878128e-12};
     const Real hbar = Real{1.054571817e-34};
     const Real electronCharge = Real{1.602176634e-19};
     const Real kB = Real{1.380649e-23};
     const Real b = parameters.nodeSeparationMInv;
     const Real vF = parameters.fermiVelocityMS;
-    const Real xiC = parameters.cutoffXi;
-    const Real epsB = parameters.backgroundEpsilon;
-    const Real temperature = parameters.temperatureK;
     const Real g = parameters.degeneracy;
     const Real tau = parameters.relaxationTimeS;
     const Real ef = parameters.fermiEnergyEv * electronCharge;
-    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
     const Real rs =
         electronCharge * electronCharge / (Real{4.0} * rcwa::pi * eps0 * hbar * vF);
 
-    const Complex omegaBar =
-        hbar * (Complex{omega, 0.0} + Complex{0.0, 1.0 / tau}) / ef;
-    const Complex g1 =
-        fermiDirac(-ef * omegaBar / Real{2.0}, ef, temperature) -
-        fermiDirac(ef * omegaBar / Real{2.0}, ef, temperature);
-    const Complex f1 =
-        eps0 * rs * g * ef / (Real{6.0} * hbar) * omegaBar * g1;
-    const Complex f2 =
-        Complex{0.0, 1.0} * eps0 * rs * g * ef / (Real{6.0} * rcwa::pi * hbar);
-    const Complex f3 =
+    WsmModelCache cache;
+    cache.eps0 = eps0;
+    cache.hbar = hbar;
+    cache.ef = ef;
+    cache.tauInv = Real{1.0} / tau;
+    cache.temperatureK = parameters.temperatureK;
+    cache.epsB = parameters.backgroundEpsilon;
+    cache.f1Scale = eps0 * rs * g * ef / (Real{6.0} * hbar);
+    cache.f2 = Complex{0.0, 1.0} * eps0 * rs * g * ef /
+        (Real{6.0} * rcwa::pi * hbar);
+    cache.f3Scale =
         (Real{1.0} + (rcwa::pi * rcwa::pi / Real{3.0}) *
-                        std::pow(kB * temperature / ef, Real{2.0})) *
-        Real{4.0} / omegaBar;
-
-    constexpr int xiCount = 1500;
-    const Real dx = xiC / static_cast<Real>(xiCount - 1);
-    Complex integral{};
-    for (int i = 0; i < xiCount; ++i) {
-        const Real xi = dx * static_cast<Real>(i);
-        const Complex g2 =
-            fermiDirac(Complex{-ef * xi, 0.0}, ef, temperature) -
-            fermiDirac(Complex{ef * xi, 0.0}, ef, temperature);
-        const Complex integrand =
-            ((g2 - g1) / (omegaBar * omegaBar - Real{4.0} * xi * xi)) * xi;
-        const Real weight = (i == 0 || i == xiCount - 1) ? Real{0.5} : Real{1.0};
-        integral += weight * integrand;
-    }
-    const Complex f4 = Real{8.0} * omegaBar * dx * integral;
-    const Complex sigma = f1 + f2 * (f3 + f4);
-    const Complex epsD = epsB + Complex{0.0, 1.0} * sigma / (omega * eps0);
-    const Real epsA =
+                        std::pow(kB * parameters.temperatureK / ef, Real{2.0})) *
+        Real{4.0};
+    cache.epsAPrefactor =
         b * electronCharge * electronCharge /
-        (Real{2.0} * rcwa::pi * rcwa::pi * hbar * eps0 * omega);
+        (Real{2.0} * rcwa::pi * rcwa::pi * hbar * eps0);
+    cache.quadrature = makeWsmQuadrature(parameters, ef);
+    return cache;
+}
+
+rcwa::Tensor3 wsmEpsilonTensor(Real wavelengthUm, const WsmModelCache& cache) {
+    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
+    const Complex omegaBar =
+        cache.hbar * (Complex{omega, 0.0} + Complex{0.0, cache.tauInv}) / cache.ef;
+    const Complex g1 =
+        fermiDirac(-cache.ef * omegaBar / Real{2.0}, cache.ef, cache.temperatureK) -
+        fermiDirac(cache.ef * omegaBar / Real{2.0}, cache.ef, cache.temperatureK);
+    const Complex f1 = cache.f1Scale * omegaBar * g1;
+    const Complex f3 = cache.f3Scale / omegaBar;
+    const Complex omegaBarSquared = omegaBar * omegaBar;
+
+    Complex integral{};
+    const auto& q = cache.quadrature;
+    for (const auto& node : q.nodes) {
+        const Complex integrand =
+            ((node.g2 - g1) / (omegaBarSquared - node.fourXiSquared)) * node.xi;
+        integral += node.weight * integrand;
+    }
+    const Complex f4 = Real{8.0} * omegaBar * q.dx * integral;
+    const Complex sigma = f1 + cache.f2 * (f3 + f4);
+    const Complex epsD =
+        cache.epsB + Complex{0.0, 1.0} * sigma / (omega * cache.eps0);
+    const Real epsA = cache.epsAPrefactor / omega;
 
     auto eps = rcwa::Tensor3::isotropic(epsD);
     eps(0, 2) = Complex{0.0, epsA};
     eps(2, 0) = Complex{0.0, -epsA};
     return eps;
+}
+
+rcwa::Tensor3 wsmEpsilonTensor(Real wavelengthUm, WsmModelParameters parameters) {
+    return wsmEpsilonTensor(wavelengthUm, makeWsmModelCache(parameters));
 }
 
 Complex drudeEpsilon(Real wavelengthUm, DrudeModelParameters parameters) {
@@ -295,14 +359,43 @@ Complex drudeEpsilon(Real wavelengthUm, DrudeModelParameters parameters) {
             };
 }
 
-Complex blackPhosphorusSurfaceConductivity(Real wavelengthUm,
-                                              BlackPhosphorusModelParameters parameters,
-                                              Real effectiveMassKg) {
+rcwa::Tensor3 phononPolaritonEpsilonTensor(
+    Real wavelengthUm,
+    PhononPolaritonModelParameters parameters) {
+    const Real wavenumberCmInv = Real{1.0e4} / wavelengthUm;
+    std::array<Complex, 3> epsilon{};
+    for (std::size_t axis = 0; axis < epsilon.size(); ++axis) {
+        const Real omegaTo = parameters.transverseWavenumberCmInv[axis];
+        const Real omegaLo = parameters.longitudinalWavenumberCmInv[axis];
+        const Real gamma = parameters.dampingWavenumberCmInv[axis];
+        const Complex denominator{
+            omegaTo * omegaTo - wavenumberCmInv * wavenumberCmInv,
+            -wavenumberCmInv * gamma};
+        epsilon[axis] = parameters.epsilonInf[axis] *
+            (Complex{1.0, 0.0} +
+             (omegaLo * omegaLo - omegaTo * omegaTo) / denominator);
+    }
+
+    const Real angleRad = rcwa::degToRad(parameters.twistDeg);
+    const Real c = std::cos(angleRad);
+    const Real s = std::sin(angleRad);
+    rcwa::Tensor3 tensor =
+        rcwa::Tensor3::diagonal(epsilon[0], epsilon[1], epsilon[2]);
+    tensor(0, 0) = c * c * epsilon[0] + s * s * epsilon[1];
+    tensor(1, 1) = s * s * epsilon[0] + c * c * epsilon[1];
+    tensor(0, 1) = c * s * (epsilon[0] - epsilon[1]);
+    tensor(1, 0) = tensor(0, 1);
+    return tensor;
+}
+
+Complex blackPhosphorusSurfaceConductivityFromOmega(
+    Real omega,
+    BlackPhosphorusModelParameters parameters,
+    Real effectiveMassKg) {
     const Real hbar = Real{1.054571817e-34};
     const Real electronCharge = Real{1.602176634e-19};
     const Real carrierDensityM2 = parameters.carrierDensityCm2 * Real{1.0e4};
     const Real scatteringRateJoule = parameters.scatteringRateEv * electronCharge;
-    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
     const Real drudeWeight =
         rcwa::pi * carrierDensityM2 * electronCharge * electronCharge /
         effectiveMassKg;
@@ -326,16 +419,24 @@ rcwa::Tensor3 blackPhosphorusEpsilonTensor(
     const Real massY = hbar * hbar / (Real{2.0} * nuC);
     const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
     const Complex sigmaX =
-        blackPhosphorusSurfaceConductivity(wavelengthUm, parameters, massX);
+        blackPhosphorusSurfaceConductivityFromOmega(omega, parameters, massX);
     const Complex sigmaY =
-        blackPhosphorusSurfaceConductivity(wavelengthUm, parameters, massY);
+        blackPhosphorusSurfaceConductivityFromOmega(omega, parameters, massY);
     const Complex epsX =
         Complex{1.0, 0.0} +
         Complex{0.0, 1.0} * sigmaX / (eps0 * omega * parameters.thicknessM);
     const Complex epsY =
         Complex{1.0, 0.0} +
         Complex{0.0, 1.0} * sigmaY / (eps0 * omega * parameters.thicknessM);
-    return rcwa::Tensor3::diagonal(epsX, epsY, Complex{1.0, 0.0});
+    const Real angleRad = rcwa::degToRad(parameters.twistDeg);
+    const Real c = std::cos(angleRad);
+    const Real s = std::sin(angleRad);
+    rcwa::Tensor3 eps = rcwa::Tensor3::diagonal(epsX, epsY, Complex{1.0, 0.0});
+    eps(0, 0) = c * c * epsX + s * s * epsY;
+    eps(1, 1) = s * s * epsX + c * c * epsY;
+    eps(0, 1) = c * s * (epsX - epsY);
+    eps(1, 0) = eps(0, 1);
+    return eps;
 }
 
 void validateWsmParameters(const WsmModelParameters& parameters) {
@@ -382,6 +483,33 @@ void requirePositiveFiniteParameter(Real value, const char* model, const char* f
     }
 }
 
+void validatePhononPolaritonParameters(
+    const PhononPolaritonModelParameters& parameters) {
+    for (std::size_t axis = 0; axis < parameters.epsilonInf.size(); ++axis) {
+        requirePositiveFiniteParameter(
+            parameters.epsilonInf[axis], "PhononPolariton", "epsilon_inf");
+        requirePositiveFiniteParameter(
+            parameters.transverseWavenumberCmInv[axis],
+            "PhononPolariton",
+            "omega_to_cm_inv");
+        requirePositiveFiniteParameter(
+            parameters.longitudinalWavenumberCmInv[axis],
+            "PhononPolariton",
+            "omega_lo_cm_inv");
+        requirePositiveFiniteParameter(
+            parameters.dampingWavenumberCmInv[axis],
+            "PhononPolariton",
+            "damping_cm_inv");
+        if (!(parameters.longitudinalWavenumberCmInv[axis] >
+              parameters.transverseWavenumberCmInv[axis])) {
+            throw std::invalid_argument(
+                "PhononPolariton omega_lo_cm_inv must exceed omega_to_cm_inv "
+                "on every axis");
+        }
+    }
+    requireFiniteParameter(parameters.twistDeg, "PhononPolariton", "twist_deg");
+}
+
 void validateBlackPhosphorusParameters(
     const BlackPhosphorusModelParameters& parameters) {
     requirePositiveFiniteParameter(
@@ -404,6 +532,10 @@ void validateBlackPhosphorusParameters(
         parameters.latticeConstantM,
         "BlackPhosphorusDrude",
         "lattice_constant_m");
+    requireFiniteParameter(
+        parameters.twistDeg,
+        "BlackPhosphorusDrude",
+        "twistDeg");
 }
 
 template <typename Parameters>
@@ -581,6 +713,10 @@ bool isDrudeMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::Drude;
 }
 
+bool isPhononPolaritonMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::PhononPolariton;
+}
+
 bool isWsmMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::Wsm;
 }
@@ -608,6 +744,11 @@ GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model)
 
 DrudeModelParameters defaultDrudeModelParameters(const std::string& model) {
     (void)model;
+    return {};
+}
+
+PhononPolaritonModelParameters defaultPhononPolaritonModelParameters(
+    const std::string&) {
     return {};
 }
 
@@ -646,6 +787,11 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
         return builtinMaterialModel(name, model, defaultGrapheneModelParameters(model));
     case MaterialModelKind::Drude:
         return builtinMaterialModel(name, model, defaultDrudeModelParameters(model));
+    case MaterialModelKind::PhononPolariton:
+        return builtinMaterialModel(
+            name,
+            model,
+            defaultPhononPolaritonModelParameters(model));
     case MaterialModelKind::Wsm:
         return builtinMaterialModel(name, model, defaultWsmModelParameters(model));
     case MaterialModelKind::BlackPhosphorusDrude:
@@ -670,7 +816,7 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
     }
     throw std::invalid_argument(
         "built-in material model must be Air, Si, Ge, WSM, BP, Drude, GrapheneKubo, "
-        "InAsMagneto, CdTeLorentzDrude, or InSbLorentzDrude");
+        "PhononPolariton, InAsMagneto, CdTeLorentzDrude, or InSbLorentzDrude");
 }
 
 rcwa::Material builtinMaterialModel(const std::string& name,
@@ -712,6 +858,24 @@ rcwa::Material builtinMaterialModel(const std::string& name,
         });
 }
 
+rcwa::Material builtinMaterialModel(
+    const std::string& name,
+    const std::string& model,
+    const PhononPolaritonModelParameters& parameters) {
+    if (!isPhononPolaritonMaterialModel(model)) {
+        throw std::invalid_argument(
+            "PhononPolariton parameters can only be used with PhononPolariton models");
+    }
+    validatePhononPolaritonParameters(parameters);
+    return rcwa::Material::anisotropicDispersive(
+        name,
+        [parameters](Real wavelengthUm) {
+            return std::make_pair(
+                phononPolaritonEpsilonTensor(wavelengthUm, parameters),
+                rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
+        });
+}
+
 rcwa::Material builtinMaterialModel(const std::string& name,
                                       const std::string& model,
                                       const WsmModelParameters& parameters) {
@@ -719,11 +883,12 @@ rcwa::Material builtinMaterialModel(const std::string& name,
         throw std::invalid_argument("WSM parameters can only be used with WSM models");
     }
     validateWsmParameters(parameters);
+    const auto cache = std::make_shared<const WsmModelCache>(makeWsmModelCache(parameters));
     return rcwa::Material::anisotropicDispersive(
         name,
-        [parameters](Real wavelengthUm) {
+        [cache](Real wavelengthUm) {
             return std::make_pair(
-                wsmEpsilonTensor(wavelengthUm, parameters),
+                wsmEpsilonTensor(wavelengthUm, *cache),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
 }

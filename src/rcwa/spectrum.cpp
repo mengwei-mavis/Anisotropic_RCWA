@@ -70,12 +70,15 @@ public:
     WavelengthCacheScheduler(const StackBuilder& builder,
                              const std::vector<Real>& wavelengthsUm,
                              std::size_t groupedAxisSize,
-                             std::size_t jobCount)
+                             std::size_t jobCount,
+                             bool hasDispersiveMaterials)
         : mBuilder(builder),
           mWavelengthsUm(wavelengthsUm),
           mGroupedAxisSize(groupedAxisSize),
           mJobCount(jobCount),
-          mHasPeriodicLayers(builder.hasPeriodicLayers()) {}
+          mHasPeriodicLayers(builder.hasPeriodicLayers()),
+          mHasDynamicPeriodicLayers(builder.hasDynamicPeriodicLayers()),
+          mHasDispersiveMaterials(hasDispersiveMaterials) {}
 
     [[nodiscard]] PeriodicTensorCache makeStaticCache() const {
         if (!mHasPeriodicLayers || mWavelengthsUm.empty()) {
@@ -85,11 +88,13 @@ public:
     }
 
     [[nodiscard]] bool shouldGroupByWavelength() const {
-        return mGroupedAxisSize > 1 && mHasPeriodicLayers;
+        return mGroupedAxisSize > 1 &&
+               (mHasDynamicPeriodicLayers || mHasDispersiveMaterials);
     }
 
     [[nodiscard]] bool shouldPrefetchCaches(int workers) const {
-        return boundedWorkerCount(workers, mJobCount) >
+        return mHasDynamicPeriodicLayers &&
+               boundedWorkerCount(workers, mJobCount) >
                boundedWorkerCount(workers, mWavelengthsUm.size());
     }
 
@@ -98,6 +103,9 @@ public:
         const PeriodicTensorCache* staticCache) const {
         if (!mHasPeriodicLayers) {
             return {};
+        }
+        if (!mHasDynamicPeriodicLayers && staticCache != nullptr) {
+            return *staticCache;
         }
         return mBuilder.makePeriodicTensorCache(
             mWavelengthsUm[wavelengthIndex],
@@ -110,6 +118,8 @@ private:
     std::size_t mGroupedAxisSize{};
     std::size_t mJobCount{};
     bool mHasPeriodicLayers{};
+    bool mHasDynamicPeriodicLayers{};
+    bool mHasDispersiveMaterials{};
 };
 
 [[nodiscard]] const PeriodicTensorCache* cachePtrOrNull(
@@ -163,7 +173,8 @@ template <typename Plan>
         plan.builder(),
         plan.wavelengths(),
         plan.groupedAxisSize(),
-        plan.jobCount());
+        plan.jobCount(),
+        plan.hasDispersiveMaterials());
     const PeriodicTensorCache staticCache = scheduler.makeStaticCache();
     runCachedJobs(plan, workers, scheduler, cachePtrOrNull(staticCache));
     return out;
@@ -213,6 +224,11 @@ public:
     }
     [[nodiscard]] std::size_t outputCount() const {
         return checkedProduct(jobCount(), mPolarizations.size(), "spectrum result");
+    }
+    [[nodiscard]] bool hasDispersiveMaterials() const {
+        return mBuilder.hasDispersiveMaterials() ||
+               mSuperstrate.isDispersive() ||
+               mSubstrate.isDispersive();
     }
 
     void bindOutput(std::vector<Result>& out) const {
@@ -311,6 +327,11 @@ public:
             mRequestCount,
             mWavelengthsUm.size(),
             "spectrum pair result");
+    }
+    [[nodiscard]] bool hasDispersiveMaterials() const {
+        return mBuilder.hasDispersiveMaterials() ||
+               mSuperstrate.isDispersive() ||
+               mSubstrate.isDispersive();
     }
 
     void bindOutput(std::vector<Result>& out) const {

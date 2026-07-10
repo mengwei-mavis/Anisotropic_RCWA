@@ -132,6 +132,26 @@ struct DrudeModelParameters {
     Real dampingRateRadS = std::numeric_limits<Real>::quiet_NaN();
 };
 
+struct PhononPolaritonModelParameters {
+    std::array<Real, 3> epsilonInf{
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN()};
+    std::array<Real, 3> transverseWavenumberCmInv{
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN()};
+    std::array<Real, 3> longitudinalWavenumberCmInv{
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN()};
+    std::array<Real, 3> dampingWavenumberCmInv{
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN(),
+        std::numeric_limits<Real>::quiet_NaN()};
+    Real twistDeg = 0.0;
+};
+
 struct WsmModelParameters {
     Real nodeSeparationMInv = 2.0e9;
     Real fermiVelocityMS = 0.83e5;
@@ -149,6 +169,7 @@ struct BlackPhosphorusModelParameters {
     Real thicknessM = 1.0e-9;
     Real bandgapEv = 2.0;
     Real latticeConstantM = 0.223e-9;
+    Real twistDeg = 0.0;
 };
 
 struct InAsMagnetoModelParameters {
@@ -179,6 +200,7 @@ struct InSbLorentzDrudeModelParameters {
 
 bool isGrapheneMaterialModel(const std::string& model);
 bool isDrudeMaterialModel(const std::string& model);
+bool isPhononPolaritonMaterialModel(const std::string& model);
 bool isWsmMaterialModel(const std::string& model);
 bool isBlackPhosphorusMaterialModel(const std::string& model);
 bool isInasMagnetoMaterialModel(const std::string& model);
@@ -187,6 +209,8 @@ bool isInsbLorentzDrudeMaterialModel(const std::string& model);
 
 GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model);
 DrudeModelParameters defaultDrudeModelParameters(const std::string& model);
+PhononPolaritonModelParameters defaultPhononPolaritonModelParameters(
+    const std::string& model);
 WsmModelParameters defaultWsmModelParameters(const std::string& model);
 BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
     const std::string& model);
@@ -203,6 +227,9 @@ Material builtinMaterialModel(const std::string& name,
 Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const DrudeModelParameters& parameters);
+Material builtinMaterialModel(const std::string& name,
+                                const std::string& model,
+                                const PhononPolaritonModelParameters& parameters);
 Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const WsmModelParameters& parameters);

@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -37,7 +38,7 @@ void setMatrixColumns(Matrix& target,
 Matrix downModesMultiplyColumns(const LayerModes& modes,
                                    const Matrix& first,
                                    const Matrix& second) {
-    const std::size_t stateSize = modes.W.rows();
+    const std::size_t stateSize = layerStateSize(modes);
     const std::size_t modeCount = stateSize / 2;
     if (first.rows() != modeCount || second.rows() != modeCount) {
         throw std::invalid_argument("down-mode projection expects matching row counts");
@@ -46,6 +47,27 @@ Matrix downModesMultiplyColumns(const LayerModes& modes,
     Matrix rhs(modeCount, first.cols() + second.cols());
     rhs.setBlock(0, 0, first);
     rhs.setBlock(0, first.cols(), second);
+    if (hasCompactUniformModes(modes)) {
+        const std::size_t N = layerHarmonicCount(modes);
+        Matrix out(stateSize, rhs.cols());
+        const auto& rhsData = rhs.data();
+        auto& outData = out.data();
+        const std::size_t rhsCols = rhs.cols();
+        for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+            const auto& block = modes.uniformBlocks[harmonic].values;
+            for (std::size_t component = 0; component < 4; ++component) {
+                const std::size_t outBase =
+                    (component * N + harmonic) * rhsCols;
+                for (std::size_t c = 0; c < rhsCols; ++c) {
+                    outData[outBase + c] =
+                        block[component * 4] * rhsData[harmonic * rhsCols + c] +
+                        block[component * 4 + 1] *
+                            rhsData[(N + harmonic) * rhsCols + c];
+                }
+            }
+        }
+        return out;
+    }
     return multiplyColumnBlock(modes.W, 0, modeCount, rhs);
 }
 
@@ -55,13 +77,29 @@ void setModeBlock(Matrix& target,
                     const LayerModes& modes,
                     bool down,
                     Complex scale = {1.0, 0.0}) {
-    const std::size_t stateSize = modes.W.rows();
+    const std::size_t stateSize = layerStateSize(modes);
     const std::size_t modeCount = stateSize / 2;
     const std::size_t sourceOffset = down ? 0 : modeCount;
     const std::size_t targetCols = target.cols();
+    auto& dst = target.data();
+    if (hasCompactUniformModes(modes)) {
+        const std::size_t N = layerHarmonicCount(modes);
+        const std::size_t localOffset = down ? 0 : 2;
+        for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+            const auto& block = modes.uniformBlocks[harmonic].values;
+            for (std::size_t component = 0; component < 4; ++component) {
+                const std::size_t targetBase =
+                    (row + component * N + harmonic) * targetCols + col;
+                dst[targetBase + harmonic] =
+                    scale * block[component * 4 + localOffset];
+                dst[targetBase + N + harmonic] =
+                    scale * block[component * 4 + localOffset + 1];
+            }
+        }
+        return;
+    }
     const std::size_t sourceCols = modes.W.cols();
     const auto& source = modes.W.data();
-    auto& dst = target.data();
     for (std::size_t r = 0; r < stateSize; ++r) {
         const std::size_t targetBase = (row + r) * targetCols + col;
         const std::size_t sourceBase = r * sourceCols + sourceOffset;
@@ -77,13 +115,29 @@ void addModeBlock(Matrix& target,
                     const LayerModes& modes,
                     bool down,
                     Complex scale = {1.0, 0.0}) {
-    const std::size_t stateSize = modes.W.rows();
+    const std::size_t stateSize = layerStateSize(modes);
     const std::size_t modeCount = stateSize / 2;
     const std::size_t sourceOffset = down ? 0 : modeCount;
     const std::size_t targetCols = target.cols();
+    auto& dst = target.data();
+    if (hasCompactUniformModes(modes)) {
+        const std::size_t N = layerHarmonicCount(modes);
+        const std::size_t localOffset = down ? 0 : 2;
+        for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+            const auto& block = modes.uniformBlocks[harmonic].values;
+            for (std::size_t component = 0; component < 4; ++component) {
+                const std::size_t targetBase =
+                    (row + component * N + harmonic) * targetCols + col;
+                dst[targetBase + harmonic] +=
+                    scale * block[component * 4 + localOffset];
+                dst[targetBase + N + harmonic] +=
+                    scale * block[component * 4 + localOffset + 1];
+            }
+        }
+        return;
+    }
     const std::size_t sourceCols = modes.W.cols();
     const auto& source = modes.W.data();
-    auto& dst = target.data();
     for (std::size_t r = 0; r < stateSize; ++r) {
         const std::size_t targetBase = (row + r) * targetCols + col;
         const std::size_t sourceBase = r * sourceCols + sourceOffset;
@@ -100,13 +154,31 @@ void setSelectedModeColumns(Matrix& target,
                                bool down,
                                const std::vector<std::size_t>& columns,
                                Complex scale = {1.0, 0.0}) {
-    const std::size_t stateSize = modes.W.rows();
+    const std::size_t stateSize = layerStateSize(modes);
     const std::size_t modeCount = stateSize / 2;
     const std::size_t sourceOffset = down ? 0 : modeCount;
     const std::size_t targetCols = target.cols();
+    auto& targetData = target.data();
+    if (hasCompactUniformModes(modes)) {
+        const std::size_t N = layerHarmonicCount(modes);
+        const std::size_t localOffset = down ? 0 : 2;
+        for (std::size_t c = 0; c < columns.size(); ++c) {
+            const std::size_t source = columns[c];
+            if (source >= modeCount) {
+                throw std::invalid_argument("selected mode column is out of range");
+            }
+            const std::size_t harmonic = source % N;
+            const std::size_t localColumn = localOffset + source / N;
+            const auto& block = modes.uniformBlocks[harmonic].values;
+            for (std::size_t component = 0; component < 4; ++component) {
+                targetData[(row + component * N + harmonic) * targetCols + col + c] =
+                    scale * block[component * 4 + localColumn];
+            }
+        }
+        return;
+    }
     const std::size_t sourceCols = modes.W.cols();
     const auto& sourceData = modes.W.data();
-    auto& targetData = target.data();
     for (std::size_t c = 0; c < columns.size(); ++c) {
         const std::size_t source = columns[c];
         if (source >= modeCount) {
@@ -117,6 +189,157 @@ void setSelectedModeColumns(Matrix& target,
                 scale * sourceData[r * sourceCols + sourceOffset + source];
         }
     }
+}
+
+Matrix modeBlockMatrix(const LayerModes& modes, bool down) {
+    const std::size_t stateSize = layerStateSize(modes);
+    Matrix out(stateSize, stateSize / 2);
+    setModeBlock(out, 0, 0, modes, down);
+    return out;
+}
+
+std::optional<Matrix> applyCompactUniformInverse(const LayerModes& modes,
+                                                   const Matrix& rhs) {
+    if (!hasCompactUniformModes(modes) || rhs.rows() != layerStateSize(modes)) {
+        return std::nullopt;
+    }
+    for (const auto& block : modes.uniformBlocks) {
+        if (!block.inverseReliable) {
+            return std::nullopt;
+        }
+    }
+
+    const std::size_t N = layerHarmonicCount(modes);
+    const std::size_t cols = rhs.cols();
+    Matrix out(4 * N, cols);
+    const auto& src = rhs.data();
+    auto& dst = out.data();
+    for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+        const auto& inverse = modes.uniformBlocks[harmonic].inverse;
+        for (std::size_t localMode = 0; localMode < 4; ++localMode) {
+            const std::size_t outBase = (localMode * N + harmonic) * cols;
+            for (std::size_t c = 0; c < cols; ++c) {
+                Complex value{};
+                for (std::size_t component = 0; component < 4; ++component) {
+                    value += inverse[localMode * 4 + component] *
+                        src[(component * N + harmonic) * cols + c];
+                }
+                dst[outBase + c] = value;
+            }
+        }
+    }
+    return out;
+}
+
+Matrix stackUnknownBlocks(const Matrix& first, const Matrix& second) {
+    if (first.rows() != second.rows() || first.cols() != second.cols()) {
+        throw std::invalid_argument("coupled interface solution blocks must match");
+    }
+    Matrix out(first.rows() + second.rows(), first.cols());
+    out.setBlock(0, 0, first);
+    out.setBlock(first.rows(), 0, second);
+    return out;
+}
+
+inline constexpr Real schurMinimumReciprocalCondition =
+#ifdef RCWA_SINGLE_PRECISION
+    Real{1e-6f};
+#else
+    Real{1e-13};
+#endif
+
+std::optional<Matrix> solveInterfaceWithRightCompact(
+    const Matrix& leftBlock,
+    const LayerModes& right,
+    const Matrix& rhs) {
+    const auto transformedLeft = applyCompactUniformInverse(right, leftBlock);
+    const auto transformedRhs = applyCompactUniformInverse(right, rhs);
+    if (!transformedLeft || !transformedRhs) {
+        return std::nullopt;
+    }
+    const std::size_t n = layerStateSize(right) / 2;
+    const Matrix downLeft = transformedLeft->block(0, 0, n, n);
+    const Matrix upLeft = transformedLeft->block(n, 0, n, n);
+    const Matrix downRhs = transformedRhs->block(0, 0, n, rhs.cols());
+    const Matrix upRhs = transformedRhs->block(n, 0, n, rhs.cols());
+    auto first = trySolveLinearWellConditioned(
+        upLeft,
+        upRhs,
+        schurMinimumReciprocalCondition);
+    if (!first) {
+        return std::nullopt;
+    }
+    Matrix second = downLeft * *first - downRhs;
+    return stackUnknownBlocks(*first, second);
+}
+
+std::optional<Matrix> solveInterfaceWithLeftCompact(
+    const LayerModes& left,
+    const Matrix& feedback,
+    const Matrix& transmission,
+    const LayerModes& right,
+    bool includeRightIncidence) {
+    const std::size_t n = layerStateSize(left) / 2;
+    if (feedback.rows() != n || feedback.cols() != n ||
+        transmission.rows() != n || layerStateSize(right) != 2 * n) {
+        throw std::invalid_argument("left-compact interface blocks have incompatible shapes");
+    }
+
+    const auto transformedRightDown = applyCompactUniformInverse(
+        left,
+        modeBlockMatrix(right, true));
+    if (!transformedRightDown) {
+        return std::nullopt;
+    }
+    const Matrix downCoupling = transformedRightDown->block(0, 0, n, n);
+    const Matrix upCoupling = transformedRightDown->block(n, 0, n, n);
+    const Matrix schur = feedback * upCoupling - downCoupling;
+
+    const std::size_t incidentColumns = transmission.cols();
+    const std::size_t totalColumns =
+        incidentColumns + (includeRightIncidence ? n : 0);
+    Matrix reducedRhs(n, totalColumns);
+    for (std::size_t row = 0; row < n; ++row) {
+        for (std::size_t column = 0; column < incidentColumns; ++column) {
+            reducedRhs(row, column) = -transmission(row, column);
+        }
+    }
+
+    Matrix transformedRightUp;
+    Matrix rightUpDown;
+    Matrix rightUpUp;
+    if (includeRightIncidence) {
+        auto transformed = applyCompactUniformInverse(
+            left,
+            modeBlockMatrix(right, false));
+        if (!transformed) {
+            return std::nullopt;
+        }
+        transformedRightUp = std::move(*transformed);
+        rightUpDown = transformedRightUp.block(0, 0, n, n);
+        rightUpUp = transformedRightUp.block(n, 0, n, n);
+        reducedRhs.setBlock(
+            0,
+            incidentColumns,
+            rightUpDown - feedback * rightUpUp);
+    }
+
+    auto second = trySolveLinearWellConditioned(
+        schur,
+        reducedRhs,
+        schurMinimumReciprocalCondition);
+    if (!second) {
+        return std::nullopt;
+    }
+    Matrix first = upCoupling * *second;
+    if (includeRightIncidence) {
+        for (std::size_t row = 0; row < n; ++row) {
+            for (std::size_t column = 0; column < n; ++column) {
+                first(row, incidentColumns + column) += rightUpUp(row, column);
+            }
+        }
+    }
+    return stackUnknownBlocks(first, *second);
 }
 
 bool isUniformTransfer(const LayerModes& modes) {
@@ -384,9 +607,9 @@ std::array<std::size_t, 2> localBlockIndices(std::size_t harmonic, std::size_t N
 
 LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
                                      const LayerModes& right,
-                                     std::size_t harmonic) {
+    std::size_t harmonic) {
     if (left.isIsotropicUniform && right.isIsotropicUniform) {
-        const std::size_t N = left.W.rows() / 4;
+        const std::size_t N = layerHarmonicCount(left);
         const auto rows = localStateRows(harmonic, N);
         LocalSMatrix S;
         for (std::size_t pol = 0; pol < 2; ++pol) {
@@ -401,8 +624,10 @@ LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
             for (std::size_t a = 0; a < rows.size(); ++a) {
                 for (std::size_t b = a + 1; b < rows.size(); ++b) {
                     const Complex det =
-                        left.W(rows[a], leftUp) * (-right.W(rows[b], rightDown)) -
-                        left.W(rows[b], leftUp) * (-right.W(rows[a], rightDown));
+                        modeStateValue(left, rows[a], leftUp) *
+                            (-modeStateValue(right, rows[b], rightDown)) -
+                        modeStateValue(left, rows[b], leftUp) *
+                            (-modeStateValue(right, rows[a], rightDown));
                     const Real magnitude = std::norm(det);
                     if (magnitude > bestDet) {
                         bestDet = magnitude;
@@ -413,16 +638,16 @@ LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
             }
 
             const Block2 A{
-                left.W(rows[bestA], leftUp),
-                -right.W(rows[bestA], rightDown),
-                left.W(rows[bestB], leftUp),
-                -right.W(rows[bestB], rightDown),
+                modeStateValue(left, rows[bestA], leftUp),
+                -modeStateValue(right, rows[bestA], rightDown),
+                modeStateValue(left, rows[bestB], leftUp),
+                -modeStateValue(right, rows[bestB], rightDown),
             };
             const Block2 B{
-                -left.W(rows[bestA], leftDown),
-                right.W(rows[bestA], rightUp),
-                -left.W(rows[bestB], leftDown),
-                right.W(rows[bestB], rightUp),
+                -modeStateValue(left, rows[bestA], leftDown),
+                modeStateValue(right, rows[bestA], rightUp),
+                -modeStateValue(left, rows[bestB], leftDown),
+                modeStateValue(right, rows[bestB], rightUp),
             };
             const Block2 X = solveBlock(A, B);
             const std::size_t diag = pol == 0 ? 0 : 3;
@@ -434,7 +659,7 @@ LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
         return S;
     }
 
-    const std::size_t N = left.W.rows() / 4;
+    const std::size_t N = layerHarmonicCount(left);
     const auto rows = localStateRows(harmonic, N);
     const auto downCols = localDownCols(harmonic, N);
     const auto upCols = localUpCols(harmonic, N);
@@ -443,10 +668,10 @@ LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
     Matrix B(4, 4);
     for (std::size_t r = 0; r < rows.size(); ++r) {
         for (std::size_t c = 0; c < downCols.size(); ++c) {
-            A(r, c) = left.W(rows[r], upCols[c]);
-            A(r, 2 + c) = -right.W(rows[r], downCols[c]);
-            B(r, c) = -left.W(rows[r], downCols[c]);
-            B(r, 2 + c) = right.W(rows[r], upCols[c]);
+            A(r, c) = modeStateValue(left, rows[r], upCols[c]);
+            A(r, 2 + c) = -modeStateValue(right, rows[r], downCols[c]);
+            B(r, c) = -modeStateValue(left, rows[r], downCols[c]);
+            B(r, 2 + c) = modeStateValue(right, rows[r], upCols[c]);
         }
     }
 
@@ -460,7 +685,7 @@ LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
 }
 
 LocalSMatrix localPropagationSmatrix(const LayerModes& layer, std::size_t harmonic) {
-    const std::size_t N = layer.W.rows() / 4;
+    const std::size_t N = layerHarmonicCount(layer);
     const auto& phase = propagationPhase(layer);
     if (phase.size() < 4 * N) {
         throw std::invalid_argument("uniform layer propagation phase storage is incomplete");
@@ -486,7 +711,7 @@ void setGlobalBlock(Matrix& target,
 }
 
 SMatrix uniformPropagationSmatrix(const LayerModes& layer) {
-    const std::size_t stateSize = layer.W.rows();
+    const std::size_t stateSize = layerStateSize(layer);
     if (stateSize % 4 != 0) {
         throw std::invalid_argument("uniform propagation state size must be divisible by four");
     }
@@ -508,7 +733,7 @@ SMatrix propagationSmatrix(const LayerModes& layer) {
     if (isUniformTransfer(layer)) {
         return uniformPropagationSmatrix(layer);
     }
-    const std::size_t n = layer.W.rows() / 2;
+    const std::size_t n = layerStateSize(layer) / 2;
     SMatrix S;
     S.S11 = Matrix::zeros(n, n);
     S.S12 = propagationMatrixBlock(layer, n, n);
@@ -518,22 +743,39 @@ SMatrix propagationSmatrix(const LayerModes& layer) {
 }
 
 SMatrix denseInterfaceSmatrix(const LayerModes& left, const LayerModes& right) {
-    const std::size_t stateSize = left.W.rows();
-    if (right.W.rows() != stateSize || left.W.cols() != stateSize ||
-        right.W.cols() != stateSize) {
+    const std::size_t stateSize = layerStateSize(left);
+    if (layerStateSize(right) != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
     const std::size_t modeCount = stateSize / 2;
-
-    Matrix A(stateSize, stateSize);
-    setModeBlock(A, 0, 0, left, false);
-    setModeBlock(A, 0, modeCount, right, true, {-1.0, 0.0});
-
     Matrix B(stateSize, stateSize);
     setModeBlock(B, 0, 0, left, true, {-1.0, 0.0});
     setModeBlock(B, 0, modeCount, right, false);
 
-    const Matrix X = solveLinear(A, B);
+    Matrix X;
+    if (hasCompactUniformModes(left)) {
+        auto reduced = solveInterfaceWithLeftCompact(
+            left,
+            Matrix::zeros(modeCount, modeCount),
+            Matrix::identity(modeCount),
+            right,
+            true);
+        if (reduced) {
+            X = std::move(*reduced);
+        }
+    } else if (hasCompactUniformModes(right)) {
+        Matrix leftBlock = modeBlockMatrix(left, false);
+        auto reducedSolution = solveInterfaceWithRightCompact(leftBlock, right, B);
+        if (reducedSolution) {
+            X = std::move(*reducedSolution);
+        }
+    }
+    if (X.empty()) {
+        Matrix A(stateSize, stateSize);
+        setModeBlock(A, 0, 0, left, false);
+        setModeBlock(A, 0, modeCount, right, true, {-1.0, 0.0});
+        X = solveLinear(A, B);
+    }
     SMatrix S;
     S.S11 = X.block(0, 0, modeCount, modeCount);
     S.S12 = X.block(0, modeCount, modeCount, modeCount);
@@ -707,15 +949,15 @@ std::size_t validateUniformSegment(const std::vector<LayerModes>& media,
         throw std::invalid_argument("uniform segment requires start < end within media");
     }
 
-    const std::size_t stateSize = media[start].W.rows();
-    if (stateSize % 4 != 0 || media[start].W.cols() != stateSize) {
+    const std::size_t stateSize = layerStateSize(media[start]);
+    if (stateSize % 4 != 0) {
         throw std::invalid_argument("uniform segment state matrix must be square 4N x 4N");
     }
     for (std::size_t i = start; i <= end; ++i) {
         if (!isUniformTransfer(media[i])) {
             throw std::invalid_argument("uniform segment contains a patterned medium");
         }
-        if (media[i].W.rows() != stateSize || media[i].W.cols() != stateSize) {
+        if (layerStateSize(media[i]) != stateSize) {
             throw std::invalid_argument("uniform segment media must have matching dimensions");
         }
     }
@@ -972,22 +1214,48 @@ PartialSMatrix partialFromDenseInterface(
     const std::vector<std::size_t>& channels,
     const std::vector<std::size_t>& outputRows = {},
     bool terminalOutput = false) {
-    const std::size_t stateSize = left.W.rows();
-    if (right.W.rows() != stateSize || left.W.cols() != stateSize ||
-        right.W.cols() != stateSize) {
+    const std::size_t stateSize = layerStateSize(left);
+    if (layerStateSize(right) != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
     const std::size_t modeCount = stateSize / 2;
-
-    Matrix A(stateSize, stateSize);
-    setModeBlock(A, 0, 0, left, false);
-    setModeBlock(A, 0, modeCount, right, true, {-1.0, 0.0});
-
     Matrix rhs(stateSize, channels.size() + modeCount);
     setSelectedModeColumns(rhs, 0, 0, left, true, channels, {-1.0, 0.0});
     setModeBlock(rhs, 0, channels.size(), right, false);
 
-    const Matrix X = solveLinear(A, rhs);
+    Matrix X;
+    if (hasCompactUniformModes(left)) {
+        Matrix selected(modeCount, channels.size());
+        for (std::size_t c = 0; c < channels.size(); ++c) {
+            if (channels[c] >= modeCount) {
+                throw std::invalid_argument("selected incident channel is outside interface size");
+            }
+            selected(channels[c], c) = Complex{1.0, 0.0};
+        }
+        auto reduced = solveInterfaceWithLeftCompact(
+            left,
+            Matrix::zeros(modeCount, modeCount),
+            selected,
+            right,
+            true);
+        if (reduced) {
+            X = std::move(*reduced);
+        }
+    } else if (hasCompactUniformModes(right)) {
+        auto reduced = solveInterfaceWithRightCompact(
+            modeBlockMatrix(left, false),
+            right,
+            rhs);
+        if (reduced) {
+            X = std::move(*reduced);
+        }
+    }
+    if (X.empty()) {
+        Matrix A(stateSize, stateSize);
+        setModeBlock(A, 0, 0, left, false);
+        setModeBlock(A, 0, modeCount, right, true, {-1.0, 0.0});
+        X = solveLinear(A, rhs);
+    }
     PartialSMatrix out;
     out.R = selectMatrixRows(
         X.block(0, 0, modeCount, channels.size()),
@@ -1003,7 +1271,7 @@ PartialSMatrix partialFromDenseInterface(
 }
 
 void cascadePropagation(PartialSMatrix& partial, const LayerModes& layer) {
-    const std::size_t stateSize = layer.W.rows();
+    const std::size_t stateSize = layerStateSize(layer);
     const std::size_t n = stateSize / 2;
     const std::size_t outputRows = partialOutputRowCount(partial, n);
     if (partial.T.rows() != n ||
@@ -1020,9 +1288,8 @@ void cascadePropagation(PartialSMatrix& partial, const LayerModes& layer) {
 PartialSMatrix cascadeDenseInterface(const PartialSMatrix& left,
                                        const LayerModes& interfaceLeft,
                                        const LayerModes& interfaceRight) {
-    const std::size_t stateSize = interfaceLeft.W.rows();
-    if (interfaceRight.W.rows() != stateSize || interfaceLeft.W.cols() != stateSize ||
-        interfaceRight.W.cols() != stateSize) {
+    const std::size_t stateSize = layerStateSize(interfaceLeft);
+    if (layerStateSize(interfaceRight) != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
     const std::size_t modeCount = stateSize / 2;
@@ -1034,18 +1301,47 @@ PartialSMatrix cascadeDenseInterface(const PartialSMatrix& left,
         throw std::invalid_argument("partial interface cascade expects matching dimensions");
     }
 
-    const Matrix projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
+    Matrix X;
+    if (hasCompactUniformModes(interfaceLeft)) {
+        auto reduced = solveInterfaceWithLeftCompact(
+            interfaceLeft,
+            left.S22,
+            left.T,
+            interfaceRight,
+            true);
+        if (reduced) {
+            X = std::move(*reduced);
+        }
+    }
 
-    Matrix A(stateSize, stateSize);
-    setMatrixColumns(A, 0, projected, 0, modeCount);
-    addModeBlock(A, 0, 0, interfaceLeft, false);
-    setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
+    Matrix projected;
+    Matrix leftBlock;
+    Matrix rhs;
+    if (X.empty()) {
+        projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
+        leftBlock = Matrix(stateSize, modeCount);
+        setMatrixColumns(leftBlock, 0, projected, 0, modeCount);
+        addModeBlock(leftBlock, 0, 0, interfaceLeft, false);
 
-    Matrix rhs(stateSize, left.T.cols() + modeCount);
-    setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
-    setModeBlock(rhs, 0, left.T.cols(), interfaceRight, false);
-
-    const Matrix X = solveLinear(A, rhs);
+        rhs = Matrix(stateSize, left.T.cols() + modeCount);
+        setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
+        setModeBlock(rhs, 0, left.T.cols(), interfaceRight, false);
+        if (hasCompactUniformModes(interfaceRight)) {
+            auto reduced = solveInterfaceWithRightCompact(
+                leftBlock,
+                interfaceRight,
+                rhs);
+            if (reduced) {
+                X = std::move(*reduced);
+            }
+        }
+    }
+    if (X.empty()) {
+        Matrix A(stateSize, stateSize);
+        A.setBlock(0, 0, leftBlock);
+        setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
+        X = solveLinear(A, rhs);
+    }
     const Matrix reflectedFeedback = X.block(0, 0, modeCount, left.T.cols());
     const Matrix rightFeedback = X.block(0, left.T.cols(), modeCount, modeCount);
 
@@ -1062,9 +1358,8 @@ PartialSMatrix cascadeTerminalDenseInterface(const PartialSMatrix& left,
                                                 const LayerModes& interfaceLeft,
                                                 const LayerModes& interfaceRight,
                                                 const std::vector<std::size_t>& outputRows = {}) {
-    const std::size_t stateSize = interfaceLeft.W.rows();
-    if (interfaceRight.W.rows() != stateSize || interfaceLeft.W.cols() != stateSize ||
-        interfaceRight.W.cols() != stateSize) {
+    const std::size_t stateSize = layerStateSize(interfaceLeft);
+    if (layerStateSize(interfaceRight) != stateSize) {
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
     const std::size_t modeCount = stateSize / 2;
@@ -1077,17 +1372,45 @@ PartialSMatrix cascadeTerminalDenseInterface(const PartialSMatrix& left,
             "terminal partial interface cascade expects matching dimensions");
     }
 
-    const Matrix projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
+    Matrix X;
+    if (hasCompactUniformModes(interfaceLeft)) {
+        auto reduced = solveInterfaceWithLeftCompact(
+            interfaceLeft,
+            left.S22,
+            left.T,
+            interfaceRight,
+            false);
+        if (reduced) {
+            X = std::move(*reduced);
+        }
+    }
 
-    Matrix A(stateSize, stateSize);
-    setMatrixColumns(A, 0, projected, 0, modeCount);
-    addModeBlock(A, 0, 0, interfaceLeft, false);
-    setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
-
-    Matrix rhs(stateSize, left.T.cols());
-    setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
-
-    const Matrix X = solveLinear(A, rhs);
+    Matrix projected;
+    Matrix leftBlock;
+    Matrix rhs;
+    if (X.empty()) {
+        projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
+        leftBlock = Matrix(stateSize, modeCount);
+        setMatrixColumns(leftBlock, 0, projected, 0, modeCount);
+        addModeBlock(leftBlock, 0, 0, interfaceLeft, false);
+        rhs = Matrix(stateSize, left.T.cols());
+        setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
+        if (hasCompactUniformModes(interfaceRight)) {
+            auto reduced = solveInterfaceWithRightCompact(
+                leftBlock,
+                interfaceRight,
+                rhs);
+            if (reduced) {
+                X = std::move(*reduced);
+            }
+        }
+    }
+    if (X.empty()) {
+        Matrix A(stateSize, stateSize);
+        A.setBlock(0, 0, leftBlock);
+        setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
+        X = solveLinear(A, rhs);
+    }
     const Matrix reflectedFeedback = X.block(0, 0, modeCount, left.T.cols());
 
     PartialSMatrix out;
@@ -1376,6 +1699,24 @@ struct ScatteringMatrixView {
             : values[projected * cols + col];
     }
 
+    DiffractionOrderPower rowPower(const IncidentChannelPlan& incident,
+                                   const FluxWeights& weights,
+                                   std::size_t row,
+                                   Real incidentFlux) const {
+        Complex reflected{};
+        Complex transmitted{};
+        for (std::size_t i = 0; i < incident.count; ++i) {
+            const std::size_t col = incident.columns[i];
+            const Complex amplitude = incident.amplitudes[i];
+            reflected += valueAt(R, row, col) * amplitude;
+            transmitted += valueAt(T, row, col) * amplitude;
+        }
+        return {
+            std::norm(reflected) * weights.reflected[row] / incidentFlux,
+            std::norm(transmitted) * weights.transmitted[row] / incidentFlux,
+        };
+    }
+
     DiffractionOrderPower orderPower(const IncidentChannelPlan& incident,
                                       const FluxWeights& weights,
                                       std::size_t te,
@@ -1460,21 +1801,45 @@ std::vector<DiffractionOutput<IncludeOrders>> computeStackEfficienciesImpl(
         Real Ttot = 0.0;
         Real R0 = 0.0;
         Real T0 = 0.0;
-        for (std::size_t i = 0; i < N; ++i) {
-            const std::size_t te = i;
-            const std::size_t tm = N + i;
-            const DiffractionOrderPower power =
-                scattering.orderPower(incident, weights, te, tm, incidentFlux);
-            if constexpr (IncludeOrders) {
+        if constexpr (IncludeOrders) {
+            for (std::size_t i = 0; i < N; ++i) {
+                const std::size_t te = i;
+                const std::size_t tm = N + i;
+                const DiffractionOrderPower power =
+                    scattering.orderPower(incident, weights, te, tm, incidentFlux);
                 d.R[i] = power.R;
                 d.T[i] = power.T;
+                if (i == center) {
+                    R0 = power.R;
+                    T0 = power.T;
+                }
+                Rtot += power.R;
+                Ttot += power.T;
             }
-            if (i == center) {
-                R0 = power.R;
-                T0 = power.T;
+        } else if (!S.outputRows.empty()) {
+            for (const std::size_t row : S.outputRows) {
+                const DiffractionOrderPower power =
+                    scattering.rowPower(incident, weights, row, incidentFlux);
+                if (row == te0 || row == tm0) {
+                    R0 += power.R;
+                    T0 += power.T;
+                }
+                Rtot += power.R;
+                Ttot += power.T;
             }
-            Rtot += power.R;
-            Ttot += power.T;
+        } else {
+            for (std::size_t i = 0; i < N; ++i) {
+                const std::size_t te = i;
+                const std::size_t tm = N + i;
+                const DiffractionOrderPower power =
+                    scattering.orderPower(incident, weights, te, tm, incidentFlux);
+                if (i == center) {
+                    R0 = power.R;
+                    T0 = power.T;
+                }
+                Rtot += power.R;
+                Ttot += power.T;
+            }
         }
 
         d.R0 = R0;

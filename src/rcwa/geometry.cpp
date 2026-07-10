@@ -924,6 +924,55 @@ bool layerTensorsStatic(const LayerSpec& layer) {
     }, layer);
 }
 
+bool stackHasDynamicPeriodicLayers(const std::vector<LayerSpec>& layers) {
+    for (const auto& layer : layers) {
+        if (latticeView(layer).has_value() && !layerTensorsStatic(layer)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool layerHasDispersiveMaterial(const UniformLayer& layer) {
+    return layer.material.isDispersive();
+}
+
+bool layerHasDispersiveMaterial(const GratingLayer& layer) {
+    return layer.materialRidge.isDispersive() ||
+           layer.materialGroove.isDispersive();
+}
+
+bool layerHasDispersiveMaterial(const PeriodicLayer2D& layer) {
+    return !materialsAreStatic(layer.cells);
+}
+
+bool layerHasDispersiveMaterial(const PatternedLayer2D& layer) {
+    if (layer.background.isDispersive()) {
+        return true;
+    }
+    for (const auto& region : layer.regions) {
+        if (region.material.isDispersive()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool layerHasDispersiveMaterial(const PrecomputedPeriodicLayer2DPtr&) {
+    return false;
+}
+
+bool stackHasDispersiveMaterials(const std::vector<LayerSpec>& layers) {
+    for (const auto& layer : layers) {
+        if (std::visit([](const auto& concreteLayer) {
+                return layerHasDispersiveMaterial(concreteLayer);
+            }, layer)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool hasCacheEntries(const PeriodicTensorCache& cache) {
     for (const auto& entry : cache) {
         if (entry) {
@@ -968,6 +1017,14 @@ StackBuilder::StackBuilder(int harmonicCount,
 
 bool StackBuilder::hasPeriodicLayers() const {
     return stackHasPeriodicLayers(mLayers);
+}
+
+bool StackBuilder::hasDynamicPeriodicLayers() const {
+    return stackHasDynamicPeriodicLayers(mLayers);
+}
+
+bool StackBuilder::hasDispersiveMaterials() const {
+    return stackHasDispersiveMaterials(mLayers);
 }
 
 PeriodicTensorCache StackBuilder::makePeriodicTensorCache(Real wavelengthUm) const {
@@ -1114,7 +1171,7 @@ PreparedStack prepareStackFromState(const SolverState& s) {
 StackAmplitudeSolver::StackAmplitudeSolver(const PreparedStack& stack)
     : mStack(stack),
       mLayerCount(stack.media.size() - 2),
-      mStateSize(stack.media.front().W.rows()),
+      mStateSize(layerStateSize(stack.media.front())),
       mModeCount(mStateSize / 2) {}
 
 Matrix makeIncidentAmplitudes(std::size_t totalHarmonics,
@@ -1149,18 +1206,16 @@ Matrix StackAmplitudeSolver::modeBlockProduct(const LayerModes& modes,
     }
     const std::size_t sourceOffset = down ? 0 : mModeCount;
     Matrix out(mStateSize, rhs.cols());
-    const auto& modesData = modes.W.data();
     const auto& rhsData = rhs.data();
     auto& outData = out.data();
-    const std::size_t modesCols = modes.W.cols();
     const std::size_t rhsCols = rhs.cols();
     for (std::size_t r = 0; r < mStateSize; ++r) {
-        const std::size_t modesBase = r * modesCols + sourceOffset;
         const std::size_t outBase = r * rhsCols;
         for (std::size_t c = 0; c < rhsCols; ++c) {
             Complex sum{};
             for (std::size_t k = 0; k < mModeCount; ++k) {
-                sum += modesData[modesBase + k] * rhsData[k * rhsCols + c];
+                sum += modeStateValue(modes, r, sourceOffset + k) *
+                    rhsData[k * rhsCols + c];
             }
             outData[outBase + c] = scale * sum;
         }
@@ -1184,14 +1239,12 @@ void StackAmplitudeSolver::setModeBlock(Matrix& target,
                                           Complex scale) const {
     const std::size_t sourceOffset = down ? 0 : mModeCount;
     const std::size_t targetCols = target.cols();
-    const std::size_t sourceCols = modes.W.cols();
-    const auto& source = modes.W.data();
     auto& dst = target.data();
     for (std::size_t r = 0; r < mStateSize; ++r) {
         const std::size_t targetBase = (row + r) * targetCols + col;
-        const std::size_t sourceBase = r * sourceCols + sourceOffset;
         for (std::size_t c = 0; c < mModeCount; ++c) {
-            dst[targetBase + c] = scale * source[sourceBase + c];
+            dst[targetBase + c] =
+                scale * modeStateValue(modes, r, sourceOffset + c);
         }
     }
 }
@@ -1208,15 +1261,13 @@ void StackAmplitudeSolver::setPropagatedModeBlock(Matrix& target,
         throw std::invalid_argument("propagation phase block is outside layer mode storage");
     }
     const std::size_t targetCols = target.cols();
-    const std::size_t sourceCols = modes.W.cols();
-    const auto& source = modes.W.data();
     auto& dst = target.data();
     for (std::size_t r = 0; r < mStateSize; ++r) {
         const std::size_t targetBase = (row + r) * targetCols + col;
-        const std::size_t sourceBase = r * sourceCols + sourceOffset;
         for (std::size_t c = 0; c < mModeCount; ++c) {
             dst[targetBase + c] =
-                scale * source[sourceBase + c] * phase[sourceOffset + c];
+                scale * modeStateValue(modes, r, sourceOffset + c) *
+                phase[sourceOffset + c];
         }
     }
 }

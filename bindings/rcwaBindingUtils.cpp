@@ -25,6 +25,7 @@ using rcwa::DrudeModelParameters;
 using rcwa::GrapheneModelParameters;
 using rcwa::InAsMagnetoModelParameters;
 using rcwa::InSbLorentzDrudeModelParameters;
+using rcwa::PhononPolaritonModelParameters;
 using rcwa::WsmModelParameters;
 using rcwa::builtinMaterialModel;
 using rcwa::defaultBlackPhosphorusModelParameters;
@@ -33,6 +34,7 @@ using rcwa::defaultDrudeModelParameters;
 using rcwa::defaultGrapheneModelParameters;
 using rcwa::defaultInasMagnetoModelParameters;
 using rcwa::defaultInsbLorentzDrudeModelParameters;
+using rcwa::defaultPhononPolaritonModelParameters;
 using rcwa::defaultWsmModelParameters;
 using rcwa::isBlackPhosphorusMaterialModel;
 using rcwa::isCdteLorentzDrudeMaterialModel;
@@ -40,6 +42,7 @@ using rcwa::isDrudeMaterialModel;
 using rcwa::isGrapheneMaterialModel;
 using rcwa::isInasMagnetoMaterialModel;
 using rcwa::isInsbLorentzDrudeMaterialModel;
+using rcwa::isPhononPolaritonMaterialModel;
 using rcwa::isWsmMaterialModel;
 
 template <typename T>
@@ -66,6 +69,29 @@ Real getRealAny(const py::dict& dict,
         if (dict.contains(py::str(key))) {
             return dict[py::str(key)].cast<Real>();
         }
+    }
+    return defaultValue;
+}
+
+std::array<Real, 3> getRealTripleAny(
+    const py::dict& dict,
+    std::initializer_list<const char*> keys,
+    std::array<Real, 3> defaultValue) {
+    for (const char* key : keys) {
+        if (!dict.contains(py::str(key))) {
+            continue;
+        }
+        const py::sequence values =
+            py::reinterpret_borrow<py::sequence>(dict[py::str(key)]);
+        if (py::len(values) != 3) {
+            throw std::invalid_argument(
+                std::string(key) + " must contain exactly three x/y/z values");
+        }
+        return {
+            values[0].cast<Real>(),
+            values[1].cast<Real>(),
+            values[2].cast<Real>(),
+        };
     }
     return defaultValue;
 }
@@ -149,6 +175,34 @@ DrudeModelParameters drudeParametersFromDict(const std::string& model,
         dict,
         {"damping_rate_rad_s", "gamma_rad_s", "gamma", "relaxation_rate_rad_s"},
         parameters.dampingRateRadS);
+    return parameters;
+}
+
+PhononPolaritonModelParameters phononPolaritonParametersFromDict(
+    const std::string& model,
+    const py::dict& dict) {
+    PhononPolaritonModelParameters parameters =
+        defaultPhononPolaritonModelParameters(model);
+    parameters.epsilonInf = getRealTripleAny(
+        dict,
+        {"epsilon_inf", "eps_inf"},
+        parameters.epsilonInf);
+    parameters.transverseWavenumberCmInv = getRealTripleAny(
+        dict,
+        {"omega_to_cm_inv", "transverse_wavenumber_cm_inv"},
+        parameters.transverseWavenumberCmInv);
+    parameters.longitudinalWavenumberCmInv = getRealTripleAny(
+        dict,
+        {"omega_lo_cm_inv", "longitudinal_wavenumber_cm_inv"},
+        parameters.longitudinalWavenumberCmInv);
+    parameters.dampingWavenumberCmInv = getRealTripleAny(
+        dict,
+        {"damping_cm_inv", "gamma_cm_inv"},
+        parameters.dampingWavenumberCmInv);
+    parameters.twistDeg = getRealAny(
+        dict,
+        {"twist_deg", "rotation_deg"},
+        parameters.twistDeg);
     return parameters;
 }
 
@@ -260,6 +314,10 @@ BlackPhosphorusModelParameters blackPhosphorusParametersFromDict(
     if (std::isfinite(latticeConstantNm)) {
         parameters.latticeConstantM = latticeConstantNm * Real{1e-9};
     }
+    parameters.twistDeg = getRealAny(
+        dict,
+        {"twistDeg"},
+        parameters.twistDeg);
     return parameters;
 }
 
@@ -460,6 +518,7 @@ rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
                     "'parameter' key");
             }
             if (isGrapheneMaterialModel(model) || isDrudeMaterialModel(model) ||
+                isPhononPolaritonMaterialModel(model) ||
                 isWsmMaterialModel(model) || isBlackPhosphorusMaterialModel(model) ||
                 isInasMagnetoMaterialModel(model) ||
                 isCdteLorentzDrudeMaterialModel(model) ||
@@ -491,6 +550,12 @@ rcwa::Material builtinMaterialModelFromObject(const std::string& name,
         }
         if (isDrudeMaterialModel(model)) {
             return builtinMaterialModel(name, model, drudeParametersFromDict(model, dict));
+        }
+        if (isPhononPolaritonMaterialModel(model)) {
+            return builtinMaterialModel(
+                name,
+                model,
+                phononPolaritonParametersFromDict(model, dict));
         }
         if (isWsmMaterialModel(model)) {
             return builtinMaterialModel(name, model, wsmParametersFromDict(model, dict));

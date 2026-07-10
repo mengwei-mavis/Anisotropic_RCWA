@@ -491,6 +491,7 @@ Supported material dictionaries:
 {"kind": "index", "n": 3.48 + 0.0j}
 {"kind": "tensor", "epsilon": eps_3x3, "mu": mu_3x3}
 {"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp": 1.39e16, "gamma": 2.7e13}}
+{"kind": "builtin", "model": "PhononPolariton", "parameters": {"epsilon_inf": [4.0, 5.2, 2.4], "omega_to_cm_inv": [818.0, 545.0, 962.0], "omega_lo_cm_inv": [974.0, 851.0, 1010.0], "damping_cm_inv": [4.0, 4.0, 2.0]}}
 {"kind": "builtin", "model": "WSM", "parameters": {"fermi_energy_ev": 0.15}}
 {"kind": "builtin", "model": "BP", "parameters": {"carrier_density_cm2": 5.0e13, "scattering_rate_mev": 10.0}}
 {"kind": "builtin", "model": "GrapheneKubo", "parameters": {"fermi_energy_ev": 0.3}}
@@ -512,6 +513,7 @@ different parameter sets:
 | --- | --- | --- |
 | Fixed isotropic | `Air`, `Vacuum`, `Si`, `Silicon`, `Ge`, `Germanium` | no parameter dictionary needed |
 | Metal Drude | `Drude`, `MetalDrude`, `Metal_Drude` | use parameters for Ag, Al, or any other Drude metal; element-specific Drude model names from older revisions are not supported |
+| Anisotropic phonon polariton | `PhononPolariton`, `Phonon_Polariton`, `LorentzPhonon`, `Lorentz_Phonon` | three-axis Lorentz oscillator specified by x/y/z TO, LO, damping wavenumbers, with optional in-plane tensor rotation |
 | Weyl semimetal | `WSM`, `Weyl_Semimetal`, `Weyl-Semimetal` | tensor orientation is fixed to the solver's xz gyrotropy convention |
 | Black phosphorus Drude sheet | `BP`, `BlackPhosphorus`, `BlackPhosphorusDrude`, `Phosphorene`, `PhosphoreneDrude` | anisotropic BP surface conductivity from the Zanbouri et al. 2025 absorber paper, converted to an effective thin-layer tensor |
 | Magnetized InAs | `InAsMagneto`, `InAs_Magneto`, `InAs` | magnetization is fixed along the y axis; paper-specific n-InAs variants from older revisions were removed |
@@ -535,6 +537,20 @@ AL_DRUDE_PARAMETERS = {
 
 sim.SetMaterialModel("Ag", "Drude", AG_DRUDE_PARAMETERS)
 sim.SetMaterialModel("Al", "Drude", AL_DRUDE_PARAMETERS)
+```
+
+Example alpha-MoO3 phonon-polariton parameter dictionary:
+
+```python
+MOO3_PARAMETERS = {
+    "epsilon_inf": (4.0, 5.2, 2.4),
+    "omega_to_cm_inv": (818.0, 545.0, 962.0),
+    "omega_lo_cm_inv": (974.0, 851.0, 1010.0),
+    "damping_cm_inv": (4.0, 4.0, 2.0),
+    "twist_deg": 0.0,
+}
+
+sim.SetMaterialModel("MoO3", "PhononPolariton", MOO3_PARAMETERS)
 ```
 
 Example WSM and y-magnetized InAs parameter dictionaries:
@@ -571,6 +587,7 @@ BP_PARAMETERS = {
     "scattering_rate_mev": 10.0,
     # Effective thin-layer thickness used to convert surface conductivity to epsilon.
     "thickness_nm": 1.0,
+    "twistDeg": 0.0,
 }
 
 sim.SetMaterialModel("BP", "BP", BP_PARAMETERS)
@@ -645,6 +662,16 @@ Drude parameter keys:
 | Plasma angular frequency | `plasma_frequency_rad_s`, `omega_p_rad_s`, `wp_rad_s`, `wp` | rad/s | required |
 | Damping angular frequency | `damping_rate_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | required |
 
+PhononPolariton parameter keys (each axis tuple is ordered x/y/z):
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| High-frequency permittivity | `epsilon_inf`, `eps_inf` | dimensionless | required |
+| Transverse optical phonon wavenumber | `omega_to_cm_inv`, `transverse_wavenumber_cm_inv` | cm^-1 | required |
+| Longitudinal optical phonon wavenumber | `omega_lo_cm_inv`, `longitudinal_wavenumber_cm_inv` | cm^-1 | required |
+| Phonon damping wavenumber | `damping_cm_inv`, `gamma_cm_inv` | cm^-1 | required |
+| In-plane dielectric-tensor rotation | `twist_deg`, `rotation_deg` | degrees, counterclockwise from solver +x toward +y | `0.0` |
+
 WSM parameter keys:
 
 | Parameter | Accepted keys | Unit | Default |
@@ -667,6 +694,7 @@ Black phosphorus parameter keys:
 | Effective thickness | `thickness_m`, `bp_thickness_m`, `thickness_nm`, `bp_thickness_nm`, `thickness_um`, `bp_thickness_um` | m, nm, or um by key | `1.0 nm` |
 | Bandgap Delta | `bandgap_ev`, `delta_ev`, `Delta_ev` | eV | `2.0` |
 | Lattice constant a | `lattice_constant_m`, `a_m`, `lattice_constant_nm`, `a_nm` | m or nm by key | `0.223 nm` |
+| In-plane dielectric-tensor twist | `twistDeg` | degrees, counterclockwise from solver +x toward +y | `0.0` |
 
 InAsMagneto parameter keys:
 
