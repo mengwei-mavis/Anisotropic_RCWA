@@ -3,7 +3,16 @@
 本项目是一个 C++20 RCWA（Rigorous Coupled-Wave Analysis，严格耦合波分析）求解器，并提供
 S4 风格的 Python 绑定、回归测试、示例脚本和绘图工具。它面向周期性光学/光子结构的远场谱和近场平面采样，支持均匀层、1D 光栅层、2D 采样周期层、图案化 2D 层，以及各向异性和色散材料。
 
-长度单位默认是微米，角度单位默认是度。有限层沿 `z` 方向堆叠，周期结构位于 `x/y` 平面。
+长度单位默认是微米，角度单位默认是度。整个项目只使用一套符号约定：时间因子为
+`exp(-i*omega*t)`，入射超层位于 `z < 0`，有限层按添加顺序沿 `+z` 堆叠，周期结构位于
+`x/y` 平面；`theta` 从 `+z` 测量，`phi` 从 `+x` 朝 `+y` 测量。材料张量、磁场方向、
+场分量和 S 参数都使用这套坐标。论文采用不同坐标时，必须在录入参数时一次性换算，不能在
+后端或后处理阶段切换符号约定。完整定义见 `docs/rcwa_api_reference.md`。
+
+入射角必须满足 `-90 < theta < 90`；负 `theta` 是本项目为非互易扫描提供的
+便捷表示，等价于正角度配合 `phi + 180 deg`。入射超层必须是无损、各向同性、
+正实折射率介质，否则 TE/TM 入射功率没有唯一的远场归一化，求解器会明确拒绝。
+有限层和基底仍可使用有损及受支持的各向异性材料。
 
 ## 文档入口
 
@@ -11,6 +20,7 @@ S4 风格的 Python 绑定、回归测试、示例脚本和绘图工具。它面
 | --- | --- |
 | `README.md` | 项目说明、环境准备、构建、运行测试、Python 使用流程和常见问题。 |
 | `docs/rcwa_api_reference.md` | C++ / Python 公开 API、材料字典、图案接口、谱和场平面返回字段。 |
+| `docs/backend_algorithm_audit.md` | 全局符号约定、GitHub RCWA 实现对照、后端审计结论和精度边界。 |
 | `docs/builtin_pattern_structures.md` | Python 内置图案结构的中文说明和示例。 |
 | `docs/anisotropic_rcwa_route.md` | 求解器实现路径、RCWA 算法步骤、源码模块职责和扩展路径。 |
 
@@ -65,21 +75,7 @@ Intel oneAPI MKL 是当前唯一的 dense numerical backend。CMake 必须能找
 
 ## Windows 快速开始
 
-推荐先用脚本检查并配置环境：
-
-```powershell
-python scripts\check_env.py --warn-only
-.\scripts\setup_windows.ps1
-```
-
-脚本会创建 `.venv`、安装 Python 包、配置 CMake preset、构建
-`rcwa_cpp` / `rcwaTests` 并运行测试。构建成功后可运行示例：
-
-```powershell
-.\scripts\run_example.ps1 examples\run_wsm_ag_spectrum.py
-```
-
-如果需要手动配置，步骤如下。
+按以下步骤配置、构建并验证项目。
 
 1. 创建虚拟环境并安装 Python 包：
 
@@ -148,7 +144,10 @@ python examples/run_wsm_ag_spectrum.py
 5. 用 `AddLayer`、`AddGratingLayer` 和 `SetRegion...` 建立层堆栈。
 6. 用 `GetSpectrum`、`GetSpectrumForAngles` 或
    `GetSpectrumForAnglePolarizationPairs` 求远场谱。
-7. 需要近场时再用 `GetFieldPlane` 求 `XY`、`XZ` 或 `YZ` 平面。
+7. 非互易热辐射用 `GetDirectionalThermalChannels` 求功率归一化散射矩阵的
+   吸收列亏损和发射行亏损；接口保留 TE–TM 相干项，并可通过
+   `Polarizations` 显式返回 LCP/RCP，不要把 `A(-theta)` 通用于存在通道转换的结构。
+8. 需要近场时再用 `GetFieldPlane` 求 `XY`、`XZ` 或 `YZ` 平面。
 
 最小示例：
 
@@ -291,10 +290,8 @@ cmake/
 docs/
 examples/
 include/
-scripts/
 src/
 tests/
-utils/
 CMakeLists.txt
 CMakePresets.json
 README.md

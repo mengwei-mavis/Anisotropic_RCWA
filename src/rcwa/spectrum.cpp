@@ -285,6 +285,105 @@ private:
     mutable std::vector<Result>* mOut{};
 };
 
+class AngleSweepThermalPlan {
+public:
+    AngleSweepThermalPlan(const StackBuilder& builder,
+                          const Material& superstrate,
+                          const Material& substrate,
+                          const std::vector<Real>& thetaDegs,
+                          Real phiDeg,
+                          const std::vector<Real>& wavelengthsUm,
+                          std::vector<Polarization> polarizations)
+        : mBuilder(builder),
+          mSuperstrate(superstrate),
+          mSubstrate(substrate),
+          mThetaDegs(thetaDegs),
+          mPhiDeg(phiDeg),
+          mWavelengthsUm(wavelengthsUm),
+          mPolarizations(std::move(polarizations)) {}
+
+    [[nodiscard]] const StackBuilder& builder() const { return mBuilder; }
+    [[nodiscard]] const std::vector<Real>& wavelengths() const { return mWavelengthsUm; }
+    [[nodiscard]] std::size_t wavelengthCount() const { return mWavelengthsUm.size(); }
+    [[nodiscard]] std::size_t groupedAxisSize() const { return mThetaDegs.size(); }
+    [[nodiscard]] std::size_t jobCount() const {
+        return checkedProduct(
+            mThetaDegs.size(),
+            mWavelengthsUm.size(),
+            "combined spectrum/thermal job");
+    }
+    [[nodiscard]] bool hasDispersiveMaterials() const {
+        return mBuilder.hasDispersiveMaterials() ||
+               mSuperstrate.isDispersive() ||
+               mSubstrate.isDispersive();
+    }
+
+    void bindOutput(SpectrumThermalBatchResult& out) const { mOut = &out; }
+
+    void solveFlat(std::size_t jobIndex,
+                   const PeriodicTensorCache* periodicCache) const {
+        solveOne(
+            jobIndex / mWavelengthsUm.size(),
+            jobIndex % mWavelengthsUm.size(),
+            jobIndex,
+            periodicCache);
+    }
+
+    void solveWavelengthGroup(std::size_t wavelengthIndex,
+                              const PeriodicTensorCache* periodicCache) const {
+        for (std::size_t angleIndex = 0; angleIndex < mThetaDegs.size(); ++angleIndex) {
+            const std::size_t jobIndex =
+                angleIndex * mWavelengthsUm.size() + wavelengthIndex;
+            solveOne(angleIndex, wavelengthIndex, jobIndex, periodicCache);
+        }
+    }
+
+private:
+    void solveOne(std::size_t angleIndex,
+                  std::size_t wavelengthIndex,
+                  std::size_t jobIndex,
+                  const PeriodicTensorCache* periodicCache) const {
+        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
+        const Real thetaDeg = mThetaDegs[angleIndex];
+        PreparedStack stack = mBuilder.prepare(
+            wavelengthUm,
+            thetaDeg,
+            mPhiDeg,
+            mSuperstrate,
+            mSubstrate,
+            periodicCache);
+        auto combined = computeStackTotalsAndTopDirectionalThermalChannels(
+            stack.media,
+            stack.totalHarmonics,
+            stack.centerIdx,
+            mPolarizations);
+        const std::size_t offset = jobIndex * mPolarizations.size();
+        for (std::size_t polIndex = 0; polIndex < combined.spectra.size(); ++polIndex) {
+            mOut->spectra[offset + polIndex] = makeSpectrumTotalsResult(
+                stack,
+                std::move(combined.spectra[polIndex]),
+                wavelengthUm,
+                thetaDeg,
+                mPhiDeg);
+        }
+        mOut->thermalChannels[jobIndex] = makeDirectionalThermalChannelResult(
+            std::move(combined.thermal),
+            stack,
+            wavelengthUm,
+            thetaDeg,
+            mPhiDeg);
+    }
+
+    const StackBuilder& mBuilder;
+    const Material& mSuperstrate;
+    const Material& mSubstrate;
+    const std::vector<Real>& mThetaDegs;
+    Real mPhiDeg{};
+    const std::vector<Real>& mWavelengthsUm;
+    std::vector<Polarization> mPolarizations;
+    mutable SpectrumThermalBatchResult* mOut{};
+};
+
 template <bool TotalsOnly>
 class AnglePolarizationPlan {
 public:
@@ -363,7 +462,7 @@ private:
                 groups,
                 [&](const AngleGroup& group) { return group.thetaDeg == request.thetaDeg; });
             if (groupIndex == groups.size()) {
-                groups.push_back(AngleGroup{request.thetaDeg});
+                groups.push_back(AngleGroup{request.thetaDeg, {}, {}});
             }
 
             AngleGroup& group = groups[groupIndex];
@@ -495,6 +594,43 @@ std::vector<SpectrumTotalsResult> runAnglePolTotalsBatch(
             phiDeg,
             wavelengthsUm),
         workers);
+}
+
+SpectrumThermalBatchResult runSpectrumThermalBatch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    std::vector<Polarization> polarizations,
+    int workers) {
+    const std::size_t polarizationCount = polarizations.size();
+    AngleSweepThermalPlan plan(
+        builder,
+        superstrate,
+        substrate,
+        thetaDegs,
+        phiDeg,
+        wavelengthsUm,
+        std::move(polarizations));
+    SpectrumThermalBatchResult out;
+    out.spectra.resize(checkedProduct(
+        plan.jobCount(),
+        polarizationCount,
+        "combined spectrum result"));
+    out.thermalChannels.resize(plan.jobCount());
+    plan.bindOutput(out);
+
+    const WavelengthCacheScheduler scheduler(
+        plan.builder(),
+        plan.wavelengths(),
+        plan.groupedAxisSize(),
+        plan.jobCount(),
+        plan.hasDispersiveMaterials());
+    const PeriodicTensorCache staticCache = scheduler.makeStaticCache();
+    runCachedJobs(plan, workers, scheduler, cachePtrOrNull(staticCache));
+    return out;
 }
 
 } // namespace rcwa

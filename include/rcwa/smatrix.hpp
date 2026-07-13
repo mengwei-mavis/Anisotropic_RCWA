@@ -38,6 +38,26 @@ struct ZeroOrderAmplitudes {
     Matrix T;
 };
 
+// Power-normalized emissivity into every upward channel of the superstrate.
+// The entries are the row deficiencies of the complete two-port scattering
+// matrix, including incidence from both exterior half spaces.
+struct TopDirectionalThermalChannels {
+    std::vector<Real> absorptivity;
+    std::vector<Real> emissivity;
+    std::vector<Real> incidentScattering;
+    std::vector<Real> outgoingScattering;
+    // Off-diagonal TE/TM entries of I-S^H S and I-S S^H for equal
+    // diffraction-order indices.  These retain the coherence required to
+    // project a thermal channel onto LCP/RCP instead of averaging TE/TM.
+    std::vector<Complex> teTmAbsorptivityCoherence;
+    std::vector<Complex> teTmEmissivityCoherence;
+};
+
+struct SpectrumThermalChannels {
+    std::vector<DiffractionTotals> spectra;
+    TopDirectionalThermalChannels thermal;
+};
+
 std::vector<DiffractionResult> computeStackEfficienciesForPolarizations(
     const std::vector<LayerModes>& media,
     int harmonicCount,
@@ -52,10 +72,28 @@ std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
     const std::vector<Polarization>& polarizations
 );
 
+std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations,
+    const SMatrix& smatrix
+);
+
+[[nodiscard]] SpectrumThermalChannels
+computeStackTotalsAndTopDirectionalThermalChannels(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations);
+
 [[nodiscard]] SMatrix computeStackSmatrix(const std::vector<LayerModes>& media);
 [[nodiscard]] ZeroOrderAmplitudes computeZeroOrderAmplitudes(
     const std::vector<LayerModes>& media,
     int harmonicCount,
     int centerIdx);
+[[nodiscard]] TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
+    const std::vector<LayerModes>& media,
+    const SMatrix& smatrix);
 
 } // namespace rcwa

@@ -101,7 +101,90 @@ struct SpectrumBatchDispatch<SpectrumTotalsResult> {
     }
 };
 
+Real clampThermalDeficit(Real value) {
+    if (value < Real{0.0} && value > Real{-1e-10}) {
+        return Real{0.0};
+    }
+    if (value > Real{1.0} && value < Real{1.0 + 1e-10}) {
+        return Real{1.0};
+    }
+    return value;
+}
+
 } // namespace
+
+DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
+    const TopDirectionalThermalChannels& channel,
+    const PreparedStack& stack,
+    Real wavelengthUm,
+    Real thetaDeg,
+    Real phiDeg) {
+    const std::size_t N = static_cast<std::size_t>(stack.totalHarmonics);
+    const std::size_t te0 = static_cast<std::size_t>(stack.centerIdx);
+    const std::size_t tm0 = N + te0;
+    if (tm0 >= channel.absorptivity.size() ||
+        channel.absorptivity.size() != channel.emissivity.size() ||
+        channel.emissivity.size() != channel.incidentScattering.size() ||
+        channel.emissivity.size() != channel.outgoingScattering.size() ||
+        channel.teTmAbsorptivityCoherence.size() != N ||
+        channel.teTmEmissivityCoherence.size() != N) {
+        throw std::logic_error(
+            "directional thermal-channel result does not match the retained harmonic basis");
+    }
+
+    const auto circularProjection = [](Real te,
+                                       Real tm,
+                                       Complex teTm,
+                                       bool lcp) {
+        const Real helicityTerm = std::imag(teTm);
+        return clampThermalDeficit(
+            Real{0.5} * (te + tm) + (lcp ? -helicityTerm : helicityTerm));
+    };
+    const Real lcpAbsorptivity = circularProjection(
+        channel.absorptivity[te0],
+        channel.absorptivity[tm0],
+        channel.teTmAbsorptivityCoherence[te0],
+        true);
+    const Real rcpAbsorptivity = circularProjection(
+        channel.absorptivity[te0],
+        channel.absorptivity[tm0],
+        channel.teTmAbsorptivityCoherence[te0],
+        false);
+    const Real lcpEmissivity = circularProjection(
+        channel.emissivity[te0],
+        channel.emissivity[tm0],
+        channel.teTmEmissivityCoherence[te0],
+        true);
+    const Real rcpEmissivity = circularProjection(
+        channel.emissivity[te0],
+        channel.emissivity[tm0],
+        channel.teTmEmissivityCoherence[te0],
+        false);
+
+    return {
+        channel.absorptivity[te0],
+        channel.absorptivity[tm0],
+        channel.emissivity[te0],
+        channel.emissivity[tm0],
+        channel.incidentScattering[te0],
+        channel.incidentScattering[tm0],
+        channel.outgoingScattering[te0],
+        channel.outgoingScattering[tm0],
+        lcpAbsorptivity,
+        rcpAbsorptivity,
+        lcpEmissivity,
+        rcpEmissivity,
+        Real{1.0} - lcpAbsorptivity,
+        Real{1.0} - rcpAbsorptivity,
+        Real{1.0} - lcpEmissivity,
+        Real{1.0} - rcpEmissivity,
+        stack.centerIdx,
+        wavelengthUm,
+        thetaDeg,
+        phiDeg,
+        stack.totalHarmonics,
+    };
+}
 
 RcwaSolver::RcwaSolver()
     : mState(std::make_unique<SolverState>()) {}
@@ -555,6 +638,101 @@ std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchO
             s.phiDeg);
     });
     return out;
+}
+
+DirectionalThermalChannelResult RcwaSolver::solveDirectionalThermalChannels() const {
+    const SolverState& s = state();
+    PreparedStack stack = prepareStackFromState(s);
+    TopDirectionalThermalChannels channel =
+        computeStackTotalsAndTopDirectionalThermalChannels(
+            stack.media,
+            stack.totalHarmonics,
+            stack.centerIdx,
+            {}).thermal;
+    return makeDirectionalThermalChannelResult(
+        channel,
+        stack,
+        s.wavelengthUm,
+        s.thetaDeg,
+        s.phiDeg);
+}
+
+std::vector<DirectionalThermalChannelResult>
+RcwaSolver::solveDirectionalThermalChannelsBatchOnly(
+    const std::vector<Real>& wavelengthsUm) const {
+    return solveDirectionalThermalChannelsBatchOnly(wavelengthsUm, 1);
+}
+
+std::vector<DirectionalThermalChannelResult>
+RcwaSolver::solveDirectionalThermalChannelsBatchOnly(
+    const std::vector<Real>& wavelengthsUm,
+    int workers) const {
+    if (wavelengthsUm.empty()) {
+        return {};
+    }
+    const SolverState& s = state();
+    const StackBuilder builder = makeStackBuilder(s);
+    const PeriodicTensorCache staticCache = builder.hasPeriodicLayers()
+        ? builder.makeStaticPeriodicCache(wavelengthsUm.front())
+        : PeriodicTensorCache{};
+    const PeriodicTensorCache* staticCachePtr = staticCache.empty()
+        ? nullptr
+        : &staticCache;
+    const bool hasDynamicPeriodicLayers = builder.hasDynamicPeriodicLayers();
+    std::vector<DirectionalThermalChannelResult> out(wavelengthsUm.size());
+    runIndexedJobs(wavelengthsUm.size(), workers, [&](std::size_t index) {
+        const Real wavelengthUm = wavelengthsUm[index];
+        PeriodicTensorCache cache = hasDynamicPeriodicLayers
+            ? builder.makePeriodicTensorCache(wavelengthUm, staticCachePtr)
+            : PeriodicTensorCache{};
+        const PeriodicTensorCache* cachePtr = hasDynamicPeriodicLayers
+            ? (cache.empty() ? nullptr : &cache)
+            : staticCachePtr;
+        PreparedStack stack = prepareStackFromState(
+            s,
+            builder,
+            wavelengthUm,
+            s.thetaDeg,
+            s.phiDeg,
+            cachePtr);
+        TopDirectionalThermalChannels channel =
+            computeStackTotalsAndTopDirectionalThermalChannels(
+                stack.media,
+                stack.totalHarmonics,
+                stack.centerIdx,
+                {}).thermal;
+        out[index] = makeDirectionalThermalChannelResult(
+            channel,
+            stack,
+            wavelengthUm,
+            s.thetaDeg,
+            s.phiDeg);
+    });
+    return out;
+}
+
+SpectrumThermalBatchResult RcwaSolver::solveSpectrumThermalBatchForAngles(
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations,
+    int workers) const {
+    if (thetaDegs.empty() || wavelengthsUm.empty()) {
+        return {};
+    }
+    const SolverState& s = state();
+    std::vector<Polarization> pols = polarizations.empty()
+        ? std::vector<Polarization>{s.pol}
+        : polarizations;
+    return runSpectrumThermalBatch(
+        makeStackBuilder(s),
+        s.superstrate,
+        s.substrate,
+        thetaDegs,
+        phiDeg,
+        wavelengthsUm,
+        std::move(pols),
+        workers);
 }
 
 } // namespace rcwa

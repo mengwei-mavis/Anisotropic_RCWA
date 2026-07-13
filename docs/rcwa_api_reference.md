@@ -52,12 +52,30 @@ const rcwa::SpectrumResult spectrum = solver.solveSpectrumOnly();
 
 `solve()` is a compatibility alias for `solveSpectrumOnly()`.
 
-Space convention: finite layers are stacked along solver `+z`. The
+Global convention: fields have time dependence `exp(-i omega t)`. Finite
+layers are stacked along solver `+z`. The
 superstrate is the incident half-space at `z < 0`; by default this is `Air`,
 not `Vacuum`. The first finite layer starts at `z = 0`, additional layers
 follow in `AddLayer` order toward `+z`, and the substrate starts after the
 last finite layer. `theta` is measured from solver `+z`; `phi` is the in-plane
-azimuth from `+x` toward `+y`.
+azimuth from `+x` toward `+y`, so the incident zero order obeys
+`kx/k0 = n_inc sin(theta) cos(phi)` and
+`ky/k0 = n_inc sin(theta) sin(phi)`. The incident superstrate is required to
+be isotropic, lossless, and to have a positive real refractive index, so
+`n_inc` is real. Injection from a lossy, active, or anisotropic half-space is
+rejected because TE/TM far-field incident power is not uniquely normalized.
+The substrate and finite layers may still be lossy or anisotropic. Passive constitutive models therefore
+have positive-semidefinite loss (`Im(epsilon) >= 0` in the scalar case), and a
+downward evanescent mode has `Im(kz) > 0`. Material tensor components, magnetic
+field directions, source angles, fields, and S-parameters all use this one
+coordinate convention; paper coordinates must be converted when parameters
+are entered, not by changing solver signs internally.
+
+`theta_deg` must be strictly between `-90` and `90`. Negative theta is a
+signed-angle convenience used by the nonreciprocal examples; `(-theta, phi)`
+represents the same transverse wavevector direction as
+`(+theta, phi + 180 deg)`. `phi_deg` is periodic and is reduced modulo
+`360 deg` before trigonometric evaluation.
 
 ### Solver Configuration
 
@@ -66,7 +84,7 @@ azimuth from `+x` toward `+y`.
 | Method | Description |
 | --- | --- |
 | `setWavelength(lambda_um)` | Sets the active wavelength. |
-| `setIncidence(theta_deg, phi_deg = 0.0)` | Sets the incident plane-wave angles. |
+| `setIncidence(theta_deg, phi_deg = 0.0)` | Sets finite incident angles with `-90 < theta_deg < 90`; `phi_deg` is periodic. |
 | `setHarmonicCount(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders. |
 | `setHarmonicOrders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits. |
 | `setPolarization(pol)` | Sets `TE`, `TM`, `Both`, `LCP`, or `RCP` for single-solve entry points. |
@@ -521,6 +539,14 @@ different parameter sets:
 | Magnetized InSb | `InSbLorentzDrude`, `InSb_Lorentz_Drude`, `InSbMagneto`, `InSb` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
 | Graphene Kubo | `GrapheneKubo` | full local Kubo conductivity model |
 
+All three carrier magneto-optical models use the same signed field convention.
+For positive `magnetic_field_t` (`+B_y`) and positive carrier density, their
+xz Hall block is oriented as `epsilon_xz = -i*g` and
+`epsilon_zx = +i*g` (with complex dispersive `g` as defined by the selected
+model). Reversing `magnetic_field_t` reverses both off-diagonal entries. This
+statement is part of the public coordinate convention; examples must not
+reinterpret the sign differently for InAs, CdTe, or InSb.
+
 Example Drude parameter dictionaries:
 
 ```python
@@ -824,6 +850,29 @@ angle-major, then wavelength-major, then polarization-major. The method keeps
 one C++ work queue for all angle/wavelength jobs and lets one `Simulation`
 share cached patterned-layer Fourier blocks across the requested angles.
 
+When both spectra and exact directional thermal channels are required, use
+the fused backend call:
+
+```python
+spectrum, thermal = sim.GetSpectrumAndDirectionalThermalChannelsForAngles(
+    wavelengths,
+    [+5.0, -5.0],
+    ["TE", "TM"],
+    Phi=0.0,
+    Workers=20,
+)
+```
+
+This returns the same spectrum and thermal dtypes as the standalone APIs, but
+prepares each wavelength/angle stack once and performs one exact scattering
+cascade. The backend retains every internal diffraction/Maxwell mode and
+solves only the exterior radiative incident columns and observable outgoing
+rows required by the requested spectrum and complete two-port thermal
+row/column deficits. This is an exact projection of the finite-order RCWA
+system; it does not discard an internal mode or replace emissivity by a
+reverse-angle approximation. The high-level `solve_fr` helper uses this fused
+path exclusively.
+
 For per-angle polarization requests, use:
 
 ```python
@@ -975,6 +1024,48 @@ Structured-array fields:
 This helper is intended for Jones-matrix spectra, circular conversion plots,
 phase retardance, and paper reproduction workflows. It avoids materializing the
 full `S11/S12/S21/S22` matrices for every wavelength.
+
+For directional thermal radiation, use the power-normalized complete two-port
+channel deficits rather than substituting reverse-angle absorptivity for
+emissivity:
+
+```python
+channels = sim.GetDirectionalThermalChannels(
+    np.linspace(10.0, 12.0, 401),
+    Theta=-1.0,
+    Phi=60.0,
+    Workers=20,
+    Polarizations=["TE", "TM", "LCP", "RCP"],
+)
+```
+
+`GetDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1,
+Polarizations=None)` returns the upward zero-order channels requested through
+`Polarizations`. The backwards-compatible default is `TE` and `TM`; request
+`LCP` or `RCP` explicitly when needed. Circular rows retain the coherent TE-TM
+cross term; they are not an incoherent average. `absorptivity` is the column deficit and `emissivity` is the row
+deficit of the flux-normalized complete scattering matrix. Both sums include
+every propagating diffraction and polarization channel at both lossless
+exterior ports. A lossy semi-infinite substrate is part of the absorbing body,
+so its complex-`kz` modes are excluded from the radiative-port sum.
+
+Returned fields are `lambda_um`, `pol`, `theta_deg`, `phi_deg`, `harmonics`,
+`absorptivity`, `emissivity`, `incident_scattering`, and
+`outgoing_scattering`. The identities are
+`absorptivity = 1 - incident_scattering` and
+`emissivity = 1 - outgoing_scattering`, up to roundoff. For a target outgoing
+direction `(+theta, phi)`, evaluate the emissivity rows at the time-reversed
+wavevector, represented by `(-theta, phi)` or equivalently
+`(+theta, phi + 180 deg)`.
+
+The high-level `asyrcwa.spectrum.solve_fr` helper performs these forward and
+reverse calls automatically. Its `A` and `emissivity_same_channel` fields are
+therefore thermal channel deficits, not the generally invalid shortcut
+`A(-theta)`. The paired `A_reverse` and `emissivity_reverse_channel` fields
+expose the exact opposite physical channel without reconstructing it from
+reflectance. For a semi-infinite absorbing substrate, `solve_fr` reports only
+radiative far-field transmission; power entering that substrate contributes to
+`A`.
 
 ### Python Field API
 

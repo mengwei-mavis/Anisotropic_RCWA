@@ -28,11 +28,13 @@ _REQUIRED_SIMULATION_METHODS = (
     "GetSpectrum",
     "GetDiffractionOrders",
     "GetSpectrumForAngles",
+    "GetSpectrumAndDirectionalThermalChannelsForAngles",
     "GetDiffractionOrdersForAngles",
     "GetSpectrumForAnglePolarizationPairs",
     "GetDiffractionOrdersForAnglePolarizationPairs",
     "GetSParameters",
     "GetZeroOrderAmplitudes",
+    "GetDirectionalThermalChannels",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
     "MaterialModelTensors",

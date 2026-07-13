@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
@@ -45,6 +46,25 @@ namespace rcwa {
 
 namespace {
 
+bool complexIsFinite(Complex value) {
+    return std::isfinite(std::real(value)) && std::isfinite(std::imag(value));
+}
+
+void requireFiniteComplex(Complex value, const char* context) {
+    if (!complexIsFinite(value)) {
+        throw std::invalid_argument(std::string(context) + " must be finite");
+    }
+}
+
+void requireFiniteSamples(const std::vector<Complex>& samples, const char* context) {
+    for (const Complex value : samples) {
+        if (!complexIsFinite(value)) {
+            throw std::invalid_argument(
+                std::string(context) + " must contain only finite values");
+        }
+    }
+}
+
 int halfOrder(int N) {
     if (N <= 0 || N % 2 == 0) {
         throw std::invalid_argument("RCWA harmonic count N must be a positive odd integer");
@@ -55,11 +75,13 @@ int halfOrder(int N) {
 std::size_t coeffIndex2d(int p, int q, int Nx, int Ny) {
     const int Mx = halfOrder(Nx);
     const int My = halfOrder(Ny);
-    return static_cast<std::size_t>((q + My) * Nx + (p + Mx));
+    return static_cast<std::size_t>(q + My) * static_cast<std::size_t>(Nx) +
+        static_cast<std::size_t>(p + Mx);
 }
 
 std::size_t harmonicIndex2d(int ix, int iy, int Nx) {
-    return static_cast<std::size_t>(iy * Nx + ix);
+    return static_cast<std::size_t>(iy) * static_cast<std::size_t>(Nx) +
+        static_cast<std::size_t>(ix);
 }
 
 std::size_t checkedGridSize(int sampleCountX,
@@ -115,9 +137,11 @@ std::vector<Complex> coeffsForBinary(Real fillFactor,
                                        Complex groove,
                                        int N,
                                        Real centerOffsetFraction) {
-    if (fillFactor < 0.0 || fillFactor > 1.0) {
-        throw std::invalid_argument("fill_factor must be in [0, 1]");
+    if (!std::isfinite(fillFactor) || fillFactor < 0.0 || fillFactor > 1.0) {
+        throw std::invalid_argument("fill_factor must be finite and in [0, 1]");
     }
+    requireFiniteComplex(ridge, "binary grating ridge value");
+    requireFiniteComplex(groove, "binary grating groove value");
     if (!std::isfinite(centerOffsetFraction)) {
         throw std::invalid_argument("binary grating center offset must be finite");
     }
@@ -180,12 +204,18 @@ void fillLiMuQUniform(TensorFourierMatrices& out,
 
 int convolutionCoeffCount(int retainedCount) {
     halfOrder(retainedCount);
+    if (retainedCount > (std::numeric_limits<int>::max() + std::int64_t{1}) / 2) {
+        throw std::invalid_argument("convolution coefficient count exceeds integer range");
+    }
     return 2 * retainedCount - 1;
 }
 
 int coeffCountForSpan(int span) {
     if (span < 0) {
         throw std::invalid_argument("harmonic basis span must be non-negative");
+    }
+    if (span > (std::numeric_limits<int>::max() - 1) / 2) {
+        throw std::invalid_argument("harmonic basis span exceeds integer range");
     }
     return 2 * span + 1;
 }
@@ -801,23 +831,116 @@ TangentProjectionSamples polTangentProjectionSamples(
         out.yx[i] = out.xy[i];
         out.yy[i] = Complex{tyI * tyI, 0.0};
     }
+
+    const auto hasSampleMirror = [&](bool mirrorX) {
+        for (int y = 0; y < sampleCountY; ++y) {
+            for (int x = 0; x < sampleCountX; ++x) {
+                const int mirroredX = mirrorX ? sampleCountX - 1 - x : x;
+                const int mirroredY = mirrorX ? y : sampleCountY - 1 - y;
+                if (!complexDependencyClose(
+                        samples[sampleIndex2d(x, y, sampleCountX)],
+                        samples[sampleIndex2d(
+                            mirroredX,
+                            mirroredY,
+                            sampleCountX)])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const auto enforceProjectionMirror = [&](bool mirrorX) {
+        for (int y = 0; y < sampleCountY; ++y) {
+            for (int x = 0; x < sampleCountX; ++x) {
+                const int mirroredX = mirrorX ? sampleCountX - 1 - x : x;
+                const int mirroredY = mirrorX ? y : sampleCountY - 1 - y;
+                const std::size_t index = sampleIndex2d(x, y, sampleCountX);
+                const std::size_t mirroredIndex = sampleIndex2d(
+                    mirroredX,
+                    mirroredY,
+                    sampleCountX);
+                if (index > mirroredIndex) {
+                    continue;
+                }
+                const Complex xx = Real{0.5} *
+                    (out.xx[index] + out.xx[mirroredIndex]);
+                const Complex yy = Real{0.5} *
+                    (out.yy[index] + out.yy[mirroredIndex]);
+                const Complex xy = Real{0.5} *
+                    (out.xy[index] - out.xy[mirroredIndex]);
+                out.xx[index] = xx;
+                out.xx[mirroredIndex] = xx;
+                out.yy[index] = yy;
+                out.yy[mirroredIndex] = yy;
+                out.xy[index] = xy;
+                out.xy[mirroredIndex] = -xy;
+                out.yx[index] = xy;
+                out.yx[mirroredIndex] = -xy;
+            }
+        }
+    };
+    if (hasSampleMirror(true)) {
+        enforceProjectionMirror(true);
+    }
+    if (hasSampleMirror(false)) {
+        enforceProjectionMirror(false);
+    }
     return out;
 }
 
+TangentProjectionSamples tangentProjectionFromVectorSamples(
+    const std::vector<Real>& tangentX,
+    const std::vector<Real>& tangentY,
+    int sampleCountX,
+    int sampleCountY) {
+    const auto expected = checkedGridSize(
+        sampleCountX,
+        sampleCountY,
+        "tangent projection");
+    if (tangentX.size() != expected || tangentY.size() != expected) {
+        throw std::invalid_argument(
+            "tangent-vector samples must match sample_count_x * sample_count_y");
+    }
+    TangentProjectionSamples projection;
+    projection.xx.resize(expected);
+    projection.xy.resize(expected);
+    projection.yx.resize(expected);
+    projection.yy.resize(expected);
+    for (std::size_t i = 0; i < expected; ++i) {
+        const Real normSquared =
+            tangentX[i] * tangentX[i] + tangentY[i] * tangentY[i];
+        if (normSquared > Real{1e-28}) {
+            projection.xx[i] = Complex{
+                tangentX[i] * tangentX[i] / normSquared,
+                0.0};
+            projection.xy[i] = Complex{
+                tangentX[i] * tangentY[i] / normSquared,
+                0.0};
+            projection.yy[i] = Complex{
+                tangentY[i] * tangentY[i] / normSquared,
+                0.0};
+        } else {
+            projection.xx[i] = Complex{1.0, 0.0};
+        }
+        projection.yx[i] = projection.xy[i];
+    }
+    projection.hasInterface = true;
+    return projection;
+}
+
 template <typename ConvMatrix>
-void fillScalarPol2dBlocks(std::array<std::array<Matrix, 3>, 3>& q,
-                               Matrix& zzInverse,
-                               const Matrix& directConv,
-                               const Matrix& reciprocalConv,
-                               const std::vector<Complex>& samples,
-                               int sampleCountX,
-                               int sampleCountY,
-                               int coeffCountX,
-                               int coeffCountY,
-                               std::size_t n,
-                               ConvMatrix&& convMatrix) {
-    const TangentProjectionSamples projection =
-        polTangentProjectionSamples(samples, sampleCountX, sampleCountY);
+void fillScalarPol2dBlocksFromProjection(
+    std::array<std::array<Matrix, 3>, 3>& q,
+    Matrix& zzInverse,
+    const Matrix& directConv,
+    const Matrix& reciprocalConv,
+    const TangentProjectionSamples& projection,
+    int sampleCountX,
+    int sampleCountY,
+    int coeffCountX,
+    int coeffCountY,
+    std::size_t n,
+    ConvMatrix&& convMatrix) {
     if (!projection.hasInterface) {
         fillScalarLi2dBlocks(q, zzInverse, directConv, directConv, false, false, n);
         return;
@@ -855,7 +978,37 @@ void fillScalarPol2dBlocks(std::array<std::array<Matrix, 3>, 3>& q,
     q[2][0] = zero;
     q[2][1] = zero;
     q[2][2] = directConv;
+    // D_z is eliminated through E_z = epsilon^{-1} D_z.  The corresponding
+    // Li product is the convolution matrix [1/epsilon].
     zzInverse = reciprocalConv;
+}
+
+template <typename ConvMatrix>
+void fillScalarPol2dBlocks(std::array<std::array<Matrix, 3>, 3>& q,
+                           Matrix& zzInverse,
+                           const Matrix& directConv,
+                           const Matrix& reciprocalConv,
+                           const std::vector<Complex>& samples,
+                           int sampleCountX,
+                           int sampleCountY,
+                           int coeffCountX,
+                           int coeffCountY,
+                           std::size_t n,
+                           ConvMatrix&& convMatrix) {
+    const TangentProjectionSamples projection =
+        polTangentProjectionSamples(samples, sampleCountX, sampleCountY);
+    fillScalarPol2dBlocksFromProjection(
+        q,
+        zzInverse,
+        directConv,
+        reciprocalConv,
+        projection,
+        sampleCountX,
+        sampleCountY,
+        coeffCountX,
+        coeffCountY,
+        n,
+        std::forward<ConvMatrix>(convMatrix));
 }
 
 std::vector<Complex> reciprocalSamples(const std::vector<Complex>& samples,
@@ -980,16 +1133,16 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
     }
 
     Tensor3 epsUniform;
-    Tensor3 muUniform;
+    Tensor3 muUniformTensor;
     if (tensorSamplesAreConstant(epsSamples, &epsUniform) &&
-        tensorSamplesAreConstant(muSamples, &muUniform)) {
+        tensorSamplesAreConstant(muSamples, &muUniformTensor)) {
         TensorFourierMatrices out;
         fillUniformTensorBlocks(out.eps, epsUniform, retainedSize);
-        fillUniformTensorBlocks(out.mu, muUniform, retainedSize);
+        fillUniformTensorBlocks(out.mu, muUniformTensor, retainedSize);
         fillLiQUniform(
             out.liEpsQ, out.liEpsQZzInverse, epsUniform, retainedSize, "epsilon_zz");
         fillLiQUniform(
-            out.liMuQ, out.liMuQZzInverse, muUniform, retainedSize, "mu_zz");
+            out.liMuQ, out.liMuQZzInverse, muUniformTensor, retainedSize, "mu_zz");
         return out;
     }
 
@@ -1163,8 +1316,12 @@ struct FftwComplexDeleter {
 using FftwBuffer = std::unique_ptr<RCWA_FFTW_COMPLEX, FftwComplexDeleter>;
 
 FftwBuffer makeFftwBuffer(std::size_t size) {
+    const std::size_t bytes = checkedProduct(
+        size,
+        sizeof(RCWA_FFTW_COMPLEX),
+        "FFTW buffer byte");
     FftwBuffer buffer(reinterpret_cast<RCWA_FFTW_COMPLEX*>(
-        RCWA_FFTW_MALLOC(sizeof(RCWA_FFTW_COMPLEX) * size)));
+        RCWA_FFTW_MALLOC(bytes)));
     if (!buffer) {
         throw std::runtime_error("FFTW allocation failed");
     }
@@ -1185,8 +1342,14 @@ struct FftwPlanKey {
 class CachedFftwPlan {
 public:
     CachedFftwPlan(bool twoDimensional, int x, int y)
-        : mScratchIn(makeFftwBuffer(static_cast<std::size_t>(x) * static_cast<std::size_t>(y))),
-          mScratchOut(makeFftwBuffer(static_cast<std::size_t>(x) * static_cast<std::size_t>(y))) {
+        : mScratchIn(makeFftwBuffer(checkedProduct(
+              static_cast<std::size_t>(x),
+              static_cast<std::size_t>(y),
+              "FFTW plan scratch"))),
+          mScratchOut(makeFftwBuffer(checkedProduct(
+              static_cast<std::size_t>(x),
+              static_cast<std::size_t>(y),
+              "FFTW plan scratch"))) {
         if (twoDimensional) {
             mPlan = RCWA_FFTW_PLAN_DFT_2D(
                 y, x, mScratchIn.get(), mScratchOut.get(), FFTW_FORWARD, FFTW_ESTIMATE);
@@ -1615,6 +1778,92 @@ std::shared_ptr<const std::vector<std::size_t>> cachedBasisConvIndices(
 
 } // namespace
 
+void fillScalarPol2dFactorizationFromSamples(
+    std::array<std::array<Matrix, 3>, 3>& q,
+    Matrix& zzInverse,
+    const Matrix& directConv,
+    const Matrix& reciprocalConv,
+    const std::vector<Complex>& samples,
+    int sampleCountX,
+    int sampleCountY,
+    const HarmonicBasis& basis) {
+    const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
+    const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
+    fillScalarPol2dBlocks(
+        q,
+        zzInverse,
+        directConv,
+        reciprocalConv,
+        samples,
+        sampleCountX,
+        sampleCountY,
+        coeffCountX,
+        coeffCountY,
+        basis.size(),
+        [&](const std::vector<Complex>& coefficients) {
+            return convMatrix2d(
+                coefficients,
+                coeffCountX,
+                coeffCountY,
+                basis);
+        });
+}
+
+void fillScalarPol2dFactorizationFromTangentSamples(
+    std::array<std::array<Matrix, 3>, 3>& q,
+    Matrix& zzInverse,
+    const Matrix& directConv,
+    const Matrix& reciprocalConv,
+    const std::vector<Real>& tangentX,
+    const std::vector<Real>& tangentY,
+    int sampleCountX,
+    int sampleCountY,
+    const HarmonicBasis& basis) {
+    const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
+    const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
+    const TangentProjectionSamples projection =
+        tangentProjectionFromVectorSamples(
+            tangentX,
+            tangentY,
+            sampleCountX,
+            sampleCountY);
+    fillScalarPol2dBlocksFromProjection(
+        q,
+        zzInverse,
+        directConv,
+        reciprocalConv,
+        projection,
+        sampleCountX,
+        sampleCountY,
+        coeffCountX,
+        coeffCountY,
+        basis.size(),
+        [&](const std::vector<Complex>& coefficients) {
+            std::vector<Complex> shifted = coefficients;
+            const int halfX = coeffCountX / 2;
+            const int halfY = coeffCountY / 2;
+            // The periodic 1-form solve reconstructs this vector field on grid
+            // vertices, while fourierCoeffsFromSamples2d interprets entries as
+            // cell-centred samples.  Remove that half-cell phase offset.  Keep
+            // the Fourier index orientation unchanged so the projector and the
+            // analytic material convolution transform with the same phase when
+            // the whole pattern is translated.
+            for (int qy = -halfY; qy <= halfY; ++qy) {
+                for (int p = -halfX; p <= halfX; ++p) {
+                    shifted[coeffIndex2d(p, qy, coeffCountX, coeffCountY)] *=
+                        std::exp(iu * pi *
+                            (static_cast<Real>(p) / sampleCountX +
+                             static_cast<Real>(qy) / sampleCountY));
+                }
+            }
+            return convMatrix2d(
+                shifted,
+                coeffCountX,
+                coeffCountY,
+                basis);
+        });
+}
+
 bool fourierUsesFftw() {
 #ifdef RCWA_HAS_FFTW
     return true;
@@ -1624,6 +1873,7 @@ bool fourierUsesFftw() {
 }
 
 std::vector<Complex> fourierCoeffsUniform(Complex eps, int numHarmonics) {
+    requireFiniteComplex(eps, "uniform Fourier value");
     const int M = halfOrder(numHarmonics);
     std::vector<Complex> coeffs(static_cast<std::size_t>(numHarmonics), Complex{});
     coeffs[static_cast<std::size_t>(M)] = eps;
@@ -1650,6 +1900,11 @@ std::vector<Complex> fourierCoeffsFromSamples(
     if (epsSamples.empty()) {
         throw std::invalid_argument("eps_samples must not be empty");
     }
+    if (epsSamples.size() >
+        static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("eps_samples size exceeds FFTW integer range");
+    }
+    requireFiniteSamples(epsSamples, "eps_samples");
 #ifdef RCWA_HAS_FFTW
     return fftwCoeffsFromSamples(
         epsSamples, static_cast<int>(epsSamples.size()), numHarmonics);
@@ -1717,10 +1972,22 @@ HarmonicBasis makeHarmonicBasisOrders(
         return basis;
     }
 
+    const std::size_t widthX =
+        std::size_t{2} * static_cast<std::size_t>(orderX) + 1;
+    const std::size_t widthY =
+        std::size_t{2} * static_cast<std::size_t>(orderY) + 1;
+    const std::size_t candidateCount = checkedProduct(
+        widthX,
+        widthY,
+        "harmonic basis candidate");
+    if (candidateCount > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument(
+            "harmonic basis exceeds the supported integer index range");
+    }
+
     HarmonicBasis basis;
     basis.truncation = truncation;
-    basis.orders.reserve(
-        static_cast<std::size_t>((2 * orderX + 1) * (2 * orderY + 1)));
+    basis.orders.reserve(candidateCount);
 
     for (int n = -orderY; n <= orderY; ++n) {
         for (int m = -orderX; m <= orderX; ++m) {
@@ -1753,16 +2020,34 @@ HarmonicBasis makeHarmonicBasisCount(
         return makeHarmonicBasisOrders(0, 0, truncation);
     }
 
+    if (truncation == LatticeTruncation::Parallelogramic) {
+        int retainedWidth = static_cast<int>(
+            std::floor(std::sqrt(static_cast<Real>(harmonicCount))));
+        if (retainedWidth % 2 == 0) {
+            --retainedWidth;
+        }
+        retainedWidth = std::max(retainedWidth, 1);
+        const int order = retainedWidth / 2;
+        return makeHarmonicBasisOrders(
+            order,
+            order,
+            LatticeTruncation::Parallelogramic);
+    }
+
     std::vector<HarmonicIndex> candidates;
     int order = 0;
     while (static_cast<int>(candidates.size()) < harmonicCount) {
         ++order;
         candidates.clear();
-        candidates.reserve(static_cast<std::size_t>((2 * order + 1) * (2 * order + 1)));
+        const std::size_t width =
+            std::size_t{2} * static_cast<std::size_t>(order) + 1;
+        candidates.reserve(checkedProduct(width, width, "harmonic basis candidate"));
         for (int n = -order; n <= order; ++n) {
             for (int m = -order; m <= order; ++m) {
                 if (truncation == LatticeTruncation::Parallelogramic ||
-                    m * m + n * n <= order * order) {
+                    static_cast<std::int64_t>(m) * m +
+                            static_cast<std::int64_t>(n) * n <=
+                        static_cast<std::int64_t>(order) * order) {
                     candidates.push_back({m, n});
                 }
             }
@@ -1772,13 +2057,11 @@ HarmonicBasis makeHarmonicBasisCount(
     std::stable_sort(
         candidates.begin(),
         candidates.end(),
-        [truncation](const HarmonicIndex& a, const HarmonicIndex& b) {
-            const int ra = truncation == LatticeTruncation::Circular
-                ? a.m * a.m + a.n * a.n
-                : std::max(std::abs(a.m), std::abs(a.n));
-            const int rb = truncation == LatticeTruncation::Circular
-                ? b.m * b.m + b.n * b.n
-                : std::max(std::abs(b.m), std::abs(b.n));
+        [](const HarmonicIndex& a, const HarmonicIndex& b) {
+            const std::int64_t ra = static_cast<std::int64_t>(a.m) * a.m +
+                static_cast<std::int64_t>(a.n) * a.n;
+            const std::int64_t rb = static_cast<std::int64_t>(b.m) * b.m +
+                static_cast<std::int64_t>(b.n) * b.n;
             if (ra != rb) {
                 return ra < rb;
             }
@@ -1787,7 +2070,19 @@ HarmonicBasis makeHarmonicBasisCount(
             }
             return a.m < b.m;
         });
-    candidates.resize(static_cast<std::size_t>(harmonicCount));
+    std::size_t retained = static_cast<std::size_t>(harmonicCount);
+    if (retained < candidates.size()) {
+        const auto radiusSquared = [](const HarmonicIndex& h) {
+            return static_cast<std::int64_t>(h.m) * h.m +
+                static_cast<std::int64_t>(h.n) * h.n;
+        };
+        const std::int64_t excludedRadius = radiusSquared(candidates[retained]);
+        while (retained > 1 &&
+               radiusSquared(candidates[retained - 1]) == excludedRadius) {
+            --retained;
+        }
+    }
+    candidates.resize(retained);
     std::stable_sort(candidates.begin(), candidates.end(), [](const HarmonicIndex& a,
                                                               const HarmonicIndex& b) {
         if (a.n != b.n) {
@@ -1817,6 +2112,7 @@ std::vector<Complex> fourierCoeffsFromSamples2d(
     if (samples.size() != expected) {
         throw std::invalid_argument("2D sample array size must equal sample_count_x * sample_count_y");
     }
+    requireFiniteSamples(samples, "2D sample array");
 #ifdef RCWA_HAS_FFTW
     return fftwCoeffsFromSamples2d(samples, sampleCountX, sampleCountY, Nx, Ny);
 #else

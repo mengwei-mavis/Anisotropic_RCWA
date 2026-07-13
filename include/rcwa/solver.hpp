@@ -95,6 +95,40 @@ struct ZeroOrderAmplitudeResult {
     int N{};
 };
 
+// Directional absorptivity/emissivity for the zero-order TE/TM and coherent
+// LCP/RCP channels above the stack. Emissivity is a row deficiency, while
+// absorptivity is a column deficiency, of the power-normalized complete
+// scattering matrix.
+struct DirectionalThermalChannelResult {
+    Real teAbsorptivity{};
+    Real tmAbsorptivity{};
+    Real teEmissivity{};
+    Real tmEmissivity{};
+    Real teIncidentScattering{};
+    Real tmIncidentScattering{};
+    Real teOutgoingScattering{};
+    Real tmOutgoingScattering{};
+    Real lcpAbsorptivity{};
+    Real rcpAbsorptivity{};
+    Real lcpEmissivity{};
+    Real rcpEmissivity{};
+    Real lcpIncidentScattering{};
+    Real rcpIncidentScattering{};
+    Real lcpOutgoingScattering{};
+    Real rcpOutgoingScattering{};
+    int centerIdx{};
+
+    Real wavelengthUm{};
+    Real thetaDeg{};
+    Real phiDeg{};
+    int N{};
+};
+
+struct SpectrumThermalBatchResult {
+    std::vector<SpectrumTotalsResult> spectra;
+    std::vector<DirectionalThermalChannelResult> thermalChannels;
+};
+
 // Result shapers and spectrum runners shared by split implementation files.
 [[nodiscard]] SpectrumResult makeSpectrumResult(const PreparedStack& stack,
                                                   DiffractionResult d,
@@ -109,6 +143,12 @@ struct ZeroOrderAmplitudeResult {
 [[nodiscard]] ZeroOrderAmplitudeResult makeZeroOrderAmplitudeResult(
     const PreparedStack& stack,
     ZeroOrderAmplitudes amplitudes,
+    Real wavelengthUm,
+    Real thetaDeg,
+    Real phiDeg);
+[[nodiscard]] DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
+    const TopDirectionalThermalChannels& channel,
+    const PreparedStack& stack,
     Real wavelengthUm,
     Real thetaDeg,
     Real phiDeg);
@@ -149,6 +189,16 @@ struct ZeroOrderAmplitudeResult {
     const std::vector<SpectrumAnglePolarization>& requests,
     Real phiDeg,
     const std::vector<Real>& wavelengthsUm,
+    int workers);
+
+[[nodiscard]] SpectrumThermalBatchResult runSpectrumThermalBatch(
+    const StackBuilder& builder,
+    const Material& superstrate,
+    const Material& substrate,
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    std::vector<Polarization> polarizations,
     int workers);
 
 // Public facade for configuring an RCWA stack and evaluating spectra, amplitudes,
@@ -254,6 +304,18 @@ public:
         const std::vector<Real>& wavelengthsUm) const;
     [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
         const std::vector<Real>& wavelengthsUm,
+        int workers) const;
+    [[nodiscard]] DirectionalThermalChannelResult solveDirectionalThermalChannels() const;
+    [[nodiscard]] std::vector<DirectionalThermalChannelResult>
+    solveDirectionalThermalChannelsBatchOnly(const std::vector<Real>& wavelengthsUm) const;
+    [[nodiscard]] std::vector<DirectionalThermalChannelResult>
+    solveDirectionalThermalChannelsBatchOnly(const std::vector<Real>& wavelengthsUm,
+                                               int workers) const;
+    [[nodiscard]] SpectrumThermalBatchResult solveSpectrumThermalBatchForAngles(
+        const std::vector<Real>& thetaDegs,
+        Real phiDeg,
+        const std::vector<Real>& wavelengthsUm,
+        const std::vector<Polarization>& polarizations,
         int workers) const;
     [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
 

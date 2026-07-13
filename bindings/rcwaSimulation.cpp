@@ -37,6 +37,7 @@ namespace py = pybind11;
 namespace {
 
 using rcwa::Complex;
+using rcwa::DirectionalThermalChannelResult;
 using rcwa::FieldComponent;
 using rcwa::FieldPlane;
 using rcwa::FieldPlaneRequest;
@@ -992,6 +993,42 @@ public:
         return spectrumTotalsArray(results, pols);
     }
 
+    py::tuple getSpectrumAndDirectionalThermalChannelsForAngles(
+        py::object wavelengths,
+        py::object angles,
+        py::object polarizations,
+        Real phiDeg,
+        int workers) const {
+        const auto wavelengthValues = vectorFromArray(wavelengths);
+        const auto thetaValues = vectorFromArray(angles);
+        const auto pols = polarizationsFromObject(polarizations, mPolarization);
+        const auto channels = thermalChannelPolarizations(polarizations);
+        if (wavelengthValues.empty() || thetaValues.empty() || pols.empty()) {
+            return py::make_tuple(
+                spectrumTotalsArray({}, pols),
+                directionalThermalChannelArray({}, channels));
+        }
+        const std::size_t jobCount = checkedProduct(
+            wavelengthValues.size(),
+            thetaValues.size(),
+            "combined angle spectrum/thermal job");
+        const int workerCount = normalizedWorkerCount(workers, jobCount);
+        rcwa::SpectrumThermalBatchResult results;
+        {
+            py::gil_scoped_release release;
+            auto solver = makeBatchSolver(wavelengthValues.front(), mPolarization);
+            results = solver.solveSpectrumThermalBatchForAngles(
+                thetaValues,
+                phiDeg,
+                wavelengthValues,
+                pols,
+                workerCount);
+        }
+        return py::make_tuple(
+            spectrumTotalsArray(results.spectra, pols),
+            directionalThermalChannelArray(results.thermalChannels, channels));
+    }
+
     py::array getDiffractionOrdersForAngles(py::object wavelengths,
                                             py::object angles,
                                             py::object polarizations,
@@ -1135,6 +1172,31 @@ public:
                 workerCount);
         }
         return zeroOrderAmplitudeArray(results);
+    }
+
+    py::array getDirectionalThermalChannels(py::object wavelengths,
+                                            py::object theta,
+                                            py::object phi,
+                                            int workers,
+                                            py::object polarizations) const {
+        const auto channels = thermalChannelPolarizations(polarizations);
+        const auto wavelengthValues = vectorFromArray(wavelengths);
+        if (wavelengthValues.empty()) {
+            return directionalThermalChannelArray({}, channels);
+        }
+        const Real thetaDeg = theta.is_none() ? mThetaDeg : theta.cast<Real>();
+        const Real phiDeg = phi.is_none() ? mPhiDeg : phi.cast<Real>();
+        const int workerCount = normalizedWorkerCount(workers, wavelengthValues.size());
+        std::vector<DirectionalThermalChannelResult> results;
+        {
+            py::gil_scoped_release release;
+            auto solver = makeBatchSolver(wavelengthValues.front(), mPolarization);
+            solver.setIncidence(thetaDeg, phiDeg);
+            results = solver.solveDirectionalThermalChannelsBatchOnly(
+                wavelengthValues,
+                workerCount);
+        }
+        return directionalThermalChannelArray(results, channels);
     }
 
     py::array getFieldPlane(Real wavelengthUm,
@@ -1285,6 +1347,23 @@ private:
             out.push_back(parsePolarization(item.cast<std::string>()));
         }
         return out;
+    }
+
+    static std::vector<Polarization> thermalChannelPolarizations(py::handle obj) {
+        const std::vector<Polarization> requested = obj.is_none()
+            ? std::vector<Polarization>{Polarization::TE, Polarization::TM}
+            : polarizationsFromObject(obj, Polarization::TE);
+        std::vector<Polarization> channels;
+        channels.reserve(requested.size() + 1);
+        for (const Polarization polarization : requested) {
+            if (polarization == Polarization::Both) {
+                channels.push_back(Polarization::TE);
+                channels.push_back(Polarization::TM);
+            } else {
+                channels.push_back(polarization);
+            }
+        }
+        return channels;
     }
 
     static py::array_t<std::complex<double>> matrixToArray(const rcwa::Matrix& matrix) {
@@ -1646,6 +1725,78 @@ private:
                         writeUnaligned(dst, 72, static_cast<double>(std::arg(value)));
                     }
                 }
+            }
+        }
+        return out;
+    }
+
+    static py::array directionalThermalChannelArray(
+        const std::vector<DirectionalThermalChannelResult>& results,
+        const std::vector<Polarization>& polarizations) {
+        py::dtype dtype = makeDtype({
+            {"lambda_um", "f8"},
+            {"pol", "U4"},
+            {"theta_deg", "f8"},
+            {"phi_deg", "f8"},
+            {"harmonics", "i4"},
+            {"absorptivity", "f8"},
+            {"emissivity", "f8"},
+            {"incident_scattering", "f8"},
+            {"outgoing_scattering", "f8"},
+        });
+        py::array out = makeStructuredArray(
+            dtype,
+            checkedProduct(results.size(), polarizations.size(),
+                           "directional thermal-channel row"));
+        py::buffer_info buffer = out.request();
+        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
+        char* data = static_cast<char*>(buffer.ptr);
+
+        std::size_t row = 0;
+        for (const auto& result : results) {
+            for (const Polarization polarization : polarizations) {
+                Real absorptivity{};
+                Real emissivity{};
+                Real incidentScattering{};
+                Real outgoingScattering{};
+                switch (polarization) {
+                case Polarization::TE:
+                    absorptivity = result.teAbsorptivity;
+                    emissivity = result.teEmissivity;
+                    incidentScattering = result.teIncidentScattering;
+                    outgoingScattering = result.teOutgoingScattering;
+                    break;
+                case Polarization::TM:
+                    absorptivity = result.tmAbsorptivity;
+                    emissivity = result.tmEmissivity;
+                    incidentScattering = result.tmIncidentScattering;
+                    outgoingScattering = result.tmOutgoingScattering;
+                    break;
+                case Polarization::LCP:
+                    absorptivity = result.lcpAbsorptivity;
+                    emissivity = result.lcpEmissivity;
+                    incidentScattering = result.lcpIncidentScattering;
+                    outgoingScattering = result.lcpOutgoingScattering;
+                    break;
+                case Polarization::RCP:
+                    absorptivity = result.rcpAbsorptivity;
+                    emissivity = result.rcpEmissivity;
+                    incidentScattering = result.rcpIncidentScattering;
+                    outgoingScattering = result.rcpOutgoingScattering;
+                    break;
+                case Polarization::Both:
+                    throw std::logic_error("Both must be expanded before thermal shaping");
+                }
+                char* dst = data + row++ * stride;
+                writeUnaligned(dst, 0, static_cast<double>(result.wavelengthUm));
+                writeNumpyText(dst, 8, rcwa::toString(polarization), 4);
+                writeUnaligned(dst, 24, static_cast<double>(result.thetaDeg));
+                writeUnaligned(dst, 32, static_cast<double>(result.phiDeg));
+                writeUnaligned(dst, 40, static_cast<std::int32_t>(result.N));
+                writeUnaligned(dst, 44, static_cast<double>(absorptivity));
+                writeUnaligned(dst, 52, static_cast<double>(emissivity));
+                writeUnaligned(dst, 60, static_cast<double>(incidentScattering));
+                writeUnaligned(dst, 68, static_cast<double>(outgoingScattering));
             }
         }
         return out;
@@ -2534,6 +2685,13 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Polarizations") = py::none(),
              py::arg("Phi") = 0.0,
              py::arg("Workers") = 1)
+        .def("GetSpectrumAndDirectionalThermalChannelsForAngles",
+             &Simulation::getSpectrumAndDirectionalThermalChannelsForAngles,
+             py::arg("Wavelengths"),
+             py::arg("Angles"),
+             py::arg("Polarizations") = py::none(),
+             py::arg("Phi") = 0.0,
+             py::arg("Workers") = 1)
         .def("GetDiffractionOrdersForAngles",
              &Simulation::getDiffractionOrdersForAngles,
              py::arg("Wavelengths"),
@@ -2566,6 +2724,13 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Theta") = py::none(),
              py::arg("Phi") = py::none(),
              py::arg("Workers") = 1)
+        .def("GetDirectionalThermalChannels",
+             &Simulation::getDirectionalThermalChannels,
+             py::arg("Wavelengths"),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none(),
+             py::arg("Workers") = 1,
+             py::arg("Polarizations") = py::none())
         .def("GetFieldPlane",
              &Simulation::getFieldPlane,
              py::arg("Wavelength"),

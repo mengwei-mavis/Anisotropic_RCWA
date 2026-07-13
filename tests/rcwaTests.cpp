@@ -237,6 +237,26 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(std::imag(epsMoo3(1, 1)) > 0.0);
     REQUIRE(std::imag(epsMoo3(2, 2)) > 0.0);
 
+    InAsMagnetoModelParameters inas;
+    inas.magneticFieldT = 1.5;
+    const Material magnetizedInAs =
+        builtinMaterialModel("InAs +y", "InAsMagneto", inas);
+    const auto epsInAs = magnetizedInAs.epsilonTensor(15.7);
+    REQUIRE(std::imag(epsInAs(0, 0)) > 0.0);
+    REQUIRE(std::imag(epsInAs(1, 1)) > 0.0);
+    REQUIRE(std::abs(epsInAs(0, 2) + epsInAs(2, 0)) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::imag(epsInAs(0, 2)) < 0.0);
+
+    inas.magneticFieldT = -inas.magneticFieldT;
+    const auto epsInAsReversed =
+        builtinMaterialModel("InAs -y", "InAsMagneto", inas)
+            .epsilonTensor(15.7);
+    REQUIRE(std::abs(epsInAsReversed(0, 2) + epsInAs(0, 2)) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsInAsReversed(2, 0) + epsInAs(2, 0)) ==
+            Catch::Approx(0.0).margin(1e-12));
+
     InSbLorentzDrudeModelParameters insb;
     insb.magneticFieldT = 3.0;
     const Material magnetizedInsb = builtinMaterialModel("InSb", "InSbLorentzDrude", insb);
@@ -245,6 +265,40 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(std::abs(epsInsb(0, 2)) > 0.0);
     REQUIRE(std::abs(epsInsb(0, 2) + epsInsb(2, 0)) ==
             Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::imag(epsInsb(0, 2)) < 0.0);
+
+    insb.magneticFieldT = -insb.magneticFieldT;
+    const auto epsInsbReversed =
+        builtinMaterialModel("InSb -y", "InSbLorentzDrude", insb)
+            .epsilonTensor(5.153);
+    REQUIRE(std::abs(epsInsbReversed(0, 2) + epsInsb(0, 2)) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    WsmModelParameters wsm;
+    const Material wsmAlongY = builtinMaterialModel("WSM +y", "WSM", wsm);
+    const auto epsWsmY = wsmAlongY.epsilonTensor(16.9);
+    REQUIRE(std::abs(epsWsmY(0, 2)) > 0.0);
+    REQUIRE(std::abs(epsWsmY(0, 2) + epsWsmY(2, 0)) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsWsmY(0, 1)) == Catch::Approx(0.0).margin(1e-12));
+
+    wsm.nodeSeparationDirection = {0.0, 0.0, -2.0};
+    const Material wsmAlongMinusZ =
+        builtinMaterialModel("WSM -z", "WSM", wsm);
+    const auto epsWsmMinusZ = wsmAlongMinusZ.epsilonTensor(16.9);
+    REQUIRE(std::abs(epsWsmMinusZ(0, 1) - epsWsmY(0, 2)) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsWsmMinusZ(1, 0) - epsWsmY(2, 0)) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsWsmMinusZ(0, 2)) == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsWsmMinusZ(2, 0)) == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(epsWsmMinusZ(0, 0) - epsWsmY(0, 0)) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    wsm.nodeSeparationDirection = {0.0, 0.0, 0.0};
+    REQUIRE_THROWS_AS(
+        builtinMaterialModel("invalid WSM direction", "WSM", wsm),
+        std::invalid_argument);
 
     BlackPhosphorusModelParameters bp;
     bp.carrierDensityCm2 = 5.0e13;
@@ -396,6 +450,28 @@ TEST_CASE("sampled Fourier coefficients use FFTW convention") {
             Catch::Approx(0.0).margin(1e-12));
     REQUIRE(std::abs(coeffs2d[8] - harmonicAmplitude) ==
             Catch::Approx(0.0).margin(1e-12));
+
+    const auto circular100 = makeHarmonicBasisCount(
+        100,
+        LatticeTruncation::Circular);
+    REQUIRE(circular100.size() == 97);
+    const auto parallelogramic100 = makeHarmonicBasisCount(
+        100,
+        LatticeTruncation::Parallelogramic);
+    REQUIRE(parallelogramic100.size() == 81);
+
+    REQUIRE_THROWS_AS(
+        fourierCoeffsBinaryGrating(
+            std::numeric_limits<double>::quiet_NaN(),
+            {2.0, 0.0},
+            {1.0, 0.0},
+            3),
+        std::invalid_argument);
+    REQUIRE_THROWS_AS(
+        fourierCoeffsFromSamples(
+            {{1.0, 0.0}, {std::numeric_limits<double>::infinity(), 0.0}},
+            3),
+        std::invalid_argument);
 }
 
 TEST_CASE("vacuum and Fresnel stacks conserve power") {
@@ -430,6 +506,21 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
     REQUIRE(rcirc.N == 9);
     REQUIRE(rcirc.rTotal == Catch::Approx(0.0).margin(1e-8));
     REQUIRE(rcirc.tTotal == Catch::Approx(1.0).margin(1e-8));
+
+    // The +/-1 exterior orders are exactly at Rayleigh cutoff here.  Their
+    // forward/backward columns coalesce, but an identical vacuum interface is
+    // still the transparent limiting problem and must not become singular.
+    for (Polarization pol : {Polarization::TE, Polarization::TM}) {
+        RcwaSolver exactCutoff;
+        exactCutoff.setWavelength(1.0);
+        exactCutoff.setHarmonicOrders(1, 0, LatticeTruncation::Parallelogramic);
+        exactCutoff.setSuperstrate(Material::vacuum());
+        exactCutoff.setSubstrate(Material::vacuum());
+        exactCutoff.setPolarization(pol);
+        const auto cutoffResult = exactCutoff.solve();
+        REQUIRE(cutoffResult.rTotal == Catch::Approx(0.0).margin(1e-12));
+        REQUIRE(cutoffResult.tTotal == Catch::Approx(1.0).margin(1e-12));
+    }
 
     GratingLayer grazingGrating;
     grazingGrating.materialRidge = Material::constant("ridge", {2.25, 0.0});
@@ -1409,6 +1500,154 @@ TEST_CASE("anisotropic spectra use the spectrum-only path consistently") {
     REQUIRE(batch[3].tTotal == Catch::Approx(both[1].tTotal).margin(1e-12));
 }
 
+TEST_CASE("uniform WSM slab matches the closed-form phi-zero transfer matrix") {
+    using namespace rcwa;
+
+    WsmModelParameters parameters;
+    parameters.nodeSeparationMInv = -2.0e9;
+    parameters.fermiVelocityMS = 0.83e5;
+    parameters.cutoffXi = 3.0;
+    parameters.backgroundEpsilon = 6.2;
+    parameters.temperatureK = 300.0;
+    parameters.degeneracy = 2.0;
+    parameters.relaxationTimeS = 1000.0e-15;
+    parameters.fermiEnergyEv = 0.15;
+
+    RcwaSolver solver;
+    solver.setWavelength(16.9);
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addUniformLayer(
+        builtinMaterialModel("WSM", "WSM", parameters),
+        2.0);
+
+    const auto solveAt = [&](Real thetaDeg, Polarization polarization) {
+        solver.setIncidence(thetaDeg, 0.0);
+        solver.setPolarization(polarization);
+        return solver.solveSpectrumOnly();
+    };
+    const auto teForward = solveAt(5.0, Polarization::TE);
+    const auto teReverse = solveAt(-5.0, Polarization::TE);
+    const auto tmForward = solveAt(5.0, Polarization::TM);
+    const auto tmReverse = solveAt(-5.0, Polarization::TM);
+
+    // Independent 2x2 matrix exponentials for the decoupled TE and TM
+    // Maxwell systems at phi=0 give these power coefficients.
+    REQUIRE(teForward.rTotal == Catch::Approx(0.994915594489).margin(2e-10));
+    REQUIRE(teForward.tTotal == Catch::Approx(0.000037807022).margin(2e-10));
+    REQUIRE(teReverse.rTotal == Catch::Approx(teForward.rTotal).margin(2e-12));
+    REQUIRE(teReverse.tTotal == Catch::Approx(teForward.tTotal).margin(2e-12));
+    REQUIRE(tmForward.rTotal == Catch::Approx(0.982837822128).margin(2e-10));
+    REQUIRE(tmForward.tTotal == Catch::Approx(0.000567466733).margin(2e-10));
+    REQUIRE(tmReverse.rTotal == Catch::Approx(0.983863243559).margin(2e-10));
+    REQUIRE(tmReverse.tTotal == Catch::Approx(0.000567466733).margin(2e-10));
+
+    WsmModelParameters oppositeParameters = parameters;
+    oppositeParameters.nodeSeparationMInv = -parameters.nodeSeparationMInv;
+    RcwaSolver oppositeSolver;
+    oppositeSolver.setWavelength(16.9);
+    oppositeSolver.setHarmonicOrders(0, 0, LatticeTruncation::Circular);
+    oppositeSolver.setSuperstrate(Material::vacuum());
+    oppositeSolver.setSubstrate(Material::vacuum());
+    oppositeSolver.addUniformLayer(
+        builtinMaterialModel("oppositely magnetized WSM", "WSM", oppositeParameters),
+        2.0);
+    const auto solveOppositeAt = [&](Real thetaDeg, Polarization polarization) {
+        oppositeSolver.setIncidence(thetaDeg, 0.0);
+        oppositeSolver.setPolarization(polarization);
+        return oppositeSolver.solveSpectrumOnly();
+    };
+    const auto oppositeTeForward = solveOppositeAt(5.0, Polarization::TE);
+    const auto oppositeTeReverse = solveOppositeAt(-5.0, Polarization::TE);
+    const auto oppositeTmForward = solveOppositeAt(5.0, Polarization::TM);
+    const auto oppositeTmReverse = solveOppositeAt(-5.0, Polarization::TM);
+
+    // Onsager-Casimir symmetry requires S(theta, b) = S(-theta, -b)^T.
+    // For this mirror-symmetric two-port slab it reduces to equality of the
+    // exterior power coefficients under simultaneous angle and b reversal.
+    REQUIRE(teForward.rTotal == Catch::Approx(oppositeTeReverse.rTotal).margin(2e-12));
+    REQUIRE(teForward.tTotal == Catch::Approx(oppositeTeReverse.tTotal).margin(2e-12));
+    REQUIRE(teReverse.rTotal == Catch::Approx(oppositeTeForward.rTotal).margin(2e-12));
+    REQUIRE(teReverse.tTotal == Catch::Approx(oppositeTeForward.tTotal).margin(2e-12));
+    REQUIRE(tmForward.rTotal == Catch::Approx(oppositeTmReverse.rTotal).margin(2e-12));
+    REQUIRE(tmForward.tTotal == Catch::Approx(oppositeTmReverse.tTotal).margin(2e-12));
+    REQUIRE(tmReverse.rTotal == Catch::Approx(oppositeTmForward.rTotal).margin(2e-12));
+    REQUIRE(tmReverse.tTotal == Catch::Approx(oppositeTmForward.tTotal).margin(2e-12));
+
+    WsmModelParameters reciprocalParameters = parameters;
+    reciprocalParameters.nodeSeparationMInv = 0.0;
+    RcwaSolver reciprocalSolver;
+    reciprocalSolver.setWavelength(16.9);
+    reciprocalSolver.setHarmonicOrders(0, 0, LatticeTruncation::Circular);
+    reciprocalSolver.setSuperstrate(Material::vacuum());
+    reciprocalSolver.setSubstrate(Material::vacuum());
+    reciprocalSolver.addUniformLayer(
+        builtinMaterialModel("zero-b WSM", "WSM", reciprocalParameters),
+        2.0);
+    reciprocalSolver.setPolarization(Polarization::TM);
+    reciprocalSolver.setIncidence(5.0, 0.0);
+    const auto reciprocalForward = reciprocalSolver.solveSpectrumOnly();
+    reciprocalSolver.setIncidence(-5.0, 0.0);
+    const auto reciprocalReverse = reciprocalSolver.solveSpectrumOnly();
+    REQUIRE(reciprocalForward.rTotal ==
+            Catch::Approx(reciprocalReverse.rTotal).margin(2e-12));
+    REQUIRE(reciprocalForward.tTotal ==
+            Catch::Approx(reciprocalReverse.tTotal).margin(2e-12));
+}
+
+TEST_CASE("uniform Si Ge WSM Ag stack matches the closed-form multilayer transfer matrix") {
+    using namespace rcwa;
+
+    WsmModelParameters wsm;
+    wsm.nodeSeparationMInv = -2.0e9;
+    wsm.fermiVelocityMS = 0.83e5;
+    wsm.cutoffXi = 3.0;
+    wsm.backgroundEpsilon = 6.2;
+    wsm.temperatureK = 300.0;
+    wsm.degeneracy = 2.0;
+    wsm.relaxationTimeS = 1000.0e-15;
+    wsm.fermiEnergyEv = 0.15;
+
+    DrudeModelParameters silver;
+    silver.epsInf = 3.4;
+    silver.plasmaFrequencyRadS = 1.39e16;
+    silver.dampingRateRadS = 2.7e13;
+
+    RcwaSolver solver;
+    solver.setWavelength(16.9);
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addUniformLayer(Material::constant("Si", {3.48 * 3.48, 0.0}), 2.3);
+    solver.addUniformLayer(Material::constant("Ge", {16.0, 0.0}), 2.3);
+    solver.addUniformLayer(builtinMaterialModel("WSM", "WSM", wsm), 2.0);
+    solver.addUniformLayer(builtinMaterialModel("Ag", "Drude", silver), 0.5);
+
+    const auto solveAt = [&](Real thetaDeg, Polarization polarization) {
+        solver.setIncidence(thetaDeg, 0.0);
+        solver.setPolarization(polarization);
+        return solver.solveSpectrumOnly();
+    };
+    const auto teForward = solveAt(5.0, Polarization::TE);
+    const auto teReverse = solveAt(-5.0, Polarization::TE);
+    const auto tmForward = solveAt(5.0, Polarization::TM);
+    const auto tmReverse = solveAt(-5.0, Polarization::TM);
+
+    // Independent cascaded 2x2 Maxwell matrix exponentials for the four
+    // homogeneous layers give these exterior power coefficients.  The Ag
+    // layer is over ten skin depths thick, so its physical transmission is
+    // below the reliable dynamic range of a direct transfer-matrix product.
+    REQUIRE(teForward.rTotal == Catch::Approx(0.993924603943).margin(2e-10));
+    REQUIRE(teReverse.rTotal == Catch::Approx(teForward.rTotal).margin(2e-12));
+    REQUIRE(tmForward.rTotal == Catch::Approx(0.979422852075).margin(2e-10));
+    REQUIRE(tmReverse.rTotal == Catch::Approx(0.980800977772).margin(2e-10));
+    REQUIRE(teForward.tTotal < 1e-20);
+    REQUIRE(teReverse.tTotal < 1e-20);
+    REQUIRE(tmForward.tTotal < 1e-20);
+    REQUIRE(tmReverse.tTotal < 1e-20);
+}
+
 TEST_CASE("circular polarization spectra use coherent TE/TM amplitudes") {
     using namespace rcwa;
 
@@ -1629,6 +1868,316 @@ TEST_CASE("full S-parameters share uniform run blocks with spectrum and zero-ord
     const double tmT = std::norm(s.S21(te0, tm0)) + std::norm(s.S21(tm0, tm0));
     REQUIRE(tm.rTotal == Catch::Approx(tmR).margin(1e-10));
     REQUIRE(tm.tTotal == Catch::Approx(tmT).margin(1e-10));
+}
+
+TEST_CASE("directional thermal channels are power-normalized scattering deficits") {
+    using namespace rcwa;
+
+    RcwaSolver lossless;
+    lossless.setWavelength(1.05);
+    lossless.setIncidence(23.0, 17.0);
+    lossless.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    lossless.setSuperstrate(Material::vacuum());
+    lossless.setSubstrate(Material::vacuum());
+    lossless.addUniformLayer(Material::constant("lossless film", {2.25, 0.0}), 0.37);
+    const auto losslessEmission = lossless.solveDirectionalThermalChannels();
+    REQUIRE(losslessEmission.teAbsorptivity == Catch::Approx(0.0).margin(2e-12));
+    REQUIRE(losslessEmission.tmAbsorptivity == Catch::Approx(0.0).margin(2e-12));
+    REQUIRE(losslessEmission.teEmissivity == Catch::Approx(0.0).margin(2e-12));
+    REQUIRE(losslessEmission.tmEmissivity == Catch::Approx(0.0).margin(2e-12));
+    REQUIRE(losslessEmission.teIncidentScattering == Catch::Approx(1.0).margin(2e-12));
+    REQUIRE(losslessEmission.tmIncidentScattering == Catch::Approx(1.0).margin(2e-12));
+    REQUIRE(losslessEmission.teOutgoingScattering == Catch::Approx(1.0).margin(2e-12));
+    REQUIRE(losslessEmission.tmOutgoingScattering == Catch::Approx(1.0).margin(2e-12));
+
+    Tensor3 eps;
+    eps(0, 0) = {2.30, 0.25};
+    eps(0, 1) = {0.00, 0.35};
+    eps(0, 2) = {0.18, 0.12};
+    eps(1, 0) = {0.00, -0.12};
+    eps(1, 1) = {2.00, 0.18};
+    eps(1, 2) = {0.08, 0.06};
+    eps(2, 0) = {-0.08, -0.07};
+    eps(2, 1) = {0.03, 0.02};
+    eps(2, 2) = {2.60, 0.20};
+
+    RcwaSolver mixing;
+    mixing.setWavelength(1.05);
+    mixing.setIncidence(31.0, 23.0);
+    mixing.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    mixing.setSuperstrate(Material::vacuum());
+    mixing.setSubstrate(Material::vacuum());
+    mixing.addUniformLayer(Material::anisotropic("absorbing channel mixer", eps), 0.37);
+
+    const auto emission = mixing.solveDirectionalThermalChannels();
+    const auto s = mixing.solveSParameters();
+    REQUIRE(s.N == 1);
+    const double teRowScattering =
+        std::norm(s.S11(0, 0)) + std::norm(s.S11(0, 1)) +
+        std::norm(s.S12(0, 0)) + std::norm(s.S12(0, 1));
+    const double tmRowScattering =
+        std::norm(s.S11(1, 0)) + std::norm(s.S11(1, 1)) +
+        std::norm(s.S12(1, 0)) + std::norm(s.S12(1, 1));
+    REQUIRE(emission.teOutgoingScattering ==
+            Catch::Approx(teRowScattering).margin(2e-12));
+    REQUIRE(emission.tmOutgoingScattering ==
+            Catch::Approx(tmRowScattering).margin(2e-12));
+    REQUIRE(emission.teEmissivity ==
+            Catch::Approx(1.0 - teRowScattering).margin(2e-12));
+    REQUIRE(emission.tmEmissivity ==
+            Catch::Approx(1.0 - tmRowScattering).margin(2e-12));
+
+    mixing.setPolarization(Polarization::TE);
+    const auto teAbsorption = mixing.solveSpectrumOnly();
+    mixing.setPolarization(Polarization::TM);
+    const auto tmAbsorption = mixing.solveSpectrumOnly();
+    REQUIRE(emission.teAbsorptivity ==
+            Catch::Approx(1.0 - teAbsorption.conservation).margin(2e-12));
+    REQUIRE(emission.tmAbsorptivity ==
+            Catch::Approx(1.0 - tmAbsorption.conservation).margin(2e-12));
+    REQUIRE(std::abs(emission.teEmissivity - emission.teAbsorptivity) > 1e-2);
+    REQUIRE(emission.lcpAbsorptivity + emission.rcpAbsorptivity ==
+            Catch::Approx(emission.teAbsorptivity + emission.tmAbsorptivity)
+                .margin(2e-12));
+    REQUIRE(emission.lcpEmissivity + emission.rcpEmissivity ==
+            Catch::Approx(emission.teEmissivity + emission.tmEmissivity)
+                .margin(2e-12));
+
+    mixing.setPolarization(Polarization::LCP);
+    const auto lcpSpectrum = mixing.solveSpectrumOnly();
+    mixing.setPolarization(Polarization::RCP);
+    const auto rcpSpectrum = mixing.solveSpectrumOnly();
+    REQUIRE(emission.lcpAbsorptivity ==
+            Catch::Approx(1.0 - lcpSpectrum.rTotal - lcpSpectrum.tTotal)
+                .margin(2e-12));
+    REQUIRE(emission.rcpAbsorptivity ==
+            Catch::Approx(1.0 - rcpSpectrum.rTotal - rcpSpectrum.tTotal)
+                .margin(2e-12));
+    REQUIRE(emission.lcpIncidentScattering ==
+            Catch::Approx(lcpSpectrum.rTotal + lcpSpectrum.tTotal).margin(2e-12));
+    REQUIRE(emission.rcpIncidentScattering ==
+            Catch::Approx(rcpSpectrum.rTotal + rcpSpectrum.tTotal).margin(2e-12));
+    REQUIRE(std::abs(emission.tmEmissivity - emission.tmAbsorptivity) > 1e-2);
+
+    const auto batch = mixing.solveDirectionalThermalChannelsBatchOnly({1.05, 1.08}, 2);
+    REQUIRE(batch.size() == 2);
+    REQUIRE(batch[0].teAbsorptivity ==
+            Catch::Approx(emission.teAbsorptivity).margin(2e-12));
+    REQUIRE(batch[0].tmEmissivity ==
+            Catch::Approx(emission.tmEmissivity).margin(2e-12));
+
+    const auto combined = mixing.solveSpectrumThermalBatchForAngles(
+        {31.0, -31.0},
+        23.0,
+        {1.05, 1.08},
+        {Polarization::TE, Polarization::TM},
+        2);
+    REQUIRE(combined.spectra.size() == 8);
+    REQUIRE(combined.thermalChannels.size() == 4);
+    REQUIRE(combined.spectra[0].rTotal ==
+            Catch::Approx(teAbsorption.rTotal).margin(2e-12));
+    REQUIRE(combined.spectra[0].tTotal ==
+            Catch::Approx(teAbsorption.tTotal).margin(2e-12));
+    REQUIRE(combined.spectra[1].rTotal ==
+            Catch::Approx(tmAbsorption.rTotal).margin(2e-12));
+    REQUIRE(combined.spectra[1].tTotal ==
+            Catch::Approx(tmAbsorption.tTotal).margin(2e-12));
+    REQUIRE(combined.thermalChannels[0].teAbsorptivity ==
+            Catch::Approx(emission.teAbsorptivity).margin(2e-12));
+    REQUIRE(combined.thermalChannels[0].tmEmissivity ==
+            Catch::Approx(emission.tmEmissivity).margin(2e-12));
+
+    RcwaSolver absorbingHalfSpace;
+    absorbingHalfSpace.setWavelength(1.05);
+    absorbingHalfSpace.setIncidence(20.0, 11.0);
+    absorbingHalfSpace.setHarmonicOrders(
+        0, 0, LatticeTruncation::Parallelogramic);
+    absorbingHalfSpace.setSuperstrate(Material::vacuum());
+    absorbingHalfSpace.setSubstrate(
+        Material::constant("absorbing half-space", {2.25, 0.45}));
+    const auto halfSpaceS = absorbingHalfSpace.solveSParameters();
+    const auto halfSpaceThermal =
+        absorbingHalfSpace.solveDirectionalThermalChannels();
+    const double expectedTe = 1.0 - std::norm(halfSpaceS.S11(0, 0)) -
+        std::norm(halfSpaceS.S11(1, 0));
+    const double expectedTm = 1.0 - std::norm(halfSpaceS.S11(0, 1)) -
+        std::norm(halfSpaceS.S11(1, 1));
+    REQUIRE(halfSpaceThermal.teAbsorptivity ==
+            Catch::Approx(expectedTe).margin(2e-12));
+    REQUIRE(halfSpaceThermal.tmAbsorptivity ==
+            Catch::Approx(expectedTm).margin(2e-12));
+    REQUIRE(halfSpaceThermal.teEmissivity ==
+            Catch::Approx(expectedTe).margin(2e-12));
+    REQUIRE(halfSpaceThermal.tmEmissivity ==
+            Catch::Approx(expectedTm).margin(2e-12));
+    REQUIRE(expectedTe > 1e-2);
+    REQUIRE(expectedTm > 1e-2);
+    const auto projectedHalfSpace =
+        absorbingHalfSpace.solveSpectrumThermalBatchForAngles(
+            {20.0},
+            11.0,
+            {1.05},
+            {Polarization::TE, Polarization::TM},
+            1);
+    REQUIRE(projectedHalfSpace.thermalChannels.size() == 1);
+    REQUIRE(projectedHalfSpace.thermalChannels[0].teAbsorptivity ==
+            Catch::Approx(halfSpaceThermal.teAbsorptivity).margin(2e-12));
+    REQUIRE(projectedHalfSpace.thermalChannels[0].tmAbsorptivity ==
+            Catch::Approx(halfSpaceThermal.tmAbsorptivity).margin(2e-12));
+    REQUIRE(projectedHalfSpace.thermalChannels[0].teEmissivity ==
+            Catch::Approx(halfSpaceThermal.teEmissivity).margin(2e-12));
+    REQUIRE(projectedHalfSpace.thermalChannels[0].tmEmissivity ==
+            Catch::Approx(halfSpaceThermal.tmEmissivity).margin(2e-12));
+
+    Tensor3 reciprocalEps = Tensor3::diagonal(
+        {2.20, 0.16}, {2.45, 0.12}, {2.70, 0.10});
+    reciprocalEps(0, 1) = reciprocalEps(1, 0) = {0.07, 0.015};
+    reciprocalEps(0, 2) = reciprocalEps(2, 0) = {0.11, 0.010};
+    reciprocalEps(1, 2) = reciprocalEps(2, 1) = {0.05, 0.008};
+    RcwaSolver reciprocal;
+    reciprocal.setWavelength(1.08);
+    reciprocal.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    reciprocal.setSuperstrate(Material::vacuum());
+    reciprocal.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
+    reciprocal.addUniformLayer(
+        Material::anisotropic("reciprocal lossy mixer", reciprocalEps), 0.43);
+    reciprocal.setIncidence(28.0, 19.0);
+    const auto reciprocalPlus = reciprocal.solveDirectionalThermalChannels();
+    reciprocal.setIncidence(-28.0, 19.0);
+    const auto reciprocalMinus = reciprocal.solveDirectionalThermalChannels();
+    REQUIRE(reciprocalPlus.teAbsorptivity ==
+            Catch::Approx(reciprocalMinus.teEmissivity).margin(3e-11));
+    REQUIRE(reciprocalPlus.tmAbsorptivity ==
+            Catch::Approx(reciprocalMinus.tmEmissivity).margin(3e-11));
+}
+
+TEST_CASE("circular thermal deficits include coherent diffracted TE TM channels") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material absorber = Material::constant("absorber", {2.7, 0.35});
+    PatternedLayer2D pattern;
+    pattern.background = air;
+    pattern.periodXUm = 1.0;
+    pattern.periodYUm = 0.9;
+    pattern.thicknessUm = 0.31;
+    pattern.regions.push_back(PatternRegion::rectangle(
+        absorber,
+        {0.08, -0.06},
+        17.0,
+        {0.27, 0.19}));
+
+    const std::vector<LayerSpec> layers{pattern};
+    const PreparedStack prepared = prepareStack(
+        0.72,
+        24.0,
+        31.0,
+        1,
+        1,
+        1,
+        false,
+        LatticeTruncation::Circular,
+        air,
+        air,
+        layers);
+    const std::vector<Polarization> allPolarizations{
+        Polarization::TE,
+        Polarization::TM,
+        Polarization::LCP,
+        Polarization::RCP};
+    const SMatrix fullS = computeStackSmatrix(prepared.media);
+    const auto fullThermal = computeTopDirectionalThermalChannels(
+        prepared.media,
+        fullS);
+    const auto exactProjection =
+        computeStackTotalsAndTopDirectionalThermalChannels(
+            prepared.media,
+            prepared.totalHarmonics,
+            prepared.centerIdx,
+            allPolarizations);
+    const std::size_t center = static_cast<std::size_t>(prepared.centerIdx);
+    const std::size_t tmCenter =
+        static_cast<std::size_t>(prepared.totalHarmonics) + center;
+    for (const std::size_t channel : {center, tmCenter}) {
+        REQUIRE(exactProjection.thermal.absorptivity[channel] ==
+                Catch::Approx(fullThermal.absorptivity[channel]).margin(3e-11));
+        REQUIRE(exactProjection.thermal.emissivity[channel] ==
+                Catch::Approx(fullThermal.emissivity[channel]).margin(3e-11));
+        REQUIRE(exactProjection.thermal.incidentScattering[channel] ==
+                Catch::Approx(fullThermal.incidentScattering[channel]).margin(3e-11));
+        REQUIRE(exactProjection.thermal.outgoingScattering[channel] ==
+                Catch::Approx(fullThermal.outgoingScattering[channel]).margin(3e-11));
+    }
+    REQUIRE(std::abs(
+                exactProjection.thermal.teTmAbsorptivityCoherence[center] -
+                fullThermal.teTmAbsorptivityCoherence[center]) < 3e-11);
+    REQUIRE(std::abs(
+                exactProjection.thermal.teTmEmissivityCoherence[center] -
+                fullThermal.teTmEmissivityCoherence[center]) < 3e-11);
+    const auto fullTotals = computeStackTotalsForPolarizations(
+        prepared.media,
+        prepared.totalHarmonics,
+        prepared.centerIdx,
+        allPolarizations,
+        fullS);
+    REQUIRE(exactProjection.spectra.size() == fullTotals.size());
+    for (std::size_t i = 0; i < fullTotals.size(); ++i) {
+        REQUIRE(exactProjection.spectra[i].rTotal ==
+                Catch::Approx(fullTotals[i].rTotal).margin(3e-11));
+        REQUIRE(exactProjection.spectra[i].tTotal ==
+                Catch::Approx(fullTotals[i].tTotal).margin(3e-11));
+    }
+
+    RcwaSolver solver;
+    solver.setWavelength(0.72);
+    solver.setIncidence(24.0, 31.0);
+    solver.setHarmonicOrders(1, 1, LatticeTruncation::Circular);
+    solver.setSuperstrate(air);
+    solver.setSubstrate(air);
+    solver.addPatternedLayer2d(pattern);
+
+    const auto thermal = solver.solveDirectionalThermalChannels();
+    const auto projected = solver.solveSpectrumThermalBatchForAngles(
+        {24.0},
+        31.0,
+        {0.72},
+        allPolarizations,
+        1);
+    REQUIRE(projected.spectra.size() == 4);
+    REQUIRE(projected.thermalChannels.size() == 1);
+    const auto& projectedThermal = projected.thermalChannels.front();
+    REQUIRE(projectedThermal.teAbsorptivity ==
+            Catch::Approx(thermal.teAbsorptivity).margin(3e-11));
+    REQUIRE(projectedThermal.tmAbsorptivity ==
+            Catch::Approx(thermal.tmAbsorptivity).margin(3e-11));
+    REQUIRE(projectedThermal.lcpAbsorptivity ==
+            Catch::Approx(thermal.lcpAbsorptivity).margin(3e-11));
+    REQUIRE(projectedThermal.rcpAbsorptivity ==
+            Catch::Approx(thermal.rcpAbsorptivity).margin(3e-11));
+    REQUIRE(projectedThermal.teEmissivity ==
+            Catch::Approx(thermal.teEmissivity).margin(3e-11));
+    REQUIRE(projectedThermal.tmEmissivity ==
+            Catch::Approx(thermal.tmEmissivity).margin(3e-11));
+    REQUIRE(projectedThermal.lcpEmissivity ==
+            Catch::Approx(thermal.lcpEmissivity).margin(3e-11));
+    REQUIRE(projectedThermal.rcpEmissivity ==
+            Catch::Approx(thermal.rcpEmissivity).margin(3e-11));
+    solver.setPolarization(Polarization::LCP);
+    const auto lcp = solver.solveSpectrumOnly();
+    solver.setPolarization(Polarization::RCP);
+    const auto rcp = solver.solveSpectrumOnly();
+    REQUIRE(thermal.lcpAbsorptivity ==
+            Catch::Approx(1.0 - lcp.rTotal - lcp.tTotal).margin(3e-11));
+    REQUIRE(thermal.rcpAbsorptivity ==
+            Catch::Approx(1.0 - rcp.rTotal - rcp.tTotal).margin(3e-11));
+    REQUIRE(projected.spectra[2].rTotal == Catch::Approx(lcp.rTotal).margin(3e-11));
+    REQUIRE(projected.spectra[2].tTotal == Catch::Approx(lcp.tTotal).margin(3e-11));
+    REQUIRE(projected.spectra[3].rTotal == Catch::Approx(rcp.rTotal).margin(3e-11));
+    REQUIRE(projected.spectra[3].tTotal == Catch::Approx(rcp.tTotal).margin(3e-11));
+    REQUIRE(thermal.lcpAbsorptivity + thermal.rcpAbsorptivity ==
+            Catch::Approx(thermal.teAbsorptivity + thermal.tmAbsorptivity)
+                .margin(3e-11));
+    REQUIRE(std::abs(thermal.lcpAbsorptivity - thermal.rcpAbsorptivity) > 1e-7);
 }
 
 TEST_CASE("batch spectra with periodic layers reuse wavelength caches consistently") {
@@ -2468,9 +3017,35 @@ TEST_CASE("invalid global solve parameters are rejected before computation") {
     badAngle.setIncidence(std::numeric_limits<double>::quiet_NaN(), 0.0);
     REQUIRE(throwsContaining([&] { (void)badAngle.solve(); }, "theta_deg"));
 
+    RcwaSolver grazingIncident;
+    grazingIncident.setIncidence(90.0, 0.0);
+    REQUIRE(throwsContaining([&] { (void)grazingIncident.solve(); }, "theta_deg"));
+
+    RcwaSolver lossyIncident;
+    lossyIncident.setSuperstrate(Material::fromIndex("lossy incident", {1.4, 0.01}));
+    REQUIRE(throwsContaining([&] { (void)lossyIncident.solve(); }, "lossless"));
+
+    REQUIRE_THROWS_AS(
+        Material::constant(
+            "invalid epsilon",
+            {std::numeric_limits<double>::quiet_NaN(), 0.0}),
+        std::invalid_argument);
+
+    const Complex growing = boundedExp({0.25, 0.5});
+    REQUIRE(std::abs(growing) == Catch::Approx(std::exp(0.25)).margin(1e-14));
+
     RcwaSolver badHarmonics;
     badHarmonics.setHarmonicCount(0, LatticeTruncation::Parallelogramic);
     REQUIRE(throwsContaining([&] { (void)badHarmonics.solve(); }, "harmonic count"));
+
+    REQUIRE(throwsContaining(
+        [&] {
+            (void)makeHarmonicBasisOrders(
+                std::numeric_limits<int>::max(),
+                1,
+                LatticeTruncation::Parallelogramic);
+        },
+        "integer index range"));
 }
 
 TEST_CASE("2D sampled layer cell count is validated without integer overflow") {
@@ -2613,26 +3188,368 @@ TEST_CASE("non-magnetic sampled layers keep uniform mu factorization blocks") {
         sampled.sampleCountX,
         sampled.sampleCountY,
         basis);
+    std::vector<Tensor3> reciprocalEpsSamples;
+    reciprocalEpsSamples.reserve(epsSamples.size());
+    for (const Tensor3& eps : epsSamples) {
+        reciprocalEpsSamples.push_back(
+            Tensor3::isotropic(Complex{1.0, 0.0} / eps(0, 0)));
+    }
+    const TensorFourierMatrices reciprocalTensors =
+        tensorFourierMatricesFromSamples2d(
+            reciprocalEpsSamples,
+            muSamples,
+            sampled.sampleCountX,
+            sampled.sampleCountY,
+            basis);
 
     REQUIRE(maxAbs(tensors.eps[0][0] - tensors.mu[0][0]) > 1e-3);
     REQUIRE(maxAbs(tensors.liEpsQ[0][0] - tensors.eps[0][0]) > 1e-3);
     REQUIRE(maxAbs(tensors.liEpsQ[1][1] - tensors.eps[1][1]) > 1e-3);
     REQUIRE(maxAbs(tensors.liEpsQ[0][1]) > 1e-4);
-    std::vector<Tensor3> invEpsSamples;
-    invEpsSamples.reserve(epsSamples.size());
-    for (const auto& eps : epsSamples) {
-        invEpsSamples.push_back(Tensor3::isotropic(Complex{1.0, 0.0} / eps(0, 0)));
-    }
-    const TensorFourierMatrices invEpsTensors = tensorFourierMatricesFromSamples2d(
-        invEpsSamples,
-        muSamples,
-        sampled.sampleCountX,
-        sampled.sampleCountY,
-        basis);
-    requireMatrixClose(tensors.liEpsQZzInverse, invEpsTensors.eps[0][0], 1e-12);
+    requireMatrixClose(
+        tensors.liEpsQZzInverse,
+        reciprocalTensors.eps[0][0],
+        1e-12);
     requireScalarIdentityMatrix(tensors.mu[0][0], {1.0, 0.0}, 1e-12);
     requireScalarIdentityMatrix(tensors.liMuQ[0][0], {1.0, 0.0}, 1e-12);
     requireScalarIdentityMatrix(tensors.liMuQZzInverse, {1.0, 0.0}, 1e-12);
+}
+
+TEST_CASE("analytic square inclusion matches the independent S4 NVF benchmark") {
+    using namespace rcwa;
+
+    PatternedLayer2D square;
+    square.background = Material::vacuum();
+    square.periodXUm = 1.0;
+    square.periodYUm = 1.0;
+    square.thicknessUm = 0.5;
+    square.regions.push_back(PatternRegion::rectangle(
+        Material::constant("epsilon 12 square", {12.0, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.20, 0.20}));
+
+    RcwaSolver solver;
+    solver.setWavelength(1.25);
+    solver.setIncidence(20.0, 0.0);
+    solver.setHarmonicCount(401, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addPatternedLayer2d(square);
+
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(results.size() == 2);
+
+    // Independent S4 7fd00a2, UsePolarizationDecomposition +
+    // UseNormalVectorBasis, resolution 64, same 401-vector circular basis.
+    REQUIRE(results[0].rTotal == Catch::Approx(0.0982171060911574).margin(1e-4));
+    REQUIRE(results[0].tTotal == Catch::Approx(0.901442714626002).margin(1e-4));
+    REQUIRE(results[1].rTotal == Catch::Approx(0.0382406703332817).margin(1e-4));
+    REQUIRE(results[1].tTotal == Catch::Approx(0.961454379117657).margin(1e-4));
+    REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(5e-4));
+    REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(5e-4));
+}
+
+TEST_CASE("analytic concentric square ring matches the independent S4 NVF benchmark") {
+    using namespace rcwa;
+
+    PatternedLayer2D ring;
+    ring.background = Material::vacuum();
+    ring.periodXUm = 1.0;
+    ring.periodYUm = 1.0;
+    ring.thicknessUm = 0.5;
+    ring.regions.push_back(PatternRegion::rectangle(
+        Material::constant("epsilon 12 square ring", {12.0, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.30, 0.30}));
+    ring.regions.push_back(PatternRegion::rectangle(
+        Material::vacuum(),
+        {0.0, 0.0},
+        0.0,
+        {0.10, 0.10}));
+
+    RcwaSolver solver;
+    solver.setWavelength(1.25);
+    solver.setIncidence(20.0, 0.0);
+    solver.setHarmonicCount(401, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addPatternedLayer2d(ring);
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(results.size() == 2);
+
+    // Independent S4 7fd00a2, UsePolarizationDecomposition +
+    // UseNormalVectorBasis, resolution 64, same 401-vector circular basis.
+    REQUIRE(results[0].rTotal == Catch::Approx(0.659517290747199).margin(5e-4));
+    REQUIRE(results[0].tTotal == Catch::Approx(0.337822499731071).margin(5e-4));
+    REQUIRE(results[1].rTotal == Catch::Approx(0.190189267615436).margin(5e-4));
+    REQUIRE(results[1].tTotal == Catch::Approx(0.808816318577783).margin(5e-4));
+    REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(3e-3));
+    REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(2e-3));
+}
+
+TEST_CASE("analytic concentric square groove matches the independent S4 NVF benchmark") {
+    using namespace rcwa;
+
+    // This is the complementary material topology used by the Lao 2026
+    // square-groove example: a through-cut air ring separates the central and
+    // exterior parts of one silicon layer.
+    PatternedLayer2D groove;
+    groove.background = Material::constant("Si", {3.48 * 3.48, 0.0});
+    groove.periodXUm = 5.04;
+    groove.periodYUm = 5.04;
+    groove.thicknessUm = 4.8;
+    groove.regions.push_back(PatternRegion::rectangle(
+        Material::vacuum(),
+        {0.0, 0.0},
+        0.0,
+        {1.96, 1.96}));
+    groove.regions.push_back(PatternRegion::rectangle(
+        groove.background,
+        {0.0, 0.0},
+        0.0,
+        {1.47, 1.47}));
+
+    RcwaSolver solver;
+    solver.setWavelength(13.452);
+    solver.setIncidence(36.0, 0.0);
+    solver.setHarmonicOrders(7, 7, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addPatternedLayer2d(groove);
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(results.size() == 2);
+
+    // Independent S4 7fd00a2, UsePolarizationDecomposition +
+    // UseNormalVectorBasis, resolution 64, same 149-vector circular basis.
+    REQUIRE(results[0].rTotal == Catch::Approx(0.307795583361853).margin(2e-4));
+    REQUIRE(results[0].tTotal == Catch::Approx(0.692227259262157).margin(2e-4));
+    REQUIRE(results[1].rTotal == Catch::Approx(0.0412689054239001).margin(1e-4));
+    REQUIRE(results[1].tTotal == Catch::Approx(0.958709837618914).margin(1e-4));
+    REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(1e-10));
+    REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(1e-10));
+}
+
+TEST_CASE("Huang square-hole isotropic surrogate matches independent S4 NVF") {
+    using namespace rcwa;
+
+    PatternedLayer2D siliconHole;
+    siliconHole.background = Material::constant("Si", {12.1104, 0.0});
+    siliconHole.periodXUm = 8.3;
+    siliconHole.periodYUm = 8.3;
+    siliconHole.thicknessUm = 2.3;
+    siliconHole.regions.push_back(PatternRegion::rectangle(
+        Material::vacuum(),
+        {0.0, 0.0},
+        0.0,
+        {1.2, 1.2}));
+
+    RcwaSolver solver;
+    solver.setWavelength(16.6);
+    solver.setIncidence(5.0, 0.0);
+    solver.setHarmonicOrders(7, 7, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addPatternedLayer2d(siliconHole);
+    solver.addUniformLayer(Material::constant("Ge", {16.0, 0.0}), 2.3);
+    solver.addUniformLayer(Material::constant(
+        "isotropic WSM surrogate",
+        {-36.77593234178138, 0.6013571189620134}), 2.0);
+    solver.addUniformLayer(Material::constant(
+        "Ag",
+        {-14197.872801962209, 3379.0806008422587}), 0.5);
+
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(results.size() == 2);
+    REQUIRE(results[0].N == 149);
+    REQUIRE(results[1].N == 149);
+
+    // Independent S4 7fd00a2 with UsePolarizationDecomposition,
+    // UseNormalVectorBasis, and resolution 128. S4 ignores xz/zx tensor
+    // entries, so this intentionally uses the scalar WSM diagonal response.
+    // The companion input is tests/reference/s4_huang_2026_isotropic_surrogate.lua.
+    REQUIRE(results[0].rTotal ==
+            Catch::Approx(0.140002080106292).margin(2.0e-3));
+    REQUIRE(results[1].rTotal ==
+            Catch::Approx(0.980000727752330).margin(5.0e-5));
+    REQUIRE(results[0].tTotal < 1e-20);
+    REQUIRE(results[1].tTotal < 1e-20);
+}
+
+TEST_CASE("Fang reciprocal square-ring stack matches independent S4 NVF") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material silicon = Material::constant("Si", {12.1104, 0.0});
+    PatternedLayer2D ring;
+    ring.background = air;
+    ring.periodXUm = 1.3;
+    ring.periodYUm = 1.3;
+    ring.thicknessUm = 0.6;
+    ring.regions.push_back(PatternRegion::rectangle(
+        silicon,
+        {0.0, 0.0},
+        0.0,
+        {0.455, 0.455}));
+    ring.regions.push_back(PatternRegion::rectangle(
+        air,
+        {0.0, 0.0},
+        0.0,
+        {0.195, 0.195}));
+
+    RcwaSolver solver;
+    solver.setWavelength(1.66924);
+    solver.setIncidence(0.8, 0.0);
+    solver.setHarmonicOrders(7, 7, LatticeTruncation::Circular);
+    solver.setSuperstrate(air);
+    solver.setSubstrate(silicon);
+    solver.addPatternedLayer2d(ring);
+    solver.addUniformLayer(Material::constant("reciprocal Ce:YIG", {4.0, 0.0}), 0.8);
+    solver.addUniformLayer(Material::constant(
+        "Ag",
+        {-148.24128935091596, 3.628268718157638}), 0.2);
+
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(results.size() == 2);
+    REQUIRE(results[0].N == 149);
+    REQUIRE(results[1].N == 149);
+
+    // Independent S4 7fd00a2, analytic nested rectangles, circular 149-G
+    // basis, polarization decomposition, NVF, and resolution 128.  The
+    // companion input is
+    // tests/reference/s4_fang_2024_reciprocal_square_ring.lua.
+    REQUIRE(results[0].rTotal ==
+            Catch::Approx(0.972741835783310).margin(2.0e-5));
+    REQUIRE(results[1].rTotal ==
+            Catch::Approx(0.972404026422030).margin(2.0e-5));
+    REQUIRE(results[0].tTotal ==
+            Catch::Approx(2.40950499035367e-8).margin(1.0e-10));
+    REQUIRE(results[1].tTotal ==
+            Catch::Approx(2.43886910402200e-8).margin(1.0e-10));
+}
+
+TEST_CASE("analytic circular inclusion matches the independent S4 NVF benchmark") {
+    using namespace rcwa;
+
+    PatternedLayer2D circle;
+    circle.background = Material::vacuum();
+    circle.periodXUm = 1.0;
+    circle.periodYUm = 1.0;
+    circle.thicknessUm = 0.5;
+    circle.regions.push_back(PatternRegion::circle(
+        Material::constant("epsilon 12 circle", {12.0, 0.0}),
+        {0.0, 0.0},
+        0.20));
+
+    RcwaSolver solver;
+    solver.setWavelength(1.25);
+    solver.setIncidence(20.0, 0.0);
+    solver.setHarmonicCount(401, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addPatternedLayer2d(circle);
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    REQUIRE(results.size() == 2);
+
+    // Independent S4 7fd00a2, UsePolarizationDecomposition +
+    // UseNormalVectorBasis, resolution 64, same 401-vector circular basis.
+    REQUIRE(results[0].rTotal == Catch::Approx(0.0871129786945972).margin(5e-4));
+    REQUIRE(results[0].tTotal == Catch::Approx(0.913057529231308).margin(5e-4));
+    REQUIRE(results[1].rTotal == Catch::Approx(0.0693597915821722).margin(5e-4));
+    REQUIRE(results[1].tTotal == Catch::Approx(0.929852928978122).margin(5e-4));
+    REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(1e-3));
+    REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(1e-3));
+}
+
+TEST_CASE("analytic circular-ring NVF is covariant under periodic translation") {
+    using namespace rcwa;
+
+    constexpr int sampleCount = 129;
+    const Real shiftX = Real{13.0} / sampleCount;
+    const Real shiftY = -Real{17.0} / sampleCount;
+    const Material dielectric = Material::constant(
+        "epsilon 12 translated ring",
+        {12.0, 0.0});
+    const auto makeRing = [&](Real dx, Real dy) {
+        PatternedLayer2D ring;
+        ring.background = Material::vacuum();
+        ring.periodXUm = 1.0;
+        ring.periodYUm = 1.0;
+        ring.thicknessUm = 0.5;
+        ring.sampleCountX = sampleCount;
+        ring.sampleCountY = sampleCount;
+        ring.regions.push_back(PatternRegion::circle(
+            dielectric,
+            {0.02 + dx, -0.03 + dy},
+            0.30));
+        ring.regions.push_back(PatternRegion::circle(
+            Material::vacuum(),
+            {0.08 + dx, -0.01 + dy},
+            0.11));
+        return ring;
+    };
+    const auto solve = [&](const PatternedLayer2D& ring) {
+        RcwaSolver solver;
+        solver.setWavelength(1.25);
+        solver.setIncidence(23.0, 37.0);
+        solver.setHarmonicOrders(4, 4, LatticeTruncation::Parallelogramic);
+        solver.setSuperstrate(Material::vacuum());
+        solver.setSubstrate(Material::vacuum());
+        solver.addPatternedLayer2d(ring);
+        return solver.solveSpectrumOnlyForPolarizations(
+            {Polarization::TE, Polarization::TM});
+    };
+
+    const auto reference = solve(makeRing(0.0, 0.0));
+    const auto translated = solve(makeRing(shiftX, shiftY));
+    REQUIRE(reference.size() == 2);
+    REQUIRE(translated.size() == 2);
+    for (std::size_t polarization = 0; polarization < 2; ++polarization) {
+        REQUIRE(translated[polarization].rTotal ==
+                Catch::Approx(reference[polarization].rTotal).margin(2e-9));
+        REQUIRE(translated[polarization].tTotal ==
+                Catch::Approx(reference[polarization].tTotal).margin(2e-9));
+    }
+}
+
+TEST_CASE("analytic lamellar grating matches the independent S4 proper FFF benchmark") {
+    using namespace rcwa;
+
+    PatternedLayer2D lamellar;
+    lamellar.background = Material::vacuum();
+    lamellar.periodXUm = 1.0;
+    lamellar.periodYUm = 1.0;
+    lamellar.thicknessUm = 0.5;
+    lamellar.regions.push_back(PatternRegion::rectangle(
+        Material::constant("epsilon 12 ridge", {12.0, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.20, 0.50}));
+
+    RcwaSolver solver;
+    solver.setWavelength(1.25);
+    solver.setIncidence(20.0, 0.0);
+    solver.setHarmonicOrders(10, 0, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addPatternedLayer2d(lamellar);
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+
+    // Independent S4 7fd00a2, 21 retained 1-D Fourier harmonics.
+    REQUIRE(results[0].rTotal == Catch::Approx(0.622323055267167).margin(2e-12));
+    REQUIRE(results[0].tTotal == Catch::Approx(0.377676944732833).margin(2e-12));
+    REQUIRE(results[1].rTotal == Catch::Approx(0.226742839955480).margin(2e-12));
+    REQUIRE(results[1].tTotal == Catch::Approx(0.773257160044518).margin(2e-12));
+    REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(2e-12));
+    REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(2e-12));
 }
 
 TEST_CASE("library patterned 2D layers parse simple regions") {
@@ -2653,20 +3570,39 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
         dielectric,
         {0.0, 0.0},
         0.0,
-        {0.25, 0.20}));
+        {0.20, 0.20}));
 
     const PrecomputedPeriodicLayer2D precomputed =
         precomputePatternedLayer2d(rectangle, basis, 0.8);
+    PatternedLayer2D reciprocalRectangle = rectangle;
+    reciprocalRectangle.background =
+        Material::constant("air reciprocal epsilon", {1.0, 0.0});
+    reciprocalRectangle.regions.clear();
+    reciprocalRectangle.regions.push_back(PatternRegion::rectangle(
+        Material::constant("dielectric reciprocal epsilon", {1.0 / 2.25, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.20, 0.20}));
+    const TensorFourierMatrices reciprocalRectangleTensors =
+        tensorFourierMatricesPatternedLayer2d(reciprocalRectangle, basis, 0.8);
     const int zeroOrder = basis.centerIndex();
-    const double rectangleFill = 4.0 * 0.25 * 0.20;
+    const double rectangleFill = 4.0 * 0.20 * 0.20;
     const double expectedRectangleAverageEps = 1.0 + (2.25 - 1.0) * rectangleFill;
     REQUIRE(std::real(precomputed.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
             Catch::Approx(expectedRectangleAverageEps).margin(1e-12));
     requireScalarIdentityMatrix(precomputed.tensors.mu[0][0], {1.0, 0.0}, 1e-12);
     requireScalarIdentityMatrix(precomputed.tensors.liMuQZzInverse, {1.0, 0.0}, 1e-12);
-    requireMatrixClose(precomputed.tensors.liEpsQ[0][0], precomputed.tensors.eps[0][0], 1e-12);
-    requireMatrixClose(precomputed.tensors.liEpsQ[1][1], precomputed.tensors.eps[1][1], 1e-12);
+    // A genuinely 2-D axis-aligned rectangle now uses the analytic
+    // Pol/NVF Li factorization.  Its tangential/normal Q blocks are therefore
+    // not the ordinary epsilon convolution (the zz block remains direct).
+    REQUIRE(maxAbs(precomputed.tensors.liEpsQ[0][0] - precomputed.tensors.eps[0][0]) > 1e-6);
+    REQUIRE(maxAbs(precomputed.tensors.liEpsQ[1][1] - precomputed.tensors.eps[1][1]) > 1e-6);
+    REQUIRE(maxAbs(precomputed.tensors.liEpsQ[0][0] - precomputed.tensors.liEpsQ[1][1]) > 1e-6);
     requireMatrixClose(precomputed.tensors.liEpsQ[2][2], precomputed.tensors.eps[2][2], 1e-12);
+    requireMatrixClose(
+        precomputed.tensors.liEpsQZzInverse,
+        reciprocalRectangleTensors.eps[2][2],
+        1e-12);
 
     Tensor3 epsTensor = Tensor3::diagonal({2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
     epsTensor(0, 1) = {0.07, 0.0};
@@ -2677,7 +3613,7 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
         Material::anisotropic("anisotropic rectangle", epsTensor),
         {0.0, 0.0},
         0.0,
-        {0.25, 0.20}));
+        {0.20, 0.20}));
     const PrecomputedPeriodicLayer2D precomputedAnisotropic =
         precomputePatternedLayer2d(anisotropicRectangle, basis, 0.8);
     REQUIRE(std::real(precomputedAnisotropic.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
@@ -2773,9 +3709,97 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
     const double innerFill = 4.0 * 0.10 * 0.10;
     const double expectedAverageEps = 1.0 + (2.25 - 1.0) * (outerFill - innerFill);
     REQUIRE(std::real(precomputedHole.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
-            Catch::Approx(expectedAverageEps).margin(1e-2));
+            Catch::Approx(expectedAverageEps).margin(1e-12));
     REQUIRE(std::imag(precomputedHole.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
             Catch::Approx(0.0).margin(1e-12));
+    PatternedLayer2D reciprocalSquareHole = squareHole;
+    reciprocalSquareHole.regions.clear();
+    reciprocalSquareHole.regions.push_back(PatternRegion::rectangle(
+        Material::constant("dielectric reciprocal epsilon", {1.0 / 2.25, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.30, 0.30}));
+    reciprocalSquareHole.regions.push_back(PatternRegion::rectangle(
+        air,
+        {0.0, 0.0},
+        0.0,
+        {0.10, 0.10}));
+    const TensorFourierMatrices reciprocalSquareHoleTensors =
+        tensorFourierMatricesPatternedLayer2d(
+            reciprocalSquareHole,
+            basis,
+            0.8);
+    const Matrix squareHoleInverseRule =
+        inverse(reciprocalSquareHoleTensors.eps[0][0]);
+    REQUIRE(maxAbs(
+                precomputedHole.tensors.liEpsQ[0][0] -
+                precomputedHole.tensors.eps[0][0]) > 1e-6);
+    REQUIRE(maxAbs(precomputedHole.tensors.liEpsQ[0][1]) > 1e-6);
+    requireMatrixClose(
+        precomputedHole.tensors.liEpsQ[0][0] +
+            precomputedHole.tensors.liEpsQ[1][1],
+        precomputedHole.tensors.eps[0][0] + squareHoleInverseRule,
+        1e-10);
+    requireMatrixClose(
+        precomputedHole.tensors.liEpsQZzInverse,
+        reciprocalSquareHoleTensors.eps[2][2],
+        1e-12);
+    requireScalarIdentityMatrix(
+        precomputedHole.tensors.liMuQZzInverse,
+        {1.0, 0.0},
+        1e-12);
+
+    PatternedLayer2D outerSquareOnly = squareHole;
+    outerSquareOnly.regions.resize(1);
+    PatternedLayer2D redundantNestedSquare = outerSquareOnly;
+    redundantNestedSquare.regions.push_back(PatternRegion::rectangle(
+        dielectric,
+        {0.0, 0.0},
+        0.0,
+        {0.10, 0.10}));
+    const TensorFourierMatrices outerSquareOnlyTensors =
+        tensorFourierMatricesPatternedLayer2d(outerSquareOnly, basis, 0.8);
+    const TensorFourierMatrices redundantNestedSquareTensors =
+        tensorFourierMatricesPatternedLayer2d(
+            redundantNestedSquare,
+            basis,
+            0.8);
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            requireMatrixClose(
+                redundantNestedSquareTensors.eps[row][column],
+                outerSquareOnlyTensors.eps[row][column],
+                1e-12);
+            requireMatrixClose(
+                redundantNestedSquareTensors.liEpsQ[row][column],
+                outerSquareOnlyTensors.liEpsQ[row][column],
+                1e-12);
+        }
+    }
+    requireMatrixClose(
+        redundantNestedSquareTensors.liEpsQZzInverse,
+        outerSquareOnlyTensors.liEpsQZzInverse,
+        1e-12);
+
+    RcwaSolver squareHoleSolver;
+    squareHoleSolver.setWavelength(0.8);
+    squareHoleSolver.setIncidence(17.0, 23.0);
+    squareHoleSolver.setHarmonicOrders(
+        2,
+        2,
+        LatticeTruncation::Parallelogramic);
+    squareHoleSolver.setSuperstrate(air);
+    squareHoleSolver.setSubstrate(air);
+    squareHoleSolver.addPatternedLayer2d(squareHole);
+    const auto squareHoleResults =
+        squareHoleSolver.solveSpectrumOnlyForPolarizations(
+            {Polarization::TE, Polarization::TM});
+    REQUIRE(squareHoleResults.size() == 2);
+    for (const auto& result : squareHoleResults) {
+        REQUIRE(std::isfinite(result.rTotal));
+        REQUIRE(std::isfinite(result.tTotal));
+        REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-3));
+    }
 
     PatternedLayer2D rectangleCross = rectangle;
     rectangleCross.sampleCountX = 3;
@@ -2843,9 +3867,32 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
     const double expectedRingAverageEps =
         1.0 + (2.25 - 1.0) * (outerCircleFill - innerCircleFill);
     REQUIRE(std::real(precomputedRing.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
-            Catch::Approx(expectedRingAverageEps).margin(1e-2));
+            Catch::Approx(expectedRingAverageEps).margin(1e-12));
     REQUIRE(std::imag(precomputedRing.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
             Catch::Approx(0.0).margin(1e-12));
+    PatternedLayer2D reciprocalEccentricRing = eccentricRing;
+    reciprocalEccentricRing.regions.clear();
+    reciprocalEccentricRing.regions.push_back(PatternRegion::circle(
+        Material::constant("dielectric reciprocal epsilon", {1.0 / 2.25, 0.0}),
+        {0.02, -0.03},
+        0.30));
+    reciprocalEccentricRing.regions.push_back(PatternRegion::circle(
+        air,
+        {0.08, -0.01},
+        0.11));
+    const TensorFourierMatrices reciprocalEccentricRingTensors =
+        tensorFourierMatricesPatternedLayer2d(
+            reciprocalEccentricRing,
+            basis,
+            0.8);
+    REQUIRE(maxAbs(
+                precomputedRing.tensors.liEpsQ[0][0] -
+                precomputedRing.tensors.eps[0][0]) > 1e-6);
+    REQUIRE(maxAbs(precomputedRing.tensors.liEpsQ[0][1]) > 1e-6);
+    requireMatrixClose(
+        precomputedRing.tensors.liEpsQZzInverse,
+        reciprocalEccentricRingTensors.eps[2][2],
+        1e-12);
 
     PatternedLayer2D polygon = rectangle;
     polygon.regions.clear();

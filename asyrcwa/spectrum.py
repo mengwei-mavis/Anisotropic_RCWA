@@ -16,7 +16,9 @@ FORWARD_REVERSE_DTYPE = np.dtype([
     ("A", "f8"),
     ("R_reverse", "f8"),
     ("T_reverse", "f8"),
+    ("A_reverse", "f8"),
     ("emissivity_same_channel", "f8"),
+    ("emissivity_reverse_channel", "f8"),
     ("eta", "f8"),
     ("conservation", "f8"),
     ("reverse_conservation", "f8"),
@@ -33,35 +35,114 @@ def solve_forward_reverse_spectrum(
     phi_deg: float,
     workers_per_angle: int = 1,
 ) -> np.ndarray:
-    """Solve +theta/-theta spectra and return one paired nonreciprocity table."""
+    """Solve an ordered forward/reverse angle pair and return one paired table."""
     if len(angles_deg) != 2:
         raise ValueError("angles_deg must contain the forward and reverse angles")
-    if not (angles_deg[0] > 0.0 and angles_deg[1] < 0.0):
-        raise ValueError("angles_deg must be ordered as (+theta, -theta)")
+    forward_angle_deg = float(angles_deg[0])
+    reverse_angle_deg = float(angles_deg[1])
+    if (
+        forward_angle_deg * reverse_angle_deg >= 0.0
+        or not np.isclose(
+            abs(forward_angle_deg),
+            abs(reverse_angle_deg),
+            rtol=0.0,
+            atol=1e-12,
+        )
+    ):
+        raise ValueError(
+            "angles_deg must be an ordered pair of nonzero opposite angles"
+        )
 
     sim = build_simulation(rcwa)
-    if not hasattr(sim, "GetSpectrumForAngles"):
+    if not hasattr(sim, "GetSpectrumAndDirectionalThermalChannelsForAngles"):
         raise RuntimeError(
-            "rcwa backend must expose Simulation.GetSpectrumForAngles; "
-            "legacy Python angle scheduling has been removed"
+            "rcwa backend must expose the combined exact spectrum/thermal API"
         )
 
     workers = max(1, workers_per_angle * len(angles_deg))
-    raw = sim.GetSpectrumForAngles(
+    raw, thermal_channels = (
+        sim.GetSpectrumAndDirectionalThermalChannelsForAngles(
         wavelengths_um,
         angles_deg,
         polarizations,
         Phi=phi_deg,
         Workers=workers,
+        )
     )
-    return combine_forward_reverse_spectrum(raw)
+    forward_channels = thermal_channels[np.isclose(
+        thermal_channels["theta_deg"],
+        forward_angle_deg,
+        rtol=0.0,
+        atol=1e-10,
+    )]
+    reverse_channels = thermal_channels[np.isclose(
+        thermal_channels["theta_deg"],
+        reverse_angle_deg,
+        rtol=0.0,
+        atol=1e-10,
+    )]
+    return combine_forward_reverse_spectrum(
+        raw,
+        forward_channels,
+        reverse_channels,
+        forward_angle_deg=forward_angle_deg,
+        reverse_angle_deg=reverse_angle_deg,
+    )
 
 
-def combine_forward_reverse_spectrum(raw: np.ndarray) -> np.ndarray:
+def combine_forward_reverse_spectrum(
+    raw: np.ndarray,
+    forward_channels: np.ndarray,
+    reverse_channels: np.ndarray,
+    *,
+    forward_angle_deg: float,
+    reverse_angle_deg: float,
+) -> np.ndarray:
+    def channel_map(rows: np.ndarray, side: str) -> dict[tuple[float, str], np.void]:
+        mapped: dict[tuple[float, str], np.void] = {}
+        for row in rows:
+            key = (round(float(row["lambda_um"]), 12), str(row["pol"]))
+            if key in mapped:
+                raise ValueError(
+                    f"duplicate {side} thermal-channel row for "
+                    f"lambda={key[0]:.12g} um, pol={key[1]}"
+                )
+            mapped[key] = row
+        return mapped
+
+    absorption_by_channel = channel_map(forward_channels, "forward")
+    emissivity_by_channel = channel_map(reverse_channels, "reverse")
+
+    def radiative_transmission(
+        channel_row: np.void,
+        spectrum_row: np.void,
+        side: str,
+    ) -> float:
+        value = (
+            float(channel_row["incident_scattering"])
+            - float(spectrum_row["R"])
+        )
+        if value < -1e-6:
+            raise ValueError(
+                f"{side} radiative transmission is negative ({value:.6g}); "
+                "thermal-channel and spectrum power normalizations disagree"
+            )
+        return max(0.0, value)
+
+    def angle_side(angle_deg: float) -> str:
+        if np.isclose(angle_deg, forward_angle_deg, rtol=0.0, atol=1e-10):
+            return "forward"
+        if np.isclose(angle_deg, reverse_angle_deg, rtol=0.0, atol=1e-10):
+            return "reverse"
+        raise ValueError(
+            f"unexpected spectrum angle {angle_deg:.12g} deg; expected "
+            f"{forward_angle_deg:.12g} or {reverse_angle_deg:.12g} deg"
+        )
+
     grouped: dict[tuple[float, str], dict[str, np.void]] = {}
     for row in raw:
         key = (round(float(row["lambda_um"]), 12), str(row["pol"]))
-        side = "theta_plus" if float(row["theta_deg"]) >= 0.0 else "theta_minus"
+        side = angle_side(float(row["theta_deg"]))
         pair = grouped.setdefault(key, {})
         if side in pair:
             raise ValueError(
@@ -71,31 +152,54 @@ def combine_forward_reverse_spectrum(raw: np.ndarray) -> np.ndarray:
 
     out = np.empty(len(grouped), dtype=FORWARD_REVERSE_DTYPE)
     for i, ((wavelength_um, polarization), pair) in enumerate(sorted(grouped.items())):
-        if "theta_plus" not in pair or "theta_minus" not in pair:
-            missing = "theta_plus" if "theta_plus" not in pair else "theta_minus"
+        if "forward" not in pair or "reverse" not in pair:
+            missing = "forward" if "forward" not in pair else "reverse"
             raise ValueError(
                 f"missing {missing} spectrum row for lambda={wavelength_um:.12g} um, "
                 f"pol={polarization}"
             )
-        plus = pair["theta_plus"]
-        minus = pair["theta_minus"]
-        absorption = float(plus["A"])
-        emissivity = float(minus["A"])
+        forward = pair["forward"]
+        reverse = pair["reverse"]
+        channel_key = (wavelength_um, polarization)
+        absorption_row = absorption_by_channel.get(channel_key)
+        emissivity_row = emissivity_by_channel.get(channel_key)
+        if absorption_row is None or emissivity_row is None:
+            raise ValueError(
+                f"missing directional thermal-channel row for "
+                f"lambda={wavelength_um:.12g} um, "
+                f"pol={polarization}"
+            )
+        absorption = float(absorption_row["absorptivity"])
+        emissivity = float(emissivity_row["emissivity"])
+        transmission = radiative_transmission(
+            absorption_row,
+            forward,
+            "forward",
+        )
+        reverse_absorption = float(emissivity_row["absorptivity"])
+        reverse_emissivity = float(absorption_row["emissivity"])
+        reverse_transmission = radiative_transmission(
+            emissivity_row,
+            reverse,
+            "reverse",
+        )
         out[i] = (
-            float(plus["lambda_um"]),
+            float(forward["lambda_um"]),
             polarization,
-            float(plus["theta_deg"]),
-            float(plus["phi_deg"]),
-            int(plus["harmonics"]),
-            float(plus["R"]),
-            float(plus["T"]),
+            float(forward["theta_deg"]),
+            float(forward["phi_deg"]),
+            int(forward["harmonics"]),
+            float(forward["R"]),
+            transmission,
             absorption,
-            float(minus["R"]),
-            float(minus["T"]),
+            float(reverse["R"]),
+            reverse_transmission,
+            reverse_absorption,
             emissivity,
+            reverse_emissivity,
             abs(absorption - emissivity),
-            float(plus["conservation"]),
-            float(minus["conservation"]),
+            float(forward["R"]) + transmission + absorption,
+            float(reverse["R"]) + reverse_transmission + reverse_absorption,
         )
     return out
 
@@ -143,7 +247,7 @@ def plot_forward_reverse_axes(
             color=colors["emissivity"],
             linewidth=1.9,
             linestyle="--",
-            label="e(+theta)=A(-theta)",
+            label="e(+theta), scattering-row deficit",
         )
         ax.plot(rows["lambda_um"], rows["eta"], color=colors["eta"], linewidth=1.8, linestyle="-.", label="|A-e|")
         for wavelength_um in marker_map.get(polarization, ()):

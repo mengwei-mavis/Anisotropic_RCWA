@@ -674,23 +674,25 @@ FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) c
     }
 
     runIndexedJobs(pointCount, request.workers, [&](std::size_t linear) {
-        const int iu = static_cast<int>(linear % static_cast<std::size_t>(request.uPoints));
-        const int iv = static_cast<int>(linear / static_cast<std::size_t>(request.uPoints));
-        const Vec3 point = fieldPlanePoint(request, iu, iv);
-        const auto& rowState = *rowStates[static_cast<std::size_t>(iv)];
+        const int uIndex =
+            static_cast<int>(linear % static_cast<std::size_t>(request.uPoints));
+        const int vIndex =
+            static_cast<int>(linear / static_cast<std::size_t>(request.uPoints));
+        const Vec3 point = fieldPlanePoint(request, uIndex, vIndex);
+        const auto& rowState = *rowStates[static_cast<std::size_t>(vIndex)];
         const FieldValue value = accumulateFieldValueAt(
             rowState.fields,
             phaseCache,
-            static_cast<std::size_t>(iu),
-            static_cast<std::size_t>(iv));
+            static_cast<std::size_t>(uIndex),
+            static_cast<std::size_t>(vIndex));
         const std::size_t sampleBase = linear * componentCount;
         for (std::size_t componentIndex = 0; componentIndex < componentCount;
              ++componentIndex) {
             const FieldComponent component = request.components[componentIndex];
             const Complex componentValue = fieldComponentValue(value, component);
             out.samples[sampleBase + componentIndex] = FieldPlaneSample{
-                iu,
-                iv,
+                uIndex,
+                vIndex,
                 rowState.depth.layerIndex,
                 point.x,
                 point.y,

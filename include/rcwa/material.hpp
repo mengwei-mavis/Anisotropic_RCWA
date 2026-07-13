@@ -154,6 +154,7 @@ struct PhononPolaritonModelParameters {
 
 struct WsmModelParameters {
     Real nodeSeparationMInv = 2.0e9;
+    std::array<Real, 3> nodeSeparationDirection{0.0, 1.0, 0.0};
     Real fermiVelocityMS = 0.83e5;
     Real cutoffXi = 3.0;
     Real backgroundEpsilon = 6.2;
@@ -173,6 +174,7 @@ struct BlackPhosphorusModelParameters {
 };
 
 struct InAsMagnetoModelParameters {
+    // Signed +y field in the project-wide exp(-i*omega*t) convention.
     Real magneticFieldT = 0.0;
     Real epsInf = 12.37;
     Real carrierDensityCm3 = 7.8e17;
@@ -181,6 +183,7 @@ struct InAsMagnetoModelParameters {
 };
 
 struct CdTeLorentzDrudeModelParameters {
+    // Signed +y field in the project-wide exp(-i*omega*t) convention.
     Real magneticFieldT = 0.0;
     Real epsInf = 7.1;
     Real carrierDensityCm3 = 3.0e17;
@@ -190,6 +193,7 @@ struct CdTeLorentzDrudeModelParameters {
 };
 
 struct InSbLorentzDrudeModelParameters {
+    // Signed +y field in the project-wide exp(-i*omega*t) convention.
     Real magneticFieldT = 0.0;
     Real epsInf = 15.68;
     Real carrierDensityCm3 = 5.8e17;

@@ -12,6 +12,41 @@
 
 namespace rcwa {
 
+namespace {
+
+bool complexIsFinite(Complex value) {
+    return std::isfinite(std::real(value)) && std::isfinite(std::imag(value));
+}
+
+void validateComplexMaterialValue(Complex value,
+                                  const std::string& materialName,
+                                  const char* quantity) {
+    if (!complexIsFinite(value)) {
+        throw std::invalid_argument(
+            "material '" + materialName + "' " + quantity + " must be finite");
+    }
+}
+
+void validateMaterialTensor(const Tensor3& tensor,
+                            const std::string& materialName,
+                            const char* quantity) {
+    for (const Complex value : tensor.v) {
+        if (!complexIsFinite(value)) {
+            throw std::invalid_argument(
+                "material '" + materialName + "' " + quantity +
+                " tensor must contain only finite values");
+        }
+    }
+}
+
+void validateMaterialTensors(const std::pair<Tensor3, Tensor3>& tensors,
+                             const std::string& materialName) {
+    validateMaterialTensor(tensors.first, materialName, "epsilon");
+    validateMaterialTensor(tensors.second, materialName, "mu");
+}
+
+} // namespace
+
 struct Material::TensorCache {
     mutable std::mutex mutex;
     mutable std::unordered_map<Real, std::pair<Tensor3, Tensor3>> values;
@@ -35,26 +70,40 @@ Material::Material(std::string n, TensorDispersionFn fn)
       mTensorMaterial(true) {}
 
 Material Material::constant(std::string name, Complex epsilon, Complex mu) {
+    validateComplexMaterialValue(epsilon, name, "epsilon");
+    validateComplexMaterialValue(mu, name, "mu");
     return Material(std::move(name), epsilon, mu);
 }
 
 Material Material::fromIndex(std::string name, Complex nComplex) {
+    validateComplexMaterialValue(nComplex, name, "refractive index");
     return constant(std::move(name), nComplex * nComplex, {1.0, 0.0});
 }
 
 Material Material::dispersive(std::string name, DispersionFn fn) {
+    if (!fn) {
+        throw std::invalid_argument(
+            "material '" + name + "' dispersion callback must not be empty");
+    }
     return Material(std::move(name), std::move(fn));
 }
 
 Material Material::anisotropic(std::string name, Tensor3 epsilon, Tensor3 mu) {
+    validateMaterialTensor(epsilon, name, "epsilon");
+    validateMaterialTensor(mu, name, "mu");
     return Material(std::move(name), epsilon, mu);
 }
 
 Material Material::anisotropicDispersive(std::string name, TensorDispersionFn fn) {
+    if (!fn) {
+        throw std::invalid_argument(
+            "material '" + name + "' tensor dispersion callback must not be empty");
+    }
     return Material(std::move(name), std::move(fn));
 }
 
 Complex Material::epsilon(Real wavelengthUm) const {
+    requirePositive(wavelengthUm, "material wavelength");
     if (mTensorMaterial) {
         const Tensor3 eps = epsilonTensor(wavelengthUm);
         return (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
@@ -67,6 +116,7 @@ Complex Material::epsilon(Real wavelengthUm) const {
 }
 
 Complex Material::mu(Real wavelengthUm) const {
+    requirePositive(wavelengthUm, "material wavelength");
     if (mTensorMaterial) {
         const Tensor3 muv = muTensor(wavelengthUm);
         return (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
@@ -79,6 +129,7 @@ Complex Material::mu(Real wavelengthUm) const {
 }
 
 std::pair<Tensor3, Tensor3> Material::tensors(Real wavelengthUm) const {
+    requirePositive(wavelengthUm, "material wavelength");
     if (mTensorDispersion) {
         {
             std::lock_guard<std::mutex> lock(mTensorCache->mutex);
@@ -88,6 +139,7 @@ std::pair<Tensor3, Tensor3> Material::tensors(Real wavelengthUm) const {
             }
         }
         const auto tensors = mTensorDispersion(wavelengthUm);
+        validateMaterialTensors(tensors, mName);
         {
             std::lock_guard<std::mutex> lock(mTensorCache->mutex);
             const auto [it, inserted] = mTensorCache->values.emplace(wavelengthUm, tensors);
@@ -110,6 +162,7 @@ std::pair<Tensor3, Tensor3> Material::tensors(Real wavelengthUm) const {
         const auto tensors = std::make_pair(
             Tensor3::isotropic(dispersionValues.first),
             Tensor3::isotropic(dispersionValues.second));
+        validateMaterialTensors(tensors, mName);
         {
             std::lock_guard<std::mutex> lock(mTensorCache->mutex);
             const auto [it, inserted] = mTensorCache->values.emplace(wavelengthUm, tensors);
@@ -121,6 +174,7 @@ std::pair<Tensor3, Tensor3> Material::tensors(Real wavelengthUm) const {
 }
 
 Tensor3 Material::epsilonTensor(Real wavelengthUm) const {
+    requirePositive(wavelengthUm, "material wavelength");
     if (mTensorDispersion || mDispersion) {
         return tensors(wavelengthUm).first;
     }
@@ -131,6 +185,7 @@ Tensor3 Material::epsilonTensor(Real wavelengthUm) const {
 }
 
 Tensor3 Material::muTensor(Real wavelengthUm) const {
+    requirePositive(wavelengthUm, "material wavelength");
     if (mTensorDispersion || mDispersion) {
         return tensors(wavelengthUm).second;
     }
@@ -141,6 +196,7 @@ Tensor3 Material::muTensor(Real wavelengthUm) const {
 }
 
 Complex Material::refractiveIndex(Real wavelengthUm) const {
+    requirePositive(wavelengthUm, "material wavelength");
     const auto [eps, muv] = tensors(wavelengthUm);
     const Complex epsScalar = (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
     const Complex muScalar = (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
@@ -258,6 +314,7 @@ struct WsmModelCache {
     Complex f2{};
     Real f3Scale{};
     Real epsAPrefactor{};
+    std::array<Real, 3> nodeSeparationDirection{};
     WsmQuadrature quadrature;
 };
 
@@ -311,6 +368,14 @@ WsmModelCache makeWsmModelCache(WsmModelParameters parameters) {
     cache.epsAPrefactor =
         b * electronCharge * electronCharge /
         (Real{2.0} * rcwa::pi * rcwa::pi * hbar * eps0);
+    const Real directionNorm = std::sqrt(
+        parameters.nodeSeparationDirection[0] * parameters.nodeSeparationDirection[0] +
+        parameters.nodeSeparationDirection[1] * parameters.nodeSeparationDirection[1] +
+        parameters.nodeSeparationDirection[2] * parameters.nodeSeparationDirection[2]);
+    for (std::size_t axis = 0; axis < cache.nodeSeparationDirection.size(); ++axis) {
+        cache.nodeSeparationDirection[axis] =
+            parameters.nodeSeparationDirection[axis] / directionNorm;
+    }
     cache.quadrature = makeWsmQuadrature(parameters, ef);
     return cache;
 }
@@ -340,13 +405,16 @@ rcwa::Tensor3 wsmEpsilonTensor(Real wavelengthUm, const WsmModelCache& cache) {
     const Real epsA = cache.epsAPrefactor / omega;
 
     auto eps = rcwa::Tensor3::isotropic(epsD);
-    eps(0, 2) = Complex{0.0, epsA};
-    eps(2, 0) = Complex{0.0, -epsA};
+    const Real bx = cache.nodeSeparationDirection[0];
+    const Real by = cache.nodeSeparationDirection[1];
+    const Real bz = cache.nodeSeparationDirection[2];
+    eps(0, 1) = Complex{0.0, -epsA * bz};
+    eps(0, 2) = Complex{0.0, epsA * by};
+    eps(1, 0) = Complex{0.0, epsA * bz};
+    eps(1, 2) = Complex{0.0, -epsA * bx};
+    eps(2, 0) = Complex{0.0, -epsA * by};
+    eps(2, 1) = Complex{0.0, epsA * bx};
     return eps;
-}
-
-rcwa::Tensor3 wsmEpsilonTensor(Real wavelengthUm, WsmModelParameters parameters) {
-    return wsmEpsilonTensor(wavelengthUm, makeWsmModelCache(parameters));
 }
 
 Complex drudeEpsilon(Real wavelengthUm, DrudeModelParameters parameters) {
@@ -442,6 +510,18 @@ rcwa::Tensor3 blackPhosphorusEpsilonTensor(
 void validateWsmParameters(const WsmModelParameters& parameters) {
     if (!std::isfinite(parameters.nodeSeparationMInv)) {
         throw std::invalid_argument("WSM node_separation_m_inv must be finite");
+    }
+    Real directionNormSquared{};
+    for (const Real component : parameters.nodeSeparationDirection) {
+        if (!std::isfinite(component)) {
+            throw std::invalid_argument(
+                "WSM node_separation_direction must contain finite values");
+        }
+        directionNormSquared += component * component;
+    }
+    if (!(directionNormSquared > Real{0.0})) {
+        throw std::invalid_argument(
+            "WSM node_separation_direction must be nonzero");
     }
     if (!(parameters.fermiVelocityMS > Real{0.0}) ||
         !std::isfinite(parameters.fermiVelocityMS)) {
@@ -686,8 +766,11 @@ rcwa::Tensor3 lorentzDrudeEpsilonTensor(Real wavelengthUm, Parameters parameters
 
     auto eps = rcwa::Tensor3::isotropic(epsXx);
     eps(1, 1) = epsZz;
-    eps(0, 2) = offdiag;
-    eps(2, 0) = -offdiag;
+    // Project convention: exp(-i*omega*t), layers along +z, and positive
+    // magneticFieldT means +B_y.  This is the same xz Hall-tensor orientation
+    // used by InAsMagneto.
+    eps(0, 2) = -offdiag;
+    eps(2, 0) = offdiag;
     return eps;
 }
 

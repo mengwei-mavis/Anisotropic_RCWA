@@ -213,6 +213,10 @@ WsmModelParameters wsmParametersFromDict(const std::string& model,
         dict,
         {"node_separation_m_inv", "b_m_inv", "b"},
         parameters.nodeSeparationMInv);
+    parameters.nodeSeparationDirection = getRealTripleAny(
+        dict,
+        {"node_separation_direction", "b_direction", "node_direction"},
+        parameters.nodeSeparationDirection);
     parameters.fermiVelocityMS = getRealAny(
         dict,
         {"fermi_velocity_m_s", "v_f_m_s", "vf_m_s", "v_f"},

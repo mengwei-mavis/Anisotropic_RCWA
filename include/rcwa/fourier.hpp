@@ -75,6 +75,32 @@ Matrix convMatrix2d(
     const HarmonicBasis& basis
 );
 
+// Build only the Pol/NVF Li blocks from an auxiliary scalar geometry metric.
+// directConv and reciprocalConv may therefore remain exact analytic material
+// Fourier matrices rather than transforms of the auxiliary samples.
+void fillScalarPol2dFactorizationFromSamples(
+    std::array<std::array<Matrix, 3>, 3>& q,
+    Matrix& zzInverse,
+    const Matrix& directConv,
+    const Matrix& reciprocalConv,
+    const std::vector<Complex>& samples,
+    int sampleCountX,
+    int sampleCountY,
+    const HarmonicBasis& basis
+);
+
+void fillScalarPol2dFactorizationFromTangentSamples(
+    std::array<std::array<Matrix, 3>, 3>& q,
+    Matrix& zzInverse,
+    const Matrix& directConv,
+    const Matrix& reciprocalConv,
+    const std::vector<Real>& tangentX,
+    const std::vector<Real>& tangentY,
+    int sampleCountX,
+    int sampleCountY,
+    const HarmonicBasis& basis
+);
+
 struct TensorFourierMatrices {
     std::array<std::array<Matrix, 3>, 3> eps{};
     std::array<std::array<Matrix, 3>, 3> mu{};
@@ -84,8 +110,9 @@ struct TensorFourierMatrices {
     // including when an x-only grating is lifted into a 2D harmonic grid.
     // Scalar and tensor layers use an adaptive factorization route: uniform
     // media use uniform blocks, x/y-lamellar gratings use the matching
-    // normal-direction Li inverse-rule tensor, and sampled genuinely 2D
-    // scalar patterns use a Pol/NVF tangent-vector Fourier factorization.
+    // normal-direction Li inverse-rule tensor, and genuinely 2D scalar
+    // patterns use a Pol/NVF tangent-vector Fourier factorization while
+    // retaining analytic material convolution whenever the geometry permits.
     // Genuinely 2D tensor patterns keep direct tensor convolution unless a
     // tensor-vector factorization is explicitly added and verified.
     std::array<std::array<Matrix, 3>, 3> liEpsQ{};

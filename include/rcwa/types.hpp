@@ -33,8 +33,11 @@ inline constexpr Real degToRad(Real deg) {
 inline Complex boundedExp(Complex exponent) {
     const Real real = std::real(exponent);
     const Real imag = std::imag(exponent);
-    if (real > Real{0.0}) {
-        return {std::cos(imag), std::sin(imag)};
+    if (!std::isfinite(real) || !std::isfinite(imag)) {
+        throw std::runtime_error("complex exponential received a non-finite exponent");
+    }
+    if (real > std::log(std::numeric_limits<Real>::max())) {
+        throw std::overflow_error("complex exponential magnitude exceeds floating-point range");
     }
     if (real < std::log(std::numeric_limits<Real>::min())) {
         return {};

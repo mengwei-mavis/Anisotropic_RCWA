@@ -982,6 +982,38 @@ bool hasCacheEntries(const PeriodicTensorCache& cache) {
     return false;
 }
 
+Complex validatedIncidentIndex(const Material& superstrate, Real wavelengthUm) {
+    const auto [eps, mu] = superstrate.tensors(wavelengthUm);
+    Complex epsScalar{};
+    Complex muScalar{};
+    if (!tensorIsScalar(eps, &epsScalar) || !tensorIsScalar(mu, &muScalar)) {
+        throw std::invalid_argument(
+            "incident superstrate must be an isotropic scalar material");
+    }
+    const Real materialScale = std::max({
+        Real{1}, std::abs(epsScalar), std::abs(muScalar)});
+    const Real lossTolerance =
+#ifdef RCWA_SINGLE_PRECISION
+        Real{1e-5f};
+#else
+        Real{1e-12};
+#endif
+    if (std::abs(std::imag(epsScalar)) > lossTolerance * materialScale ||
+        std::abs(std::imag(muScalar)) > lossTolerance * materialScale) {
+        throw std::invalid_argument(
+            "incident superstrate must be lossless; injection from a lossy or active "
+            "half-space has no unambiguous far-field power normalization");
+    }
+    const Complex n = std::sqrt(epsScalar * muScalar);
+    if (!std::isfinite(std::real(n)) || !std::isfinite(std::imag(n)) ||
+        std::abs(std::imag(n)) > lossTolerance * std::max(Real{1}, std::abs(n)) ||
+        !(std::real(n) > Real{0})) {
+        throw std::invalid_argument(
+            "incident superstrate must have a positive real refractive index");
+    }
+    return {std::real(n), Real{0}};
+}
+
 StackGeometry makeStackGeometry(int harmonicCount,
                                   int orderX,
                                   int orderY,
@@ -1073,13 +1105,17 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
     requirePositive(wavelengthUm, "wavelength");
     requireFinite(thetaDeg, "theta_deg");
     requireFinite(phiDeg, "phi_deg");
+    if (std::abs(thetaDeg) >= Real{90}) {
+        throw std::invalid_argument(
+            "theta_deg must be strictly between -90 and 90 degrees");
+    }
     if (periodicCache != nullptr && periodicCache->size() != mLayers.size()) {
         throw std::invalid_argument("periodic tensor cache must match layer count");
     }
 
     const Real theta = degToRad(thetaDeg);
-    const Real phi = degToRad(phiDeg);
-    const Complex nInc = superstrate.refractiveIndex(wavelengthUm);
+    const Real phi = degToRad(std::remainder(phiDeg, Real{360}));
+    const Complex nInc = validatedIncidentIndex(superstrate, wavelengthUm);
     const Real kx0 = std::real(nInc) * std::sin(theta) * std::cos(phi);
     const Real ky0 = std::real(nInc) * std::sin(theta) * std::sin(phi);
 
