@@ -67,6 +67,12 @@ polarization = "TE"
 orders = (51, 0)
 lattice_truncation = "Parallelogramic"
 workers = 10
+# Fourier convergence controls. "Default" preserves the original example result.
+fourier_formulation = "Default"
+lanczos_smoothing = False
+lanczos_power = 1
+lanczos_width = 1.0
+fourier_resolution = 8
 
 wavelength_min_um = 15.8
 wavelength_max_um = 17.0
@@ -96,6 +102,13 @@ def build_simulation() -> object:
         Lattice=period_um,
         Orders=orders,
         LatticeTruncation=lattice_truncation,
+    )
+    simulation.SetFourierOptions(
+        Formulation=fourier_formulation,
+        LanczosSmoothing=lanczos_smoothing,
+        LanczosPower=lanczos_power,
+        LanczosWidth=lanczos_width,
+        Resolution=fourier_resolution,
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterialModel(

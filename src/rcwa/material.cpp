@@ -218,6 +218,7 @@ enum class MaterialModelKind {
     GrapheneKubo,
     Drude,
     PhononPolariton,
+    Yig,
     Wsm,
     BlackPhosphorusDrude,
     InAsMagneto,
@@ -252,6 +253,11 @@ MaterialModelKind materialModelKindFromKey(const std::string& key) {
     if (key == "phonon_polariton" || key == "phononpolariton" ||
         key == "lorentz_phonon" || key == "lorentzphonon") {
         return MaterialModelKind::PhononPolariton;
+    }
+    if (key == "yig" || key == "ceyig" || key == "ce:yig" || key == "ce-yig" ||
+        key == "magneto_optical_yig" || key == "magnetoopticalyig" ||
+        key == "magneto_optic_yig" || key == "magnetoopticyig") {
+        return MaterialModelKind::Yig;
     }
     if (key == "wsm" || key == "weyl_semimetal" || key == "weyl-semimetal") {
         return MaterialModelKind::Wsm;
@@ -507,6 +513,26 @@ rcwa::Tensor3 blackPhosphorusEpsilonTensor(
     return eps;
 }
 
+rcwa::Tensor3 yigEpsilonTensor(const YigModelParameters& parameters) {
+    const Real directionNorm = std::sqrt(
+        parameters.magnetizationDirection[0] * parameters.magnetizationDirection[0] +
+        parameters.magnetizationDirection[1] * parameters.magnetizationDirection[1] +
+        parameters.magnetizationDirection[2] * parameters.magnetizationDirection[2]);
+    const Real mx = parameters.magnetizationDirection[0] / directionNorm;
+    const Real my = parameters.magnetizationDirection[1] / directionNorm;
+    const Real mz = parameters.magnetizationDirection[2] / directionNorm;
+    const Complex ig = Complex{0.0, 1.0} * parameters.offDiagonalGyration;
+
+    auto eps = rcwa::Tensor3::isotropic(parameters.diagonalEpsilon);
+    eps(0, 1) = ig * mz;
+    eps(1, 0) = -ig * mz;
+    eps(0, 2) = -ig * my;
+    eps(2, 0) = ig * my;
+    eps(1, 2) = ig * mx;
+    eps(2, 1) = -ig * mx;
+    return eps;
+}
+
 void validateWsmParameters(const WsmModelParameters& parameters) {
     if (!std::isfinite(parameters.nodeSeparationMInv)) {
         throw std::invalid_argument("WSM node_separation_m_inv must be finite");
@@ -588,6 +614,26 @@ void validatePhononPolaritonParameters(
         }
     }
     requireFiniteParameter(parameters.twistDeg, "PhononPolariton", "twist_deg");
+}
+
+void validateYigParameters(const YigModelParameters& parameters) {
+    if (!complexIsFinite(parameters.diagonalEpsilon)) {
+        throw std::invalid_argument("YIG diagonal_epsilon must be finite");
+    }
+    if (!complexIsFinite(parameters.offDiagonalGyration)) {
+        throw std::invalid_argument("YIG offdiagonal_gyration must be finite");
+    }
+    Real directionNormSquared{};
+    for (const Real component : parameters.magnetizationDirection) {
+        if (!std::isfinite(component)) {
+            throw std::invalid_argument(
+                "YIG magnetization_direction must contain finite values");
+        }
+        directionNormSquared += component * component;
+    }
+    if (!(directionNormSquared > Real{0.0})) {
+        throw std::invalid_argument("YIG magnetization_direction must be nonzero");
+    }
 }
 
 void validateBlackPhosphorusParameters(
@@ -800,6 +846,10 @@ bool isPhononPolaritonMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::PhononPolariton;
 }
 
+bool isYigMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::Yig;
+}
+
 bool isWsmMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::Wsm;
 }
@@ -832,6 +882,10 @@ DrudeModelParameters defaultDrudeModelParameters(const std::string& model) {
 
 PhononPolaritonModelParameters defaultPhononPolaritonModelParameters(
     const std::string&) {
+    return {};
+}
+
+YigModelParameters defaultYigModelParameters(const std::string&) {
     return {};
 }
 
@@ -875,6 +929,8 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
             name,
             model,
             defaultPhononPolaritonModelParameters(model));
+    case MaterialModelKind::Yig:
+        return builtinMaterialModel(name, model, defaultYigModelParameters(model));
     case MaterialModelKind::Wsm:
         return builtinMaterialModel(name, model, defaultWsmModelParameters(model));
     case MaterialModelKind::BlackPhosphorusDrude:
@@ -898,8 +954,9 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
         break;
     }
     throw std::invalid_argument(
-        "built-in material model must be Air, Si, Ge, WSM, BP, Drude, GrapheneKubo, "
-        "PhononPolariton, InAsMagneto, CdTeLorentzDrude, or InSbLorentzDrude");
+        "built-in material model must be Air, Si, Ge, YIG, WSM, BP, Drude, "
+        "GrapheneKubo, PhononPolariton, InAsMagneto, CdTeLorentzDrude, or "
+        "InSbLorentzDrude");
 }
 
 rcwa::Material builtinMaterialModel(const std::string& name,
@@ -957,6 +1014,20 @@ rcwa::Material builtinMaterialModel(
                 phononPolaritonEpsilonTensor(wavelengthUm, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
+}
+
+rcwa::Material builtinMaterialModel(
+    const std::string& name,
+    const std::string& model,
+    const YigModelParameters& parameters) {
+    if (!isYigMaterialModel(model)) {
+        throw std::invalid_argument("YIG parameters can only be used with YIG models");
+    }
+    validateYigParameters(parameters);
+    return rcwa::Material::anisotropic(
+        name,
+        yigEpsilonTensor(parameters),
+        rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
 }
 
 rcwa::Material builtinMaterialModel(const std::string& name,

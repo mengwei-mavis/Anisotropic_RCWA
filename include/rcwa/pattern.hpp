@@ -17,6 +17,7 @@ struct PeriodicLayer2D {
     Real periodXUm{1.0};
     Real periodYUm{1.0};
     Real thicknessUm{0.3};
+    FourierConvergenceOptions fourierOptions{};
 };
 
 struct PrecomputedPeriodicLayer2D {
@@ -78,6 +79,7 @@ struct PatternedLayer2D {
     int sampleCountX{};
     int sampleCountY{};
     bool preferAnalytic{true};
+    FourierConvergenceOptions fourierOptions{};
     std::shared_ptr<const PatternedLayer2DGeometryCache> geometryCache;
 };
 

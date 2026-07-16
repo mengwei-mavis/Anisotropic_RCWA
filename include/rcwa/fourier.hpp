@@ -21,6 +21,49 @@ struct HarmonicBasis {
     [[nodiscard]] int centerIndex() const;
 };
 
+// Optional convergence enhancements compatible with the formulations exposed
+// by the original S4 API.  The default keeps the existing analytic/Li route.
+enum class PolarizationBasis {
+    VectorField, // S4 PolBasisVL: smooth, globally normalized tangent field
+    Normal,      // S4 PolBasisNV: pointwise unit-normal/tangent field
+    Jones,       // S4 PolBasisJones: complex Jones-vector change of basis
+};
+
+enum class FourierFormulation {
+    Default,
+    PolBasisVL,
+    PolBasisNV,
+    PolBasisJones,
+    Kottke,
+};
+
+struct FourierConvergenceOptions {
+    bool polarizationDecomposition{false};
+    PolarizationBasis polarizationBasis{PolarizationBasis::VectorField};
+    bool subpixelSmoothing{false};
+    bool lanczosSmoothing{false};
+    int lanczosPower{1};
+    Real lanczosWidth{1.0};
+    int resolution{8};
+};
+
+[[nodiscard]] FourierFormulation effectiveFourierFormulation(
+    const FourierConvergenceOptions& options) noexcept;
+void validateFourierConvergenceOptions(const FourierConvergenceOptions& options);
+[[nodiscard]] Real lanczosSmoothingFactor(
+    const HarmonicBasis& basis,
+    int deltaOrderX,
+    int deltaOrderY,
+    Real periodXUm,
+    Real periodYUm,
+    const FourierConvergenceOptions& options);
+void applyLanczosSmoothing(
+    Matrix& convolution,
+    const HarmonicBasis& basis,
+    Real periodXUm,
+    Real periodYUm,
+    const FourierConvergenceOptions& options);
+
 bool fourierUsesFftw();
 
 std::vector<Complex> fourierCoeffsUniform(Complex value, int harmonicCount);
@@ -75,32 +118,6 @@ Matrix convMatrix2d(
     const HarmonicBasis& basis
 );
 
-// Build only the Pol/NVF Li blocks from an auxiliary scalar geometry metric.
-// directConv and reciprocalConv may therefore remain exact analytic material
-// Fourier matrices rather than transforms of the auxiliary samples.
-void fillScalarPol2dFactorizationFromSamples(
-    std::array<std::array<Matrix, 3>, 3>& q,
-    Matrix& zzInverse,
-    const Matrix& directConv,
-    const Matrix& reciprocalConv,
-    const std::vector<Complex>& samples,
-    int sampleCountX,
-    int sampleCountY,
-    const HarmonicBasis& basis
-);
-
-void fillScalarPol2dFactorizationFromTangentSamples(
-    std::array<std::array<Matrix, 3>, 3>& q,
-    Matrix& zzInverse,
-    const Matrix& directConv,
-    const Matrix& reciprocalConv,
-    const std::vector<Real>& tangentX,
-    const std::vector<Real>& tangentY,
-    int sampleCountX,
-    int sampleCountY,
-    const HarmonicBasis& basis
-);
-
 struct TensorFourierMatrices {
     std::array<std::array<Matrix, 3>, 3> eps{};
     std::array<std::array<Matrix, 3>, 3> mu{};
@@ -108,13 +125,11 @@ struct TensorFourierMatrices {
     // Fourier-factorized material blocks used by the modal layer solver.
     // For lamellar 1D gratings this contains the Li inverse-rule Q tensor,
     // including when an x-only grating is lifted into a 2D harmonic grid.
-    // Scalar and tensor layers use an adaptive factorization route: uniform
-    // media use uniform blocks, x/y-lamellar gratings use the matching
-    // normal-direction Li inverse-rule tensor, and genuinely 2D scalar
-    // patterns use a Pol/NVF tangent-vector Fourier factorization while
-    // retaining analytic material convolution whenever the geometry permits.
-    // Genuinely 2D tensor patterns keep direct tensor convolution unless a
-    // tensor-vector factorization is explicitly added and verified.
+    // Uniform media use uniform blocks, x/y-lamellar gratings use the matching
+    // Li inverse rule, and sampled genuinely 2D tensor media use Li's ordered
+    // L2*L1 factorization on a complete rectangular harmonic envelope before
+    // projection to the requested basis. Explicit PolBasis/Kottke formulations
+    // may replace that default route for patterned scalar media.
     std::array<std::array<Matrix, 3>, 3> liEpsQ{};
     Matrix liEpsQZzInverse{};
     std::array<std::array<Matrix, 3>, 3> liMuQ{};
@@ -128,6 +143,10 @@ struct TensorFourierMatrices {
         bool commonScalarMuIdentity{false};
         Complex commonScalarMu{};
         bool diagonalEpsilonBlocks{false};
+        bool sequentialLiFactorization2d{false};
+        FourierFormulation formulation{FourierFormulation::Default};
+        bool lanczosSmoothingApplied{false};
+        int formulationResolution{};
     };
     Metadata metadata{};
 };
@@ -152,6 +171,19 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     const Tensor3& muGroove,
     int harmonicCount,
     Real centerOffsetFraction = 0.0
+);
+
+TensorFourierMatrices tensorFourierMatricesBinaryGrating(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
+    const HarmonicBasis& basis,
+    Real centerOffsetFraction,
+    Real periodXUm,
+    Real periodYUm,
+    const FourierConvergenceOptions& options
 );
 
 TensorFourierMatrices tensorFourierMatricesBinaryGrating2d(

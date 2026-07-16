@@ -20,7 +20,7 @@ project_root = Path(__file__).resolve().parent
 # Air is the incident superstrate at z < 0. Finite layers start at z = 0
 # and are stacked in AddLayer order toward +z.
 period_um = 6.8
-Ge_hole_width_um = 2.72
+Ge_hole_width_um = 2.82
 Ge_hole_layer_height_um = 7.62
 MoO3_height_um = 0.32
 WSM_height_um = 0.76
@@ -31,7 +31,7 @@ theta_deg = 5
 MoO3_twist_deg = 0.0
 phi_deg = 0.0
 orders = (5, 5)
-workers = 14
+workers = 10
 polarizations = ("TE", "TM")
 spectrum_angles_deg = (+theta_deg, -theta_deg)
 spectrum_workers_per_angle = max(1, workers // len(spectrum_angles_deg))

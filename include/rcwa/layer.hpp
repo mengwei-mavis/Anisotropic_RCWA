@@ -10,7 +10,13 @@
 namespace rcwa {
 
 enum class LayerComputationKind {
-    UniformTransfer,
+    // Every homogeneous layer is solved by the same per-harmonic 4x4
+    // Berreman transfer formulation.  Scalar media use an exact analytic
+    // eigenbasis for the same 4x4 state, avoiding numerical degeneracy without
+    // selecting a separate 2x2 layer/interface algorithm.  The stack combines
+    // the transfer blocks with a stable scattering cascade rather than
+    // multiplying an unstable global transfer matrix.
+    UniformTmm,
     PatternedRcwa,
 };
 
@@ -34,8 +40,10 @@ struct LayerModes {
     Matrix W;
     std::vector<Complex> phase;  // Diagonal propagation factors, preferred storage
     std::vector<Complex> gamma;  // normalized kz/k0 for each modal column
-    LayerComputationKind kind{LayerComputationKind::UniformTransfer};
-    bool isIsotropicUniform{false};
+    LayerComputationKind kind{LayerComputationKind::UniformTmm};
+    // Diagnostic only: the 4x4 Berreman state used the exact scalar-material
+    // eigenbasis instead of a numerically degenerate eigendecomposition.
+    bool usesAnalyticScalarBasis{false};
     // True when a periodic 2N eigenproblem was rigorously separated into the
     // two invariant y-mirror parity sectors. This is diagnostic only.
     bool usedYMirrorSymmetrySplit{false};
@@ -64,6 +72,16 @@ LayerModes computeUniformModes(
     Real thicknessUm,
     Real wavelengthUm
 );
+
+// Dimensionless Berreman state matrix for one homogeneous material and one
+// retained transverse harmonic.  The state convention is
+// [Ex, Ey, Hx, Hy]^T and the eigenproblem is A v = gamma v, with fields
+// proportional to exp(i*k0*gamma*z).  This is the general anisotropic
+// epsilon/mu formulation used by the uniform-layer TMM path.
+[[nodiscard]] Matrix berremanStateMatrix(const Tensor3& eps,
+                                          const Tensor3& mu,
+                                          Complex kx,
+                                          Complex ky);
 
 LayerModes computePeriodicModes(
     const TensorFourierMatrices& tensors,

@@ -496,22 +496,6 @@ bool tensorSamplesAreConstant(const std::vector<Tensor3>& samples, Tensor3* valu
     return true;
 }
 
-bool scalarSamplesAreConstant(const std::vector<Complex>& samples, Complex* value) {
-    if (samples.empty()) {
-        return false;
-    }
-    const Complex first = samples.front();
-    for (const auto& sample : samples) {
-        if (sample != first) {
-            return false;
-        }
-    }
-    if (value != nullptr) {
-        *value = first;
-    }
-    return true;
-}
-
 bool complexDependencyClose(Complex a, Complex b) {
     const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
     return std::abs(a - b) <= Real{1e-12} * scale;
@@ -581,9 +565,257 @@ bool tensorSamplesDependOnlyOnY(const std::vector<Tensor3>& samples,
 }
 
 void fillDirectLiQFromTensorBlocks(std::array<std::array<Matrix, 3>, 3>& q,
-                                         Matrix& zzInverse,
-                                         const std::array<std::array<Matrix, 3>, 3>& direct) {
+                                          Matrix& zzInverse,
+                                          const std::array<std::array<Matrix, 3>, 3>& direct) {
     q = direct;
+    zzInverse = inverse(q[2][2]);
+}
+
+using TensorBlockMatrix = std::array<std::array<Matrix, 3>, 3>;
+
+Tensor3 pointwiseLiMinus(const Tensor3& tensor,
+                         std::size_t pivot,
+                         const char* tensorName) {
+    const Complex pivotValue = tensor(pivot, pivot);
+    if (std::abs(pivotValue) == Real{0.0}) {
+        throw std::runtime_error(
+            std::string(tensorName) + " has a singular Li factorization pivot");
+    }
+    const Complex pivotInverse = Complex{1.0, 0.0} / pivotValue;
+    Tensor3 out;
+    out.v.fill(Complex{});
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            if (row == pivot && column == pivot) {
+                out(row, column) = pivotInverse;
+            } else if (row == pivot) {
+                out(row, column) = pivotInverse * tensor(row, column);
+            } else if (column == pivot) {
+                out(row, column) = tensor(row, column) * pivotInverse;
+            } else {
+                out(row, column) = tensor(row, column) -
+                    tensor(row, pivot) * pivotInverse * tensor(pivot, column);
+            }
+        }
+    }
+    return out;
+}
+
+TensorBlockMatrix blockLiTransform(const TensorBlockMatrix& tensor,
+                                   std::size_t pivot,
+                                   bool plus) {
+    const Matrix pivotInverse = inverse(tensor[pivot][pivot]);
+    TensorBlockMatrix out;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            if (row == pivot && column == pivot) {
+                out[row][column] = pivotInverse;
+            } else if (row == pivot) {
+                out[row][column] = pivotInverse * tensor[row][column];
+            } else if (column == pivot) {
+                out[row][column] = tensor[row][column] * pivotInverse;
+            } else {
+                const Matrix correction =
+                    tensor[row][pivot] * pivotInverse * tensor[pivot][column];
+                out[row][column] = plus
+                    ? tensor[row][column] + correction
+                    : tensor[row][column] - correction;
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<std::vector<Complex>> centeredFourierWeights(int sampleCount,
+                                                          int coeffCount) {
+    if (sampleCount <= 0) {
+        throw std::invalid_argument("partial Fourier sample count must be positive");
+    }
+    const int halfCoeff = halfOrder(coeffCount);
+    std::vector<std::vector<Complex>> weights(
+        static_cast<std::size_t>(coeffCount),
+        std::vector<Complex>(static_cast<std::size_t>(sampleCount)));
+    const Real normalization = Real{1.0} / static_cast<Real>(sampleCount);
+    for (int order = -halfCoeff; order <= halfCoeff; ++order) {
+        auto& orderWeights = weights[static_cast<std::size_t>(order + halfCoeff)];
+        for (int sample = 0; sample < sampleCount; ++sample) {
+            const Real coordinate =
+                (static_cast<Real>(sample) + Real{0.5}) /
+                    static_cast<Real>(sampleCount) -
+                Real{0.5};
+            orderWeights[static_cast<std::size_t>(sample)] =
+                normalization * std::exp(Complex{0.0, -twoPi * order * coordinate});
+        }
+    }
+    return weights;
+}
+
+Matrix projectRectangularHarmonics(const Matrix& rectangular,
+                                   int retainedCountX,
+                                   int retainedCountY,
+                                   const HarmonicBasis& basis) {
+    const int orderX = halfOrder(retainedCountX);
+    const int orderY = halfOrder(retainedCountY);
+    const auto rectangularSize = checkedGridSize(
+        retainedCountX,
+        retainedCountY,
+        "sequential Li rectangular harmonic");
+    if (rectangular.rows() != rectangularSize ||
+        rectangular.cols() != rectangularSize) {
+        throw std::invalid_argument(
+            "sequential Li projection requires a complete rectangular matrix");
+    }
+
+    std::vector<std::size_t> rectangularIndices;
+    rectangularIndices.reserve(basis.size());
+    for (const HarmonicIndex& order : basis.orders) {
+        if (std::abs(order.m) > orderX || std::abs(order.n) > orderY) {
+            throw std::invalid_argument(
+                "requested harmonic lies outside the sequential Li envelope");
+        }
+        rectangularIndices.push_back(
+            static_cast<std::size_t>(order.n + orderY) *
+                static_cast<std::size_t>(retainedCountX) +
+            static_cast<std::size_t>(order.m + orderX));
+    }
+
+    Matrix out(basis.size(), basis.size());
+    for (std::size_t row = 0; row < basis.size(); ++row) {
+        for (std::size_t column = 0; column < basis.size(); ++column) {
+            out(row, column) = rectangular(
+                rectangularIndices[row],
+                rectangularIndices[column]);
+        }
+    }
+    return out;
+}
+
+void fillSequentialLiQ2d(TensorBlockMatrix& q,
+                         Matrix& zzInverse,
+                         const std::vector<Tensor3>& samples,
+                         int sampleCountX,
+                         int sampleCountY,
+                         const HarmonicBasis& basis,
+                         const char* tensorName) {
+    // Li, J. Opt. A 5 (2003), Eqs. (13)-(20): L2 L1 =
+    // l2+ F2 l2- l1+ F1 l1-.  F1 is deliberately performed while x2
+    // remains a sampled coordinate; the intermediate block inversions must
+    // precede F2 and therefore cannot be replaced by one 2D convolution.
+    const int retainedCountX = 2 * basis.orderX + 1;
+    const int retainedCountY = 2 * basis.orderY + 1;
+    const int coeffCountX = convolutionCoeffCount(retainedCountX);
+    const int coeffCountY = convolutionCoeffCount(retainedCountY);
+    const int coeffHalfX = halfOrder(coeffCountX);
+    const int coeffHalfY = halfOrder(coeffCountY);
+    const auto xWeights = centeredFourierWeights(sampleCountX, coeffCountX);
+    const auto yWeights = centeredFourierWeights(sampleCountY, coeffCountY);
+
+    std::vector<TensorBlockMatrix> afterL2Minus(
+        static_cast<std::size_t>(sampleCountY));
+    std::vector<Tensor3> pointwiseAfterL1Minus(
+        static_cast<std::size_t>(sampleCountX));
+
+    for (int sampleY = 0; sampleY < sampleCountY; ++sampleY) {
+        for (int sampleX = 0; sampleX < sampleCountX; ++sampleX) {
+            const std::size_t sampleIndex =
+                static_cast<std::size_t>(sampleY) *
+                    static_cast<std::size_t>(sampleCountX) +
+                static_cast<std::size_t>(sampleX);
+            pointwiseAfterL1Minus[static_cast<std::size_t>(sampleX)] =
+                pointwiseLiMinus(samples[sampleIndex], 0, tensorName);
+        }
+
+        TensorBlockMatrix afterF1;
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t column = 0; column < 3; ++column) {
+                std::vector<Complex> coefficients(
+                    static_cast<std::size_t>(coeffCountX));
+                for (int order = -coeffHalfX; order <= coeffHalfX; ++order) {
+                    Complex coefficient{};
+                    const auto& weights =
+                        xWeights[static_cast<std::size_t>(order + coeffHalfX)];
+                    for (int sampleX = 0; sampleX < sampleCountX; ++sampleX) {
+                        coefficient +=
+                            pointwiseAfterL1Minus[static_cast<std::size_t>(sampleX)](
+                                row,
+                                column) *
+                            weights[static_cast<std::size_t>(sampleX)];
+                    }
+                    coefficients[static_cast<std::size_t>(order + coeffHalfX)] =
+                        coefficient;
+                }
+                afterF1[row][column] =
+                    toeplitzConvMatrix(coefficients, retainedCountX);
+            }
+        }
+
+        const TensorBlockMatrix afterL1Plus =
+            blockLiTransform(afterF1, 0, true);
+        afterL2Minus[static_cast<std::size_t>(sampleY)] =
+            blockLiTransform(afterL1Plus, 1, false);
+    }
+
+    TensorBlockMatrix afterF2;
+    const auto rectangularSize = checkedGridSize(
+        retainedCountX,
+        retainedCountY,
+        "sequential Li rectangular harmonic");
+    for (std::size_t tensorRow = 0; tensorRow < 3; ++tensorRow) {
+        for (std::size_t tensorColumn = 0; tensorColumn < 3; ++tensorColumn) {
+            std::vector<Matrix> coefficientBlocks;
+            coefficientBlocks.reserve(static_cast<std::size_t>(coeffCountY));
+            for (int order = -coeffHalfY; order <= coeffHalfY; ++order) {
+                Matrix coefficientBlock(
+                    static_cast<std::size_t>(retainedCountX),
+                    static_cast<std::size_t>(retainedCountX));
+                auto& coefficientData = coefficientBlock.data();
+                const auto& weights =
+                    yWeights[static_cast<std::size_t>(order + coeffHalfY)];
+                for (int sampleY = 0; sampleY < sampleCountY; ++sampleY) {
+                    const auto& sampledData =
+                        afterL2Minus[static_cast<std::size_t>(sampleY)]
+                            [tensorRow][tensorColumn]
+                                .data();
+                    const Complex weight = weights[static_cast<std::size_t>(sampleY)];
+                    for (std::size_t index = 0; index < coefficientData.size(); ++index) {
+                        coefficientData[index] += weight * sampledData[index];
+                    }
+                }
+                coefficientBlocks.push_back(std::move(coefficientBlock));
+            }
+
+            Matrix convolution(rectangularSize, rectangularSize);
+            for (int harmonicRowY = 0;
+                 harmonicRowY < retainedCountY;
+                 ++harmonicRowY) {
+                for (int harmonicColumnY = 0;
+                     harmonicColumnY < retainedCountY;
+                     ++harmonicColumnY) {
+                    const int difference = harmonicRowY - harmonicColumnY;
+                    const Matrix& block = coefficientBlocks[
+                        static_cast<std::size_t>(difference + coeffHalfY)];
+                    convolution.setBlock(
+                        static_cast<std::size_t>(harmonicRowY) *
+                            static_cast<std::size_t>(retainedCountX),
+                        static_cast<std::size_t>(harmonicColumnY) *
+                            static_cast<std::size_t>(retainedCountX),
+                        block);
+                }
+            }
+            afterF2[tensorRow][tensorColumn] = std::move(convolution);
+        }
+    }
+
+    const TensorBlockMatrix rectangularQ = blockLiTransform(afterF2, 1, true);
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            q[row][column] = projectRectangularHarmonics(
+                rectangularQ[row][column],
+                retainedCountX,
+                retainedCountY,
+                basis);
+        }
+    }
     zzInverse = inverse(q[2][2]);
 }
 
@@ -623,392 +855,6 @@ void fillScalarLi2dBlocks(std::array<std::array<Matrix, 3>, 3>& q,
     q[2][1] = zero;
     q[2][2] = directConv;
     zzInverse = inverse(directConv);
-}
-
-struct TangentProjectionSamples {
-    std::vector<Complex> xx;
-    std::vector<Complex> xy;
-    std::vector<Complex> yx;
-    std::vector<Complex> yy;
-    bool hasInterface{};
-};
-
-struct TangentVectorSamples {
-    std::vector<Real> tx;
-    std::vector<Real> ty;
-    bool hasInterface{};
-};
-
-std::size_t sampleIndex2d(int x, int y, int sampleCountX) {
-    return static_cast<std::size_t>(y) * static_cast<std::size_t>(sampleCountX) +
-        static_cast<std::size_t>(x);
-}
-
-int wrapSampleIndex(int value, int count) {
-    const int wrapped = value % count;
-    return wrapped < 0 ? wrapped + count : wrapped;
-}
-
-int polTangentSmoothingIterations(int sampleCountX, int sampleCountY) {
-    return std::max(20, std::min(128, (sampleCountX + sampleCountY) / 2));
-}
-
-Real blurredSampleComponent(const std::vector<Real>& values,
-                              int x,
-                              int y,
-                              int sampleCountX,
-                              int sampleCountY) {
-    Real sum{};
-    for (int dy = -1; dy <= 1; ++dy) {
-        const int yy = wrapSampleIndex(y + dy, sampleCountY);
-        const Real wy = dy == 0 ? Real{2.0} : Real{1.0};
-        for (int dx = -1; dx <= 1; ++dx) {
-            const int xx = wrapSampleIndex(x + dx, sampleCountX);
-            const Real wx = dx == 0 ? Real{2.0} : Real{1.0};
-            sum += wx * wy * values[sampleIndex2d(xx, yy, sampleCountX)];
-        }
-    }
-    return sum / Real{16.0};
-}
-
-TangentVectorSamples tangentVectorFromMetricSamples(const std::vector<Real>& metricA,
-                                                        const std::vector<Real>& metricB,
-                                                        const std::vector<Real>& metricC,
-                                                        Real metricScale,
-                                                        int sampleCountX,
-                                                        int sampleCountY) {
-    const auto expected = checkedGridSize(sampleCountX, sampleCountY, "tangent-vector");
-    if (metricA.size() != expected || metricB.size() != expected ||
-        metricC.size() != expected) {
-        throw std::invalid_argument("tangent-vector metric samples must match sample grid");
-    }
-
-    const Real interfaceTol = Real{1e-24} * std::max(Real{1.0}, metricScale);
-    std::vector<Real> rawTx(expected, Real{0.0});
-    std::vector<Real> rawTy(expected, Real{0.0});
-    std::vector<unsigned char> interfaceMask(expected, 0);
-    bool hasInterface = false;
-
-    for (std::size_t idx = 0; idx < expected; ++idx) {
-        const Real a = metricA[idx];
-        const Real b = metricB[idx];
-        const Real c = metricC[idx];
-        const Real trace = a + c;
-        if (trace <= interfaceTol) {
-            continue;
-        }
-
-        const Real disc = std::sqrt(std::max(
-            Real{0.0},
-            (a - c) * (a - c) + Real{4.0} * b * b));
-        const Real lambda = Real{0.5} * (trace + disc);
-        Real nx = b;
-        Real ny = lambda - a;
-        Real normalNorm = std::hypot(nx, ny);
-        if (normalNorm <= Real{1e-30}) {
-            nx = lambda - c;
-            ny = b;
-            normalNorm = std::hypot(nx, ny);
-        }
-        if (normalNorm <= Real{1e-30}) {
-            nx = a >= c ? Real{1.0} : Real{0.0};
-            ny = a >= c ? Real{0.0} : Real{1.0};
-            normalNorm = Real{1.0};
-        }
-        nx /= normalNorm;
-        ny /= normalNorm;
-        rawTx[idx] = -ny;
-        rawTy[idx] = nx;
-        interfaceMask[idx] = 1;
-        hasInterface = true;
-    }
-
-    TangentVectorSamples out;
-    out.tx.assign(expected, Real{0.0});
-    out.ty.assign(expected, Real{0.0});
-    out.hasInterface = hasInterface;
-    if (!hasInterface) {
-        return out;
-    }
-
-    std::vector<Real> tx = rawTx;
-    std::vector<Real> ty = rawTy;
-    std::vector<Real> nextTx(expected);
-    std::vector<Real> nextTy(expected);
-    const int iterations = polTangentSmoothingIterations(sampleCountX, sampleCountY);
-    for (int iter = 0; iter < iterations; ++iter) {
-        for (int y = 0; y < sampleCountY; ++y) {
-            for (int x = 0; x < sampleCountX; ++x) {
-                const std::size_t idx = sampleIndex2d(x, y, sampleCountX);
-                if (interfaceMask[idx] != 0) {
-                    nextTx[idx] = rawTx[idx];
-                    nextTy[idx] = rawTy[idx];
-                } else {
-                    nextTx[idx] =
-                        blurredSampleComponent(tx, x, y, sampleCountX, sampleCountY);
-                    nextTy[idx] =
-                        blurredSampleComponent(ty, x, y, sampleCountX, sampleCountY);
-                }
-            }
-        }
-        tx.swap(nextTx);
-        ty.swap(nextTy);
-    }
-
-    Real maxTangentSq{};
-    for (std::size_t i = 0; i < expected; ++i) {
-        maxTangentSq = std::max(maxTangentSq, tx[i] * tx[i] + ty[i] * ty[i]);
-    }
-    if (maxTangentSq <= interfaceTol) {
-        return out;
-    }
-    const Real scale = Real{1.0} / std::sqrt(maxTangentSq);
-    for (std::size_t i = 0; i < expected; ++i) {
-        out.tx[i] = tx[i] * scale;
-        out.ty[i] = ty[i] * scale;
-    }
-    return out;
-}
-
-TangentProjectionSamples polTangentProjectionSamples(
-    const std::vector<Complex>& samples,
-    int sampleCountX,
-    int sampleCountY) {
-    const auto expected = checkedGridSize(sampleCountX, sampleCountY, "Pol/NVF");
-    if (samples.size() != expected) {
-        throw std::invalid_argument("Pol/NVF samples must match sample_count_x * sample_count_y");
-    }
-
-    Real sampleScale = Real{1.0};
-    for (const Complex value : samples) {
-        sampleScale = std::max(sampleScale, std::abs(value));
-    }
-    const Real interfaceTolSq = Real{1e-24} * sampleScale * sampleScale;
-
-    std::vector<Real> metricA(expected, Real{0.0});
-    std::vector<Real> metricB(expected, Real{0.0});
-    std::vector<Real> metricC(expected, Real{0.0});
-
-    for (int y = 0; y < sampleCountY; ++y) {
-        const int yp = wrapSampleIndex(y + 1, sampleCountY);
-        for (int x = 0; x < sampleCountX; ++x) {
-            const int xp = wrapSampleIndex(x + 1, sampleCountX);
-            const std::size_t idx = sampleIndex2d(x, y, sampleCountX);
-            const Complex gx = samples[sampleIndex2d(xp, y, sampleCountX)] - samples[idx];
-            const Complex gy = samples[sampleIndex2d(x, yp, sampleCountX)] - samples[idx];
-            const Real a = std::norm(gx);
-            const Real c = std::norm(gy);
-            const Real b = std::real(gx * std::conj(gy));
-            metricA[idx] = a;
-            metricB[idx] = b;
-            metricC[idx] = c;
-        }
-    }
-
-    const TangentVectorSamples tangent = tangentVectorFromMetricSamples(
-        metricA,
-        metricB,
-        metricC,
-        interfaceTolSq / Real{1e-24},
-        sampleCountX,
-        sampleCountY);
-
-    TangentProjectionSamples out;
-    out.xx.assign(expected, Complex{});
-    out.xy.assign(expected, Complex{});
-    out.yx.assign(expected, Complex{});
-    out.yy.assign(expected, Complex{});
-    out.hasInterface = tangent.hasInterface;
-    if (!tangent.hasInterface) {
-        return out;
-    }
-
-    for (std::size_t i = 0; i < expected; ++i) {
-        const Real txI = tangent.tx[i];
-        const Real tyI = tangent.ty[i];
-        out.xx[i] = Complex{txI * txI, 0.0};
-        out.xy[i] = Complex{txI * tyI, 0.0};
-        out.yx[i] = out.xy[i];
-        out.yy[i] = Complex{tyI * tyI, 0.0};
-    }
-
-    const auto hasSampleMirror = [&](bool mirrorX) {
-        for (int y = 0; y < sampleCountY; ++y) {
-            for (int x = 0; x < sampleCountX; ++x) {
-                const int mirroredX = mirrorX ? sampleCountX - 1 - x : x;
-                const int mirroredY = mirrorX ? y : sampleCountY - 1 - y;
-                if (!complexDependencyClose(
-                        samples[sampleIndex2d(x, y, sampleCountX)],
-                        samples[sampleIndex2d(
-                            mirroredX,
-                            mirroredY,
-                            sampleCountX)])) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    };
-    const auto enforceProjectionMirror = [&](bool mirrorX) {
-        for (int y = 0; y < sampleCountY; ++y) {
-            for (int x = 0; x < sampleCountX; ++x) {
-                const int mirroredX = mirrorX ? sampleCountX - 1 - x : x;
-                const int mirroredY = mirrorX ? y : sampleCountY - 1 - y;
-                const std::size_t index = sampleIndex2d(x, y, sampleCountX);
-                const std::size_t mirroredIndex = sampleIndex2d(
-                    mirroredX,
-                    mirroredY,
-                    sampleCountX);
-                if (index > mirroredIndex) {
-                    continue;
-                }
-                const Complex xx = Real{0.5} *
-                    (out.xx[index] + out.xx[mirroredIndex]);
-                const Complex yy = Real{0.5} *
-                    (out.yy[index] + out.yy[mirroredIndex]);
-                const Complex xy = Real{0.5} *
-                    (out.xy[index] - out.xy[mirroredIndex]);
-                out.xx[index] = xx;
-                out.xx[mirroredIndex] = xx;
-                out.yy[index] = yy;
-                out.yy[mirroredIndex] = yy;
-                out.xy[index] = xy;
-                out.xy[mirroredIndex] = -xy;
-                out.yx[index] = xy;
-                out.yx[mirroredIndex] = -xy;
-            }
-        }
-    };
-    if (hasSampleMirror(true)) {
-        enforceProjectionMirror(true);
-    }
-    if (hasSampleMirror(false)) {
-        enforceProjectionMirror(false);
-    }
-    return out;
-}
-
-TangentProjectionSamples tangentProjectionFromVectorSamples(
-    const std::vector<Real>& tangentX,
-    const std::vector<Real>& tangentY,
-    int sampleCountX,
-    int sampleCountY) {
-    const auto expected = checkedGridSize(
-        sampleCountX,
-        sampleCountY,
-        "tangent projection");
-    if (tangentX.size() != expected || tangentY.size() != expected) {
-        throw std::invalid_argument(
-            "tangent-vector samples must match sample_count_x * sample_count_y");
-    }
-    TangentProjectionSamples projection;
-    projection.xx.resize(expected);
-    projection.xy.resize(expected);
-    projection.yx.resize(expected);
-    projection.yy.resize(expected);
-    for (std::size_t i = 0; i < expected; ++i) {
-        const Real normSquared =
-            tangentX[i] * tangentX[i] + tangentY[i] * tangentY[i];
-        if (normSquared > Real{1e-28}) {
-            projection.xx[i] = Complex{
-                tangentX[i] * tangentX[i] / normSquared,
-                0.0};
-            projection.xy[i] = Complex{
-                tangentX[i] * tangentY[i] / normSquared,
-                0.0};
-            projection.yy[i] = Complex{
-                tangentY[i] * tangentY[i] / normSquared,
-                0.0};
-        } else {
-            projection.xx[i] = Complex{1.0, 0.0};
-        }
-        projection.yx[i] = projection.xy[i];
-    }
-    projection.hasInterface = true;
-    return projection;
-}
-
-template <typename ConvMatrix>
-void fillScalarPol2dBlocksFromProjection(
-    std::array<std::array<Matrix, 3>, 3>& q,
-    Matrix& zzInverse,
-    const Matrix& directConv,
-    const Matrix& reciprocalConv,
-    const TangentProjectionSamples& projection,
-    int sampleCountX,
-    int sampleCountY,
-    int coeffCountX,
-    int coeffCountY,
-    std::size_t n,
-    ConvMatrix&& convMatrix) {
-    if (!projection.hasInterface) {
-        fillScalarLi2dBlocks(q, zzInverse, directConv, directConv, false, false, n);
-        return;
-    }
-
-    auto projectionConv = [&](const std::vector<Complex>& projectionSamples) {
-        const auto coeffs = fourierCoeffsFromSamples2d(
-            projectionSamples,
-            sampleCountX,
-            sampleCountY,
-            coeffCountX,
-            coeffCountY);
-        return convMatrix(coeffs);
-    };
-
-    const Matrix Pxx = projectionConv(projection.xx);
-    const Matrix Pxy = projectionConv(projection.xy);
-    const Matrix Pyx = projectionConv(projection.yx);
-    const Matrix Pyy = projectionConv(projection.yy);
-    const Matrix inverseRule = inverse(reciprocalConv);
-    const Matrix delta = inverseRule - directConv;
-
-    const Matrix e2Xx = directConv + delta * Pxx;
-    const Matrix e2Xy = delta * Pxy;
-    const Matrix e2Yx = delta * Pyx;
-    const Matrix e2Yy = directConv + delta * Pyy;
-    const Matrix zero(n, n);
-
-    q[0][0] = e2Yy;
-    q[0][1] = -e2Yx;
-    q[0][2] = zero;
-    q[1][0] = -e2Xy;
-    q[1][1] = e2Xx;
-    q[1][2] = zero;
-    q[2][0] = zero;
-    q[2][1] = zero;
-    q[2][2] = directConv;
-    // D_z is eliminated through E_z = epsilon^{-1} D_z.  The corresponding
-    // Li product is the convolution matrix [1/epsilon].
-    zzInverse = reciprocalConv;
-}
-
-template <typename ConvMatrix>
-void fillScalarPol2dBlocks(std::array<std::array<Matrix, 3>, 3>& q,
-                           Matrix& zzInverse,
-                           const Matrix& directConv,
-                           const Matrix& reciprocalConv,
-                           const std::vector<Complex>& samples,
-                           int sampleCountX,
-                           int sampleCountY,
-                           int coeffCountX,
-                           int coeffCountY,
-                           std::size_t n,
-                           ConvMatrix&& convMatrix) {
-    const TangentProjectionSamples projection =
-        polTangentProjectionSamples(samples, sampleCountX, sampleCountY);
-    fillScalarPol2dBlocksFromProjection(
-        q,
-        zzInverse,
-        directConv,
-        reciprocalConv,
-        projection,
-        sampleCountX,
-        sampleCountY,
-        coeffCountX,
-        coeffCountY,
-        n,
-        std::forward<ConvMatrix>(convMatrix));
 }
 
 std::vector<Complex> reciprocalSamples(const std::vector<Complex>& samples,
@@ -1110,18 +956,116 @@ std::vector<Tensor3> expandIndexedTensors(const std::vector<Tensor3>& tensorsByM
     return out;
 }
 
-template <typename ConvMatrix, typename ConvFromSamples>
+template <typename ConvFromSamples>
+void fillSampledMaterialFactorization(
+    std::array<std::array<Matrix, 3>, 3>& direct,
+    std::array<std::array<Matrix, 3>, 3>& q,
+    Matrix& zzInverse,
+    const std::vector<Tensor3>& samples,
+    int sampleCountX,
+    int sampleCountY,
+    std::size_t retainedSize,
+    const HarmonicBasis& basis,
+    bool factorizeX,
+    bool factorizeY,
+    const char* tensorName,
+    const char* zzName,
+    ConvFromSamples& convFromSamples,
+    bool* sequentialLiApplied) {
+    if (sequentialLiApplied != nullptr) {
+        *sequentialLiApplied = false;
+    }
+    Tensor3 uniform;
+    if (tensorSamplesAreConstant(samples, &uniform)) {
+        fillUniformTensorBlocks(direct, uniform, retainedSize);
+        fillLiQUniform(q, zzInverse, uniform, retainedSize, zzName);
+        return;
+    }
+
+    std::vector<Complex> scalarSamples;
+    if (allScalarTensors(samples, &scalarSamples)) {
+        const Matrix materialConv = convFromSamples(scalarSamples);
+        fillIsotropicTensorBlocks(direct, materialConv, retainedSize);
+        const bool dependsOnlyOnX =
+            scalarSamplesDependOnlyOnX(scalarSamples, sampleCountX, sampleCountY);
+        const bool dependsOnlyOnY =
+            scalarSamplesDependOnlyOnY(scalarSamples, sampleCountX, sampleCountY);
+        const bool xOnly = factorizeX && dependsOnlyOnX && !dependsOnlyOnY;
+        const bool yOnly = factorizeY && dependsOnlyOnY && !dependsOnlyOnX;
+        const Matrix reciprocalConv = (xOnly || yOnly)
+            ? convFromSamples(reciprocalSamples(scalarSamples, tensorName))
+            : materialConv;
+        if (!xOnly && !yOnly && factorizeX && factorizeY) {
+            fillSequentialLiQ2d(
+                q,
+                zzInverse,
+                samples,
+                sampleCountX,
+                sampleCountY,
+                basis,
+                tensorName);
+            if (sequentialLiApplied != nullptr) {
+                *sequentialLiApplied = true;
+            }
+        } else {
+            fillScalarLi2dBlocks(
+                q,
+                zzInverse,
+                materialConv,
+                reciprocalConv,
+                xOnly,
+                yOnly,
+                retainedSize);
+        }
+        return;
+    }
+
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            direct[row][column] =
+                convFromSamples(tensorComponentSamples(samples, row, column));
+        }
+    }
+    auto tensorConv = [&](Complex (*fn)(const Tensor3&)) {
+        return convFromSamples(tensorFunctionSamples(samples, fn));
+    };
+    const bool dependsOnlyOnX =
+        tensorSamplesDependOnlyOnX(samples, sampleCountX, sampleCountY);
+    const bool dependsOnlyOnY =
+        tensorSamplesDependOnlyOnY(samples, sampleCountX, sampleCountY);
+    const bool xOnly = factorizeX && dependsOnlyOnX && !dependsOnlyOnY;
+    const bool yOnly = factorizeY && dependsOnlyOnY && !dependsOnlyOnX;
+    if (xOnly) {
+        fillLiQFromConvolution(q, zzInverse, tensorConv);
+    } else if (yOnly) {
+        fillYNormalLiQFromConvolution(q, zzInverse, tensorConv);
+    } else if (factorizeX && factorizeY) {
+        fillSequentialLiQ2d(
+            q,
+            zzInverse,
+            samples,
+            sampleCountX,
+            sampleCountY,
+            basis,
+            tensorName);
+        if (sequentialLiApplied != nullptr) {
+            *sequentialLiApplied = true;
+        }
+    } else {
+        fillDirectLiQFromTensorBlocks(q, zzInverse, direct);
+    }
+}
+
+template <typename ConvFromSamples>
 TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
     const std::vector<Tensor3>& epsSamples,
     const std::vector<Tensor3>& muSamples,
     int sampleCountX,
     int sampleCountY,
-    int coeffCountX,
-    int coeffCountY,
     std::size_t retainedSize,
+    const HarmonicBasis& basis,
     bool factorizeX,
     bool factorizeY,
-    ConvMatrix&& convMatrix,
     ConvFromSamples&& convFromSamples) {
     if (epsSamples.empty() || muSamples.empty()) {
         throw std::invalid_argument("2D tensor samples must not be empty");
@@ -1132,174 +1076,42 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
             "2D tensor sample sizes must equal sample_count_x * sample_count_y");
     }
 
-    Tensor3 epsUniform;
-    Tensor3 muUniformTensor;
-    if (tensorSamplesAreConstant(epsSamples, &epsUniform) &&
-        tensorSamplesAreConstant(muSamples, &muUniformTensor)) {
-        TensorFourierMatrices out;
-        fillUniformTensorBlocks(out.eps, epsUniform, retainedSize);
-        fillUniformTensorBlocks(out.mu, muUniformTensor, retainedSize);
-        fillLiQUniform(
-            out.liEpsQ, out.liEpsQZzInverse, epsUniform, retainedSize, "epsilon_zz");
-        fillLiQUniform(
-            out.liMuQ, out.liMuQZzInverse, muUniformTensor, retainedSize, "mu_zz");
-        return out;
-    }
-
-    std::vector<Complex> epsScalarSamples;
-    std::vector<Complex> muScalarSamples;
-    if (allScalarTensors(epsSamples, &epsScalarSamples) &&
-        allScalarTensors(muSamples, &muScalarSamples)) {
-        Complex muUniform{};
-        const bool hasUniformMu = scalarSamplesAreConstant(muScalarSamples, &muUniform);
-        const Matrix epsConv = convFromSamples(epsScalarSamples);
-        const bool epsDependsOnlyOnX =
-            scalarSamplesDependOnlyOnX(epsScalarSamples, sampleCountX, sampleCountY);
-        const bool epsDependsOnlyOnY =
-            scalarSamplesDependOnlyOnY(epsScalarSamples, sampleCountX, sampleCountY);
-        const bool epsXOnly =
-            factorizeX && epsDependsOnlyOnX && !epsDependsOnlyOnY;
-        const bool epsYOnly =
-            factorizeY && epsDependsOnlyOnY && !epsDependsOnlyOnX;
-        const bool epsPol2d =
-            factorizeX && factorizeY && !epsDependsOnlyOnX && !epsDependsOnlyOnY;
-        Matrix invEpsConv = epsConv;
-        if (epsXOnly || epsYOnly || epsPol2d) {
-            invEpsConv = convFromSamples(reciprocalSamples(epsScalarSamples, "epsilon"));
-        }
-        TensorFourierMatrices out;
-        fillIsotropicTensorBlocks(out.eps, epsConv, retainedSize);
-        if (epsPol2d) {
-            fillScalarPol2dBlocks(
-                out.liEpsQ,
-                out.liEpsQZzInverse,
-                epsConv,
-                invEpsConv,
-                epsScalarSamples,
-                sampleCountX,
-                sampleCountY,
-                coeffCountX,
-                coeffCountY,
-                retainedSize,
-                convMatrix);
-        } else {
-            fillScalarLi2dBlocks(
-                out.liEpsQ,
-                out.liEpsQZzInverse,
-                epsConv,
-                invEpsConv,
-                epsXOnly,
-                epsYOnly,
-                retainedSize);
-        }
-        if (hasUniformMu) {
-            const Matrix muIdentity = scalarIdentityMatrix(muUniform, retainedSize);
-            fillIsotropicTensorBlocks(out.mu, muIdentity, retainedSize);
-            fillIsotropicTensorBlocks(out.liMuQ, muIdentity, retainedSize);
-            out.liMuQZzInverse =
-                reciprocalScalarIdentityMatrix(muUniform, retainedSize, "mu_zz");
-        } else {
-            const Matrix muConv = convFromSamples(muScalarSamples);
-            fillIsotropicTensorBlocks(out.mu, muConv, retainedSize);
-            const bool muDependsOnlyOnX =
-                scalarSamplesDependOnlyOnX(muScalarSamples, sampleCountX, sampleCountY);
-            const bool muDependsOnlyOnY =
-                scalarSamplesDependOnlyOnY(muScalarSamples, sampleCountX, sampleCountY);
-            const bool muXOnly =
-                factorizeX && muDependsOnlyOnX && !muDependsOnlyOnY;
-            const bool muYOnly =
-                factorizeY && muDependsOnlyOnY && !muDependsOnlyOnX;
-            const bool muPol2d =
-                factorizeX && factorizeY && !muDependsOnlyOnX && !muDependsOnlyOnY;
-            Matrix invMuConv = muConv;
-            if (muXOnly || muYOnly || muPol2d) {
-                invMuConv = convFromSamples(reciprocalSamples(muScalarSamples, "mu"));
-            }
-            if (muPol2d) {
-                fillScalarPol2dBlocks(
-                    out.liMuQ,
-                    out.liMuQZzInverse,
-                    muConv,
-                    invMuConv,
-                    muScalarSamples,
-                    sampleCountX,
-                    sampleCountY,
-                    coeffCountX,
-                    coeffCountY,
-                    retainedSize,
-                    convMatrix);
-            } else {
-                fillScalarLi2dBlocks(
-                    out.liMuQ,
-                    out.liMuQZzInverse,
-                    muConv,
-                    invMuConv,
-                    muXOnly,
-                    muYOnly,
-                    retainedSize);
-            }
-        }
-        return out;
-    }
-
     TensorFourierMatrices out;
-    Tensor3 sampledMuUniform;
-    const bool hasUniformMu = tensorSamplesAreConstant(muSamples, &sampledMuUniform);
-    if (hasUniformMu) {
-        fillUniformTensorBlocks(out.mu, sampledMuUniform, retainedSize);
-        fillLiQUniform(
-            out.liMuQ, out.liMuQZzInverse, sampledMuUniform, retainedSize, "mu_zz");
-    }
-    for (std::size_t r = 0; r < 3; ++r) {
-        for (std::size_t c = 0; c < 3; ++c) {
-            out.eps[r][c] = convFromSamples(tensorComponentSamples(epsSamples, r, c));
-            if (!hasUniformMu) {
-                out.mu[r][c] = convFromSamples(tensorComponentSamples(muSamples, r, c));
-            }
-        }
-    }
-
-    auto epsConv = [&](Complex (*fn)(const Tensor3&)) {
-        return convFromSamples(tensorFunctionSamples(epsSamples, fn));
-    };
-    const bool epsXOnly =
-        factorizeX &&
-        tensorSamplesDependOnlyOnX(epsSamples, sampleCountX, sampleCountY) &&
-        !tensorSamplesDependOnlyOnY(epsSamples, sampleCountX, sampleCountY);
-    const bool epsYOnly =
-        factorizeY &&
-        tensorSamplesDependOnlyOnY(epsSamples, sampleCountX, sampleCountY) &&
-        !tensorSamplesDependOnlyOnX(epsSamples, sampleCountX, sampleCountY);
-    if (epsXOnly) {
-        fillLiEpsQFromConvolution(out, epsConv);
-    } else if (epsYOnly) {
-        fillYNormalLiEpsQFromConvolution(out, epsConv);
-    } else {
-        fillDirectLiQFromTensorBlocks(out.liEpsQ, out.liEpsQZzInverse, out.eps);
-    }
-    if (!hasUniformMu) {
-        auto muConv = [&](Complex (*fn)(const Tensor3&)) {
-            return convFromSamples(tensorFunctionSamples(muSamples, fn));
-        };
-        const bool muXOnly =
-            factorizeX &&
-            tensorSamplesDependOnlyOnX(muSamples, sampleCountX, sampleCountY) &&
-            !tensorSamplesDependOnlyOnY(muSamples, sampleCountX, sampleCountY);
-        const bool muYOnly =
-            factorizeY &&
-            tensorSamplesDependOnlyOnY(muSamples, sampleCountX, sampleCountY) &&
-            !tensorSamplesDependOnlyOnX(muSamples, sampleCountX, sampleCountY);
-        if (muXOnly) {
-            fillLiMuQFromConvolution(out, muConv);
-        } else if (muYOnly) {
-            fillYNormalLiMuQFromConvolution(out, muConv);
-        } else {
-            fillDirectLiQFromTensorBlocks(out.liMuQ, out.liMuQZzInverse, out.mu);
-        }
-    }
+    bool sequentialEpsilon = false;
+    bool sequentialMu = false;
+    fillSampledMaterialFactorization(
+        out.eps,
+        out.liEpsQ,
+        out.liEpsQZzInverse,
+        epsSamples,
+        sampleCountX,
+        sampleCountY,
+        retainedSize,
+        basis,
+        factorizeX,
+        factorizeY,
+        "epsilon",
+        "epsilon_zz",
+        convFromSamples,
+        &sequentialEpsilon);
+    fillSampledMaterialFactorization(
+        out.mu,
+        out.liMuQ,
+        out.liMuQZzInverse,
+        muSamples,
+        sampleCountX,
+        sampleCountY,
+        retainedSize,
+        basis,
+        factorizeX,
+        factorizeY,
+        "mu",
+        "mu_zz",
+        convFromSamples,
+        &sequentialMu);
+    out.metadata.sequentialLiFactorization2d = sequentialEpsilon || sequentialMu;
     return out;
 }
-
 std::size_t periodicIndex(int k, int size) {
     const int wrapped = ((k % size) + size) % size;
     return static_cast<std::size_t>(wrapped);
@@ -1778,90 +1590,104 @@ std::shared_ptr<const std::vector<std::size_t>> cachedBasisConvIndices(
 
 } // namespace
 
-void fillScalarPol2dFactorizationFromSamples(
-    std::array<std::array<Matrix, 3>, 3>& q,
-    Matrix& zzInverse,
-    const Matrix& directConv,
-    const Matrix& reciprocalConv,
-    const std::vector<Complex>& samples,
-    int sampleCountX,
-    int sampleCountY,
-    const HarmonicBasis& basis) {
-    const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
-    const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
-    fillScalarPol2dBlocks(
-        q,
-        zzInverse,
-        directConv,
-        reciprocalConv,
-        samples,
-        sampleCountX,
-        sampleCountY,
-        coeffCountX,
-        coeffCountY,
-        basis.size(),
-        [&](const std::vector<Complex>& coefficients) {
-            return convMatrix2d(
-                coefficients,
-                coeffCountX,
-                coeffCountY,
-                basis);
-        });
+FourierFormulation effectiveFourierFormulation(
+    const FourierConvergenceOptions& options) noexcept {
+    if (options.subpixelSmoothing) {
+        return FourierFormulation::Kottke;
+    }
+    if (!options.polarizationDecomposition) {
+        return FourierFormulation::Default;
+    }
+    switch (options.polarizationBasis) {
+    case PolarizationBasis::VectorField:
+        return FourierFormulation::PolBasisVL;
+    case PolarizationBasis::Normal:
+        return FourierFormulation::PolBasisNV;
+    case PolarizationBasis::Jones:
+        return FourierFormulation::PolBasisJones;
+    }
+    return FourierFormulation::Default;
 }
 
-void fillScalarPol2dFactorizationFromTangentSamples(
-    std::array<std::array<Matrix, 3>, 3>& q,
-    Matrix& zzInverse,
-    const Matrix& directConv,
-    const Matrix& reciprocalConv,
-    const std::vector<Real>& tangentX,
-    const std::vector<Real>& tangentY,
-    int sampleCountX,
-    int sampleCountY,
-    const HarmonicBasis& basis) {
-    const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
-    const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
-    const TangentProjectionSamples projection =
-        tangentProjectionFromVectorSamples(
-            tangentX,
-            tangentY,
-            sampleCountX,
-            sampleCountY);
-    fillScalarPol2dBlocksFromProjection(
-        q,
-        zzInverse,
-        directConv,
-        reciprocalConv,
-        projection,
-        sampleCountX,
-        sampleCountY,
-        coeffCountX,
-        coeffCountY,
-        basis.size(),
-        [&](const std::vector<Complex>& coefficients) {
-            std::vector<Complex> shifted = coefficients;
-            const int halfX = coeffCountX / 2;
-            const int halfY = coeffCountY / 2;
-            // The periodic 1-form solve reconstructs this vector field on grid
-            // vertices, while fourierCoeffsFromSamples2d interprets entries as
-            // cell-centred samples.  Remove that half-cell phase offset.  Keep
-            // the Fourier index orientation unchanged so the projector and the
-            // analytic material convolution transform with the same phase when
-            // the whole pattern is translated.
-            for (int qy = -halfY; qy <= halfY; ++qy) {
-                for (int p = -halfX; p <= halfX; ++p) {
-                    shifted[coeffIndex2d(p, qy, coeffCountX, coeffCountY)] *=
-                        std::exp(iu * pi *
-                            (static_cast<Real>(p) / sampleCountX +
-                             static_cast<Real>(qy) / sampleCountY));
-                }
-            }
-            return convMatrix2d(
-                shifted,
-                coeffCountX,
-                coeffCountY,
-                basis);
-        });
+void validateFourierConvergenceOptions(const FourierConvergenceOptions& options) {
+    if (options.resolution < 2 || options.resolution > 4096) {
+        throw std::invalid_argument("Fourier formulation resolution must be in [2, 4096]");
+    }
+    if (options.lanczosPower < 1 || options.lanczosPower > 64) {
+        throw std::invalid_argument("Lanczos smoothing power must be in [1, 64]");
+    }
+    if (!(options.lanczosWidth > Real{0.0}) ||
+        !std::isfinite(options.lanczosWidth)) {
+        throw std::invalid_argument("Lanczos smoothing width must be positive and finite");
+    }
+}
+
+Real lanczosSmoothingFactor(const HarmonicBasis& basis,
+                            int deltaOrderX,
+                            int deltaOrderY,
+                            Real periodXUm,
+                            Real periodYUm,
+                            const FourierConvergenceOptions& options) {
+    validateFourierConvergenceOptions(options);
+    if (!options.lanczosSmoothing ||
+        (deltaOrderX == 0 && deltaOrderY == 0)) {
+        return Real{1.0};
+    }
+    if (!(periodXUm > Real{0.0}) || !(periodYUm > Real{0.0}) ||
+        !std::isfinite(periodXUm) || !std::isfinite(periodYUm)) {
+        throw std::invalid_argument("Lanczos smoothing periods must be positive and finite");
+    }
+
+    const Real bx = Real{1.0} / periodXUm;
+    const Real by = Real{1.0} / periodYUm;
+    Real maximumRadius{};
+    for (const HarmonicIndex order : basis.orders) {
+        maximumRadius = std::max(
+            maximumRadius,
+            std::hypot(static_cast<Real>(order.m) * bx,
+                       static_cast<Real>(order.n) * by));
+    }
+    const Real primitive = std::min(bx, by);
+    const Real smoothingOrder =
+        (maximumRadius + primitive) * options.lanczosWidth;
+    const Real denominator = Real{2.0} * smoothingOrder + primitive;
+    const Real radius = std::hypot(
+        static_cast<Real>(deltaOrderX) * bx,
+        static_cast<Real>(deltaOrderY) * by);
+    const Real x = radius / denominator;
+    const Real argument = twoPi * x;
+    Real jinc = Real{1.0};
+    if (std::abs(argument) >= Real{1e-6}) {
+        jinc = Real{2.0} * std::cyl_bessel_j(Real{1.0}, argument) / argument;
+    } else {
+        const Real argument2 = argument * argument;
+        jinc = Real{1.0} - argument2 / Real{8.0} +
+            argument2 * argument2 / Real{192.0};
+    }
+    return std::pow(jinc, options.lanczosPower);
+}
+
+void applyLanczosSmoothing(Matrix& convolution,
+                           const HarmonicBasis& basis,
+                           Real periodXUm,
+                           Real periodYUm,
+                           const FourierConvergenceOptions& options) {
+    if (!options.lanczosSmoothing) {
+        return;
+    }
+    if (convolution.rows() != basis.size() ||
+        convolution.cols() != basis.size()) {
+        throw std::invalid_argument(
+            "Lanczos smoothing convolution size must match the harmonic basis");
+    }
+    for (std::size_t row = 0; row < basis.size(); ++row) {
+        for (std::size_t col = 0; col < basis.size(); ++col) {
+            const int dm = basis.orders[row].m - basis.orders[col].m;
+            const int dn = basis.orders[row].n - basis.orders[col].n;
+            convolution(row, col) *= lanczosSmoothingFactor(
+                basis, dm, dn, periodXUm, periodYUm, options);
+        }
+    }
 }
 
 bool fourierUsesFftw() {
@@ -2456,6 +2282,73 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     return out;
 }
 
+TensorFourierMatrices tensorFourierMatricesBinaryGrating(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
+    const HarmonicBasis& basis,
+    Real centerOffsetFraction,
+    Real periodXUm,
+    Real periodYUm,
+    const FourierConvergenceOptions& options) {
+    validateFourierConvergenceOptions(options);
+    TensorFourierMatrices out = tensorFourierMatricesBinaryGrating(
+        fillFactor,
+        epsRidge,
+        epsGroove,
+        muRidge,
+        muGroove,
+        basis,
+        centerOffsetFraction);
+
+    if (options.lanczosSmoothing) {
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t col = 0; col < 3; ++col) {
+                applyLanczosSmoothing(
+                    out.eps[row][col], basis, periodXUm, periodYUm, options);
+                applyLanczosSmoothing(
+                    out.mu[row][col], basis, periodXUm, periodYUm, options);
+            }
+        }
+
+        const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
+        const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
+        const auto smoothedConv = [&](const Tensor3& ridge,
+                                      const Tensor3& groove,
+                                      Complex (*component)(const Tensor3&)) {
+            const auto coeffs = lift1dCoeffsTo2d(
+                fourierCoeffsBinaryGrating(
+                    fillFactor,
+                    component(ridge),
+                    component(groove),
+                    coeffCountX,
+                    centerOffsetFraction),
+                coeffCountX,
+                coeffCountY);
+            Matrix convolution =
+                convMatrix2d(coeffs, coeffCountX, coeffCountY, basis);
+            applyLanczosSmoothing(
+                convolution, basis, periodXUm, periodYUm, options);
+            return convolution;
+        };
+        auto epsConv = [&](Complex (*component)(const Tensor3&)) {
+            return smoothedConv(epsRidge, epsGroove, component);
+        };
+        auto muConv = [&](Complex (*component)(const Tensor3&)) {
+            return smoothedConv(muRidge, muGroove, component);
+        };
+        fillLiEpsQFromConvolution(out, epsConv);
+        fillLiMuQFromConvolution(out, muConv);
+    }
+
+    out.metadata.formulation = effectiveFourierFormulation(options);
+    out.metadata.lanczosSmoothingApplied = options.lanczosSmoothing;
+    out.metadata.formulationResolution = options.resolution;
+    return out;
+}
+
 TensorFourierMatrices tensorFourierMatricesFromSamples2d(
     const std::vector<Tensor3>& epsSamples,
     const std::vector<Tensor3>& muSamples,
@@ -2465,19 +2358,19 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
     int Ny) {
     const int coeffCountX = convolutionCoeffCount(Nx);
     const int coeffCountY = convolutionCoeffCount(Ny);
+    const HarmonicBasis basis = makeHarmonicBasisOrders(
+        halfOrder(Nx),
+        halfOrder(Ny),
+        LatticeTruncation::Parallelogramic);
     return tensorFourierMatricesFromSamples2dImpl(
         epsSamples,
         muSamples,
         sampleCountX,
         sampleCountY,
-        coeffCountX,
-        coeffCountY,
         checkedGridSize(Nx, Ny, "2D harmonic"),
+        basis,
         Nx > 1,
         Ny > 1,
-        [&](const std::vector<Complex>& coeffs) {
-            return convMatrix2d(coeffs, coeffCountX, coeffCountY, Nx, Ny);
-        },
         [&](const std::vector<Complex>& samples) {
             return convMatrix2d(
                 fourierCoeffsFromSamples2d(
@@ -2506,14 +2399,10 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
         muSamples,
         sampleCountX,
         sampleCountY,
-        coeffCountX,
-        coeffCountY,
         basis.size(),
+        basis,
         basis.orderX > 0,
         basis.orderY > 0,
-        [&](const std::vector<Complex>& coeffs) {
-            return convMatrix2d(coeffs, coeffCountX, coeffCountY, basis);
-        },
         [&](const std::vector<Complex>& samples) {
             return convMatrix2d(
                 fourierCoeffsFromSamples2d(
@@ -2564,14 +2453,10 @@ TensorFourierMatrices tensorFourierMatricesFromIndexedSamples2d(
         expandIndexedTensors(muByMaterial, sampleMaterialIndices),
         sampleCountX,
         sampleCountY,
-        coeffCountX,
-        coeffCountY,
         basis.size(),
+        basis,
         basis.orderX > 0,
         basis.orderY > 0,
-        [&](const std::vector<Complex>& coeffs) {
-            return convMatrix2d(coeffs, coeffCountX, coeffCountY, basis);
-        },
         [&](const std::vector<Complex>& samples) {
             return convMatrix2d(
                 coeffBuilder(samples),

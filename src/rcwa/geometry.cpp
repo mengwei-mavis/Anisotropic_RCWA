@@ -512,6 +512,14 @@ TensorFourierMatrices tensorPeriodicMatrices2d(const PeriodicLayer2D& layer,
         throw std::invalid_argument(
             "2D periodic layer cells size must equal sample_count_x * sample_count_y");
     }
+    if (layer.fourierOptions.polarizationDecomposition ||
+        layer.fourierOptions.subpixelSmoothing ||
+        layer.fourierOptions.lanczosSmoothing) {
+        throw std::invalid_argument(
+            "advanced Fourier convergence options require PatternedLayer2D boundary "
+            "geometry (or an analytic GratingLayer); raw PeriodicLayer2D cells do not "
+            "contain the subpixel interface geometry needed by these formulations");
+    }
 
     std::vector<Tensor3> epsSamples(layer.cells.size());
     std::vector<Tensor3> muSamples(layer.cells.size());
@@ -526,6 +534,64 @@ TensorFourierMatrices tensorPeriodicMatrices2d(const PeriodicLayer2D& layer,
         layer.sampleCountX,
         layer.sampleCountY,
         basis);
+}
+
+bool tensorExactlyEqual(const Tensor3& a, const Tensor3& b) {
+    return a.v == b.v;
+}
+
+using UniformTensorPair = std::pair<Tensor3, Tensor3>;
+
+std::optional<UniformTensorPair> exactUniformTensors(
+    const GratingLayer& layer,
+    Real wavelengthUm) {
+    validateGratingLayer(layer);
+    const auto [ridgeEps, ridgeMu] = layer.materialRidge.tensors(wavelengthUm);
+    const auto [grooveEps, grooveMu] = layer.materialGroove.tensors(wavelengthUm);
+    if (layer.fillFactor == Real{0.0} ||
+        (tensorExactlyEqual(ridgeEps, grooveEps) &&
+         tensorExactlyEqual(ridgeMu, grooveMu))) {
+        return UniformTensorPair{grooveEps, grooveMu};
+    }
+    if (layer.fillFactor == Real{1.0}) {
+        return UniformTensorPair{ridgeEps, ridgeMu};
+    }
+    return std::nullopt;
+}
+
+std::optional<UniformTensorPair> exactUniformTensors(
+    const PeriodicLayer2D& layer,
+    Real wavelengthUm) {
+    validatePeriodicLayer2d(layer);
+    if (layer.cells.empty()) {
+        return std::nullopt;
+    }
+    const auto first = layer.cells.front().tensors(wavelengthUm);
+    for (std::size_t i = 1; i < layer.cells.size(); ++i) {
+        const auto current = layer.cells[i].tensors(wavelengthUm);
+        if (!tensorExactlyEqual(first.first, current.first) ||
+            !tensorExactlyEqual(first.second, current.second)) {
+            return std::nullopt;
+        }
+    }
+    return UniformTensorPair{first.first, first.second};
+}
+
+std::optional<UniformTensorPair> exactUniformTensors(
+    const PatternedLayer2D& layer,
+    Real wavelengthUm) {
+    validateThickness(layer.thicknessUm, "patterned layer");
+    requirePositive(layer.periodXUm, "patterned layer period_x");
+    requirePositive(layer.periodYUm, "patterned layer period_y");
+    const auto background = layer.background.tensors(wavelengthUm);
+    for (const auto& region : layer.regions) {
+        const auto regionTensors = region.material.tensors(wavelengthUm);
+        if (!tensorExactlyEqual(background.first, regionTensors.first) ||
+            !tensorExactlyEqual(background.second, regionTensors.second)) {
+            return std::nullopt;
+        }
+    }
+    return UniformTensorPair{background.first, background.second};
 }
 
 LayerModes modesForMaterial(const Material& mat,
@@ -563,7 +629,15 @@ LayerModes computeGratingLayerModes(const GratingLayer& layer,
                                        const Matrix& Ky,
                                        const HarmonicBasis& basis,
                                        Real wavelengthUm) {
-    validateGratingLayer(layer);
+    if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            Kx,
+            Ky,
+            layer.thicknessUm,
+            wavelengthUm);
+    }
     const auto [epsRidge, muRidge] = layer.materialRidge.tensors(wavelengthUm);
     const auto [epsGroove, muGroove] = layer.materialGroove.tensors(wavelengthUm);
     TensorFourierMatrices tensors = tensorFourierMatricesBinaryGrating(
@@ -573,7 +647,10 @@ LayerModes computeGratingLayerModes(const GratingLayer& layer,
         muRidge,
         muGroove,
         basis,
-        layer.ridgeOffsetUm / layer.periodUm);
+        layer.ridgeOffsetUm / layer.periodUm,
+        layer.periodUm,
+        layer.periodYUm,
+        layer.fourierOptions);
     annotateTensorFourierMetadata(tensors, basis.size());
     return computePeriodicModes(tensors, Kx, Ky, layer.thicknessUm, wavelengthUm);
 }
@@ -583,7 +660,15 @@ LayerModes computePeriodicLayerModes(const PeriodicLayer2D& layer,
                                         const Matrix& Ky,
                                         const HarmonicBasis& basis,
                                         Real wavelengthUm) {
-    validatePeriodicLayer2d(layer);
+    if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            Kx,
+            Ky,
+            layer.thicknessUm,
+            wavelengthUm);
+    }
     validatePeriodicSampling(layer, basis);
     auto tensors = tensorPeriodicMatrices2d(layer, basis, wavelengthUm);
     annotateTensorFourierMetadata(tensors, basis.size());
@@ -595,6 +680,15 @@ LayerModes computePatternedLayerModes(const PatternedLayer2D& layer,
                                          const Matrix& Ky,
                                          const HarmonicBasis& basis,
                                          Real wavelengthUm) {
+    if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            Kx,
+            Ky,
+            layer.thicknessUm,
+            wavelengthUm);
+    }
     auto tensors =
         tensorFourierMatricesPatternedLayer2d(layer, basis, wavelengthUm);
     annotateTensorFourierMetadata(tensors, basis.size());
@@ -605,6 +699,65 @@ void validatePrecomputedPeriodicLayer2d(const PrecomputedPeriodicLayer2D& layer)
     validateThickness(layer.thicknessUm, "precomputed 2D periodic layer");
     requirePositive(layer.periodXUm, "precomputed 2D layer period_x");
     requirePositive(layer.periodYUm, "precomputed 2D layer period_y");
+}
+
+bool exactScalarIdentityValue(const Matrix& matrix, Complex& value) {
+    if (matrix.rows() == 0 || matrix.rows() != matrix.cols()) {
+        return false;
+    }
+    value = matrix(0, 0);
+    for (std::size_t row = 0; row < matrix.rows(); ++row) {
+        for (std::size_t column = 0; column < matrix.cols(); ++column) {
+            const Complex expected = row == column ? value : Complex{};
+            if (matrix(row, column) != expected) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+std::optional<UniformTensorPair> exactUniformTensors(
+    const PrecomputedPeriodicLayer2D& layer) {
+    validatePrecomputedPeriodicLayer2d(layer);
+    Tensor3 eps;
+    Tensor3 mu;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            Complex epsValue{};
+            Complex muValue{};
+            Complex factorizedEpsValue{};
+            Complex factorizedMuValue{};
+            if (!exactScalarIdentityValue(
+                    layer.tensors.eps[row][column], epsValue) ||
+                !exactScalarIdentityValue(
+                    layer.tensors.mu[row][column], muValue) ||
+                !exactScalarIdentityValue(
+                    layer.tensors.liEpsQ[row][column], factorizedEpsValue) ||
+                !exactScalarIdentityValue(
+                    layer.tensors.liMuQ[row][column], factorizedMuValue) ||
+                factorizedEpsValue != epsValue ||
+                factorizedMuValue != muValue) {
+                return std::nullopt;
+            }
+            eps(row, column) = epsValue;
+            mu(row, column) = muValue;
+        }
+    }
+    if (eps(2, 2) == Complex{} || mu(2, 2) == Complex{}) {
+        return std::nullopt;
+    }
+    Complex epsZzInverse{};
+    Complex muZzInverse{};
+    if (!exactScalarIdentityValue(
+            layer.tensors.liEpsQZzInverse, epsZzInverse) ||
+        !exactScalarIdentityValue(
+            layer.tensors.liMuQZzInverse, muZzInverse) ||
+        epsZzInverse != Complex{1.0, 0.0} / eps(2, 2) ||
+        muZzInverse != Complex{1.0, 0.0} / mu(2, 2)) {
+        return std::nullopt;
+    }
+    return UniformTensorPair{eps, mu};
 }
 
 std::shared_ptr<const TensorFourierMatrices> makeCachedTensorMatrices(
@@ -632,6 +785,12 @@ TensorFourierMatrices tensorMatricesForLayer(const UniformLayer& layer,
 TensorFourierMatrices tensorMatricesForLayer(const GratingLayer& layer,
                                                 const HarmonicBasis& basis,
                                                 Real wavelengthUm) {
+    if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
+        return tensorFourierMatricesUniform(
+            uniform->first,
+            uniform->second,
+            basis);
+    }
     const auto [epsRidge, muRidge] = layer.materialRidge.tensors(wavelengthUm);
     const auto [epsGroove, muGroove] = layer.materialGroove.tensors(wavelengthUm);
     return tensorFourierMatricesBinaryGrating(
@@ -641,12 +800,21 @@ TensorFourierMatrices tensorMatricesForLayer(const GratingLayer& layer,
         muRidge,
         muGroove,
         basis,
-        layer.ridgeOffsetUm / layer.periodUm);
+        layer.ridgeOffsetUm / layer.periodUm,
+        layer.periodUm,
+        layer.periodYUm,
+        layer.fourierOptions);
 }
 
 TensorFourierMatrices tensorMatricesForLayer(const PeriodicLayer2D& layer,
                                                 const HarmonicBasis& basis,
                                                 Real wavelengthUm) {
+    if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
+        return tensorFourierMatricesUniform(
+            uniform->first,
+            uniform->second,
+            basis);
+    }
     validatePeriodicSampling(layer, basis);
     return tensorPeriodicMatrices2d(layer, basis, wavelengthUm);
 }
@@ -654,6 +822,12 @@ TensorFourierMatrices tensorMatricesForLayer(const PeriodicLayer2D& layer,
 TensorFourierMatrices tensorMatricesForLayer(const PatternedLayer2D& layer,
                                                 const HarmonicBasis& basis,
                                                 Real wavelengthUm) {
+    if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
+        return tensorFourierMatricesUniform(
+            uniform->first,
+            uniform->second,
+            basis);
+    }
     return tensorFourierMatricesPatternedLayer2d(layer, basis, wavelengthUm);
 }
 
@@ -709,6 +883,9 @@ std::shared_ptr<const TensorFourierMatrices> periodicTensorCacheForLayer(
     const HarmonicBasis& basis,
     Real wavelengthUm) {
     validateGratingLayer(layer);
+    if (exactUniformTensors(layer, wavelengthUm)) {
+        return {};
+    }
     return makeCachedTensorMatrices(
         tensorMatricesForLayer(layer, basis, wavelengthUm),
         basis);
@@ -718,6 +895,9 @@ std::shared_ptr<const TensorFourierMatrices> periodicTensorCacheForLayer(
     const PeriodicLayer2D& layer,
     const HarmonicBasis& basis,
     Real wavelengthUm) {
+    if (exactUniformTensors(layer, wavelengthUm)) {
+        return {};
+    }
     return makeCachedTensorMatrices(
         tensorPeriodicMatrices2d(layer, basis, wavelengthUm),
         basis);
@@ -727,6 +907,9 @@ std::shared_ptr<const TensorFourierMatrices> periodicTensorCacheForLayer(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
     Real wavelengthUm) {
+    if (exactUniformTensors(layer, wavelengthUm)) {
+        return {};
+    }
     return makeCachedTensorMatrices(
         tensorFourierMatricesPatternedLayer2d(layer, basis, wavelengthUm),
         basis);
@@ -738,6 +921,9 @@ std::shared_ptr<const TensorFourierMatrices> periodicTensorCacheForLayer(
     Real) {
     const auto& precomputed = requirePrecomputedLayer(layer);
     validatePrecomputedPeriodicLayer2d(precomputed);
+    if (exactUniformTensors(precomputed)) {
+        return {};
+    }
     if (!precomputed.tensors.metadata.valid ||
         precomputed.tensors.metadata.harmonicCount != basis.size()) {
         return makeCachedTensorMatrices(precomputed.tensors, basis);
@@ -761,6 +947,15 @@ LayerModes computePrecomputedPeriodicLayerModes(const PrecomputedPeriodicLayer2D
                                                     const Matrix& Ky,
                                                     Real wavelengthUm) {
     validatePrecomputedPeriodicLayer2d(layer);
+    if (const auto uniform = exactUniformTensors(layer)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            Kx,
+            Ky,
+            layer.thicknessUm,
+            wavelengthUm);
+    }
     return computePeriodicModes(layer.tensors, Kx, Ky, layer.thicknessUm, wavelengthUm);
 }
 
@@ -796,6 +991,15 @@ LayerModes computeLayerModes(const UniformLayer& layer, const LayerModeContext& 
 }
 
 LayerModes computeLayerModes(const GratingLayer& layer, const LayerModeContext& context) {
+    if (const auto uniform = exactUniformTensors(layer, context.wavelengthUm)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            context.Kx,
+            context.Ky,
+            layer.thicknessUm,
+            context.wavelengthUm);
+    }
     return computePeriodicOrCachedModes(layer, context, [&] {
         return computeGratingLayerModes(
             layer, context.Kx, context.Ky, context.basis, context.wavelengthUm);
@@ -803,6 +1007,15 @@ LayerModes computeLayerModes(const GratingLayer& layer, const LayerModeContext& 
 }
 
 LayerModes computeLayerModes(const PeriodicLayer2D& layer, const LayerModeContext& context) {
+    if (const auto uniform = exactUniformTensors(layer, context.wavelengthUm)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            context.Kx,
+            context.Ky,
+            layer.thicknessUm,
+            context.wavelengthUm);
+    }
     return computePeriodicOrCachedModes(layer, context, [&] {
         return computePeriodicLayerModes(
             layer, context.Kx, context.Ky, context.basis, context.wavelengthUm);
@@ -810,6 +1023,15 @@ LayerModes computeLayerModes(const PeriodicLayer2D& layer, const LayerModeContex
 }
 
 LayerModes computeLayerModes(const PatternedLayer2D& layer, const LayerModeContext& context) {
+    if (const auto uniform = exactUniformTensors(layer, context.wavelengthUm)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            context.Kx,
+            context.Ky,
+            layer.thicknessUm,
+            context.wavelengthUm);
+    }
     return computePeriodicOrCachedModes(layer, context, [&] {
         return computePatternedLayerModes(
             layer, context.Kx, context.Ky, context.basis, context.wavelengthUm);
@@ -818,9 +1040,19 @@ LayerModes computeLayerModes(const PatternedLayer2D& layer, const LayerModeConte
 
 LayerModes computeLayerModes(const PrecomputedPeriodicLayer2DPtr& layer,
                                const LayerModeContext& context) {
+    const auto& precomputed = requirePrecomputedLayer(layer);
+    if (const auto uniform = exactUniformTensors(precomputed)) {
+        return computeUniformModes(
+            uniform->first,
+            uniform->second,
+            context.Kx,
+            context.Ky,
+            precomputed.thicknessUm,
+            context.wavelengthUm);
+    }
     return computePeriodicOrCachedModes(layer, context, [&] {
         return computePrecomputedPeriodicLayerModes(
-            requirePrecomputedLayer(layer),
+            precomputed,
             context.Kx,
             context.Ky,
             context.wavelengthUm);
@@ -870,15 +1102,6 @@ LocatedDepth locateDepthInFiniteStack(const std::vector<Real>& thicknesses, Real
 
 namespace {
 
-bool stackHasPeriodicLayers(const std::vector<LayerSpec>& layers) {
-    for (const auto& layer : layers) {
-        if (latticeView(layer).has_value()) {
-            return true;
-        }
-    }
-    return false;
-}
-
 template <typename Materials>
 bool materialsAreStatic(const Materials& materials) {
     for (const auto& material : materials) {
@@ -924,15 +1147,6 @@ bool layerTensorsStatic(const LayerSpec& layer) {
     }, layer);
 }
 
-bool stackHasDynamicPeriodicLayers(const std::vector<LayerSpec>& layers) {
-    for (const auto& layer : layers) {
-        if (latticeView(layer).has_value() && !layerTensorsStatic(layer)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool layerHasDispersiveMaterial(const UniformLayer& layer) {
     return layer.material.isDispersive();
 }
@@ -959,17 +1173,6 @@ bool layerHasDispersiveMaterial(const PatternedLayer2D& layer) {
 }
 
 bool layerHasDispersiveMaterial(const PrecomputedPeriodicLayer2DPtr&) {
-    return false;
-}
-
-bool stackHasDispersiveMaterials(const std::vector<LayerSpec>& layers) {
-    for (const auto& layer : layers) {
-        if (std::visit([](const auto& concreteLayer) {
-                return layerHasDispersiveMaterial(concreteLayer);
-            }, layer)) {
-            return true;
-        }
-    }
     return false;
 }
 
@@ -1045,18 +1248,37 @@ StackBuilder::StackBuilder(int harmonicCount,
           orderY,
           harmonicCountMode,
           truncation,
-          layers)) {}
-
-bool StackBuilder::hasPeriodicLayers() const {
-    return stackHasPeriodicLayers(mLayers);
+          layers)) {
+    mPeriodicTensorPolicies.reserve(mLayers.size());
+    for (const LayerSpec& layer : mLayers) {
+        if (!latticeView(layer).has_value()) {
+            mPeriodicTensorPolicies.push_back(PeriodicTensorPolicy::None);
+        } else if (layerTensorsStatic(layer)) {
+            mPeriodicTensorPolicies.push_back(PeriodicTensorPolicy::Static);
+            mHasPeriodicLayers = true;
+        } else {
+            mPeriodicTensorPolicies.push_back(PeriodicTensorPolicy::Dynamic);
+            mHasPeriodicLayers = true;
+            mHasDynamicPeriodicLayers = true;
+        }
+        mHasDispersiveMaterials = mHasDispersiveMaterials || std::visit(
+            [](const auto& concreteLayer) {
+                return layerHasDispersiveMaterial(concreteLayer);
+            },
+            layer);
+    }
 }
 
-bool StackBuilder::hasDynamicPeriodicLayers() const {
-    return stackHasDynamicPeriodicLayers(mLayers);
+bool StackBuilder::hasPeriodicLayers() const noexcept {
+    return mHasPeriodicLayers;
 }
 
-bool StackBuilder::hasDispersiveMaterials() const {
-    return stackHasDispersiveMaterials(mLayers);
+bool StackBuilder::hasDynamicPeriodicLayers() const noexcept {
+    return mHasDynamicPeriodicLayers;
+}
+
+bool StackBuilder::hasDispersiveMaterials() const noexcept {
+    return mHasDispersiveMaterials;
 }
 
 PeriodicTensorCache StackBuilder::makePeriodicTensorCache(Real wavelengthUm) const {
@@ -1078,6 +1300,10 @@ PeriodicTensorCache StackBuilder::makePeriodicTensorCache(
             cache.push_back(staticCache->at(layerIndex));
             continue;
         }
+        if (mPeriodicTensorPolicies[layerIndex] == PeriodicTensorPolicy::None) {
+            cache.emplace_back();
+            continue;
+        }
         cache.push_back(
             periodicTensorCacheForLayer(mLayers[layerIndex], mGeometry.basis, wavelengthUm));
     }
@@ -1088,10 +1314,14 @@ PeriodicTensorCache StackBuilder::makeStaticPeriodicCache(
     Real referenceWavelengthUm) const {
     PeriodicTensorCache cache;
     cache.reserve(mLayers.size());
-    for (const auto& layer : mLayers) {
-        cache.push_back(layerTensorsStatic(layer)
-            ? periodicTensorCacheForLayer(layer, mGeometry.basis, referenceWavelengthUm)
-            : std::shared_ptr<const TensorFourierMatrices>{});
+    for (std::size_t layerIndex = 0; layerIndex < mLayers.size(); ++layerIndex) {
+        cache.push_back(
+            mPeriodicTensorPolicies[layerIndex] == PeriodicTensorPolicy::Static
+                ? periodicTensorCacheForLayer(
+                    mLayers[layerIndex],
+                    mGeometry.basis,
+                    referenceWavelengthUm)
+                : std::shared_ptr<const TensorFourierMatrices>{});
     }
     return hasCacheEntries(cache) ? cache : PeriodicTensorCache{};
 }

@@ -538,18 +538,75 @@ lapack_int lapackGeevWork(lapack_int n,
 #endif
 }
 
+lapack_int lapackRealGeevWork(lapack_int n,
+                              Real* a,
+                              Real* realValues,
+                              Real* imagValues,
+                              Real* vectors,
+                              Real* work,
+                              lapack_int lwork) {
+#ifdef RCWA_SINGLE_PRECISION
+    return LAPACKE_sgeev_work(
+        LAPACK_COL_MAJOR,
+        'N',
+        'V',
+        n,
+        a,
+        n,
+        realValues,
+        imagValues,
+        nullptr,
+        n,
+        vectors,
+        n,
+        work,
+        lwork);
+#else
+    return LAPACKE_dgeev_work(
+        LAPACK_COL_MAJOR,
+        'N',
+        'V',
+        n,
+        a,
+        n,
+        realValues,
+        imagValues,
+        nullptr,
+        n,
+        vectors,
+        n,
+        work,
+        lwork);
+#endif
+}
+
 void copyToColMajorLapack(const Matrix& source,
                            std::vector<LapackComplex>& destination) {
     const std::size_t rows = source.rows();
     const std::size_t cols = source.cols();
     destination.resize(rows * cols);
     const auto& src = source.data();
-    for (std::size_t c = 0; c < cols; ++c) {
-        const std::size_t dstBase = c * rows;
-        for (std::size_t r = 0; r < rows; ++r) {
-            const Complex z = src[r * cols + c];
-            destination[dstBase + r] =
-                makeLapackComplex(std::real(z), std::imag(z));
+    // LAPACK is called in column-major mode to avoid the allocation and
+    // transpose performed by LAPACKE's row-major wrappers.  Tile our explicit
+    // transpose so both the row-major source and column-major destination stay
+    // resident in cache for the whole block.
+    constexpr std::size_t tileSize = 32;
+    for (std::size_t r0 = 0; r0 < rows; r0 += tileSize) {
+        const std::size_t rEnd = std::min(rows, r0 + tileSize);
+        for (std::size_t c0 = 0; c0 < cols; c0 += tileSize) {
+            const std::size_t cEnd = std::min(cols, c0 + tileSize);
+            for (std::size_t r = r0; r < rEnd; ++r) {
+                const std::size_t srcBase = r * cols;
+                for (std::size_t c = c0; c < cEnd; ++c) {
+                    const Complex z = src[srcBase + c];
+#ifdef RCWA_HAS_MKL
+                    destination[c * rows + r] = z;
+#else
+                    destination[c * rows + r] =
+                        makeLapackComplex(std::real(z), std::imag(z));
+#endif
+                }
+            }
         }
     }
 }
@@ -559,10 +616,23 @@ Matrix fromColMajorLapack(const std::vector<LapackComplex>& data,
                            std::size_t cols) {
     Matrix out(rows, cols);
     auto& dst = out.data();
-    for (std::size_t c = 0; c < cols; ++c) {
-        for (std::size_t r = 0; r < rows; ++r) {
-            const auto z = data[c * rows + r];
-            dst[r * cols + c] = Complex{lapackReal(z), lapackImag(z)};
+    constexpr std::size_t tileSize = 32;
+    for (std::size_t r0 = 0; r0 < rows; r0 += tileSize) {
+        const std::size_t rEnd = std::min(rows, r0 + tileSize);
+        for (std::size_t c0 = 0; c0 < cols; c0 += tileSize) {
+            const std::size_t cEnd = std::min(cols, c0 + tileSize);
+            for (std::size_t r = r0; r < rEnd; ++r) {
+                const std::size_t dstBase = r * cols;
+                for (std::size_t c = c0; c < cEnd; ++c) {
+                    const auto z = data[c * rows + r];
+#ifdef RCWA_HAS_MKL
+                    dst[dstBase + c] = z;
+#else
+                    dst[dstBase + c] =
+                        Complex{lapackReal(z), lapackImag(z)};
+#endif
+                }
+            }
         }
     }
     return out;
@@ -604,8 +674,18 @@ struct EigenWorkspace {
     std::vector<std::pair<lapack_int, lapack_int>> optimalWorkSizes;
 };
 
+struct RealEigenWorkspace {
+    std::vector<Real> a;
+    std::vector<Real> realValues;
+    std::vector<Real> imagValues;
+    std::vector<Real> vectors;
+    std::vector<Real> work;
+    std::vector<std::pair<lapack_int, lapack_int>> optimalWorkSizes;
+};
+
 thread_local LinearSolveWorkspace linearSolveWorkspace;
 thread_local EigenWorkspace eigenWorkspace;
+thread_local RealEigenWorkspace realEigenWorkspace;
 
 lapack_int optimalGeevWorkSize(EigenWorkspace& workspace,
                                 lapack_int n,
@@ -638,6 +718,129 @@ lapack_int optimalGeevWorkSize(EigenWorkspace& workspace,
         lapackReal(query)));
     workspace.optimalWorkSizes.emplace_back(n, requested);
     return requested;
+}
+
+lapack_int optimalRealGeevWorkSize(RealEigenWorkspace& workspace,
+                                   lapack_int n,
+                                   Real* a,
+                                   Real* realValues,
+                                   Real* imagValues,
+                                   Real* vectors) {
+    for (const auto& [cachedN, cachedSize] : workspace.optimalWorkSizes) {
+        if (cachedN == n) {
+            return cachedSize;
+        }
+    }
+
+    Real query{};
+    const lapack_int info = lapackRealGeevWork(
+        n,
+        a,
+        realValues,
+        imagValues,
+        vectors,
+        &query,
+        -1);
+    if (info != 0) {
+        throw std::runtime_error("LAPACKE real geev workspace query failed");
+    }
+    const auto requested = static_cast<lapack_int>(std::max<Real>(
+        Real{4} * static_cast<Real>(n),
+        query));
+    workspace.optimalWorkSizes.emplace_back(n, requested);
+    return requested;
+}
+
+bool matrixIsExactlyReal(const Matrix& matrix) {
+    return std::all_of(
+        matrix.data().begin(),
+        matrix.data().end(),
+        [](Complex value) { return std::imag(value) == Real{0}; });
+}
+
+Eigensystem realEig(const Matrix& A) {
+    const std::size_t size = A.rows();
+    const auto n = static_cast<lapack_int>(size);
+    auto& workspace = realEigenWorkspace;
+    workspace.a.resize(size * size);
+    const auto& source = A.data();
+    constexpr std::size_t tileSize = 32;
+    for (std::size_t r0 = 0; r0 < size; r0 += tileSize) {
+        const std::size_t rEnd = std::min(size, r0 + tileSize);
+        for (std::size_t c0 = 0; c0 < size; c0 += tileSize) {
+            const std::size_t cEnd = std::min(size, c0 + tileSize);
+            for (std::size_t r = r0; r < rEnd; ++r) {
+                const std::size_t sourceBase = r * size;
+                for (std::size_t c = c0; c < cEnd; ++c) {
+                    workspace.a[c * size + r] = std::real(source[sourceBase + c]);
+                }
+            }
+        }
+    }
+    workspace.realValues.resize(size);
+    workspace.imagValues.resize(size);
+    workspace.vectors.resize(size * size);
+    const lapack_int lwork = optimalRealGeevWorkSize(
+        workspace,
+        n,
+        workspace.a.data(),
+        workspace.realValues.data(),
+        workspace.imagValues.data(),
+        workspace.vectors.data());
+    workspace.work.resize(static_cast<std::size_t>(lwork));
+    const lapack_int info = lapackRealGeevWork(
+        n,
+        workspace.a.data(),
+        workspace.realValues.data(),
+        workspace.imagValues.data(),
+        workspace.vectors.data(),
+        workspace.work.data(),
+        lwork);
+    if (info < 0) {
+        throw std::runtime_error("LAPACKE real geev received an invalid argument");
+    }
+    if (info > 0) {
+        throw std::runtime_error("real eigenvalue decomposition failed to converge");
+    }
+
+    Eigensystem out;
+    out.values.resize(size);
+    out.vectors = Matrix(size, size);
+    auto& vectors = out.vectors.data();
+    std::size_t column = 0;
+    while (column < size) {
+        const Real imag = workspace.imagValues[column];
+        out.values[column] = {workspace.realValues[column], imag};
+        if (imag == Real{0}) {
+            for (std::size_t row = 0; row < size; ++row) {
+                vectors[row * size + column] = {
+                    workspace.vectors[column * size + row],
+                    Real{0}};
+            }
+            ++column;
+            continue;
+        }
+        if (!(imag > Real{0}) || column + 1 >= size ||
+            workspace.imagValues[column + 1] != -imag) {
+            throw std::runtime_error(
+                "real eigenvalue decomposition returned a malformed conjugate pair");
+        }
+        out.values[column + 1] = {
+            workspace.realValues[column + 1],
+            workspace.imagValues[column + 1]};
+        for (std::size_t row = 0; row < size; ++row) {
+            const Real realPart = workspace.vectors[column * size + row];
+            const Real imagPart = workspace.vectors[(column + 1) * size + row];
+            vectors[row * size + column] = {realPart, imagPart};
+            vectors[row * size + column + 1] = {realPart, -imagPart};
+        }
+        column += 2;
+    }
+    if (!allFinite(out.vectors)) {
+        throw std::runtime_error(
+            "real eigenvalue decomposition produced non-finite vectors");
+    }
+    return out;
 }
 
 std::optional<Matrix> solveLinearImpl(const Matrix& A,
@@ -751,8 +954,14 @@ Eigensystem eig(const Matrix& A) {
     if (A.rows() != A.cols()) {
         throw std::invalid_argument("eig expects a square matrix");
     }
+    if (A.rows() == 0) {
+        return {};
+    }
     if (A.rows() > static_cast<std::size_t>(std::numeric_limits<lapack_int>::max())) {
         throw std::invalid_argument("matrix dimensions exceed LAPACK integer range");
+    }
+    if (matrixIsExactlyReal(A)) {
+        return realEig(A);
     }
 
     const auto n = static_cast<lapack_int>(A.rows());

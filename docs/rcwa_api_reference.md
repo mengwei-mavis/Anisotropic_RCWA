@@ -334,19 +334,74 @@ Configuration methods can be called after construction:
 | `SetHarmonics(Harmonics)` | Switches to count-based harmonic selection. |
 | `SetHarmonicOrders(OrderX, OrderY)` | Switches to explicit order limits. |
 | `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | Overrides the sampled Fourier grid for one patterned layer. |
+| `SetFourierFormulation(Formulation)` | Selects `Default`, `PolBasisVL`, `PolBasisNV`, `PolBasisJones`, or `Kottke`. |
+| `SetFourierOptions(Formulation, LanczosSmoothing, LanczosPower, LanczosWidth, Resolution)` | Sets the formulation and smoothing controls atomically. |
+| `GetFourierOptions()` | Returns the active formulation, basis, smoothing, and grid controls. |
 
 When a 2D pattern falls back to sampling, the default grid is conservative: at least
-`max(8 * order_x + 1, 8 * order_y + 1, 65)`. Scalar patterns that retain both
-x and y harmonics, and tensor-material boundaries, use the higher default
-`max(16 * max(order_x, order_y) + 1, 129)` so the Pol/NVF or tensor route has
-enough interface samples. Explicit `SetLayerSampleGrid` values take precedence
-only for sampled fallback routes; analytic Fourier routes ignore the sample grid.
+`max(8 * order_x + 1, 8 * order_y + 1, 65)`. Tensor-material boundaries use
+the higher default `max(16 * max(order_x, order_y) + 1, 129)`. Explicit
+`SetLayerSampleGrid` values take precedence only for sampled fallback routes;
+analytic Fourier routes ignore the sample grid.
 
 Fourier factorization is selected in the backend from the retained harmonic
-basis and material tensors. The Python-facing setup still asks for
+basis, layer geometry, and material tensors, never from incident polarization.
+The Python-facing setup still asks for
 `Harmonics=N` or `Orders=(Nx, Ny)`; non-magnetic scalar patterned layers keep a
 uniform `mu` factorization block internally instead of rebuilding redundant
 `mu` Fourier matrices.
+
+### S4-compatible convergence formulations
+
+The advanced Fourier formulations are opt-in; `Default` preserves the existing
+analytic Fourier/Li behavior. A compact setup is:
+
+```python
+sim.SetFourierOptions(
+    Formulation="PolBasisNV",
+    LanczosSmoothing=True,
+    LanczosPower=1,
+    LanczosWidth=1.0,
+    Resolution=8,
+)
+```
+
+The available formulations are:
+
+| Formulation | Backend behavior |
+| --- | --- |
+| `Default` | Analytic material convolution where possible; directional Li inverse rule for lamellar layers; ordered Li `L2*L1` for genuinely 2D sampled/tensor factorization. |
+| `PolBasisVL` | Smooth real tangent-vector field with global normalization and in-plane proper Fourier factorization. |
+| `PolBasisNV` | Pointwise unit normal/tangent field and projector factorization. |
+| `PolBasisJones` | Complex Jones-vector change of basis around the direct and inverse material rules. |
+| `Kottke` | Interface-normal, fill-fraction-aware subpixel tensor averaging before the FFT. |
+
+`PolBasis*` follows S4's scalar-material limitation and raises an explicit error
+for tensor patterned boundaries. `Kottke` supports scalar and tensor materials.
+As in S4's formulation selection, Kottke takes priority over polarization
+decomposition and does not additionally apply Lanczos smoothing. For a 1D
+lamellar geometry all three polarization bases reduce to the exact directional
+Li rule.
+
+The same controls are also available through S4-style individual methods:
+
+```python
+sim.UsePolarizationDecomposition(True)
+sim.UseNormalVectorBasis(True)       # or UseJonesVectorBasis(True)
+sim.UseLanczosSmoothing(True)
+sim.SetLanczosSmoothingWidth(1.0, Power=1)
+sim.UseSubpixelSmoothing(False)
+sim.SetResolution(8)
+```
+
+Changing any of these options invalidates patterned-layer Fourier caches.
+`GetLayerFourierMatrices(...)['metadata']` reports `fourier_formulation`,
+`lanczos_smoothing_applied`, and `formulation_resolution`. An explicitly
+precomputed C++ layer is immutable and therefore retains the options with which
+it was created. Geometry-aware formulations operate on `PatternedLayer2D` and
+analytic grating layers. A raw `PeriodicLayer2D` material-cell array has already
+discarded the boundary geometry needed by Kottke/PolBasis and therefore rejects
+advanced options explicitly instead of silently applying a different rule.
 
 ### Python Stack Setup
 
@@ -510,6 +565,7 @@ Supported material dictionaries:
 {"kind": "tensor", "epsilon": eps_3x3, "mu": mu_3x3}
 {"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp": 1.39e16, "gamma": 2.7e13}}
 {"kind": "builtin", "model": "PhononPolariton", "parameters": {"epsilon_inf": [4.0, 5.2, 2.4], "omega_to_cm_inv": [818.0, 545.0, 962.0], "omega_lo_cm_inv": [974.0, 851.0, 1010.0], "damping_cm_inv": [4.0, 4.0, 2.0]}}
+{"kind": "builtin", "model": "YIG", "parameters": {"diagonal_epsilon": 4.0, "offdiagonal_gyration": 0.1, "magnetization_direction": [0.0, 1.0, 0.0]}}
 {"kind": "builtin", "model": "WSM", "parameters": {"fermi_energy_ev": 0.15}}
 {"kind": "builtin", "model": "BP", "parameters": {"carrier_density_cm2": 5.0e13, "scattering_rate_mev": 10.0}}
 {"kind": "builtin", "model": "GrapheneKubo", "parameters": {"fermi_energy_ev": 0.3}}
@@ -532,6 +588,7 @@ different parameter sets:
 | Fixed isotropic | `Air`, `Vacuum`, `Si`, `Silicon`, `Ge`, `Germanium` | no parameter dictionary needed |
 | Metal Drude | `Drude`, `MetalDrude`, `Metal_Drude` | use parameters for Ag, Al, or any other Drude metal; element-specific Drude model names from older revisions are not supported |
 | Anisotropic phonon polariton | `PhononPolariton`, `Phonon_Polariton`, `LorentzPhonon`, `Lorentz_Phonon` | three-axis Lorentz oscillator specified by x/y/z TO, LO, damping wavenumbers, with optional in-plane tensor rotation |
+| Magneto-optical garnet | `YIG`, `CeYIG`, `Ce:YIG`, `MagnetoOpticalYIG`, `MagnetoOpticYIG` | constant gyrotropic tensor with complex diagonal permittivity, complex gyration, and arbitrary magnetization direction |
 | Weyl semimetal | `WSM`, `Weyl_Semimetal`, `Weyl-Semimetal` | tensor orientation is fixed to the solver's xz gyrotropy convention |
 | Black phosphorus Drude sheet | `BP`, `BlackPhosphorus`, `BlackPhosphorusDrude`, `Phosphorene`, `PhosphoreneDrude` | anisotropic BP surface conductivity from the Zanbouri et al. 2025 absorber paper, converted to an effective thin-layer tensor |
 | Magnetized InAs | `InAsMagneto`, `InAs_Magneto`, `InAs` | magnetization is fixed along the y axis; paper-specific n-InAs variants from older revisions were removed |
@@ -546,6 +603,13 @@ xz Hall block is oriented as `epsilon_xz = -i*g` and
 model). Reversing `magnetic_field_t` reverses both off-diagonal entries. This
 statement is part of the public coordinate convention; examples must not
 reinterpret the sign differently for InAs, CdTe, or InSb.
+
+The YIG model uses
+`epsilon = diagonal_epsilon*I - i*offdiagonal_gyration*[m_hat]_x`, where
+`[m_hat]_x` is the cross-product matrix of the normalized solver-coordinate
+magnetization direction. For `magnetization_direction=(0, +1, 0)`, this gives
+`epsilon_xz=-i*g` and `epsilon_zx=+i*g`. Reversing the direction reverses all
+off-diagonal entries. Both dielectric parameters may be complex.
 
 Example Drude parameter dictionaries:
 
@@ -577,6 +641,18 @@ MOO3_PARAMETERS = {
 }
 
 sim.SetMaterialModel("MoO3", "PhononPolariton", MOO3_PARAMETERS)
+```
+
+Example Ce:YIG parameter dictionary:
+
+```python
+CEYIG_PARAMETERS = {
+    "diagonal_epsilon": 4.0,
+    "offdiagonal_gyration": 0.1,
+    "magnetization_direction": (0.0, 1.0, 0.0),
+}
+
+sim.SetMaterialModel("CeYIG", "YIG", CEYIG_PARAMETERS)
 ```
 
 Example WSM and y-magnetized InAs parameter dictionaries:
@@ -698,6 +774,14 @@ PhononPolariton parameter keys (each axis tuple is ordered x/y/z):
 | Phonon damping wavenumber | `damping_cm_inv`, `gamma_cm_inv` | cm^-1 | required |
 | In-plane dielectric-tensor rotation | `twist_deg`, `rotation_deg` | degrees, counterclockwise from solver +x toward +y | `0.0` |
 
+YIG parameter keys:
+
+| Parameter | Accepted keys | Unit | Default |
+| --- | --- | --- | --- |
+| Diagonal relative permittivity | `diagonal_epsilon`, `epsilon_diagonal`, `epsilon`, `eps` | dimensionless, real or complex | `4.0` |
+| Off-diagonal gyration | `offdiagonal_gyration`, `off_diagonal_gyration`, `offdiagonal_b`, `off_diagonal_b`, `gyration`, `b` | dimensionless, real or complex | `0.0` |
+| Magnetization direction | `magnetization_direction`, `magnetic_field_direction`, `bias_direction` | normalized internally, solver x/y/z | `(0, 1, 0)` |
+
 WSM parameter keys:
 
 | Parameter | Accepted keys | Unit | Default |
@@ -809,9 +893,12 @@ resolution.
 Full-height or full-width scalar lamellar rectangles use analytic 1D Li
 factorization. Simple circle/rectangle/polygon combinations use analytic
 Fourier indicators first, including tensor materials when the region logic is
-disjoint or nested. Only unsupported compositions fall back to sampling; sampled
-scalar 2D fallbacks use Pol/NVF, while sampled tensor fallbacks keep the direct
-full-tensor route. Use `SetLayerSampleGrid` only for those sampled fallbacks.
+disjoint or nested. Genuinely 2D sampled materials use ordered Li `L2*L1`.
+For analytic tensor geometry, ordinary material convolutions retain the exact
+indicator coefficients while the composite functions between the two partial
+Fourier transforms are evaluated from the geometry sample cache. Unsupported
+compositions sample the complete material geometry with FFTW. Use
+`SetLayerSampleGrid` to control sampled composite-function accuracy.
 
 ### Python Spectrum API
 
@@ -1165,17 +1252,20 @@ Current material and patterning support:
 - Scalar 1D lamellar layers use Li inverse-rule blocks only in the interface
   normal direction.
 - `PatternedLayer2D` uses analytic Fourier blocks first, including for simple
-  anisotropic tensor patterns. These analytic tensor routes keep direct
-  `li_eps_q` / `li_mu_q` blocks unless the geometry is lamellar.
-- Sampled genuinely 2D scalar patterned layers use Pol/NVF tangent-vector
-  Fourier factorization for the transverse epsilon/mu blocks and
-  `conv(1/epsilon)` / `conv(1/mu)` for the z-inverse blocks.
-- Fully 2D sampled anisotropic patterned layers keep the direct tensor route.
-  Tensor material boundaries get a higher default sample grid, but high-contrast
-  discontinuities should still be checked by increasing `SetLayerSampleGrid`
-  and harmonic order together.
+  scalar and anisotropic tensor patterns. Genuinely 2D tensor and sampled routes
+  build factorized blocks with ordered `L2*L1`; circular bases are projected only
+  after the ordered transform is complete. The inverse of the factorized `Qzz`
+  block is used for longitudinal-field elimination.
+- Full-height/full-width lamellar gratings retain the directional Li inverse
+  rule and uniform multilayers retain their compact analytic propagation path.
+- TE, TM, LCP, and RCP spectra at one wavelength/angle share the same prepared
+  Li-factorized modal stack. High-contrast discontinuities should still be
+  checked by increasing `SetLayerSampleGrid` and harmonic order together.
 - Sampled 2D layers require enough samples to cover the retained
   order-difference range.
+- `PrecomputedPeriodicLayer2D` inputs must provide complete factorized epsilon
+  and mu Q blocks plus their zz-inverse blocks. Missing blocks raise an error;
+  the solver no longer substitutes ordinary material convolution implicitly.
 
 These restrictions are part of the public contract: unsupported configurations
 raise explicit errors instead of silently using an incorrect factorization.

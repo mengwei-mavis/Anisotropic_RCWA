@@ -69,6 +69,12 @@ angles_deg = (+theta_deg, -theta_deg)
 orders = (5, 5)
 lattice_truncation = "Circular"
 workers = 20
+# Fourier convergence controls. "Default" preserves the original example result.
+fourier_formulation = "Default"
+lanczos_smoothing = False
+lanczos_power = 1
+lanczos_width = 1.0
+fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wsm_parameters = {
@@ -108,7 +114,7 @@ wavelengths_um = np.linspace(15, 16, 1001)
 plot_path = project_root / "images" / "Ag-wsm-ge-gesquare.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -120,6 +126,13 @@ def build_simulation(rcwa: object) -> object:
         Lattice=(period_um, period_um),
         Orders=orders,
         LatticeTruncation=lattice_truncation,
+    )
+    sim.SetFourierOptions(
+        Formulation=fourier_formulation,
+        LanczosSmoothing=lanczos_smoothing,
+        LanczosPower=lanczos_power,
+        LanczosWidth=lanczos_width,
+        Resolution=fourier_resolution,
     )
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Ge", 4.0**2 + 0.0j)

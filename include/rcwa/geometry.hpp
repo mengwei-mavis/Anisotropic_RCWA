@@ -30,6 +30,7 @@ struct GratingLayer {
     Real periodYUm{1.0};
     Real ridgeOffsetUm{0.0};
     Real thicknessUm{0.3};
+    FourierConvergenceOptions fourierOptions{};
 };
 
 // A tapered grating facade that expands into explicit lamellar slices.
@@ -148,9 +149,9 @@ public:
                  const std::vector<LayerSpec>& layers);
 
     [[nodiscard]] const StackGeometry& geometry() const noexcept { return mGeometry; }
-    [[nodiscard]] bool hasPeriodicLayers() const;
-    [[nodiscard]] bool hasDynamicPeriodicLayers() const;
-    [[nodiscard]] bool hasDispersiveMaterials() const;
+    [[nodiscard]] bool hasPeriodicLayers() const noexcept;
+    [[nodiscard]] bool hasDynamicPeriodicLayers() const noexcept;
+    [[nodiscard]] bool hasDispersiveMaterials() const noexcept;
     [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(Real wavelengthUm) const;
     [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(
         Real wavelengthUm,
@@ -165,8 +166,18 @@ public:
                                         const PeriodicTensorCache* periodicCache = nullptr) const;
 
 private:
+    enum class PeriodicTensorPolicy : unsigned char {
+        None,
+        Static,
+        Dynamic,
+    };
+
     const std::vector<LayerSpec>& mLayers;
     StackGeometry mGeometry;
+    std::vector<PeriodicTensorPolicy> mPeriodicTensorPolicies;
+    bool mHasPeriodicLayers{};
+    bool mHasDynamicPeriodicLayers{};
+    bool mHasDispersiveMaterials{};
 };
 
 [[nodiscard]] PreparedStack prepareStack(Real wavelengthUm,

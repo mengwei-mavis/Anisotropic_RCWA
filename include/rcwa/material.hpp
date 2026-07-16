@@ -152,6 +152,14 @@ struct PhononPolaritonModelParameters {
     Real twistDeg = 0.0;
 };
 
+struct YigModelParameters {
+    // epsilon = epsilon_d I - i*g*[m_hat]_x in the project-wide
+    // exp(-i*omega*t) coordinate convention.
+    Complex diagonalEpsilon{4.0, 0.0};
+    Complex offDiagonalGyration{0.0, 0.0};
+    std::array<Real, 3> magnetizationDirection{0.0, 1.0, 0.0};
+};
+
 struct WsmModelParameters {
     Real nodeSeparationMInv = 2.0e9;
     std::array<Real, 3> nodeSeparationDirection{0.0, 1.0, 0.0};
@@ -205,6 +213,7 @@ struct InSbLorentzDrudeModelParameters {
 bool isGrapheneMaterialModel(const std::string& model);
 bool isDrudeMaterialModel(const std::string& model);
 bool isPhononPolaritonMaterialModel(const std::string& model);
+bool isYigMaterialModel(const std::string& model);
 bool isWsmMaterialModel(const std::string& model);
 bool isBlackPhosphorusMaterialModel(const std::string& model);
 bool isInasMagnetoMaterialModel(const std::string& model);
@@ -215,6 +224,7 @@ GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model)
 DrudeModelParameters defaultDrudeModelParameters(const std::string& model);
 PhononPolaritonModelParameters defaultPhononPolaritonModelParameters(
     const std::string& model);
+YigModelParameters defaultYigModelParameters(const std::string& model);
 WsmModelParameters defaultWsmModelParameters(const std::string& model);
 BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
     const std::string& model);
@@ -234,6 +244,9 @@ Material builtinMaterialModel(const std::string& name,
 Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const PhononPolaritonModelParameters& parameters);
+Material builtinMaterialModel(const std::string& name,
+                                const std::string& model,
+                                const YigModelParameters& parameters);
 Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const WsmModelParameters& parameters);

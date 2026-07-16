@@ -343,8 +343,8 @@ std::optional<Matrix> solveInterfaceWithLeftCompact(
     return stackUnknownBlocks(first, *second);
 }
 
-bool isUniformTransfer(const LayerModes& modes) {
-    return modes.kind == LayerComputationKind::UniformTransfer;
+bool isUniformTmm(const LayerModes& modes) {
+    return modes.kind == LayerComputationKind::UniformTmm;
 }
 
 void requirePhaseRange(const LayerModes& layer, std::size_t offset, std::size_t count) {
@@ -479,16 +479,49 @@ Block2 identityMinusProductBlock(const Block2& a, const Block2& b) {
 }
 
 Block2 solveBlock(const Block2& A, const Block2& B) {
-    const Complex det = A[0] * A[3] - A[1] * A[2];
-    if (std::abs(det) < Real{1e-30}) {
+    const Real scale = std::max({
+        std::abs(A[0]), std::abs(A[1]), std::abs(A[2]), std::abs(A[3])});
+    if (!(scale > Real{0}) || !std::isfinite(scale)) {
         return blockFromMatrix(solveLinear(matrixFromBlock(A), matrixFromBlock(B)));
     }
-    return {
-        (A[3] * B[0] - A[1] * B[2]) / det,
-        (A[3] * B[1] - A[1] * B[3]) / det,
-        (-A[2] * B[0] + A[0] * B[2]) / det,
-        (-A[2] * B[1] + A[0] * B[3]) / det,
+    const Block2 scaledA{
+        A[0] / scale, A[1] / scale, A[2] / scale, A[3] / scale};
+    const Block2 scaledB{
+        B[0] / scale, B[1] / scale, B[2] / scale, B[3] / scale};
+    const Complex det =
+        scaledA[0] * scaledA[3] - scaledA[1] * scaledA[2];
+    const Real determinantFloor = Real{128} *
+        std::numeric_limits<Real>::epsilon();
+    if (!(std::abs(det) > determinantFloor) ||
+        !std::isfinite(std::abs(det))) {
+        return blockFromMatrix(solveLinear(matrixFromBlock(A), matrixFromBlock(B)));
+    }
+    const Block2 solution{
+        (scaledA[3] * scaledB[0] - scaledA[1] * scaledB[2]) / det,
+        (scaledA[3] * scaledB[1] - scaledA[1] * scaledB[3]) / det,
+        (-scaledA[2] * scaledB[0] + scaledA[0] * scaledB[2]) / det,
+        (-scaledA[2] * scaledB[1] + scaledA[0] * scaledB[3]) / det,
     };
+
+    const Block2 residual = addBlock(
+        multiplyBlock(A, solution),
+        {-B[0], -B[1], -B[2], -B[3]});
+    const Real residualNorm = std::max({
+        std::abs(residual[0]), std::abs(residual[1]),
+        std::abs(residual[2]), std::abs(residual[3])});
+    const Real rhsNorm = std::max({
+        std::abs(B[0]), std::abs(B[1]), std::abs(B[2]), std::abs(B[3])});
+    const Real solutionNorm = std::max({
+        std::abs(solution[0]), std::abs(solution[1]),
+        std::abs(solution[2]), std::abs(solution[3])});
+    const Real residualScale = std::max(
+        Real{1}, rhsNorm + scale * solutionNorm);
+    if (!std::isfinite(residualNorm) ||
+        residualNorm > Real{512} * std::numeric_limits<Real>::epsilon() *
+            residualScale) {
+        return blockFromMatrix(solveLinear(matrixFromBlock(A), matrixFromBlock(B)));
+    }
+    return solution;
 }
 
 LocalSMatrix identityLocalSmatrix() {
@@ -628,6 +661,63 @@ bool localModeBasesEquivalent(const LayerModes& left,
     return difference <= Real{128} * std::numeric_limits<Real>::epsilon() * scale;
 }
 
+std::optional<LocalSMatrix> localInterfaceFromBerremanBasisChange(
+    const LayerModes& left,
+    const LayerModes& right,
+    std::size_t harmonic) {
+    if (!hasCompactUniformModes(left) || !hasCompactUniformModes(right) ||
+        harmonic >= left.uniformBlocks.size() ||
+        harmonic >= right.uniformBlocks.size()) {
+        return std::nullopt;
+    }
+    const auto& rightBlock = right.uniformBlocks[harmonic];
+    if (!rightBlock.inverseReliable) {
+        return std::nullopt;
+    }
+
+    // C = W_right^{-1} W_left is the complete coupled 4x4 Berreman basis
+    // change.  Partitioning it into forward/backward 2x2 port blocks is a
+    // Schur elimination of that one 4x4 TMM interface; it does not separate
+    // TE and TM, and every block may contain cross-polarization coupling.
+    const auto& leftValues = left.uniformBlocks[harmonic].values;
+    std::array<Complex, 16> basisChange{};
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 4; ++column) {
+            Complex value{};
+            for (std::size_t inner = 0; inner < 4; ++inner) {
+                value += rightBlock.inverse[row * 4 + inner] *
+                    leftValues[inner * 4 + column];
+            }
+            basisChange[row * 4 + column] = value;
+        }
+    }
+    const auto extract = [&](std::size_t row, std::size_t column) {
+        return Block2{
+            basisChange[row * 4 + column],
+            basisChange[row * 4 + column + 1],
+            basisChange[(row + 1) * 4 + column],
+            basisChange[(row + 1) * 4 + column + 1],
+        };
+    };
+    const Block2 C11 = extract(0, 0);
+    const Block2 C12 = extract(0, 2);
+    const Block2 C21 = extract(2, 0);
+    const Block2 C22 = extract(2, 2);
+
+    try {
+        const Block2 inverseC22 = solveBlock(C22, identityBlock());
+        const Block2 minusC21{-C21[0], -C21[1], -C21[2], -C21[3]};
+        const Block2 S11 = multiplyBlock(inverseC22, minusC21);
+        const Block2 S12 = inverseC22;
+        const Block2 S21 = addBlock(C11, multiplyBlock(C12, S11));
+        const Block2 S22 = multiplyBlock(C12, inverseC22);
+        return LocalSMatrix{S11, S12, S21, S22};
+    } catch (const std::runtime_error&) {
+        // Fall through to the pivoted full 4x4 continuity solve below.
+        return std::nullopt;
+    }
+}
+
 LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
                                      const LayerModes& right,
     std::size_t harmonic) {
@@ -638,57 +728,10 @@ LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
     if (localModeBasesEquivalent(left, right, harmonic)) {
         return identityLocalSmatrix();
     }
-    if (left.isIsotropicUniform && right.isIsotropicUniform) {
-        const std::size_t N = layerHarmonicCount(left);
-        const auto rows = localStateRows(harmonic, N);
-        LocalSMatrix S;
-        for (std::size_t pol = 0; pol < 2; ++pol) {
-            const std::size_t leftDown = pol == 0 ? harmonic : N + harmonic;
-            const std::size_t rightDown = pol == 0 ? harmonic : N + harmonic;
-            const std::size_t leftUp = 2 * N + leftDown;
-            const std::size_t rightUp = 2 * N + rightDown;
-
-            std::size_t bestA = 0;
-            std::size_t bestB = 1;
-            Real bestDet = -1.0;
-            for (std::size_t a = 0; a < rows.size(); ++a) {
-                for (std::size_t b = a + 1; b < rows.size(); ++b) {
-                    const Complex det =
-                        modeStateValue(left, rows[a], leftUp) *
-                            (-modeStateValue(right, rows[b], rightDown)) -
-                        modeStateValue(left, rows[b], leftUp) *
-                            (-modeStateValue(right, rows[a], rightDown));
-                    const Real magnitude = std::norm(det);
-                    if (magnitude > bestDet) {
-                        bestDet = magnitude;
-                        bestA = a;
-                        bestB = b;
-                    }
-                }
-            }
-
-            const Block2 A{
-                modeStateValue(left, rows[bestA], leftUp),
-                -modeStateValue(right, rows[bestA], rightDown),
-                modeStateValue(left, rows[bestB], leftUp),
-                -modeStateValue(right, rows[bestB], rightDown),
-            };
-            const Block2 B{
-                -modeStateValue(left, rows[bestA], leftDown),
-                modeStateValue(right, rows[bestA], rightUp),
-                -modeStateValue(left, rows[bestB], leftDown),
-                modeStateValue(right, rows[bestB], rightUp),
-            };
-            const Block2 X = solveBlock(A, B);
-            const std::size_t diag = pol == 0 ? 0 : 3;
-            S.S11[diag] = X[0];
-            S.S12[diag] = X[1];
-            S.S21[diag] = X[2];
-            S.S22[diag] = X[3];
-        }
-        return S;
+    if (const auto transformed =
+            localInterfaceFromBerremanBasisChange(left, right, harmonic)) {
+        return *transformed;
     }
-
     const std::size_t N = layerHarmonicCount(left);
     const auto rows = localStateRows(harmonic, N);
     const auto downCols = localDownCols(harmonic, N);
@@ -760,7 +803,7 @@ SMatrix uniformPropagationSmatrix(const LayerModes& layer) {
 }
 
 SMatrix propagationSmatrix(const LayerModes& layer) {
-    if (isUniformTransfer(layer)) {
+    if (isUniformTmm(layer)) {
         return uniformPropagationSmatrix(layer);
     }
     const std::size_t n = layerStateSize(layer) / 2;
@@ -984,7 +1027,7 @@ std::size_t validateUniformSegment(const std::vector<LayerModes>& media,
         throw std::invalid_argument("uniform segment state matrix must be square 4N x 4N");
     }
     for (std::size_t i = start; i <= end; ++i) {
-        if (!isUniformTransfer(media[i])) {
+        if (!isUniformTmm(media[i])) {
             throw std::invalid_argument("uniform segment contains a patterned medium");
         }
         if (layerStateSize(media[i]) != stateSize) {
@@ -1256,7 +1299,7 @@ void cascadeTerminalUniformSegment(PartialSMatrix& partial,
 
 std::size_t uniformRunEnd(const std::vector<LayerModes>& media, std::size_t start) {
     std::size_t end = start;
-    while (end + 1 < media.size() && isUniformTransfer(media[end + 1])) {
+    while (end + 1 < media.size() && isUniformTmm(media[end + 1])) {
         ++end;
     }
     return end;
@@ -1519,7 +1562,7 @@ PartialSMatrix stackToPartialSmatrix(const std::vector<LayerModes>& media,
     bool initialized = false;
     std::size_t pos = 0;
     while (pos < last) {
-        if (isUniformTransfer(media[pos])) {
+        if (isUniformTmm(media[pos])) {
             const std::size_t runEnd = uniformRunEnd(media, pos);
             if (runEnd > pos) {
                 const bool includeStartPropagation = pos != 0;
@@ -1594,7 +1637,7 @@ SMatrix stackToFullSmatrix(const std::vector<LayerModes>& media) {
     const std::size_t last = media.size() - 1;
     std::size_t pos = 0;
     while (pos < last) {
-        if (isUniformTransfer(media[pos])) {
+        if (isUniformTmm(media[pos])) {
             const std::size_t runEnd = uniformRunEnd(media, pos);
             if (runEnd > pos) {
                 cascade(uniformSegmentSmatrix(media, pos, runEnd, pos != 0));

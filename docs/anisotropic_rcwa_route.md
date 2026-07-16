@@ -135,15 +135,18 @@ Fourier convolution 和 dense inverse。
 
 `tensor_fourier_matrices_from_samples_2d()` 从 sample grid 生成张量 Fourier blocks。采样 Fourier 系数使用 FFTW3，并缓存 FFTW plan。
 
-对于 scalar 2D 采样层，`eps` / `mu` 的普通卷积块仍保存 direct
-convolution。若材料只沿 x 或 y 变化，Li-style blocks 只在对应法向方向使用
-`inverse(conv(1/epsilon))` / `inverse(conv(1/mu))`；若材料同时沿 x/y 变化，
-后端构造 Pol/NVF tangent-vector projection，并按 S4/Liu-style transverse
-matrix 生成横向 factorization blocks，z-inverse blocks 使用
-`conv(1/epsilon)` / `conv(1/mu)`。对于 spatially varying tensor epsilon/mu，
-x-only/y-only 条纹使用对应法向的张量 Li factorization；真正二维张量图案的
-普通 `eps` / `mu` blocks 保存 direct convolution，`li_*` blocks 也保守使用
-direct tensor route，直到实现经过验证的完整 tensor-vector factorization。
+对于 scalar 或 tensor 2D 采样层，`eps` / `mu` 的普通卷积块仍保存材料 Fourier
+系数。若材料只沿 x 或 y 变化，Li-style blocks 只在对应法向方向使用一维
+inverse rule。若材料同时沿 x/y 变化，后端按 Li 2003 的固定顺序构造
+`L2*L1 = l2+ F2 l2- l1+ F1 l1-`：先保留 y 为实空间采样，在每个 y 切片上完成
+x 向 Toeplitz 变换和块逆；再把所得 x 模态块视为 y 的矩阵值函数，完成 y 向
+Toeplitz 变换和第二次块逆。epsilon 和 mu 分别执行相同算法。
+
+对于 circular truncation，`L2*L1` 先在
+`(2*orderX+1)*(2*orderY+1)` 的完整矩形包络中完成，之后才投影到请求的
+`HarmonicBasis.orders`。`li_*_q_zz_inverse` 是投影后 `Qzz` 的矩阵逆。代码不会
+默认平均 `L2*L1` 与 `L1*L2`，因为有限截断下二者不相等，平均还可能破坏所选
+形式的内部一致性。
 
 采样网格必须覆盖保留阶差范围。代码要求：
 
@@ -162,10 +165,11 @@ sample_count_y >= 4 * basis.order_y + 1
 lamellar rectangles；这一路仍走专门的解析 1D Li factorization，只在法向方向
 使用 inverse-rule。之后会优先尝试解析 Fourier indicator route：单个圆/矩形/
 多边形、互不重叠或严格嵌套的简单 region 组合，以及对应的 anisotropic tensor
-epsilon/mu 图案，都会直接构造解析 direct tensor Fourier blocks。解析 direct
-tensor route 的 `li_eps_q` / `li_mu_q` 与 direct blocks 保持一致；不会把 scalar
-Pol/NVF 硬套到二维 tensor 图案上。只有复杂部分相交、自交、跨单元等不能安全解析的
-组合才采样成 `PeriodicLayer2D`，再走 sampled route。
+epsilon/mu 图案，都会优先构造解析 material Fourier blocks。对于真正二维张量
+图案，普通 `eps`/`mu` 卷积仍保留解析形状系数，而 `li_eps_q`/`li_mu_q` 中间复合
+函数从同一几何缓存的材料槽样本直接计算，再执行有序 `L2*L1`；不能把各因子的
+二维 Fourier 系数先相乘来替代复合函数系数。只有复杂部分相交、自交、跨单元等
+不能安全解析的普通材料卷积才完全回退到 FFTW 采样。
 
 ## 层模式算法
 
@@ -182,29 +186,34 @@ phase = exp(i * gamma * k0 * thickness)
 
 `LayerModes` 中前 `2N` 列是 downward/forward modes，后 `2N` 列是 upward/backward modes。
 
-### 均匀 isotropic 层
+### 均匀层统一 4×4 Berreman TMM
 
-`isotropic_uniform_modes()` 解析构造 TE/TM 基。每个 retained order 独立计算：
+所有均匀层都进入同一套 `UniformTmm` 后端，状态统一为
+`[Ex, Ey, Hx, Hy]^T`。每个 retained order 独立处理，不构造 Fourier
+卷积矩阵，也不耦合不同 order。各向异性层由 `tensorBerremanModes()`
+调用 `berremanStateMatrix()`，严格求解一个 `4 x 4` 一阶 Maxwell
+本征问题，支持复数 tensor epsilon 和 tensor mu。
+
+严格标量材料仍属于同一套 4×4 TMM。由于它的两对 Berreman 本征值
+精确简并，`scalarBerremanModes()` 解析构造该 4×4 状态空间中的 TE/TM
+本征基，以避免数值本征分解返回病态的任意简并基：
 
 ```text
 gamma = sqrt(epsilon * mu - kx^2 - ky^2)
 ```
 
-再根据 TE 或 TM 构造切向场分量。`gamma_branch()` 选择向前传播/衰减的平方根分支。最后用 z 向 Poynting flux 归一化模式。
-
-### 均匀 anisotropic 层
-
-`anisotropic_uniform_modes()` 对每个 retained order 解一个独立 `4 x 4` 一阶 Maxwell 本征问题。矩阵由 `anisotropic_order_matrix()` 构造，支持 tensor epsilon 和 tensor mu。
-
-这样做的优点是均匀各向异性层不需要构造完整 Fourier convolution matrix，也不会把不同 order 人为耦合。
+前向模式先按衰减方向选择；无损传播模式再按 z 向 Poynting flux
+选择，因此也正确覆盖无损双负参数介质。标量判断使用精确张量比较，
+任何非零各向异性分量都会进入完整 4×4 本征路径。标量层和张量层
+随后使用同一个完整耦合 4×4 界面匹配、传播和级联算法，不存在独立的
+标量 2×2 界面求解器。
 
 ### 周期 isotropic 层
 
 `compute_isotropic_periodic_modes_impl()` 会检查 epsilon blocks 是否是 scalar material route。若 `li_eps_q` 是 diagonal blocks，则调用 `compute_periodic_modes_reduced()`，求一个 reduced `2N x 2N` electric eigensystem，再恢复 `Hx/Hy`。
 
-该路径适用于 scalar 1D 图案以及 factorization 能表达为 diagonal epsilon
-blocks 的情况。Pol/NVF 产生横向 off-diagonal blocks 时，后端会自动改走完整
-`4N x 4N` 状态矩阵。
+该路径适用于 scalar 1D/2D 图案以及 factorization 能表达为 diagonal epsilon
+blocks 的情况。真正二维 tensor 图案会走完整 `4N x 4N` 状态矩阵。
 
 ### 周期 anisotropic 层
 
@@ -224,7 +233,10 @@ blocks 的情况。Pol/NVF 产生横向 off-diagonal blocks 时，后端会自�
 
 实现位置：`src/rcwa/smatrix.cpp`。
 
-本项目使用 S-matrix / Redheffer star product，而不是经典 transfer matrix。这样可以避免把指数增长的 evanescent propagation factor 直接放进全局逆矩阵，提高厚层和高阶数下的稳定性。
+均匀层内部使用上述 4×4 Berreman TMM，但不直接连乘全局 transfer
+matrix。每个层/界面的 TMM 结果会转换为 S-matrix，再通过 Redheffer
+star product 稳定级联。这样既保留严格的 4×4 切向场连续条件，也避免
+把指数增长的 evanescent propagation factor 放进全局矩阵。
 
 核心步骤：
 
@@ -238,7 +250,7 @@ blocks 的情况。Pol/NVF 产生横向 off-diagonal blocks 时，后端会自�
 
 | 函数 | 作用 |
 | --- | --- |
-| `local_interface_smatrix()` | 均匀层之间按 harmonic 建局部界面矩阵。 |
+| `local_interface_smatrix()` | 均匀层之间按 harmonic 建立完整耦合 4×4 Berreman 界面。 |
 | `dense_interface_smatrix()` | 一般模式之间建立完整 dense interface。 |
 | `propagation_smatrix()` | 把层内传播相位转为 S-matrix。 |
 | `full_star_product()` | 标准 Redheffer star product。 |
@@ -358,10 +370,9 @@ NumPy 输出由 `make_structured_array()` 和 dtype 字段手动组装。谱输�
   图案，不会覆盖可解析图案的 Fourier blocks。
 - x-only/y-only anisotropic sampled grating 使用对应法向的 tensor Li
   inverse-rule。
-- fully 2D sampled anisotropic patterned layer 保存 sampled full-tensor direct
-  convolution blocks，并在 `li_eps_q` / `li_mu_q` 中保守使用 direct tensor
-  route；不会套用 scalar Pol/NVF 或未验证的 tensor-vector NVF。
-- tensor-material sampled boundary 的默认 sample grid 会提升到至少 `max(16 * max(order_x, order_y) + 1, 129)`；用户显式 sample grid 优先。
+- fully 2D sampled scalar/anisotropic patterned layer 使用有序 `L2*L1`；解析张量
+  图案保留普通材料块的解析系数，并只对 Li 中间复合函数使用几何样本。
+- `li_*_q_zz_inverse` 保存投影后 factorized `Qzz` 的矩阵逆。
 - 高反差或尖角图案需要同时做 sample grid 和 harmonic convergence check。
 
 几何约束：

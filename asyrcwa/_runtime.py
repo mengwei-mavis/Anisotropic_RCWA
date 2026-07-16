@@ -39,23 +39,14 @@ _REQUIRED_SIMULATION_METHODS = (
 _REQUIRED_MODULE_FUNCTIONS = (
     "MaterialModelTensors",
 )
+_API_SOURCE_ROOTS = (
+    ROOT / "bindings",
+    ROOT / "include" / "rcwa",
+    ROOT / "src" / "rcwa",
+)
 _API_SOURCE_PATHS = (
-    ROOT / "bindings" / "rcwaCpp.cpp",
-    ROOT / "bindings" / "rcwaBindingUtils.cpp",
-    ROOT / "bindings" / "rcwaBindingUtils.hpp",
-    ROOT / "bindings" / "rcwaSimulation.cpp",
-    ROOT / "bindings" / "rcwaSimulation.hpp",
-    ROOT / "include" / "rcwa" / "geometry.hpp",
-    ROOT / "include" / "rcwa" / "layer.hpp",
-    ROOT / "include" / "rcwa" / "material.hpp",
-    ROOT / "include" / "rcwa" / "solver.hpp",
-    ROOT / "include" / "rcwa" / "smatrix.hpp",
-    ROOT / "src" / "rcwa" / "geometry.cpp",
-    ROOT / "src" / "rcwa" / "layer.cpp",
-    ROOT / "src" / "rcwa" / "material.cpp",
-    ROOT / "src" / "rcwa" / "solver.cpp",
-    ROOT / "src" / "rcwa" / "smatrix.cpp",
-    ROOT / "src" / "rcwa" / "spectrum.cpp",
+    ROOT / "CMakeLists.txt",
+    ROOT / "setup.py",
 )
 
 
@@ -147,6 +138,10 @@ def extension_files(module_dir: Path) -> list[Path]:
 
 def api_source_mtime() -> float:
     existing = [path for path in _API_SOURCE_PATHS if path.exists()]
+    for root in _API_SOURCE_ROOTS:
+        if root.exists():
+            existing.extend(root.rglob("*.cpp"))
+            existing.extend(root.rglob("*.hpp"))
     if not existing:
         return 0.0
     return max(path.stat().st_mtime for path in existing)

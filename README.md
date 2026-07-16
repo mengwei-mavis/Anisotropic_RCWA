@@ -173,9 +173,25 @@ sim.SetRegionRectangle(
     Halfwidths=(1.2, 1.2),
 )
 
+# 可选：启用原版 S4 风格的高级 Fourier 收敛增强。
+sim.SetFourierOptions(
+    Formulation="PolBasisNV",  # Default / PolBasisVL / PolBasisJones / Kottke
+    LanczosSmoothing=True,
+    LanczosPower=1,
+    LanczosWidth=1.0,
+    Resolution=8,
+)
+
 rows = sim.GetSpectrum(np.linspace(16.4, 17.6, 101), ["TE", "TM"], Workers=8)
 print(rows[["lambda_um", "pol", "R", "T", "A", "conservation"]])
 ```
+
+这些选项默认关闭，因此现有脚本结果不变。`PolBasisVL/NV/Jones` 用于标量
+介电常数图案；`Kottke` 可处理标量或张量材料，并按原版 S4 的优先级覆盖
+PolBasis。也可以分别调用 `UsePolarizationDecomposition`、
+`UseNormalVectorBasis`、`UseJonesVectorBasis`、`UseSubpixelSmoothing`、
+`UseLanczosSmoothing` 和 `SetLanczosSmoothingWidth`。当前配置可由
+`GetFourierOptions()` 查询。
 
 圆偏振可以直接用 `"LCP"` / `"RCP"`。求解器会在同一个
 angle/wavelength stack 中复用 TE/TM 入射通道，并在功率求和前做相干叠加：

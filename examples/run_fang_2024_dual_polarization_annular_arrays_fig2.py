@@ -54,6 +54,12 @@ angles_deg = (+theta_deg, -theta_deg)
 orders = (6, 6)
 lattice_truncation = "Circular"
 workers = 20
+# Fourier convergence controls. "Default" preserves the original example result.
+fourier_formulation = "Default"
+lanczos_smoothing = False
+lanczos_power = 1
+lanczos_width = 1.0
+fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 # The reported resonance wavelengths are 1684.90 nm (TE) and 1669.74 nm
@@ -97,6 +103,13 @@ def build_simulation(rcwa: object) -> object:
         Lattice=(period_um, period_um),
         Orders=orders,
         LatticeTruncation=lattice_truncation,
+    )
+    sim.SetFourierOptions(
+        Formulation=fourier_formulation,
+        LanczosSmoothing=lanczos_smoothing,
+        LanczosPower=lanczos_power,
+        LanczosWidth=lanczos_width,
+        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")

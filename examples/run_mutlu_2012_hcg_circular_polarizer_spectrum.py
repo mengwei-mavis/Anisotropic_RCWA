@@ -37,6 +37,12 @@ polarizations = ("TE", "TM")
 orders = (35, 0)
 lattice_truncation = "Parallelogramic"
 workers = 20
+# Fourier convergence controls. "Default" preserves the original example result.
+fourier_formulation = "Default"
+lanczos_smoothing = False
+lanczos_power = 1
+lanczos_width = 1.0
+fourier_resolution = 8
 
 wavelength_min_um = 1.0
 wavelength_max_um = 3.5
@@ -84,6 +90,13 @@ def build_simulation(rcwa: object) -> object:
         Lattice=period_um,
         Orders=orders,
         LatticeTruncation=lattice_truncation,
+    )
+    sim.SetFourierOptions(
+        Formulation=fourier_formulation,
+        LanczosSmoothing=lanczos_smoothing,
+        LanczosPower=lanczos_power,
+        LanczosWidth=lanczos_width,
+        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Si", "Si")
     sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)

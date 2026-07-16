@@ -79,6 +79,12 @@ angles_deg = (+theta_deg, -theta_deg)
 orders = (17, 0)
 lattice_truncation = "Parallelogramic"
 workers = 10
+# Fourier convergence controls. "Default" preserves the original example result.
+fourier_formulation = "Default"
+lanczos_smoothing = False
+lanczos_power = 1
+lanczos_width = 1.0
+fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 25.20
@@ -117,6 +123,13 @@ def build_simulation(rcwa: object) -> object:
         Lattice=period_um,
         Orders=orders,
         LatticeTruncation=lattice_truncation,
+    )
+    simulation.SetFourierOptions(
+        Formulation=fourier_formulation,
+        LanczosSmoothing=lanczos_smoothing,
+        LanczosPower=lanczos_power,
+        LanczosWidth=lanczos_width,
+        Resolution=fourier_resolution,
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)

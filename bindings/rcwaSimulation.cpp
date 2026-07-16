@@ -66,6 +66,47 @@ void writeNumpyText(char* row, std::size_t offset, std::string_view text, std::s
     }
 }
 
+std::string normalizedFourierOptionName(std::string value) {
+    std::string out;
+    out.reserve(value.size());
+    for (const char ch : value) {
+        if (ch >= 'A' && ch <= 'Z') {
+            out.push_back(static_cast<char>(ch - 'A' + 'a'));
+        } else if (ch != '_' && ch != '-' && ch != ' ') {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
+const char* fourierFormulationName(rcwa::FourierFormulation formulation) {
+    switch (formulation) {
+    case rcwa::FourierFormulation::Default:
+        return "Default";
+    case rcwa::FourierFormulation::PolBasisVL:
+        return "PolBasisVL";
+    case rcwa::FourierFormulation::PolBasisNV:
+        return "PolBasisNV";
+    case rcwa::FourierFormulation::PolBasisJones:
+        return "PolBasisJones";
+    case rcwa::FourierFormulation::Kottke:
+        return "Kottke";
+    }
+    return "Default";
+}
+
+const char* polarizationBasisName(rcwa::PolarizationBasis basis) {
+    switch (basis) {
+    case rcwa::PolarizationBasis::VectorField:
+        return "VectorField";
+    case rcwa::PolarizationBasis::Normal:
+        return "Normal";
+    case rcwa::PolarizationBasis::Jones:
+        return "Jones";
+    }
+    return "VectorField";
+}
+
 struct Region {
     enum class Shape {
         Circle,
@@ -813,6 +854,111 @@ public:
         clearCachedLayers();
     }
 
+    void setFourierFormulation(const std::string& formulation) {
+        const std::string name = normalizedFourierOptionName(formulation);
+        if (name == "default" || name == "closedform" || name == "li") {
+            mFourierOptions.subpixelSmoothing = false;
+            mFourierOptions.polarizationDecomposition = false;
+        } else if (name == "polbasisvl" || name == "vl" || name == "vectorfield") {
+            mFourierOptions.subpixelSmoothing = false;
+            mFourierOptions.polarizationDecomposition = true;
+            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::VectorField;
+        } else if (name == "polbasisnv" || name == "nv" || name == "normal") {
+            mFourierOptions.subpixelSmoothing = false;
+            mFourierOptions.polarizationDecomposition = true;
+            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Normal;
+        } else if (name == "polbasisjones" || name == "jones") {
+            mFourierOptions.subpixelSmoothing = false;
+            mFourierOptions.polarizationDecomposition = true;
+            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Jones;
+        } else if (name == "kottke" || name == "subpixel") {
+            mFourierOptions.subpixelSmoothing = true;
+            mFourierOptions.polarizationDecomposition = false;
+        } else {
+            throw std::invalid_argument(
+                "Fourier formulation must be Default, PolBasisVL, PolBasisNV, "
+                "PolBasisJones, or Kottke");
+        }
+        rcwa::validateFourierConvergenceOptions(mFourierOptions);
+        clearCachedLayers();
+    }
+
+    void setFourierOptions(const std::string& formulation,
+                           bool lanczosSmoothing,
+                           int lanczosPower,
+                           Real lanczosWidth,
+                           int resolution) {
+        setFourierFormulation(formulation);
+        mFourierOptions.lanczosSmoothing = lanczosSmoothing;
+        mFourierOptions.lanczosPower = lanczosPower;
+        mFourierOptions.lanczosWidth = lanczosWidth;
+        mFourierOptions.resolution = resolution;
+        rcwa::validateFourierConvergenceOptions(mFourierOptions);
+        clearCachedLayers();
+    }
+
+    void usePolarizationDecomposition(bool use = true) {
+        mFourierOptions.polarizationDecomposition = use;
+        clearCachedLayers();
+    }
+
+    void useJonesVectorBasis(bool use = true) {
+        if (use) {
+            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Jones;
+        } else if (mFourierOptions.polarizationBasis == rcwa::PolarizationBasis::Jones) {
+            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::VectorField;
+        }
+        clearCachedLayers();
+    }
+
+    void useNormalVectorBasis(bool use = true) {
+        if (use) {
+            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Normal;
+        } else if (mFourierOptions.polarizationBasis == rcwa::PolarizationBasis::Normal) {
+            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::VectorField;
+        }
+        clearCachedLayers();
+    }
+
+    void useSubpixelSmoothing(bool use = true) {
+        mFourierOptions.subpixelSmoothing = use;
+        clearCachedLayers();
+    }
+
+    void useLanczosSmoothing(bool use = true) {
+        mFourierOptions.lanczosSmoothing = use;
+        clearCachedLayers();
+    }
+
+    void setLanczosSmoothing(Real width, int power = 1) {
+        mFourierOptions.lanczosWidth = width;
+        mFourierOptions.lanczosPower = power;
+        rcwa::validateFourierConvergenceOptions(mFourierOptions);
+        clearCachedLayers();
+    }
+
+    void setDiscretizationResolution(int resolution) {
+        mFourierOptions.resolution = resolution;
+        rcwa::validateFourierConvergenceOptions(mFourierOptions);
+        clearCachedLayers();
+    }
+
+    py::dict getFourierOptions() const {
+        py::dict out;
+        out[py::str("formulation")] = fourierFormulationName(
+            rcwa::effectiveFourierFormulation(mFourierOptions));
+        out[py::str("polarization_decomposition")] =
+            mFourierOptions.polarizationDecomposition;
+        out[py::str("polarization_basis")] =
+            polarizationBasisName(mFourierOptions.polarizationBasis);
+        out[py::str("subpixel_smoothing")] = mFourierOptions.subpixelSmoothing;
+        out[py::str("lanczos_smoothing")] = mFourierOptions.lanczosSmoothing;
+        out[py::str("lanczos_power")] = mFourierOptions.lanczosPower;
+        out[py::str("lanczos_width")] = mFourierOptions.lanczosWidth;
+        out[py::str("resolution")] = mFourierOptions.resolution;
+        return out;
+    }
+
     py::array getPowerFlux(py::object layerName, Real zOffset) const {
         (void)layerName;
         (void)zOffset;
@@ -890,7 +1036,12 @@ public:
         out[py::str("phi_deg")] = phiDeg;
         out[py::str("harmonics")] = static_cast<int>(basis.size());
         out[py::str("kind")] = layerModeKindName(modes.kind);
-        out[py::str("is_isotropic_uniform")] = modes.isIsotropicUniform;
+        // Backward-compatible diagnostic key.  Scalar and tensor homogeneous
+        // layers now share the same 4x4 TMM; this flag only says that the
+        // scalar-degenerate Berreman eigenbasis was built analytically.
+        out[py::str("is_isotropic_uniform")] = modes.usesAnalyticScalarBasis;
+        out[py::str("uses_analytic_scalar_basis")] =
+            modes.usesAnalyticScalarBasis;
         out[py::str("used_y_mirror_symmetry_split")] =
             modes.usedYMirrorSymmetrySplit;
         out[py::str("W")] = matrixToArray(rcwa::materializeModeMatrix(modes));
@@ -1439,13 +1590,18 @@ private:
                 static_cast<double>(std::real(metadata.commonScalarMu)),
                 static_cast<double>(std::imag(metadata.commonScalarMu))};
         out[py::str("diagonal_epsilon_blocks")] = metadata.diagonalEpsilonBlocks;
+        out[py::str("fourier_formulation")] =
+            fourierFormulationName(metadata.formulation);
+        out[py::str("lanczos_smoothing_applied")] =
+            metadata.lanczosSmoothingApplied;
+        out[py::str("formulation_resolution")] = metadata.formulationResolution;
         return out;
     }
 
     static const char* layerModeKindName(rcwa::LayerComputationKind kind) {
         switch (kind) {
-        case rcwa::LayerComputationKind::UniformTransfer:
-            return "UniformTransfer";
+        case rcwa::LayerComputationKind::UniformTmm:
+            return "UniformTMM";
         case rcwa::LayerComputationKind::PatternedRcwa:
             return "PatternedRcwa";
         }
@@ -2222,6 +2378,7 @@ private:
         out.periodYUm = layer.gratingPeriodYUm;
         out.ridgeOffsetUm = layer.gratingRidgeOffsetUm;
         out.thicknessUm = layer.thicknessUm;
+        out.fourierOptions = mFourierOptions;
         return out;
     }
 
@@ -2271,6 +2428,7 @@ private:
         out.sampleCountY = layer.sampleCountY > 0 ? layer.sampleCountY :
             defaultSampleCount;
         out.preferAnalytic = true;
+        out.fourierOptions = mFourierOptions;
         out.regions.reserve(layer.regions.size());
         for (const auto& region : layer.regions) {
             out.regions.push_back(patternRegionFromRegion(region));
@@ -2344,6 +2502,7 @@ private:
             solver.setHarmonicOrders(mOrderX, mOrderY, mTruncation);
         }
         solver.setPolarization(pol);
+        solver.setFourierConvergenceOptions(mFourierOptions);
         solver.setSuperstrate(requireMaterial(mSuperstrateName));
         solver.setSubstrate(requireMaterial(mSubstrateName));
         for (const auto& layer : mLayers) {
@@ -2385,6 +2544,7 @@ private:
     Real mThetaDeg{0.0};
     Real mPhiDeg{0.0};
     Polarization mPolarization{Polarization::TE};
+    rcwa::FourierConvergenceOptions mFourierOptions{};
     std::map<std::string, rcwa::Material> mMaterials{
         {"Air", rcwa::Material::air()},
         {"Vacuum", rcwa::Material::vacuum()},
@@ -2640,6 +2800,46 @@ void bindRcwaCpp(py::module_& m) {
              &Simulation::setHarmonicOrders,
              py::arg("OrderX"),
              py::arg("OrderY"))
+        .def("SetFourierFormulation",
+             &Simulation::setFourierFormulation,
+             py::arg("Formulation"))
+        .def("SetFourierOptions",
+             &Simulation::setFourierOptions,
+             py::arg("Formulation") = "Default",
+             py::arg("LanczosSmoothing") = false,
+             py::arg("LanczosPower") = 1,
+             py::arg("LanczosWidth") = Real{1.0},
+             py::arg("Resolution") = 8)
+        .def("UsePolarizationDecomposition",
+             &Simulation::usePolarizationDecomposition,
+             py::arg("Use") = true)
+        .def("UseJonesVectorBasis",
+             &Simulation::useJonesVectorBasis,
+             py::arg("Use") = true)
+        .def("UseNormalVectorBasis",
+             &Simulation::useNormalVectorBasis,
+             py::arg("Use") = true)
+        .def("UseSubpixelSmoothing",
+             &Simulation::useSubpixelSmoothing,
+             py::arg("Use") = true)
+        .def("UseLanczosSmoothing",
+             &Simulation::useLanczosSmoothing,
+             py::arg("Use") = true)
+        .def("SetLanczosSmoothing",
+             &Simulation::setLanczosSmoothing,
+             py::arg("Width"),
+             py::arg("Power") = 1)
+        .def("SetLanczosSmoothingWidth",
+             &Simulation::setLanczosSmoothing,
+             py::arg("Width"),
+             py::arg("Power") = 1)
+        .def("SetDiscretizationResolution",
+             &Simulation::setDiscretizationResolution,
+             py::arg("Resolution"))
+        .def("SetResolution",
+             &Simulation::setDiscretizationResolution,
+             py::arg("Resolution"))
+        .def("GetFourierOptions", &Simulation::getFourierOptions)
         .def("GetPowerFlux",
              &Simulation::getPowerFlux,
              py::arg("Layer") = py::none(),

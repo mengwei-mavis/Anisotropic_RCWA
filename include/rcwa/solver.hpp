@@ -23,6 +23,7 @@ struct SolverState {
     bool harmonicCountMode{true};
     LatticeTruncation truncation{LatticeTruncation::Circular};
     Polarization pol{Polarization::TE};
+    FourierConvergenceOptions fourierOptions{};
     Material superstrate{Material::air()};
     Material substrate{Material::air()};
     std::vector<LayerSpec> layers;
@@ -223,6 +224,8 @@ public:
         int orderY,
         LatticeTruncation truncation = LatticeTruncation::Circular);
     void setPolarization(Polarization pol);
+    void setFourierConvergenceOptions(FourierConvergenceOptions options);
+    [[nodiscard]] const FourierConvergenceOptions& fourierConvergenceOptions() const;
 
     void setSuperstrate(Material m);
     void setSubstrate(Material m);

@@ -111,6 +111,73 @@ Real clampThermalDeficit(Real value) {
     return value;
 }
 
+void assignFourierOptions(UniformLayer&, const FourierConvergenceOptions&) {}
+
+void assignFourierOptions(GratingLayer& layer,
+                          const FourierConvergenceOptions& options) {
+    layer.fourierOptions = options;
+}
+
+void assignFourierOptions(PeriodicLayer2D& layer,
+                          const FourierConvergenceOptions& options) {
+    layer.fourierOptions = options;
+}
+
+void assignFourierOptions(PatternedLayer2D& layer,
+                          const FourierConvergenceOptions& options) {
+    layer.fourierOptions = options;
+}
+
+void assignFourierOptions(PrecomputedPeriodicLayer2DPtr&,
+                          const FourierConvergenceOptions&) {}
+
+void assignFourierOptions(LayerSpec& layer,
+                           const FourierConvergenceOptions& options) {
+    std::visit(
+        [&](auto& concrete) { assignFourierOptions(concrete, options); },
+        layer);
+}
+
+template <typename Result, typename SolveFn>
+std::vector<Result> runPreparedWavelengthBatch(
+    const SolverState& state,
+    const std::vector<Real>& wavelengthsUm,
+    int workers,
+    SolveFn&& solveFn) {
+    if (wavelengthsUm.empty()) {
+        return {};
+    }
+
+    const StackBuilder builder = makeStackBuilder(state);
+    const PeriodicTensorCache staticCache = builder.hasPeriodicLayers()
+        ? builder.makeStaticPeriodicCache(wavelengthsUm.front())
+        : PeriodicTensorCache{};
+    const PeriodicTensorCache* staticCachePtr = staticCache.empty()
+        ? nullptr
+        : &staticCache;
+    const bool hasDynamicPeriodicLayers = builder.hasDynamicPeriodicLayers();
+
+    std::vector<Result> out(wavelengthsUm.size());
+    runIndexedJobs(wavelengthsUm.size(), workers, [&](std::size_t index) {
+        const Real wavelengthUm = wavelengthsUm[index];
+        PeriodicTensorCache dynamicCache = hasDynamicPeriodicLayers
+            ? builder.makePeriodicTensorCache(wavelengthUm, staticCachePtr)
+            : PeriodicTensorCache{};
+        const PeriodicTensorCache* cache = hasDynamicPeriodicLayers
+            ? (dynamicCache.empty() ? nullptr : &dynamicCache)
+            : staticCachePtr;
+        PreparedStack stack = prepareStackFromState(
+            state,
+            builder,
+            wavelengthUm,
+            state.thetaDeg,
+            state.phiDeg,
+            cache);
+        out[index] = solveFn(stack, wavelengthUm);
+    });
+    return out;
+}
+
 } // namespace
 
 DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
@@ -278,6 +345,19 @@ void RcwaSolver::setPolarization(Polarization pol) {
     state().pol = pol;
 }
 
+void RcwaSolver::setFourierConvergenceOptions(FourierConvergenceOptions options) {
+    validateFourierConvergenceOptions(options);
+    SolverState& s = state();
+    s.fourierOptions = options;
+    for (LayerSpec& layer : s.layers) {
+        assignFourierOptions(layer, options);
+    }
+}
+
+const FourierConvergenceOptions& RcwaSolver::fourierConvergenceOptions() const {
+    return state().fourierOptions;
+}
+
 void RcwaSolver::setSuperstrate(Material m) {
     state().superstrate = std::move(m);
 }
@@ -287,6 +367,7 @@ void RcwaSolver::setSubstrate(Material m) {
 }
 
 void RcwaSolver::addLayer(LayerSpec layer) {
+    assignFourierOptions(layer, state().fourierOptions);
     state().layers.push_back(std::move(layer));
 }
 
@@ -295,26 +376,31 @@ void RcwaSolver::addUniformLayer(Material mat, Real thicknessUm) {
 }
 
 void RcwaSolver::addGratingLayer(GratingLayer g) {
+    g.fourierOptions = state().fourierOptions;
     state().layers.push_back(std::move(g));
 }
 
 void RcwaSolver::addAdaptiveTaperedGratingLayer(AdaptiveTaperedGratingLayer layer) {
     for (auto& slice : expandAdaptiveTaperedGratingLayer(layer)) {
+        slice.fourierOptions = state().fourierOptions;
         state().layers.push_back(std::move(slice));
     }
 }
 
 void RcwaSolver::addAdaptiveProfiledGratingLayer(AdaptiveProfiledGratingLayer layer) {
     for (auto& slice : expandAdaptiveProfiledGratingLayer(layer)) {
+        slice.fourierOptions = state().fourierOptions;
         state().layers.push_back(std::move(slice));
     }
 }
 
 void RcwaSolver::addPeriodicLayer2d(PeriodicLayer2D layer) {
+    layer.fourierOptions = state().fourierOptions;
     state().layers.push_back(std::move(layer));
 }
 
 void RcwaSolver::addPatternedLayer2d(PatternedLayer2D layer) {
+    layer.fourierOptions = state().fourierOptions;
     state().layers.push_back(std::move(layer));
 }
 
@@ -602,42 +688,22 @@ std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchO
 std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchOnly(
     const std::vector<Real>& wavelengthsUm,
     int workers) const {
-    if (wavelengthsUm.empty()) {
-        return {};
-    }
     const SolverState& s = state();
-    const StackBuilder builder = makeStackBuilder(s);
-    const PeriodicTensorCache staticCache = builder.hasPeriodicLayers()
-        ? builder.makeStaticPeriodicCache(wavelengthsUm.front())
-        : PeriodicTensorCache{};
-    const PeriodicTensorCache* staticCachePtr = staticCache.empty()
-        ? nullptr
-        : &staticCache;
-    const bool hasDynamicPeriodicLayers = builder.hasDynamicPeriodicLayers();
-    std::vector<ZeroOrderAmplitudeResult> out(wavelengthsUm.size());
-    runIndexedJobs(wavelengthsUm.size(), workers, [&](std::size_t index) {
-        const Real wavelengthUm = wavelengthsUm[index];
-        PeriodicTensorCache cache = hasDynamicPeriodicLayers
-            ? builder.makePeriodicTensorCache(wavelengthUm, staticCachePtr)
-            : PeriodicTensorCache{};
-        const PeriodicTensorCache* cachePtr = hasDynamicPeriodicLayers
-            ? (cache.empty() ? nullptr : &cache)
-            : staticCachePtr;
-        PreparedStack stack = prepareStackFromState(
-            s,
-            builder,
-            wavelengthUm,
-            s.thetaDeg,
-            s.phiDeg,
-            cachePtr);
-        out[index] = makeZeroOrderAmplitudeResult(
-            stack,
-            computeZeroOrderAmplitudes(stack.media, stack.totalHarmonics, stack.centerIdx),
-            wavelengthUm,
-            s.thetaDeg,
-            s.phiDeg);
-    });
-    return out;
+    return runPreparedWavelengthBatch<ZeroOrderAmplitudeResult>(
+        s,
+        wavelengthsUm,
+        workers,
+        [&](const PreparedStack& stack, Real wavelengthUm) {
+            return makeZeroOrderAmplitudeResult(
+                stack,
+                computeZeroOrderAmplitudes(
+                    stack.media,
+                    stack.totalHarmonics,
+                    stack.centerIdx),
+                wavelengthUm,
+                s.thetaDeg,
+                s.phiDeg);
+        });
 }
 
 DirectionalThermalChannelResult RcwaSolver::solveDirectionalThermalChannels() const {
@@ -667,48 +733,25 @@ std::vector<DirectionalThermalChannelResult>
 RcwaSolver::solveDirectionalThermalChannelsBatchOnly(
     const std::vector<Real>& wavelengthsUm,
     int workers) const {
-    if (wavelengthsUm.empty()) {
-        return {};
-    }
     const SolverState& s = state();
-    const StackBuilder builder = makeStackBuilder(s);
-    const PeriodicTensorCache staticCache = builder.hasPeriodicLayers()
-        ? builder.makeStaticPeriodicCache(wavelengthsUm.front())
-        : PeriodicTensorCache{};
-    const PeriodicTensorCache* staticCachePtr = staticCache.empty()
-        ? nullptr
-        : &staticCache;
-    const bool hasDynamicPeriodicLayers = builder.hasDynamicPeriodicLayers();
-    std::vector<DirectionalThermalChannelResult> out(wavelengthsUm.size());
-    runIndexedJobs(wavelengthsUm.size(), workers, [&](std::size_t index) {
-        const Real wavelengthUm = wavelengthsUm[index];
-        PeriodicTensorCache cache = hasDynamicPeriodicLayers
-            ? builder.makePeriodicTensorCache(wavelengthUm, staticCachePtr)
-            : PeriodicTensorCache{};
-        const PeriodicTensorCache* cachePtr = hasDynamicPeriodicLayers
-            ? (cache.empty() ? nullptr : &cache)
-            : staticCachePtr;
-        PreparedStack stack = prepareStackFromState(
-            s,
-            builder,
-            wavelengthUm,
-            s.thetaDeg,
-            s.phiDeg,
-            cachePtr);
-        TopDirectionalThermalChannels channel =
-            computeStackTotalsAndTopDirectionalThermalChannels(
-                stack.media,
-                stack.totalHarmonics,
-                stack.centerIdx,
-                {}).thermal;
-        out[index] = makeDirectionalThermalChannelResult(
-            channel,
-            stack,
-            wavelengthUm,
-            s.thetaDeg,
-            s.phiDeg);
-    });
-    return out;
+    return runPreparedWavelengthBatch<DirectionalThermalChannelResult>(
+        s,
+        wavelengthsUm,
+        workers,
+        [&](const PreparedStack& stack, Real wavelengthUm) {
+            TopDirectionalThermalChannels channel =
+                computeStackTotalsAndTopDirectionalThermalChannels(
+                    stack.media,
+                    stack.totalHarmonics,
+                    stack.centerIdx,
+                    {}).thermal;
+            return makeDirectionalThermalChannelResult(
+                channel,
+                stack,
+                wavelengthUm,
+                s.thetaDeg,
+                s.phiDeg);
+        });
 }
 
 SpectrumThermalBatchResult RcwaSolver::solveSpectrumThermalBatchForAngles(
