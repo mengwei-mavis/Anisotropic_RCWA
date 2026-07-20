@@ -21,6 +21,7 @@ public:
 
     static Matrix zeros(std::size_t rows, std::size_t cols);
     static Matrix identity(std::size_t n);
+    static Matrix scaledIdentity(std::size_t n, Complex value);
     static Matrix diagonal(const std::vector<Complex>& d);
 
     [[nodiscard]] std::size_t rows() const noexcept { return mRows; }

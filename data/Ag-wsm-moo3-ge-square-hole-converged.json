@@ -1,0 +1,108 @@
+{
+  "angles_deg": [
+    6,
+    -6
+  ],
+  "backend_directory": "D:\\RCWA-C++-codex\\build\\python",
+  "convergence": {
+    "critical_peak_window_um": [
+      16.3,
+      16.7
+    ],
+    "curve_relative_l1_tolerance": 0.09,
+    "emissivity_proxy_tolerance": 1e-08,
+    "emissivity_proxy_validation_harmonics": 25,
+    "energy_balance_tolerance": 1e-08,
+    "fwhm_tolerance_um": 0.003,
+    "harmonic_counts_tested": [
+      177,
+      185,
+      193,
+      197
+    ],
+    "maximum_retained_harmonics": 200,
+    "nonreciprocity_peak_tolerance": 0.035,
+    "peak_value_tolerance": 0.035,
+    "peak_wavelength_tolerance_um": 0.009,
+    "required_consecutive_passes": 2,
+    "wavelength_grid_um": {
+      "maximum": 16.7,
+      "minimum": 16.3,
+      "points": 201
+    }
+  },
+  "fourier_options": {
+    "formulation": "Default",
+    "lanczos_power": 1,
+    "lanczos_smoothing": false,
+    "lanczos_width": 1.0,
+    "resolution": 8
+  },
+  "geometry_um": {
+    "ag_height": 0.5,
+    "ge_hole_layer_height": 7.6,
+    "ge_hole_width": 3.1,
+    "moo3_height": 0.39,
+    "period": 7.4,
+    "wsm_height": 1.5
+  },
+  "harmonics": 197,
+  "lattice_truncation": "Circular",
+  "materials": {
+    "ag": {
+      "damping_rate_rad_s": 27000000000000.0,
+      "eps_inf": 3.4,
+      "plasma_frequency_rad_s": 1.39e+16
+    },
+    "ge_refractive_index": 4.0,
+    "moo3": {
+      "damping_cm_inv": [
+        4.0,
+        4.0,
+        2.0
+      ],
+      "epsilon_inf": [
+        4.0,
+        5.2,
+        2.4
+      ],
+      "omega_lo_cm_inv": [
+        974.0,
+        851.0,
+        1010.0
+      ],
+      "omega_to_cm_inv": [
+        818.0,
+        545.0,
+        962.0
+      ],
+      "twist_deg": 0
+    },
+    "wsm": {
+      "background_epsilon": 6.2,
+      "cutoff_xi": 3.0,
+      "degeneracy": 2.0,
+      "fermi_energy_ev": 0.15,
+      "fermi_velocity_m_s": 83000.0,
+      "node_separation_direction": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "node_separation_m_inv": 2000000000.0,
+      "tau_fs": 1000.0,
+      "temperature_k": 300.0
+    }
+  },
+  "phi_deg": 0.0,
+  "polarizations": [
+    "TE",
+    "TM"
+  ],
+  "requested_harmonics": 197,
+  "wavelength_grid_um": {
+    "maximum": 18.0,
+    "minimum": 15.0,
+    "points": 1001
+  }
+}

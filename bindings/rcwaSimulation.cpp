@@ -256,12 +256,6 @@ struct Layer {
     }
 };
 
-void requirePositiveFinite(Real value, const char* name) {
-    if (!(value > Real{0.0}) || !std::isfinite(value)) {
-        throw std::invalid_argument(std::string(name) + " must be positive and finite");
-    }
-}
-
 int checkedSliceCount(int count) {
     if (count < 1 || count > 4096) {
         throw std::invalid_argument("conical frustum slices must be in [1, 4096]");
@@ -369,7 +363,7 @@ public:
         requireGratingBuild("AddGratingLayer");
         requireMaterial(ridgeMaterial);
         requireMaterial(grooveMaterial);
-        requirePositiveFinite(thicknessUm, "grating layer thickness");
+        rcwa::requirePositive(thicknessUm, "grating layer thickness");
         if (fillFactor < Real{0.0} || fillFactor > Real{1.0} ||
             !std::isfinite(fillFactor)) {
             throw std::invalid_argument("grating fill factor must be finite and in [0, 1]");
@@ -379,8 +373,8 @@ public:
         }
         const Real periodXUm = period.is_none() ? mPeriodXUm : period.cast<Real>();
         const Real periodYUm = periodY.is_none() ? mPeriodYUm : periodY.cast<Real>();
-        requirePositiveFinite(periodXUm, "grating period");
-        requirePositiveFinite(periodYUm, "grating period_y");
+        rcwa::requirePositive(periodXUm, "grating period");
+        rcwa::requirePositive(periodYUm, "grating period_y");
         mLayers.push_back(Layer::grating(
             name,
             thicknessUm,
@@ -407,14 +401,14 @@ public:
         requireGratingBuild("AddAdaptiveTaperedGratingLayer");
         requireMaterial(ridgeMaterial);
         requireMaterial(grooveMaterial);
-        requirePositiveFinite(thicknessUm, "adaptive tapered grating thickness");
+        rcwa::requirePositive(thicknessUm, "adaptive tapered grating thickness");
         if (!std::isfinite(ridgeOffsetUm)) {
             throw std::invalid_argument("adaptive tapered grating ridge offset must be finite");
         }
         const Real periodXUm = period.is_none() ? mPeriodXUm : period.cast<Real>();
         const Real periodYUm = periodY.is_none() ? mPeriodYUm : periodY.cast<Real>();
-        requirePositiveFinite(periodXUm, "adaptive tapered grating period");
-        requirePositiveFinite(periodYUm, "adaptive tapered grating period_y");
+        rcwa::requirePositive(periodXUm, "adaptive tapered grating period");
+        rcwa::requirePositive(periodYUm, "adaptive tapered grating period_y");
 
         rcwa::AdaptiveTaperedGratingLayer tapered;
         tapered.materialRidge = requireMaterial(ridgeMaterial);
@@ -458,14 +452,14 @@ public:
         requireGratingBuild("AddAdaptiveProfiledGratingLayer");
         requireMaterial(ridgeMaterial);
         requireMaterial(grooveMaterial);
-        requirePositiveFinite(thicknessUm, "adaptive profiled grating thickness");
+        rcwa::requirePositive(thicknessUm, "adaptive profiled grating thickness");
         if (!std::isfinite(ridgeOffsetUm)) {
             throw std::invalid_argument("adaptive profiled grating ridge offset must be finite");
         }
         const Real periodXUm = period.is_none() ? mPeriodXUm : period.cast<Real>();
         const Real periodYUm = periodY.is_none() ? mPeriodYUm : periodY.cast<Real>();
-        requirePositiveFinite(periodXUm, "adaptive profiled grating period");
-        requirePositiveFinite(periodYUm, "adaptive profiled grating period_y");
+        rcwa::requirePositive(periodXUm, "adaptive profiled grating period");
+        rcwa::requirePositive(periodYUm, "adaptive profiled grating period_y");
 
         rcwa::AdaptiveProfiledGratingLayer profiled;
         profiled.materialRidge = requireMaterial(ridgeMaterial);
@@ -550,7 +544,7 @@ public:
         requireMetasurfaceBuild("AddConicalFrustum");
         requireMaterial(background);
         requireMaterial(material);
-        requirePositiveFinite(thicknessUm, "conical frustum thickness");
+        rcwa::requirePositive(thicknessUm, "conical frustum thickness");
         if (!(bottomRadius >= Real{0.0}) || !std::isfinite(bottomRadius)) {
             throw std::invalid_argument(
                 "conical frustum bottom_radius must be finite and non-negative");
@@ -594,7 +588,7 @@ public:
                  Real baseRadius,
                  int slices = 32,
                  bool apexOnTop = true) {
-        requirePositiveFinite(baseRadius, "cone base_radius");
+        rcwa::requirePositive(baseRadius, "cone base_radius");
         const Real bottomRadius = apexOnTop ? baseRadius : Real{0.0};
         const Real topRadius = apexOnTop ? Real{0.0} : baseRadius;
         addConicalFrustum(
@@ -760,8 +754,8 @@ public:
                         Real angle,
                         Real armLength,
                         Real armWidth) {
-        requirePositiveFinite(armLength, "cross arm_length");
-        requirePositiveFinite(armWidth, "cross arm_width");
+        rcwa::requirePositive(armLength, "cross arm_length");
+        rcwa::requirePositive(armWidth, "cross arm_width");
         if (armWidth > armLength) {
             throw std::invalid_argument("cross arm_width must be <= arm_length");
         }
@@ -831,7 +825,7 @@ public:
                          py::object center,
                          Real angle,
                          Real width) {
-        requirePositiveFinite(width, "stripe width");
+        rcwa::requirePositive(width, "stripe width");
         setRegionRectangle(
             layer,
             material,
@@ -2359,38 +2353,11 @@ private:
                                  const rcwa::Matrix& Kx,
                                  const rcwa::Matrix& Ky,
                                  const rcwa::HarmonicBasis& basis) const {
-        if (layer.kind == Layer::Kind::Patterned && !layer.regions.empty()) {
-            auto tensors = layerFourierMatrices(layer, wavelengthUm);
-            rcwa::annotateTensorFourierMetadata(tensors, basis.size());
-            return rcwa::computePeriodicModes(
-                tensors,
-                Kx,
-                Ky,
-                layer.thicknessUm,
-                wavelengthUm);
-        }
-
-        if (layer.kind == Layer::Kind::Grating) {
-            auto tensors = rcwa::tensorMatricesForLayer(
-                layerSpecForAnalysis(layer, wavelengthUm, false),
-                basis,
-                wavelengthUm);
-            rcwa::annotateTensorFourierMetadata(tensors, basis.size());
-            return rcwa::computePeriodicModes(
-                tensors,
-                Kx,
-                Ky,
-                layer.thicknessUm,
-                wavelengthUm);
-        }
-
-        const auto [eps, mu] = requireMaterial(layer.background).tensors(wavelengthUm);
-        return rcwa::computeUniformModes(
-            eps,
-            mu,
+        return rcwa::computeLayerModes(
+            layerSpecForAnalysis(layer, wavelengthUm, true),
             Kx,
             Ky,
-            layer.thicknessUm,
+            basis,
             wavelengthUm);
     }
 
@@ -2399,7 +2366,7 @@ private:
             return;
         }
         const rcwa::PatternedLayer2D patterned = patternedLayer(layer, false, wavelengthUm);
-        if (patternedLayerHasTensorBoundary(patterned, wavelengthUm) ||
+        if (rcwa::patternedLayerHasTensorBoundary(patterned, wavelengthUm) ||
             patterned.regions.size() > 1) {
             (void)patternedGeometryCache(layer, patterned, wavelengthUm);
         }
@@ -2481,21 +2448,6 @@ private:
         return out;
     }
 
-    bool patternedLayerHasTensorBoundary(const rcwa::PatternedLayer2D& layer,
-                                             Real wavelengthUm) const {
-        const auto [backgroundEps, backgroundMu] = layer.background.tensors(wavelengthUm);
-        if (!rcwa::tensorIsScalar(backgroundEps) || !rcwa::tensorIsScalar(backgroundMu)) {
-            return true;
-        }
-        for (const auto& region : layer.regions) {
-            const auto [eps, mu] = region.material.tensors(wavelengthUm);
-            if (!rcwa::tensorIsScalar(eps) || !rcwa::tensorIsScalar(mu)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     std::shared_ptr<const rcwa::PatternedLayer2DGeometryCache> patternedGeometryCache(
         const Layer& layer,
         const rcwa::PatternedLayer2D& patterned,
@@ -2520,8 +2472,9 @@ private:
         out.periodXUm = mPeriodXUm;
         out.periodYUm = mPeriodYUm;
         out.thicknessUm = layer.thicknessUm;
-        const int defaultSampleCount =
-            (layer.sampleCountX > 0 && layer.sampleCountY > 0) ? 0 : sampleCountForBasis();
+        const int defaultSampleCount = (layer.sampleCountX > 0 && layer.sampleCountY > 0)
+            ? 0
+            : rcwa::recommendedPatternSampleCount(harmonicBasis());
         out.sampleCountX = layer.sampleCountX > 0 ? layer.sampleCountX :
             defaultSampleCount;
         out.sampleCountY = layer.sampleCountY > 0 ? layer.sampleCountY :
@@ -2533,7 +2486,8 @@ private:
             out.regions.push_back(patternRegionFromRegion(region));
         }
         if (attachGeometryCache &&
-            (out.regions.size() > 1 || patternedLayerHasTensorBoundary(out, wavelengthUm))) {
+            (out.regions.size() > 1 ||
+             rcwa::patternedLayerHasTensorBoundary(out, wavelengthUm))) {
             out.geometryCache = patternedGeometryCache(layer, out, wavelengthUm);
         }
         return out;
@@ -2565,19 +2519,6 @@ private:
                 patternedLayer(layer),
                 harmonicBasis(),
                 wavelengthUm));
-    }
-
-    int sampleCountForBasis() const {
-        const auto basis = harmonicBasis();
-        const int requiredX = 4 * basis.orderX + 1;
-        const int requiredY = 4 * basis.orderY + 1;
-        // Curved 2D boundaries such as circular holes need substantially denser
-        // spatial sampling than the strict convolution-aliasing lower bound.
-        // Use a conservative grid tied to the retained basis span so patterned
-        // examples converge more like reference RCWA setups.
-        const int recommendedX = 8 * basis.orderX + 1;
-        const int recommendedY = 8 * basis.orderY + 1;
-        return std::max({requiredX, requiredY, recommendedX, recommendedY, 65});
     }
 
     rcwa::RcwaSolver makeSolver(Real wavelengthUm, Polarization pol) const {

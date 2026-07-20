@@ -338,18 +338,6 @@ std::vector<GratingLayer> expandAdaptiveProfiledGratingLayer(
     return out;
 }
 
-std::size_t checkedSampleSize(int sampleCountX, int sampleCountY) {
-    if (sampleCountX <= 0 || sampleCountY <= 0) {
-        throw std::invalid_argument("2D periodic layer sample counts must be positive");
-    }
-    const auto sx = static_cast<std::size_t>(sampleCountX);
-    const auto sy = static_cast<std::size_t>(sampleCountY);
-    if (sx > std::numeric_limits<std::size_t>::max() / sy) {
-        throw std::invalid_argument("2D periodic layer sample grid is too large");
-    }
-    return sx * sy;
-}
-
 void requireNearlyEqual(Real a, Real b, const char* context) {
     const Real scale = std::max({Real{1.0}, std::abs(a), std::abs(b)});
     if (std::abs(a - b) > 1e-12 * scale) {
@@ -483,8 +471,8 @@ void validateGratingLayer(const GratingLayer& g) {
 
 void validatePeriodicLayer2d(const PeriodicLayer2D& layer) {
     validateThickness(layer.thicknessUm, "2D periodic layer");
-    const std::size_t expected = checkedSampleSize(
-        layer.sampleCountX, layer.sampleCountY);
+    const std::size_t expected = checkedGridSize(
+        layer.sampleCountX, layer.sampleCountY, "2D periodic layer sample grid");
     if (layer.cells.size() != expected) {
         throw std::invalid_argument(
             "2D periodic layer cells size must equal sample_count_x * sample_count_y");
@@ -506,8 +494,8 @@ void validatePeriodicSampling(const PeriodicLayer2D& layer, const HarmonicBasis&
 TensorFourierMatrices tensorPeriodicMatrices2d(const PeriodicLayer2D& layer,
                                                   const HarmonicBasis& basis,
                                                   Real wavelengthUm) {
-    const std::size_t expected = checkedSampleSize(
-        layer.sampleCountX, layer.sampleCountY);
+    const std::size_t expected = checkedGridSize(
+        layer.sampleCountX, layer.sampleCountY, "2D periodic layer sample grid");
     if (layer.cells.size() != expected) {
         throw std::invalid_argument(
             "2D periodic layer cells size must equal sample_count_x * sample_count_y");

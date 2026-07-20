@@ -514,106 +514,81 @@ private:
     mutable std::vector<Result>* mOut{};
 };
 
-} // namespace
+template <bool TotalsOnly>
+using BatchResult = typename SpectrumBatchTraits<TotalsOnly>::Result;
 
-std::vector<SpectrumResult> runSpectrumBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
+template <bool TotalsOnly>
+std::vector<BatchResult<TotalsOnly>> runAngleSweep(
+    const SolverState& state,
     const std::vector<Real>& thetaDegs,
     Real phiDeg,
     const std::vector<Real>& wavelengthsUm,
-    std::vector<Polarization> polarizations,
+    const std::vector<Polarization>& polarizations,
     int workers) {
+    if (thetaDegs.empty() || wavelengthsUm.empty()) {
+        return {};
+    }
+    std::vector<Polarization> pols = polarizations.empty()
+        ? std::vector<Polarization>{state.pol}
+        : polarizations;
+    const StackBuilder builder = makeStackBuilder(state);
     return runSpectrumPlan(
-        AngleSweepPlan<false>(
+        AngleSweepPlan<TotalsOnly>(
             builder,
-            superstrate,
-            substrate,
+            state.superstrate,
+            state.substrate,
             thetaDegs,
             phiDeg,
             wavelengthsUm,
-            std::move(polarizations)),
+            std::move(pols)),
         workers);
 }
 
-std::vector<SpectrumResult> runAnglePolBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
+template <bool TotalsOnly>
+std::vector<BatchResult<TotalsOnly>> runAnglePolarizationSweep(
+    const SolverState& state,
     const std::vector<SpectrumAnglePolarization>& requests,
     Real phiDeg,
     const std::vector<Real>& wavelengthsUm,
     int workers) {
+    if (requests.empty() || wavelengthsUm.empty()) {
+        return {};
+    }
+    const StackBuilder builder = makeStackBuilder(state);
     return runSpectrumPlan(
-        AnglePolarizationPlan<false>(
+        AnglePolarizationPlan<TotalsOnly>(
             builder,
-            superstrate,
-            substrate,
+            state.superstrate,
+            state.substrate,
             requests,
             phiDeg,
             wavelengthsUm),
         workers);
 }
 
-std::vector<SpectrumTotalsResult> runSpectrumTotalsBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
+SpectrumThermalBatchResult runThermalSweep(
+    const SolverState& state,
     const std::vector<Real>& thetaDegs,
     Real phiDeg,
     const std::vector<Real>& wavelengthsUm,
-    std::vector<Polarization> polarizations,
+    const std::vector<Polarization>& polarizations,
     int workers) {
-    return runSpectrumPlan(
-        AngleSweepPlan<true>(
-            builder,
-            superstrate,
-            substrate,
-            thetaDegs,
-            phiDeg,
-            wavelengthsUm,
-            std::move(polarizations)),
-        workers);
-}
-
-std::vector<SpectrumTotalsResult> runAnglePolTotalsBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
-    int workers) {
-    return runSpectrumPlan(
-        AnglePolarizationPlan<true>(
-            builder,
-            superstrate,
-            substrate,
-            requests,
-            phiDeg,
-            wavelengthsUm),
-        workers);
-}
-
-SpectrumThermalBatchResult runSpectrumThermalBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<Real>& thetaDegs,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
-    std::vector<Polarization> polarizations,
-    int workers) {
-    const std::size_t polarizationCount = polarizations.size();
+    if (thetaDegs.empty() || wavelengthsUm.empty()) {
+        return {};
+    }
+    std::vector<Polarization> pols = polarizations.empty()
+        ? std::vector<Polarization>{state.pol}
+        : polarizations;
+    const StackBuilder builder = makeStackBuilder(state);
+    const std::size_t polarizationCount = pols.size();
     AngleSweepThermalPlan plan(
         builder,
-        superstrate,
-        substrate,
+        state.superstrate,
+        state.substrate,
         thetaDegs,
         phiDeg,
         wavelengthsUm,
-        std::move(polarizations));
+        std::move(pols));
     SpectrumThermalBatchResult out;
     out.spectra.resize(checkedProduct(
         plan.jobCount(),
@@ -631,6 +606,128 @@ SpectrumThermalBatchResult runSpectrumThermalBatch(
     const PeriodicTensorCache staticCache = scheduler.makeStaticCache();
     runCachedJobs(plan, workers, scheduler, cachePtrOrNull(staticCache));
     return out;
+}
+
+} // namespace
+
+std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchOnly(
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations) const {
+    return solveSpectrumBatchOnly(wavelengthsUm, polarizations, 1);
+}
+
+std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchOnly(
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations,
+    int workers) const {
+    return runAngleSweep<false>(
+        mState,
+        {mState.thetaDeg},
+        mState.phiDeg,
+        wavelengthsUm,
+        polarizations,
+        workers);
+}
+
+std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAngles(
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations) const {
+    return solveSpectrumBatchForAngles(thetaDegs, phiDeg, wavelengthsUm, polarizations, 1);
+}
+
+std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAngles(
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations,
+    int workers) const {
+    return runAngleSweep<false>(
+        mState, thetaDegs, phiDeg, wavelengthsUm, polarizations, workers);
+}
+
+std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAnglePolarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm) const {
+    return solveSpectrumBatchForAnglePolarizations(requests, phiDeg, wavelengthsUm, 1);
+}
+
+std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAnglePolarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    int workers) const {
+    return runAnglePolarizationSweep<false>(
+        mState, requests, phiDeg, wavelengthsUm, workers);
+}
+
+std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsOnly(
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations) const {
+    return solveSpectrumBatchTotalsOnly(wavelengthsUm, polarizations, 1);
+}
+
+std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsOnly(
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations,
+    int workers) const {
+    return runAngleSweep<true>(
+        mState,
+        {mState.thetaDeg},
+        mState.phiDeg,
+        wavelengthsUm,
+        polarizations,
+        workers);
+}
+
+std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsForAngles(
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations) const {
+    return solveSpectrumBatchTotalsForAngles(
+        thetaDegs, phiDeg, wavelengthsUm, polarizations, 1);
+}
+
+std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsForAngles(
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations,
+    int workers) const {
+    return runAngleSweep<true>(
+        mState, thetaDegs, phiDeg, wavelengthsUm, polarizations, workers);
+}
+
+std::vector<SpectrumTotalsResult>
+RcwaSolver::solveSpectrumBatchTotalsForAnglePolarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm) const {
+    return solveSpectrumBatchTotalsForAnglePolarizations(
+        requests, phiDeg, wavelengthsUm, 1);
+}
+
+std::vector<SpectrumTotalsResult>
+RcwaSolver::solveSpectrumBatchTotalsForAnglePolarizations(
+    const std::vector<SpectrumAnglePolarization>& requests,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    int workers) const {
+    return runAnglePolarizationSweep<true>(
+        mState, requests, phiDeg, wavelengthsUm, workers);
+}
+
+SpectrumThermalBatchResult RcwaSolver::solveSpectrumThermalBatchForAngles(
+    const std::vector<Real>& thetaDegs,
+    Real phiDeg,
+    const std::vector<Real>& wavelengthsUm,
+    const std::vector<Polarization>& polarizations,
+    int workers) const {
+    return runThermalSweep(
+        mState, thetaDegs, phiDeg, wavelengthsUm, polarizations, workers);
 }
 
 } // namespace rcwa

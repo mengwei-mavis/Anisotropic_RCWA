@@ -46,19 +46,9 @@ namespace rcwa {
 
 namespace {
 
-bool complexIsFinite(Complex value) {
-    return std::isfinite(std::real(value)) && std::isfinite(std::imag(value));
-}
-
-void requireFiniteComplex(Complex value, const char* context) {
-    if (!complexIsFinite(value)) {
-        throw std::invalid_argument(std::string(context) + " must be finite");
-    }
-}
-
 void requireFiniteSamples(const std::vector<Complex>& samples, const char* context) {
     for (const Complex value : samples) {
-        if (!complexIsFinite(value)) {
+        if (!isFinite(value)) {
             throw std::invalid_argument(
                 std::string(context) + " must contain only finite values");
         }
@@ -84,42 +74,13 @@ std::size_t harmonicIndex2d(int ix, int iy, int Nx) {
         static_cast<std::size_t>(ix);
 }
 
-std::size_t checkedGridSize(int sampleCountX,
-                              int sampleCountY,
-                              const char* context) {
-    if (sampleCountX <= 0 || sampleCountY <= 0) {
-        throw std::invalid_argument(std::string(context) + " sample counts must be positive");
-    }
-    const auto sx = static_cast<std::size_t>(sampleCountX);
-    const auto sy = static_cast<std::size_t>(sampleCountY);
-    if (sx > std::numeric_limits<std::size_t>::max() / sy) {
-        throw std::invalid_argument(std::string(context) + " sample grid is too large");
-    }
-    return sx * sy;
-}
-
-std::size_t checkedSquareSize(std::size_t n, const char* context) {
-    if (n != 0 && n > std::numeric_limits<std::size_t>::max() / n) {
-        throw std::invalid_argument(std::string(context) + " matrix is too large");
-    }
-    return n * n;
-}
-
-Matrix scalarIdentityMatrix(Complex value, std::size_t n) {
-    Matrix out(n, n);
-    for (std::size_t i = 0; i < n; ++i) {
-        out.data()[i * n + i] = value;
-    }
-    return out;
-}
-
 Matrix reciprocalScalarIdentityMatrix(Complex value,
                                          std::size_t n,
                                          const char* context) {
     if (std::abs(value) == Real{0.0}) {
         throw std::runtime_error(std::string(context) + " is singular");
     }
-    return scalarIdentityMatrix(Complex{1.0, 0.0} / value, n);
+    return Matrix::scaledIdentity(n, Complex{1.0, 0.0} / value);
 }
 
 void fillUniformTensorBlocks(std::array<std::array<Matrix, 3>, 3>& blocks,
@@ -127,7 +88,7 @@ void fillUniformTensorBlocks(std::array<std::array<Matrix, 3>, 3>& blocks,
                                 std::size_t n) {
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
-            blocks[r][c] = scalarIdentityMatrix(tensor(r, c), n);
+            blocks[r][c] = Matrix::scaledIdentity(n, tensor(r, c));
         }
     }
 }
@@ -140,8 +101,8 @@ std::vector<Complex> coeffsForBinary(Real fillFactor,
     if (!std::isfinite(fillFactor) || fillFactor < 0.0 || fillFactor > 1.0) {
         throw std::invalid_argument("fill_factor must be finite and in [0, 1]");
     }
-    requireFiniteComplex(ridge, "binary grating ridge value");
-    requireFiniteComplex(groove, "binary grating groove value");
+    requireFinite(ridge, "binary grating ridge value");
+    requireFinite(groove, "binary grating groove value");
     if (!std::isfinite(centerOffsetFraction)) {
         throw std::invalid_argument("binary grating center offset must be finite");
     }
@@ -1642,7 +1603,7 @@ std::shared_ptr<const std::vector<std::size_t>> cachedRectangularConvIndices(
     const int retainedHalfY = halfOrder(retainedCountY);
     const auto total = checkedGridSize(retainedCountX, retainedCountY, "retained harmonic");
     auto map = std::make_shared<std::vector<std::size_t>>(
-        checkedSquareSize(total, "convolution index"),
+        checkedProduct(total, total, "convolution index"),
         missingConvIndex);
     for (int ry = 0; ry < retainedCountY; ++ry) {
         const int rn = ry - retainedHalfY;
@@ -1708,7 +1669,7 @@ std::shared_ptr<const std::vector<std::size_t>> cachedBasisConvIndices(
     const int coeffHalfY = halfOrder(coeffCountY);
     const auto total = basis.orders.size();
     auto map = std::make_shared<std::vector<std::size_t>>(
-        checkedSquareSize(total, "convolution index"),
+        checkedProduct(total, total, "convolution index"),
         missingConvIndex);
     for (std::size_t r = 0; r < total; ++r) {
         const auto rowBase = r * total;
@@ -1843,7 +1804,7 @@ bool fourierUsesFftw() {
 }
 
 std::vector<Complex> fourierCoeffsUniform(Complex eps, int numHarmonics) {
-    requireFiniteComplex(eps, "uniform Fourier value");
+    requireFinite(eps, "uniform Fourier value");
     const int M = halfOrder(numHarmonics);
     std::vector<Complex> coeffs(static_cast<std::size_t>(numHarmonics), Complex{});
     coeffs[static_cast<std::size_t>(M)] = eps;

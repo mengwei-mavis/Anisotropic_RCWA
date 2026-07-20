@@ -406,6 +406,19 @@ The available formulations are:
 | `PolBasisJones` | Complex Jones-vector change of basis around the direct and inverse material rules. |
 | `Kottke` | Interface-normal, fill-fraction-aware subpixel tensor averaging before the FFT. |
 
+The convergence implementation was source-audited against S4 revision
+`7fd00a231610bff51f5c7de5f723e3956eab7453`. For orthogonal lattices,
+`PolBasisVL/NV/Jones` follows the periodic 1-form Dirichlet minimization and
+contour-intersection constraints of S4's `pattern_generate_flow_field_rect`,
+then uses the block constructions in `fmm_PolBasisVL.cpp`,
+`fmm_PolBasisNV.cpp`, or `fmm_PolBasisJones.cpp`. `Kottke` follows
+`FMMGetEpsilon_Kottke` and `Pattern_DiscretizeCell`: circle, rotated-rectangle,
+and simple-polygon pixels use geometric intersection areas before the
+Kottke-Farjadpour-Johnson tau-tensor average. Partially overlapping shapes,
+which S4's containment model does not accept, remain an explicit sampled
+fallback. The implementation is independently expressed for this MIT codebase;
+no GPL S4 source text is incorporated.
+
 `PolBasis*` follows S4's scalar-material limitation and raises an explicit error
 for tensor patterned boundaries. `Kottke` supports scalar and tensor materials.
 As in S4's formulation selection, Kottke takes priority over polarization

@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -17,12 +16,6 @@
 namespace rcwa {
 
 namespace {
-
-void requirePositiveFinite(Real value, const char* name) {
-    if (!(value > Real{0.0}) || !std::isfinite(value)) {
-        throw std::invalid_argument(std::string(name) + " must be positive and finite");
-    }
-}
 
 int checkedVertexCount(int count, int multiplier = 1) {
     if (count < 3 || count > 4096) {
@@ -371,15 +364,6 @@ std::size_t localCoeffIndex2d(int p, int q, int coeffCountX, int coeffCountY) {
     const int spanX = (coeffCountX - 1) / 2;
     const int spanY = (coeffCountY - 1) / 2;
     return static_cast<std::size_t>((q + spanY) * coeffCountX + (p + spanX));
-}
-
-Matrix scalarIdentityMatrix(Complex value, std::size_t n) {
-    Matrix out(n, n);
-    auto& data = out.data();
-    for (std::size_t i = 0; i < n; ++i) {
-        data[i * n + i] = value;
-    }
-    return out;
 }
 
 bool complexClose(Complex a, Complex b, Real tol = Real{1e-12}) {
@@ -935,24 +919,6 @@ bool buildTensorLaminarRegionTerms(const PatternedLayer2D& layer,
     return true;
 }
 
-// Scalar patterned layers use the specialized analytic routes below. The
-// tensor-region builder is reserved for genuinely tensorial materials.
-bool patternedLayerHasTensorBoundary(const PatternedLayer2D& layer,
-                                      Real wavelengthUm) {
-    const auto [backgroundEps, backgroundMu] =
-        layer.background.tensors(wavelengthUm);
-    if (!tensorIsScalar(backgroundEps) || !tensorIsScalar(backgroundMu)) {
-        return true;
-    }
-    for (const auto& region : layer.regions) {
-        const auto [eps, mu] = region.material.tensors(wavelengthUm);
-        if (!tensorIsScalar(eps) || !tensorIsScalar(mu)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool buildScalarLaminarRegionTerms(const PatternedLayer2D& layer,
                                        Real wavelengthUm,
                                        Complex* epsBackground,
@@ -1135,10 +1101,10 @@ TensorFourierMatrices scalarShapeTensors(const Matrix& epsConv,
         if (std::abs(uniformMu) == Real{0.0}) {
             throw std::runtime_error("uniform scalar mu block is singular");
         }
-        const Matrix muIdentity = scalarIdentityMatrix(uniformMu, n);
-        const Matrix reciprocalMuIdentity = scalarIdentityMatrix(
-            Complex{1.0, 0.0} / uniformMu,
-            n);
+        const Matrix muIdentity = Matrix::scaledIdentity(n, uniformMu);
+        const Matrix reciprocalMuIdentity = Matrix::scaledIdentity(
+            n,
+            Complex{1.0, 0.0} / uniformMu);
         fillIsotropicTensorBlocks(tensors.mu, muIdentity, n);
         fillIsotropicTensorBlocks(tensors.liMuQ, muIdentity, n);
         tensors.liMuQZzInverse = reciprocalMuIdentity;
@@ -1329,9 +1295,9 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
     Matrix muConv;
     Matrix invMuConv;
     if (complexClose(muBackground, muInclusion)) {
-        muConv = scalarIdentityMatrix(muBackground, basis.size());
+        muConv = Matrix::scaledIdentity(basis.size(), muBackground);
         invMuConv =
-            scalarIdentityMatrix(Complex{1.0, 0.0} / muBackground, basis.size());
+            Matrix::scaledIdentity(basis.size(), Complex{1.0, 0.0} / muBackground);
     } else {
         const auto muCoeffs = intervalCoefficients2d(
             intervals,
@@ -1359,11 +1325,26 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
 
 } // namespace
 
+bool patternedLayerHasTensorBoundary(const PatternedLayer2D& layer,
+                                     Real wavelengthUm) {
+    const auto [backgroundEps, backgroundMu] = layer.background.tensors(wavelengthUm);
+    if (!tensorIsScalar(backgroundEps) || !tensorIsScalar(backgroundMu)) {
+        return true;
+    }
+    for (const auto& region : layer.regions) {
+        const auto [eps, mu] = region.material.tensors(wavelengthUm);
+        if (!tensorIsScalar(eps) || !tensorIsScalar(mu)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<Vec2> regularEllipseVertices(Real radiusXUm,
                                            Real radiusYUm,
                                            int vertices) {
-    requirePositiveFinite(radiusXUm, "ellipse radius_x");
-    requirePositiveFinite(radiusYUm, "ellipse radius_y");
+    requirePositive(radiusXUm, "ellipse radius_x");
+    requirePositive(radiusYUm, "ellipse radius_y");
     checkedVertexCount(vertices);
     std::vector<Vec2> out;
     out.reserve(static_cast<std::size_t>(vertices));
@@ -1378,7 +1359,7 @@ std::vector<Vec2> regularPolygonVertices(int sides, Real radiusUm) {
     if (sides < 3 || sides > 4096) {
         throw std::invalid_argument("regular polygon sides must be in [3, 4096]");
     }
-    requirePositiveFinite(radiusUm, "regular polygon radius");
+    requirePositive(radiusUm, "regular polygon radius");
     std::vector<Vec2> out;
     out.reserve(static_cast<std::size_t>(sides));
     for (int i = 0; i < sides; ++i) {
@@ -1392,8 +1373,8 @@ std::vector<Vec2> roundedRectangleVertices(Real halfwidthXUm,
                                              Real halfwidthYUm,
                                              Real cornerRadiusUm,
                                              int verticesPerCorner) {
-    requirePositiveFinite(halfwidthXUm, "rounded rectangle halfwidth_x");
-    requirePositiveFinite(halfwidthYUm, "rounded rectangle halfwidth_y");
+    requirePositive(halfwidthXUm, "rounded rectangle halfwidth_x");
+    requirePositive(halfwidthYUm, "rounded rectangle halfwidth_y");
     if (!(cornerRadiusUm >= Real{0.0}) || !std::isfinite(cornerRadiusUm)) {
         throw std::invalid_argument(
             "rounded rectangle corner_radius must be finite and non-negative");
@@ -1443,8 +1424,8 @@ std::vector<Vec2> roundedRectangleVertices(Real halfwidthXUm,
 std::vector<Vec2> capsuleVertices(Real lengthUm,
                                    Real radiusUm,
                                    int verticesPerCap) {
-    requirePositiveFinite(lengthUm, "capsule length");
-    requirePositiveFinite(radiusUm, "capsule radius");
+    requirePositive(lengthUm, "capsule length");
+    requirePositive(radiusUm, "capsule radius");
     if (lengthUm < Real{2.0} * radiusUm) {
         throw std::invalid_argument("capsule length must be at least 2 * radius");
     }
@@ -1537,16 +1518,6 @@ int recommendedPatternSampleCount(const PatternedLayer2D&,
                                   Real) {
     return recommendedPatternSampleCount(basis);
 }
-std::size_t checkedPatternSampleTotal(int samplesX, int samplesY) {
-    if (samplesX <= 0 || samplesY <= 0) {
-        throw std::invalid_argument("patterned layer sample counts must be positive");
-    }
-    return checkedProduct(
-        static_cast<std::size_t>(samplesX),
-        static_cast<std::size_t>(samplesY),
-        "patterned layer sample grid");
-}
-
 const Material& patternedMaterialAt(const PatternedLayer2D& layer, Real x, Real y) {
     for (auto it = layer.regions.rbegin(); it != layer.regions.rend(); ++it) {
         if (pointInsideRegion(*it, x, y)) {
@@ -1599,7 +1570,10 @@ bool geometryCacheMatchesLayer(const PatternedLayer2D& layer,
            cache.coeffCountX == coeffCountX &&
            cache.coeffCountY == coeffCountY &&
            cache.sampleMaterialIndices.size() ==
-               checkedPatternSampleTotal(cache.sampleCountX, cache.sampleCountY) &&
+               checkedGridSize(
+                   cache.sampleCountX,
+                   cache.sampleCountY,
+                   "patterned layer sample grid") &&
            cache.materialIndicatorCoeffs.size() == cache.materialSlotCount &&
            cache.geometryFingerprint == patternGeometryFingerprint(
                layer,
@@ -1617,7 +1591,8 @@ PeriodicLayer2D samplePatternedLayer2dWithCounts(const PatternedLayer2D& layer,
     if (!std::isfinite(layer.thicknessUm) || layer.thicknessUm < 0.0) {
         throw std::invalid_argument("patterned layer thickness must be finite and non-negative");
     }
-    const auto sampleTotal = checkedPatternSampleTotal(samplesX, samplesY);
+    const auto sampleTotal = checkedGridSize(
+        samplesX, samplesY, "patterned layer sample grid");
     PeriodicLayer2D sampled;
     sampled.sampleCountX = samplesX;
     sampled.sampleCountY = samplesY;
@@ -1663,7 +1638,8 @@ TensorFourierMatrices sampledPatternedLayerTensors(const PatternedLayer2D& layer
     const int recommended = recommendedPatternSampleCount(layer, basis, wavelengthUm);
     const int samplesX = layer.sampleCountX > 0 ? layer.sampleCountX : recommended;
     const int samplesY = layer.sampleCountY > 0 ? layer.sampleCountY : recommended;
-    const auto sampleTotal = checkedPatternSampleTotal(samplesX, samplesY);
+    const auto sampleTotal = checkedGridSize(
+        samplesX, samplesY, "patterned layer sample grid");
     std::vector<Tensor3> epsSamples(sampleTotal);
     std::vector<Tensor3> muSamples(sampleTotal);
     std::size_t index = 0;
@@ -1722,7 +1698,8 @@ PatternedLayer2DGeometryCache precomputePatternedLayer2dGeometry(
     const int recommended = recommendedPatternSampleCount(layer, basis, wavelengthUm);
     const int samplesX = layer.sampleCountX > 0 ? layer.sampleCountX : recommended;
     const int samplesY = layer.sampleCountY > 0 ? layer.sampleCountY : recommended;
-    const auto sampleTotal = checkedPatternSampleTotal(samplesX, samplesY);
+    const auto sampleTotal = checkedGridSize(
+        samplesX, samplesY, "patterned layer sample grid");
     const int coeffCountX = patternedCoeffCountX(basis);
     const int coeffCountY = patternedCoeffCountY(basis);
     const auto coeffTotal = static_cast<std::size_t>(coeffCountX) *
@@ -1949,16 +1926,47 @@ struct FormulationGrid {
     int y{};
 };
 
+int nextFastFourierSize(int value) {
+    auto isFast = [](int candidate) {
+        for (const int factor : {2, 3, 5}) {
+            while (candidate % factor == 0) {
+                candidate /= factor;
+            }
+        }
+        return candidate == 1;
+    };
+    while (!isFast(value)) {
+        if (value == std::numeric_limits<int>::max()) {
+            throw std::overflow_error("Fourier formulation grid is too large");
+        }
+        ++value;
+    }
+    return value;
+}
+
 FormulationGrid formulationGrid(const PatternedLayer2D& layer,
                                 const HarmonicBasis& basis) {
     const auto& options = layer.fourierOptions;
-    const int requiredX = 4 * basis.orderX + 1;
-    const int requiredY = 4 * basis.orderY + 1;
-    const int formulationX = options.resolution * std::max(1, basis.orderX) + 1;
-    const int formulationY = options.resolution * std::max(1, basis.orderY) + 1;
+    const FourierFormulation formulation = effectiveFourierFormulation(options);
+    const bool keepInactiveAxis = formulation == FourierFormulation::Kottke ||
+        formulation == FourierFormulation::PolBasisJones;
+    const auto axisSize = [&](int order, int requested) {
+        if (order == 0 && !keepInactiveAxis) {
+            return 1;
+        }
+        const std::size_t scaledSize = checkedProduct(
+            static_cast<std::size_t>(std::max(order, 1)),
+            static_cast<std::size_t>(options.resolution),
+            "Fourier formulation grid");
+        if (scaledSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            throw std::overflow_error("Fourier formulation grid is too large");
+        }
+        const int scaled = static_cast<int>(scaledSize);
+        return nextFastFourierSize(std::max(scaled, requested));
+    };
     return {
-        std::max({layer.sampleCountX, requiredX, formulationX, 9}),
-        std::max({layer.sampleCountY, requiredY, formulationY, 9}),
+        axisSize(basis.orderX, layer.sampleCountX),
+        axisSize(basis.orderY, layer.sampleCountY),
     };
 }
 
@@ -2098,81 +2106,263 @@ struct TangentField {
     int countY{};
 };
 
+struct TangentConstraint {
+    Real value{};
+    int intersections{};
+};
+
+TangentConstraint regionTangentConstraint(const PatternRegion& region,
+                                           Vec2 start,
+                                           Vec2 delta,
+                                           bool xComponent) {
+    TangentConstraint out;
+    const Real segmentLength = std::hypot(delta.x, delta.y);
+    if (segmentLength <= Real{0.0}) {
+        return out;
+    }
+    const auto accumulate = [&](Real tx, Real ty) {
+        out.value += segmentLength * (xComponent ? tx : ty);
+        ++out.intersections;
+    };
+
+    if (region.shape == PatternRegionShape::Circle) {
+        const Real ox = start.x - region.center.x;
+        const Real oy = start.y - region.center.y;
+        const Real a = delta.x * delta.x + delta.y * delta.y;
+        const Real b = Real{2.0} * (ox * delta.x + oy * delta.y);
+        const Real c = ox * ox + oy * oy - region.radiusUm * region.radiusUm;
+        const Real discriminant = b * b - Real{4.0} * a * c;
+        const Real scale = std::max({Real{1.0}, b * b, std::abs(Real{4.0} * a * c)});
+        const Real tolerance = Real{128.0} * std::numeric_limits<Real>::epsilon() * scale;
+        if (discriminant < -tolerance || region.radiusUm <= Real{0.0}) {
+            return out;
+        }
+        const Real root = std::sqrt(std::max(discriminant, Real{0.0}));
+        const std::array<Real, 2> parameters{
+            (-b - root) / (Real{2.0} * a),
+            (-b + root) / (Real{2.0} * a),
+        };
+        for (std::size_t index = 0; index < parameters.size(); ++index) {
+            const Real t = parameters[index];
+            if (t < -Real{1e-12} || t > Real{1.0} + Real{1e-12} ||
+                (index == 1 && std::abs(parameters[1] - parameters[0]) <= Real{1e-12})) {
+                continue;
+            }
+            const Real nx = (ox + t * delta.x) / region.radiusUm;
+            const Real ny = (oy + t * delta.y) / region.radiusUm;
+            accumulate(-ny, nx);
+        }
+        return out;
+    }
+
+    const std::vector<Vec2> vertices = regionBoundaryVertices(region);
+    if (vertices.size() < 3) {
+        return out;
+    }
+    const Real orientation = polygonSignedArea(vertices) < Real{0.0}
+        ? Real{-1.0}
+        : Real{1.0};
+    for (std::size_t edge = 0; edge < vertices.size(); ++edge) {
+        const Vec2 a = vertices[edge];
+        const Vec2 b = vertices[(edge + 1) % vertices.size()];
+        const Vec2 side{b.x - a.x, b.y - a.y};
+        const Real denominator = delta.x * side.y - delta.y * side.x;
+        const Real scale = std::max({
+            Real{1.0},
+            std::abs(delta.x),
+            std::abs(delta.y),
+            std::abs(side.x),
+            std::abs(side.y)});
+        if (std::abs(denominator) <=
+            Real{128.0} * std::numeric_limits<Real>::epsilon() * scale * scale) {
+            continue;
+        }
+        const Real ax = a.x - start.x;
+        const Real ay = a.y - start.y;
+        const Real t = (ax * side.y - ay * side.x) / denominator;
+        const Real u = (ax * delta.y - ay * delta.x) / denominator;
+        if (t < -Real{1e-12} || t > Real{1.0} + Real{1e-12} ||
+            u < -Real{1e-12} || u > Real{1.0} + Real{1e-12}) {
+            continue;
+        }
+        const Real length = std::hypot(side.x, side.y);
+        if (length > Real{0.0}) {
+            accumulate(
+                orientation * side.x / length,
+                orientation * side.y / length);
+        }
+    }
+    return out;
+}
+
+TangentConstraint periodicTangentConstraint(const PatternedLayer2D& layer,
+                                             Vec2 start,
+                                             Vec2 delta,
+                                             bool xComponent) {
+    TangentConstraint out;
+    for (int shiftY = -1; shiftY <= 1; ++shiftY) {
+        for (int shiftX = -1; shiftX <= 1; ++shiftX) {
+            const Vec2 shifted{
+                start.x + shiftX * layer.periodXUm,
+                start.y + shiftY * layer.periodYUm,
+            };
+            for (const PatternRegion& region : layer.regions) {
+                const TangentConstraint local =
+                    regionTangentConstraint(region, shifted, delta, xComponent);
+                out.value += local.value;
+                out.intersections += local.intersections;
+            }
+        }
+    }
+    return out;
+}
+
+Real vectorDot(const std::vector<Real>& a, const std::vector<Real>& b) {
+    Real out{};
+    for (std::size_t index = 0; index < a.size(); ++index) {
+        out += a[index] * b[index];
+    }
+    return out;
+}
+
+std::vector<Real> solvePeriodicTangentComponent(
+    int countX,
+    int countY,
+    bool xComponent,
+    const std::vector<unsigned char>& constrained,
+    const std::vector<Real>& rhs) {
+    const std::size_t total = checkedGridSize(
+        countX, countY, "polarization vector field");
+    const Real horizontalWeight = xComponent
+        ? static_cast<Real>(countX) * countX /
+            (static_cast<Real>(countY) * countY)
+        : Real{1.0};
+    const Real verticalWeight = xComponent
+        ? Real{1.0}
+        : static_cast<Real>(countY) * countY /
+            (static_cast<Real>(countX) * countX);
+    const Real baseDiagonal = Real{2.0} * (horizontalWeight + verticalWeight);
+    const Real damping = Real{1e-8};
+    const auto apply = [&](const std::vector<Real>& input, std::vector<Real>* output) {
+        for (int y = 0; y < countY; ++y) {
+            for (int x = 0; x < countX; ++x) {
+                const std::size_t index = wrappedGridIndex(x, y, countX, countY);
+                (*output)[index] =
+                    (baseDiagonal + damping + (constrained[index] != 0 ? Real{1.0} : Real{0.0})) *
+                        input[index] -
+                    horizontalWeight * (
+                        input[wrappedGridIndex(x - 1, y, countX, countY)] +
+                        input[wrappedGridIndex(x + 1, y, countX, countY)]) -
+                    verticalWeight * (
+                        input[wrappedGridIndex(x, y - 1, countX, countY)] +
+                        input[wrappedGridIndex(x, y + 1, countX, countY)]);
+            }
+        }
+    };
+
+    std::vector<Real> solution(total, Real{0.0});
+    std::vector<Real> residual = rhs;
+    const Real rhsNorm = std::sqrt(vectorDot(rhs, rhs));
+    if (rhsNorm <= Real{0.0}) {
+        return solution;
+    }
+    std::vector<Real> preconditioned(total);
+    std::vector<Real> direction(total);
+    std::vector<Real> product(total);
+    for (std::size_t index = 0; index < total; ++index) {
+        const Real diagonal = baseDiagonal + damping +
+            (constrained[index] != 0 ? Real{1.0} : Real{0.0});
+        preconditioned[index] = residual[index] / diagonal;
+        direction[index] = preconditioned[index];
+    }
+    Real rho = vectorDot(residual, preconditioned);
+    const Real tolerance = Real{1e-10} * static_cast<Real>(total);
+    const std::size_t maximumIterations = 2 * total;
+    for (std::size_t iteration = 0; iteration < maximumIterations; ++iteration) {
+        apply(direction, &product);
+        const Real denominator = vectorDot(direction, product);
+        if (std::abs(denominator) <= std::numeric_limits<Real>::min()) {
+            break;
+        }
+        const Real alpha = rho / denominator;
+        for (std::size_t index = 0; index < total; ++index) {
+            solution[index] += alpha * direction[index];
+            residual[index] -= alpha * product[index];
+        }
+        if (std::sqrt(vectorDot(residual, residual)) / rhsNorm <= tolerance) {
+            break;
+        }
+        for (std::size_t index = 0; index < total; ++index) {
+            const Real diagonal = baseDiagonal + damping +
+                (constrained[index] != 0 ? Real{1.0} : Real{0.0});
+            preconditioned[index] = residual[index] / diagonal;
+        }
+        const Real nextRho = vectorDot(residual, preconditioned);
+        const Real beta = nextRho / rho;
+        for (std::size_t index = 0; index < total; ++index) {
+            direction[index] = preconditioned[index] + beta * direction[index];
+        }
+        rho = nextRho;
+    }
+    return solution;
+}
+
 TangentField generateTangentField(const PatternedLayer2D& layer,
                                   const HarmonicBasis& basis) {
     const FormulationGrid grid = formulationGrid(layer, basis);
-    const std::size_t total = checkedPatternSampleTotal(grid.x, grid.y);
-    std::vector<Real> geometry(total);
-    for (int y = 0; y < grid.y; ++y) {
-        const Real py = ((y + Real{0.5}) / grid.y - Real{0.5}) * layer.periodYUm;
-        for (int x = 0; x < grid.x; ++x) {
-            const Real px = ((x + Real{0.5}) / grid.x - Real{0.5}) * layer.periodXUm;
-            const std::size_t slot = patternedMaterialSlotAt(layer, px, py);
-            // Irrational spacing prevents equal differences between unrelated slots.
-            geometry[wrappedGridIndex(x, y, grid.x, grid.y)] =
-                std::sqrt(static_cast<Real>(slot + 1));
-        }
-    }
-
-    std::vector<Real> rawX(total);
-    std::vector<Real> rawY(total);
-    std::vector<unsigned char> constrained(total, 0);
+    const std::size_t total = checkedGridSize(
+        grid.x, grid.y, "patterned formulation grid");
+    std::vector<unsigned char> constrainedX(total, 0);
+    std::vector<unsigned char> constrainedY(total, 0);
+    std::vector<Real> rhsX(total, Real{0.0});
+    std::vector<Real> rhsY(total, Real{0.0});
+    const Real dx = layer.periodXUm / grid.x;
+    const Real dy = layer.periodYUm / grid.y;
     for (int y = 0; y < grid.y; ++y) {
         for (int x = 0; x < grid.x; ++x) {
-            const Real gx = geometry[wrappedGridIndex(x + 1, y, grid.x, grid.y)] -
-                geometry[wrappedGridIndex(x - 1, y, grid.x, grid.y)];
-            const Real gy = geometry[wrappedGridIndex(x, y + 1, grid.x, grid.y)] -
-                geometry[wrappedGridIndex(x, y - 1, grid.x, grid.y)];
-            const Real norm = std::hypot(gx, gy);
             const std::size_t index = wrappedGridIndex(x, y, grid.x, grid.y);
-            if (norm > Real{1e-14}) {
-                rawX[index] = -gy / norm;
-                rawY[index] = gx / norm;
-                constrained[index] = 1;
+            const Real left = (static_cast<Real>(x) / grid.x - Real{0.5}) *
+                layer.periodXUm;
+            const Real bottom = (static_cast<Real>(y) / grid.y - Real{0.5}) *
+                layer.periodYUm;
+            const TangentConstraint xConstraint = periodicTangentConstraint(
+                layer,
+                {left + Real{0.5} * dx, bottom - Real{0.5} * dy},
+                {Real{0.0}, dy},
+                true);
+            const TangentConstraint yConstraint = periodicTangentConstraint(
+                layer,
+                {left - Real{0.5} * dx, bottom + Real{0.5} * dy},
+                {dx, Real{0.0}},
+                false);
+            if (xConstraint.intersections > 0) {
+                constrainedX[index] = 1;
+                rhsX[index] = xConstraint.value;
+            }
+            if (yConstraint.intersections > 0) {
+                constrainedY[index] = 1;
+                rhsY[index] = yConstraint.value;
             }
         }
     }
 
-    std::vector<Real> fieldX = rawX;
-    std::vector<Real> fieldY = rawY;
-    std::vector<Real> nextX(total);
-    std::vector<Real> nextY(total);
-    const int iterations = std::max(20, std::min(128, (grid.x + grid.y) / 2));
-    for (int iteration = 0; iteration < iterations; ++iteration) {
-        for (int y = 0; y < grid.y; ++y) {
-            for (int x = 0; x < grid.x; ++x) {
-                const std::size_t index = wrappedGridIndex(x, y, grid.x, grid.y);
-                if (constrained[index] != 0) {
-                    nextX[index] = rawX[index];
-                    nextY[index] = rawY[index];
-                    continue;
-                }
-                Real sx{};
-                Real sy{};
-                Real weight{};
-                for (int dy = -1; dy <= 1; ++dy) {
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        const Real w = (dx == 0 ? Real{2.0} : Real{1.0}) *
-                            (dy == 0 ? Real{2.0} : Real{1.0});
-                        const std::size_t neighbor =
-                            wrappedGridIndex(x + dx, y + dy, grid.x, grid.y);
-                        Real vx = fieldX[neighbor];
-                        Real vy = fieldY[neighbor];
-                        if (sx * vx + sy * vy < Real{0.0}) {
-                            vx = -vx;
-                            vy = -vy;
-                        }
-                        sx += w * vx;
-                        sy += w * vy;
-                        weight += w;
-                    }
-                }
-                nextX[index] = sx / weight;
-                nextY[index] = sy / weight;
-            }
+    // Independently follows S4 7fd00a2 pattern_generate_flow_field_rect:
+    // minimize periodic Dirichlet 1-form energy with contour-intersection
+    // least-squares constraints (Liu & Fan, CPC 183, 2233-2244, 2012).
+    const std::vector<Real> edgeX = solvePeriodicTangentComponent(
+        grid.x, grid.y, true, constrainedX, rhsX);
+    const std::vector<Real> edgeY = solvePeriodicTangentComponent(
+        grid.x, grid.y, false, constrainedY, rhsY);
+    std::vector<Real> fieldX(total);
+    std::vector<Real> fieldY(total);
+    for (int y = 0; y < grid.y; ++y) {
+        for (int x = 0; x < grid.x; ++x) {
+            const std::size_t index = wrappedGridIndex(x, y, grid.x, grid.y);
+            fieldX[index] = Real{0.5} * (
+                edgeX[index] + edgeX[wrappedGridIndex(x, y + 1, grid.x, grid.y)]);
+            fieldY[index] = Real{0.5} * (
+                edgeY[index] + edgeY[wrappedGridIndex(x + 1, y, grid.x, grid.y)]);
         }
-        fieldX.swap(nextX);
-        fieldY.swap(nextY);
     }
 
     Real maximumNorm{};
@@ -2211,7 +2401,8 @@ TangentField constantTangentField(const PatternedLayer2D& layer,
                                   Real tangentX,
                                   Real tangentY) {
     const FormulationGrid grid = formulationGrid(layer, basis);
-    const std::size_t total = checkedPatternSampleTotal(grid.x, grid.y);
+    const std::size_t total = checkedGridSize(
+        grid.x, grid.y, "patterned formulation grid");
     return {
         std::vector<Real>(total, tangentX),
         std::vector<Real>(total, tangentY),
@@ -2474,43 +2665,421 @@ Vec2 boundaryNormal(const PatternRegion& region, Real x, Real y) {
     return best;
 }
 
+std::vector<Vec2> clipPolygonToAxis(const std::vector<Vec2>& input,
+                                    bool xAxis,
+                                    Real boundary,
+                                    bool keepGreater) {
+    std::vector<Vec2> output;
+    if (input.empty()) {
+        return output;
+    }
+    const auto coordinate = [&](Vec2 point) { return xAxis ? point.x : point.y; };
+    const auto inside = [&](Vec2 point) {
+        return keepGreater
+            ? coordinate(point) >= boundary
+            : coordinate(point) <= boundary;
+    };
+    Vec2 previous = input.back();
+    bool previousInside = inside(previous);
+    for (const Vec2 current : input) {
+        const bool currentInside = inside(current);
+        if (previousInside != currentInside) {
+            const Real denominator = coordinate(current) - coordinate(previous);
+            if (std::abs(denominator) > Real{0.0}) {
+                const Real t = (boundary - coordinate(previous)) / denominator;
+                output.push_back({
+                    previous.x + t * (current.x - previous.x),
+                    previous.y + t * (current.y - previous.y),
+                });
+            }
+        }
+        if (currentInside) {
+            output.push_back(current);
+        }
+        previous = current;
+        previousInside = currentInside;
+    }
+    return output;
+}
+
+Real polygonPixelIntersectionArea(const std::vector<Vec2>& vertices,
+                                  Real minX,
+                                  Real maxX,
+                                  Real minY,
+                                  Real maxY) {
+    std::vector<Vec2> clipped = clipPolygonToAxis(vertices, true, minX, true);
+    clipped = clipPolygonToAxis(clipped, true, maxX, false);
+    clipped = clipPolygonToAxis(clipped, false, minY, true);
+    clipped = clipPolygonToAxis(clipped, false, maxY, false);
+    return clipped.size() >= 3 ? std::abs(polygonSignedArea(clipped)) : Real{0.0};
+}
+
+bool pointInTriangle(Vec2 point, Vec2 a, Vec2 b, Vec2 c) {
+    const Real ab = cross(a, b, point);
+    const Real bc = cross(b, c, point);
+    const Real ca = cross(c, a, point);
+    const Real tolerance = Real{128.0} * std::numeric_limits<Real>::epsilon() *
+        std::max({Real{1.0}, std::abs(ab), std::abs(bc), std::abs(ca)});
+    return ab >= -tolerance && bc >= -tolerance && ca >= -tolerance;
+}
+
+std::vector<std::array<Vec2, 3>> triangulateSimplePolygon(
+    const std::vector<Vec2>& input) {
+    std::vector<Vec2> vertices = input;
+    if (polygonSignedArea(vertices) < Real{0.0}) {
+        std::reverse(vertices.begin(), vertices.end());
+    }
+    std::vector<std::size_t> indices(vertices.size());
+    for (std::size_t index = 0; index < indices.size(); ++index) {
+        indices[index] = index;
+    }
+    std::vector<std::array<Vec2, 3>> triangles;
+    triangles.reserve(vertices.size() >= 2 ? vertices.size() - 2 : 0);
+    while (indices.size() > 3) {
+        bool clipped = false;
+        for (std::size_t position = 0; position < indices.size(); ++position) {
+            const std::size_t previous =
+                indices[(position + indices.size() - 1) % indices.size()];
+            const std::size_t current = indices[position];
+            const std::size_t next = indices[(position + 1) % indices.size()];
+            if (cross(vertices[previous], vertices[current], vertices[next]) <= Real{0.0}) {
+                continue;
+            }
+            bool containsVertex = false;
+            for (const std::size_t candidate : indices) {
+                if (candidate == previous || candidate == current || candidate == next) {
+                    continue;
+                }
+                if (pointInTriangle(
+                        vertices[candidate],
+                        vertices[previous],
+                        vertices[current],
+                        vertices[next])) {
+                    containsVertex = true;
+                    break;
+                }
+            }
+            if (containsVertex) {
+                continue;
+            }
+            triangles.push_back({
+                vertices[previous], vertices[current], vertices[next]});
+            indices.erase(indices.begin() + static_cast<std::ptrdiff_t>(position));
+            clipped = true;
+            break;
+        }
+        if (!clipped) {
+            throw std::invalid_argument("pattern polygon could not be triangulated");
+        }
+    }
+    if (indices.size() == 3) {
+        triangles.push_back({
+            vertices[indices[0]], vertices[indices[1]], vertices[indices[2]]});
+    }
+    return triangles;
+}
+
+Real circleVerticalOverlap(Real x, Real radius, Real minY, Real maxY) {
+    const Real remaining = radius * radius - x * x;
+    if (remaining <= Real{0.0}) {
+        return Real{0.0};
+    }
+    const Real height = std::sqrt(remaining);
+    return std::max(
+        Real{0.0},
+        std::min(maxY, height) - std::max(minY, -height));
+}
+
+Real integrateCirclePixel(Real radius,
+                          Real minY,
+                          Real maxY,
+                          Real left,
+                          Real right,
+                          Real fLeft,
+                          Real fMiddle,
+                          Real fRight,
+                          Real whole,
+                          Real tolerance,
+                          int depth) {
+    const Real middle = Real{0.5} * (left + right);
+    const Real leftMiddle = Real{0.5} * (left + middle);
+    const Real rightMiddle = Real{0.5} * (middle + right);
+    const Real fLeftMiddle = circleVerticalOverlap(leftMiddle, radius, minY, maxY);
+    const Real fRightMiddle = circleVerticalOverlap(rightMiddle, radius, minY, maxY);
+    const Real leftArea = (middle - left) *
+        (fLeft + Real{4.0} * fLeftMiddle + fMiddle) / Real{6.0};
+    const Real rightArea = (right - middle) *
+        (fMiddle + Real{4.0} * fRightMiddle + fRight) / Real{6.0};
+    const Real refined = leftArea + rightArea;
+    if (depth == 0 || std::abs(refined - whole) <= Real{15.0} * tolerance) {
+        return refined + (refined - whole) / Real{15.0};
+    }
+    return integrateCirclePixel(
+               radius,
+               minY,
+               maxY,
+               left,
+               middle,
+               fLeft,
+               fLeftMiddle,
+               fMiddle,
+               leftArea,
+               Real{0.5} * tolerance,
+               depth - 1) +
+        integrateCirclePixel(
+               radius,
+               minY,
+               maxY,
+               middle,
+               right,
+               fMiddle,
+               fRightMiddle,
+               fRight,
+               rightArea,
+               Real{0.5} * tolerance,
+               depth - 1);
+}
+
+Real circlePixelIntersectionArea(const PatternRegion& circle,
+                                 Real minX,
+                                 Real maxX,
+                                 Real minY,
+                                 Real maxY) {
+    minX -= circle.center.x;
+    maxX -= circle.center.x;
+    minY -= circle.center.y;
+    maxY -= circle.center.y;
+    const Real radius = circle.radiusUm;
+    const Real left = std::max(minX, -radius);
+    const Real right = std::min(maxX, radius);
+    if (left >= right) {
+        return Real{0.0};
+    }
+    const Real nearestX = std::clamp(Real{0.0}, minX, maxX);
+    const Real nearestY = std::clamp(Real{0.0}, minY, maxY);
+    if (nearestX * nearestX + nearestY * nearestY >= radius * radius &&
+        !pointInsideRegion(circle, minX + circle.center.x, minY + circle.center.y) &&
+        !pointInsideRegion(circle, minX + circle.center.x, maxY + circle.center.y) &&
+        !pointInsideRegion(circle, maxX + circle.center.x, minY + circle.center.y) &&
+        !pointInsideRegion(circle, maxX + circle.center.x, maxY + circle.center.y)) {
+        return Real{0.0};
+    }
+    const Real middle = Real{0.5} * (left + right);
+    const Real fLeft = circleVerticalOverlap(left, radius, minY, maxY);
+    const Real fMiddle = circleVerticalOverlap(middle, radius, minY, maxY);
+    const Real fRight = circleVerticalOverlap(right, radius, minY, maxY);
+    const Real whole = (right - left) *
+        (fLeft + Real{4.0} * fMiddle + fRight) / Real{6.0};
+    const Real pixelArea = (maxX - minX) * (maxY - minY);
+    return integrateCirclePixel(
+        radius,
+        minY,
+        maxY,
+        left,
+        right,
+        fLeft,
+        fMiddle,
+        fRight,
+        whole,
+        Real{1e-12} * pixelArea,
+        18);
+}
+
+Real regionPixelIntersectionArea(const PatternRegion& region,
+                                 const std::vector<std::array<Vec2, 3>>* triangles,
+                                 Real minX,
+                                 Real maxX,
+                                 Real minY,
+                                 Real maxY) {
+    if (region.shape == PatternRegionShape::Circle) {
+        return circlePixelIntersectionArea(region, minX, maxX, minY, maxY);
+    }
+    if (region.shape == PatternRegionShape::Rectangle) {
+        return polygonPixelIntersectionArea(
+            regionBoundaryVertices(region), minX, maxX, minY, maxY);
+    }
+    Real area{};
+    if (triangles == nullptr) {
+        throw std::invalid_argument("pattern polygon triangulation is unavailable");
+    }
+    for (const auto& triangle : *triangles) {
+        area += polygonPixelIntersectionArea(
+            {triangle[0], triangle[1], triangle[2]}, minX, maxX, minY, maxY);
+    }
+    return area;
+}
+
+Real regionArea(const PatternRegion& region) {
+    if (region.shape == PatternRegionShape::Circle) {
+        return pi * region.radiusUm * region.radiusUm;
+    }
+    if (region.shape == PatternRegionShape::Rectangle) {
+        return Real{4.0} * region.halfwidthXUm * region.halfwidthYUm;
+    }
+    return std::abs(polygonSignedArea(region.vertices));
+}
+
+struct RegionCoveragePlan {
+    std::vector<int> parent;
+    std::vector<std::vector<std::array<Vec2, 3>>> polygonTriangles;
+    bool exactIntersections{true};
+};
+
+RegionCoveragePlan makeRegionCoveragePlan(const PatternedLayer2D& layer) {
+    RegionCoveragePlan plan;
+    plan.parent.assign(layer.regions.size(), -1);
+    plan.polygonTriangles.resize(layer.regions.size());
+    for (std::size_t index = 0; index < layer.regions.size(); ++index) {
+        if (layer.regions[index].shape == PatternRegionShape::Polygon) {
+            plan.polygonTriangles[index] =
+                triangulateSimplePolygon(layer.regions[index].vertices);
+        }
+    }
+    for (std::size_t inner = 0; inner < layer.regions.size(); ++inner) {
+        for (std::size_t later = inner + 1; later < layer.regions.size(); ++later) {
+            if (regionContainsRegion(layer.regions[inner], layer.regions[later])) {
+                plan.parent[inner] = -2;
+                break;
+            }
+        }
+    }
+    for (std::size_t inner = 0; inner < layer.regions.size(); ++inner) {
+        if (plan.parent[inner] == -2) {
+            continue;
+        }
+        Real parentArea = std::numeric_limits<Real>::infinity();
+        for (std::size_t outer = 0; outer < layer.regions.size(); ++outer) {
+            if (inner == outer || plan.parent[outer] == -2 ||
+                !regionContainsRegion(layer.regions[inner], layer.regions[outer])) {
+                continue;
+            }
+            const Real area = regionArea(layer.regions[outer]);
+            if (area < parentArea) {
+                parentArea = area;
+                plan.parent[inner] = static_cast<int>(outer);
+            }
+        }
+    }
+    for (std::size_t first = 0; first < layer.regions.size(); ++first) {
+        if (plan.parent[first] == -2) {
+            continue;
+        }
+        for (std::size_t second = first + 1; second < layer.regions.size(); ++second) {
+            if (plan.parent[second] == -2) {
+                continue;
+            }
+            const bool nested =
+                regionContainsRegion(layer.regions[first], layer.regions[second]) ||
+                regionContainsRegion(layer.regions[second], layer.regions[first]);
+            if (!nested && regionsHaveInteriorOverlap(
+                    layer.regions[first], layer.regions[second])) {
+                plan.exactIntersections = false;
+            }
+        }
+    }
+    return plan;
+}
+
+std::vector<Real> pixelMaterialFractions(const PatternedLayer2D& layer,
+                                         const RegionCoveragePlan& plan,
+                                         int pixelX,
+                                         int pixelY,
+                                         int countX,
+                                         int countY) {
+    std::vector<Real> fractions(layer.regions.size() + 1, Real{0.0});
+    if (!plan.exactIntersections) {
+        const int samples = std::clamp(layer.fourierOptions.resolution, 2, 64);
+        for (int sy = 0; sy < samples; ++sy) {
+            const Real y = ((pixelY + (sy + Real{0.5}) / samples) / countY -
+                Real{0.5}) * layer.periodYUm;
+            for (int sx = 0; sx < samples; ++sx) {
+                const Real x = ((pixelX + (sx + Real{0.5}) / samples) / countX -
+                    Real{0.5}) * layer.periodXUm;
+                fractions[patternedMaterialSlotAt(layer, x, y)] +=
+                    Real{1.0} / (samples * samples);
+            }
+        }
+        return fractions;
+    }
+
+    const Real minX = (static_cast<Real>(pixelX) / countX - Real{0.5}) *
+        layer.periodXUm;
+    const Real maxX = (static_cast<Real>(pixelX + 1) / countX - Real{0.5}) *
+        layer.periodXUm;
+    const Real minY = (static_cast<Real>(pixelY) / countY - Real{0.5}) *
+        layer.periodYUm;
+    const Real maxY = (static_cast<Real>(pixelY + 1) / countY - Real{0.5}) *
+        layer.periodYUm;
+    const Real inversePixelArea = Real{1.0} / ((maxX - minX) * (maxY - minY));
+    fractions[0] = Real{1.0};
+    // Independently follows S4 7fd00a2 Pattern_DiscretizeCell and
+    // shape_get_intersection_area_quad: use shape/pixel intersection areas,
+    // then apply the Kottke-Farjadpour-Johnson tau-tensor average (PRE 77,
+    // 036611, 2008) only to genuinely mixed pixels.
+    for (std::size_t regionIndex = 0; regionIndex < layer.regions.size(); ++regionIndex) {
+        if (plan.parent[regionIndex] == -2) {
+            continue;
+        }
+        Real area{};
+        for (int shiftY = -1; shiftY <= 1; ++shiftY) {
+            for (int shiftX = -1; shiftX <= 1; ++shiftX) {
+                area += regionPixelIntersectionArea(
+                    layer.regions[regionIndex],
+                    layer.regions[regionIndex].shape == PatternRegionShape::Polygon
+                        ? &plan.polygonTriangles[regionIndex]
+                        : nullptr,
+                    minX + shiftX * layer.periodXUm,
+                    maxX + shiftX * layer.periodXUm,
+                    minY + shiftY * layer.periodYUm,
+                    maxY + shiftY * layer.periodYUm);
+            }
+        }
+        const Real fraction = std::clamp(area * inversePixelArea, Real{0.0}, Real{1.0});
+        fractions[regionIndex + 1] += fraction;
+        const int parent = plan.parent[regionIndex];
+        fractions[parent < 0 ? 0 : static_cast<std::size_t>(parent + 1)] -= fraction;
+    }
+    for (Real& fraction : fractions) {
+        if (fraction < Real{0.0} && fraction > Real{-1e-10}) {
+            fraction = Real{0.0};
+        }
+    }
+    return fractions;
+}
+
 TensorFourierMatrices kottkePatternedTensors(const PatternedLayer2D& layer,
                                              const HarmonicBasis& basis,
                                              Real wavelengthUm) {
     const FormulationGrid grid = formulationGrid(layer, basis);
-    const std::size_t total = checkedPatternSampleTotal(grid.x, grid.y);
+    const std::size_t total = checkedGridSize(
+        grid.x, grid.y, "patterned formulation grid");
     const auto [epsBySlot, muBySlot] = patternedSlotTensors(layer, wavelengthUm);
     std::vector<Tensor3> epsSamples(total);
     std::vector<Tensor3> muSamples(total);
-    const int subSamples = std::max(2, std::min(8, layer.fourierOptions.resolution));
+    const RegionCoveragePlan coveragePlan = makeRegionCoveragePlan(layer);
     for (int y = 0; y < grid.y; ++y) {
         for (int x = 0; x < grid.x; ++x) {
-            std::map<std::size_t, int> counts;
-            for (int sy = 0; sy < subSamples; ++sy) {
-                const Real py =
-                    ((y + (sy + Real{0.5}) / subSamples) / grid.y - Real{0.5}) *
-                    layer.periodYUm;
-                for (int sx = 0; sx < subSamples; ++sx) {
-                    const Real px =
-                        ((x + (sx + Real{0.5}) / subSamples) / grid.x - Real{0.5}) *
-                        layer.periodXUm;
-                    ++counts[patternedMaterialSlotAt(layer, px, py)];
+            const std::vector<Real> fractions = pixelMaterialFractions(
+                layer, coveragePlan, x, y, grid.x, grid.y);
+            std::vector<std::size_t> occupied;
+            for (std::size_t slot = 0; slot < fractions.size(); ++slot) {
+                if (fractions[slot] > Real{2.0} * std::numeric_limits<Real>::epsilon()) {
+                    occupied.push_back(slot);
                 }
             }
             const std::size_t index = wrappedGridIndex(x, y, grid.x, grid.y);
-            if (counts.size() == 1) {
-                const std::size_t slot = counts.begin()->first;
+            if (occupied.size() == 1) {
+                const std::size_t slot = occupied.front();
                 epsSamples[index] = epsBySlot[slot];
                 muSamples[index] = muBySlot[slot];
                 continue;
             }
 
-            auto first = counts.begin();
-            auto second = std::next(first);
-            if (counts.size() == 2) {
-                const Real fraction = static_cast<Real>(first->second) /
-                    static_cast<Real>(subSamples * subSamples);
-                const std::size_t boundarySlot = std::max(first->first, second->first);
+            if (occupied.size() == 2) {
+                const std::size_t first = occupied[0];
+                const std::size_t second = occupied[1];
+                const Real fraction = fractions[first] / (fractions[first] + fractions[second]);
+                const std::size_t boundarySlot = std::max(first, second);
                 const Real px = ((x + Real{0.5}) / grid.x - Real{0.5}) *
                     layer.periodXUm;
                 const Real py = ((y + Real{0.5}) / grid.y - Real{0.5}) *
@@ -2519,14 +3088,14 @@ TensorFourierMatrices kottkePatternedTensors(const PatternedLayer2D& layer,
                     ? Vec2{1.0, 0.0}
                     : boundaryNormal(layer.regions[boundarySlot - 1], px, py);
                 epsSamples[index] = kottkeAverage(
-                    epsBySlot[first->first],
-                    epsBySlot[second->first],
+                    epsBySlot[first],
+                    epsBySlot[second],
                     fraction,
                     normal.x,
                     normal.y);
                 muSamples[index] = kottkeAverage(
-                    muBySlot[first->first],
-                    muBySlot[second->first],
+                    muBySlot[first],
+                    muBySlot[second],
                     fraction,
                     normal.x,
                     normal.y);
@@ -2541,9 +3110,8 @@ TensorFourierMatrices kottkePatternedTensors(const PatternedLayer2D& layer,
                     mu(row, col) = {};
                 }
             }
-            for (const auto [slot, count] : counts) {
-                const Real fraction = static_cast<Real>(count) /
-                    static_cast<Real>(subSamples * subSamples);
+            for (const std::size_t slot : occupied) {
+                const Real fraction = fractions[slot];
                 for (std::size_t row = 0; row < 3; ++row) {
                     for (std::size_t col = 0; col < 3; ++col) {
                         eps(row, col) += fraction * epsBySlot[slot](row, col);

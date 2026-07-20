@@ -57,11 +57,31 @@ inline void requireFinite(Real value, const char* name) {
     }
 }
 
+[[nodiscard]] inline bool isFinite(Complex value) {
+    return std::isfinite(std::real(value)) && std::isfinite(std::imag(value));
+}
+
+inline void requireFinite(Complex value, const char* name) {
+    if (!isFinite(value)) {
+        throw std::invalid_argument(std::string(name) + " must be finite");
+    }
+}
+
 inline std::size_t checkedProduct(std::size_t a, std::size_t b, const char* context) {
     if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
         throw std::overflow_error(std::string(context) + " count is too large");
     }
     return a * b;
+}
+
+inline std::size_t checkedGridSize(int x, int y, const char* context) {
+    if (x <= 0 || y <= 0) {
+        throw std::invalid_argument(std::string(context) + " dimensions must be positive");
+    }
+    return checkedProduct(
+        static_cast<std::size_t>(x),
+        static_cast<std::size_t>(y),
+        context);
 }
 
 // Shared indexed work scheduler for spectra, fields, and binding utilities.

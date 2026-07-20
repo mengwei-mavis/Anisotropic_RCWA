@@ -206,6 +206,13 @@ private:
 [[nodiscard]] TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,
                                                               const HarmonicBasis& basis,
                                                               Real wavelengthUm);
+[[nodiscard]] LayerModes computeLayerModes(
+    const LayerSpec& spec,
+    const Matrix& Kx,
+    const Matrix& Ky,
+    const HarmonicBasis& basis,
+    Real wavelengthUm,
+    const TensorFourierMatrices* cachedTensors = nullptr);
 [[nodiscard]] std::vector<Real> finiteLayerThicknesses(const std::vector<LayerSpec>& layers);
 [[nodiscard]] LocatedDepth locateDepthInFiniteStack(const std::vector<Real>& thicknesses,
                                                         Real zUm);

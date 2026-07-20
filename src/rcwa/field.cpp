@@ -657,7 +657,7 @@ Complex fieldComponentValue(const FieldValue& value, FieldComponent component) {
 
 FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) const {
     validateFieldPlaneRequest(request);
-    const SolverState& s = state();
+    const SolverState& s = mState;
 
     const StackBuilder builder(
         s.harmonicCount,

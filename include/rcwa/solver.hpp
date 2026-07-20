@@ -1,6 +1,5 @@
 #pragma once
 
-#include <memory>
 #include <vector>
 
 #include "rcwa/field.hpp"
@@ -154,66 +153,11 @@ struct SpectrumThermalBatchResult {
     Real thetaDeg,
     Real phiDeg);
 
-[[nodiscard]] std::vector<SpectrumResult> runSpectrumBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<Real>& thetaDegs,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
-    std::vector<Polarization> polarizations,
-    int workers);
-
-[[nodiscard]] std::vector<SpectrumResult> runAnglePolBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
-    int workers);
-
-[[nodiscard]] std::vector<SpectrumTotalsResult> runSpectrumTotalsBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<Real>& thetaDegs,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
-    std::vector<Polarization> polarizations,
-    int workers);
-
-[[nodiscard]] std::vector<SpectrumTotalsResult> runAnglePolTotalsBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
-    int workers);
-
-[[nodiscard]] SpectrumThermalBatchResult runSpectrumThermalBatch(
-    const StackBuilder& builder,
-    const Material& superstrate,
-    const Material& substrate,
-    const std::vector<Real>& thetaDegs,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
-    std::vector<Polarization> polarizations,
-    int workers);
-
 // Public facade for configuring an RCWA stack and evaluating spectra, amplitudes,
 // S-parameters, and field planes. Geometry allocation and modal stack preparation
 // live behind the facade in geometry.cpp so new layer types can extend one route.
 class RcwaSolver {
 public:
-    RcwaSolver();
-    RcwaSolver(const RcwaSolver& other);
-    RcwaSolver& operator=(const RcwaSolver& other);
-    RcwaSolver(RcwaSolver&& other) noexcept;
-    RcwaSolver& operator=(RcwaSolver&& other) noexcept;
-    ~RcwaSolver();
-
     void setWavelength(Real lambdaUm);
     void setIncidence(Real thetaDeg, Real phiDeg = 0.0);
     void setHarmonicCount(
@@ -324,31 +268,7 @@ public:
     [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
 
 private:
-    template <typename Result>
-    [[nodiscard]] std::vector<Result> solveSpectrumBatchOnlyWith(
-        const std::vector<Real>& wavelengthsUm,
-        const std::vector<Polarization>& polarizations,
-        int workers) const;
-
-    template <typename Result>
-    [[nodiscard]] std::vector<Result> solveSpectrumBatchForAnglesWith(
-        const std::vector<Real>& thetaDegs,
-        Real phiDeg,
-        const std::vector<Real>& wavelengthsUm,
-        const std::vector<Polarization>& polarizations,
-        int workers) const;
-
-    template <typename Result>
-    [[nodiscard]] std::vector<Result> solveSpectrumBatchForAnglePolarizationsWith(
-        const std::vector<SpectrumAnglePolarization>& requests,
-        Real phiDeg,
-        const std::vector<Real>& wavelengthsUm,
-        int workers) const;
-
-    [[nodiscard]] SolverState& state();
-    [[nodiscard]] const SolverState& state() const;
-
-    std::unique_ptr<SolverState> mState;
+    SolverState mState;
 };
 
 } // namespace rcwa

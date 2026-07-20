@@ -856,6 +856,29 @@ TEST_CASE("uniform film agrees with Airy result") {
     }
 }
 
+TEST_CASE("RcwaSolver direct state preserves copy and move behavior") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.setWavelength(0.633);
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
+    solver.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.11);
+
+    const SpectrumResult original = solver.solve();
+    RcwaSolver copied = solver;
+    copied.setWavelength(0.7);
+    const SpectrumResult copiedResult = copied.solve();
+    REQUIRE(solver.solve().rTotal == Catch::Approx(original.rTotal).margin(1e-12));
+    REQUIRE(copiedResult.wavelengthUm == Catch::Approx(0.7));
+
+    RcwaSolver moved = std::move(copied);
+    const SpectrumResult movedResult = moved.solve();
+    REQUIRE(movedResult.rTotal == Catch::Approx(copiedResult.rTotal).margin(1e-12));
+    REQUIRE(movedResult.tTotal == Catch::Approx(copiedResult.tTotal).margin(1e-12));
+}
+
 TEST_CASE("spectrum and field calculations are separate S4-style entry points") {
     using namespace rcwa;
 
@@ -4483,6 +4506,55 @@ TEST_CASE("genuinely 2D square pillar matches S4 on the CELERIS benchmark") {
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(3e-11));
 }
 
+TEST_CASE("S4 normal-vector formulation improves the square-pillar convergence sequence") {
+    using namespace rcwa;
+
+    PatternedLayer2D pillar;
+    pillar.background = Material::vacuum();
+    pillar.periodXUm = 0.35;
+    pillar.periodYUm = 0.35;
+    pillar.thicknessUm = 0.60;
+    pillar.regions.push_back(PatternRegion::rectangle(
+        Material::constant("TiO2 n=2.45", {2.45 * 2.45, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.0875, 0.0875}));
+    pillar.fourierOptions.polarizationDecomposition = true;
+    pillar.fourierOptions.polarizationBasis = PolarizationBasis::Normal;
+    pillar.fourierOptions.resolution = 8;
+
+    // Independent S4 7fd00a2, FMMGetEpsilon_PolBasisNV with the same complete
+    // square G grids.  The tolerances cover local LAPACK/FFTW conventions but
+    // reject the former fixed-iteration neighborhood diffusion field.
+    const std::array<int, 3> orders{2, 4, 6};
+    const std::array<Real, 3> expectedR{
+        0.1032605495289372,
+        0.02557032452195428,
+        0.03364727441167452,
+    };
+    const std::array<Real, 3> expectedT{
+        0.8986172058386869,
+        0.9740217884228237,
+        0.9668080683411946,
+    };
+    const std::array<Real, 3> margins{2.1e-3, 3.0e-4, 2.0e-4};
+    for (std::size_t index = 0; index < orders.size(); ++index) {
+        RcwaSolver solver;
+        solver.setWavelength(0.532);
+        solver.setHarmonicOrders(
+            orders[index], orders[index], LatticeTruncation::Parallelogramic);
+        solver.setSuperstrate(Material::vacuum());
+        solver.setSubstrate(Material::constant(
+            "fused silica at 532 nm",
+            {2.1336630260081355, 0.0}));
+        solver.setFourierConvergenceOptions(pillar.fourierOptions);
+        solver.addPatternedLayer2d(pillar);
+        const SpectrumResult result = solver.solve();
+        REQUIRE(result.rTotal == Catch::Approx(expectedR[index]).margin(margins[index]));
+        REQUIRE(result.tTotal == Catch::Approx(expectedT[index]).margin(margins[index]));
+    }
+}
+
 TEST_CASE("y-invariant 2D grid reduces to the S4 one-dimensional limit") {
     using namespace rcwa;
 
@@ -5569,6 +5641,11 @@ TEST_CASE("Kottke subpixel smoothing builds interface-oriented effective tensors
     REQUIRE_FALSE(smoothed.metadata.lanczosSmoothingApplied);
     REQUIRE(maxAbs(smoothed.eps[0][1]) > Real{1e-6});
     REQUIRE(maxAbs(smoothed.eps[0][0] - ordinary.eps[0][0]) > Real{1e-6});
+    const std::size_t center = static_cast<std::size_t>(basis.centerIndex());
+    const Real exactAverageEpsilon = Real{1.0} +
+        (Real{12.0} - Real{1.0}) * pi * Real{0.25} * Real{0.25};
+    REQUIRE(std::real(smoothed.eps[2][2](center, center)) ==
+            Catch::Approx(exactAverageEpsilon).margin(1e-10));
     REQUIRE(smoothed.liEpsQZzInverse.rows() == basis.size());
 }
 

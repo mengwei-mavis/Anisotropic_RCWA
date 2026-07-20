@@ -102,6 +102,9 @@ using PatternedLayer2DGeometryCachePtr = std::shared_ptr<const PatternedLayer2DG
 [[nodiscard]] int recommendedPatternSampleCount(const PatternedLayer2D& layer,
                                                    const HarmonicBasis& basis,
                                                    Real wavelengthUm);
+[[nodiscard]] bool patternedLayerHasTensorBoundary(
+    const PatternedLayer2D& layer,
+    Real wavelengthUm);
 [[nodiscard]] PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,
                                                         const HarmonicBasis& basis);
 [[nodiscard]] PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,

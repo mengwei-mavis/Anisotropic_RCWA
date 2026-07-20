@@ -14,14 +14,10 @@ namespace rcwa {
 
 namespace {
 
-bool complexIsFinite(Complex value) {
-    return std::isfinite(std::real(value)) && std::isfinite(std::imag(value));
-}
-
 void validateComplexMaterialValue(Complex value,
                                   const std::string& materialName,
                                   const char* quantity) {
-    if (!complexIsFinite(value)) {
+    if (!isFinite(value)) {
         throw std::invalid_argument(
             "material '" + materialName + "' " + quantity + " must be finite");
     }
@@ -31,7 +27,7 @@ void validateMaterialTensor(const Tensor3& tensor,
                             const std::string& materialName,
                             const char* quantity) {
     for (const Complex value : tensor.v) {
-        if (!complexIsFinite(value)) {
+        if (!isFinite(value)) {
             throw std::invalid_argument(
                 "material '" + materialName + "' " + quantity +
                 " tensor must contain only finite values");
@@ -617,10 +613,10 @@ void validatePhononPolaritonParameters(
 }
 
 void validateYigParameters(const YigModelParameters& parameters) {
-    if (!complexIsFinite(parameters.diagonalEpsilon)) {
+    if (!isFinite(parameters.diagonalEpsilon)) {
         throw std::invalid_argument("YIG diagonal_epsilon must be finite");
     }
-    if (!complexIsFinite(parameters.offDiagonalGyration)) {
+    if (!isFinite(parameters.offDiagonalGyration)) {
         throw std::invalid_argument("YIG offdiagonal_gyration must be finite");
     }
     Real directionNormSquared{};

@@ -41,13 +41,6 @@ namespace rcwa {
 
 namespace {
 
-std::size_t checkedMatrixSize(std::size_t rows, std::size_t cols) {
-    if (cols != 0 && rows > std::numeric_limits<std::size_t>::max() / cols) {
-        throw std::invalid_argument("matrix dimensions are too large");
-    }
-    return rows * cols;
-}
-
 void requireSameShape(const Matrix& a, const Matrix& b, const char* op) {
     if (a.rows() != b.rows() || a.cols() != b.cols()) {
         std::ostringstream message;
@@ -93,14 +86,14 @@ const char* matrixMultiplyBackendDetail() {
 }
 
 Matrix::Matrix(std::size_t rows, std::size_t cols)
-    : mRows(rows), mCols(cols), mData(checkedMatrixSize(rows, cols), Complex{}) {}
+    : mRows(rows), mCols(cols), mData(checkedProduct(rows, cols, "matrix"), Complex{}) {}
 
 Matrix::Matrix(std::size_t rows, std::size_t cols, Complex fill)
-    : mRows(rows), mCols(cols), mData(checkedMatrixSize(rows, cols), fill) {}
+    : mRows(rows), mCols(cols), mData(checkedProduct(rows, cols, "matrix"), fill) {}
 
 Matrix::Matrix(std::size_t rows, std::size_t cols, std::vector<Complex> data)
     : mRows(rows), mCols(cols), mData(std::move(data)) {
-    const std::size_t expected = checkedMatrixSize(rows, cols);
+    const std::size_t expected = checkedProduct(rows, cols, "matrix");
     if (mData.size() != expected) {
         std::ostringstream message;
         message << "matrix data size must equal rows * cols, got "
@@ -115,10 +108,14 @@ Matrix Matrix::zeros(std::size_t rows, std::size_t cols) {
 }
 
 Matrix Matrix::identity(std::size_t n) {
+    return scaledIdentity(n, {1.0, 0.0});
+}
+
+Matrix Matrix::scaledIdentity(std::size_t n, Complex value) {
     Matrix out(n, n);
     auto& data = out.mData;
     for (std::size_t i = 0; i < n; ++i) {
-        data[i * n + i] = {1.0, 0.0};
+        data[i * n + i] = value;
     }
     return out;
 }
@@ -413,18 +410,6 @@ typedef
 #endif
         LapackComplex;
 
-LapackComplex makeLapackComplex(Real re, Real im) {
-#ifdef RCWA_HAS_MKL
-    return LapackComplex{re, im};
-#else
-#ifdef RCWA_SINGLE_PRECISION
-    return lapack_make_complex_float(re, im);
-#else
-    return lapack_make_complex_double(re, im);
-#endif
-#endif
-}
-
 Real lapackReal(LapackComplex z) {
 #ifdef RCWA_HAS_MKL
     return static_cast<Real>(z.real());
@@ -602,8 +587,13 @@ void copyToColMajorLapack(const Matrix& source,
 #ifdef RCWA_HAS_MKL
                     destination[c * rows + r] = z;
 #else
+#ifdef RCWA_SINGLE_PRECISION
                     destination[c * rows + r] =
-                        makeLapackComplex(std::real(z), std::imag(z));
+                        lapack_make_complex_float(std::real(z), std::imag(z));
+#else
+                    destination[c * rows + r] =
+                        lapack_make_complex_double(std::real(z), std::imag(z));
+#endif
 #endif
                 }
             }
