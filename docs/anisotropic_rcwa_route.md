@@ -54,7 +54,9 @@ Python examples / C++ caller
 
 截断方式：
 
-- `Circular`：保留圆形截断内的级次。
+- `Circular`：按实际倒格矢半径
+  `|m b1 + n b2|` 保留完整简并壳层；正交晶格的度量为
+  `(m/period_x)^2 + (n/period_y)^2`。
 - `Parallelogramic`：保留完整矩形/parallelogramic 网格。
 
 `StackBuilder` 会推断所有周期层共享的 `period_x/period_y`。如果一个 stack 中出现多个不一致周期，`infer_stack_lattice()` 会抛错，而不是静默复用第一个周期。

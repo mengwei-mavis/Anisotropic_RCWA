@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -268,15 +269,42 @@ int checkedSliceCount(int count) {
     return count;
 }
 
+enum class StructureType {
+    General,
+    Multilayer,
+    Grating,
+    Metasurface,
+};
+
+const char* structureTypeName(StructureType type) {
+    switch (type) {
+    case StructureType::General:
+        return "General";
+    case StructureType::Multilayer:
+        return "Multilayer";
+    case StructureType::Grating:
+        return "Grating";
+    case StructureType::Metasurface:
+        return "Metasurface";
+    }
+    return "General";
+}
+
 class Simulation {
 public:
     Simulation(py::object lattice,
                py::object harmonics,
                py::object orders,
-               std::string truncation)
+               std::string truncation,
+               StructureType structureType = StructureType::General)
         : mTruncation(parseTruncation(truncation)) {
         setLattice(lattice);
         configureHarmonics(std::move(harmonics), std::move(orders));
+        mStructureType = structureType;
+    }
+
+    std::string getStructureType() const {
+        return structureTypeName(mStructureType);
     }
 
     void setMaterial(const std::string& name, py::handle epsilon, py::object mu) {
@@ -323,6 +351,13 @@ public:
         mLayers.emplace_back(name, thicknessUm, material);
     }
 
+    void addPatternedLayer(const std::string& name,
+                           Real thicknessUm,
+                           const std::string& background) {
+        requireMetasurfaceBuild("AddPatternedLayer");
+        addLayer(name, thicknessUm, background);
+    }
+
     void addGratingLayer(const std::string& name,
                          Real thicknessUm,
                          const std::string& ridgeMaterial,
@@ -331,6 +366,7 @@ public:
                          py::object period,
                          py::object periodY,
                          Real ridgeOffsetUm) {
+        requireGratingBuild("AddGratingLayer");
         requireMaterial(ridgeMaterial);
         requireMaterial(grooveMaterial);
         requirePositiveFinite(thicknessUm, "grating layer thickness");
@@ -368,6 +404,7 @@ public:
                                         int minSlices,
                                         int maxSlices,
                                         Real ridgeOffsetUm) {
+        requireGratingBuild("AddAdaptiveTaperedGratingLayer");
         requireMaterial(ridgeMaterial);
         requireMaterial(grooveMaterial);
         requirePositiveFinite(thicknessUm, "adaptive tapered grating thickness");
@@ -418,6 +455,7 @@ public:
                                          int minSlices,
                                          int maxSlices,
                                          Real ridgeOffsetUm) {
+        requireGratingBuild("AddAdaptiveProfiledGratingLayer");
         requireMaterial(ridgeMaterial);
         requireMaterial(grooveMaterial);
         requirePositiveFinite(thicknessUm, "adaptive profiled grating thickness");
@@ -461,6 +499,7 @@ public:
     }
 
     void setLayerSampleGrid(const std::string& layer, int sampleCountX, int sampleCountY) {
+        requireMetasurfaceBuild("SetLayerSampleGrid");
         if (sampleCountX <= 0 || sampleCountY <= 0) {
             throw std::invalid_argument("layer sample counts must be positive");
         }
@@ -473,6 +512,7 @@ public:
     }
 
     void setGratingLayerOffset(const std::string& layer, Real ridgeOffsetUm) {
+        requireGratingBuild("SetGratingLayerOffset");
         if (!std::isfinite(ridgeOffsetUm)) {
             throw std::invalid_argument("grating ridge offset must be finite");
         }
@@ -507,6 +547,7 @@ public:
                            Real bottomRadius,
                            Real topRadius,
                            int slices = 32) {
+        requireMetasurfaceBuild("AddConicalFrustum");
         requireMaterial(background);
         requireMaterial(material);
         requirePositiveFinite(thicknessUm, "conical frustum thickness");
@@ -571,6 +612,7 @@ public:
                          const std::string& material,
                          py::object center,
                          Real radius) {
+        requireMetasurfaceBuild("SetRegionCircle");
         requireMaterial(material);
         auto& target = layerByName(layer);
         const auto c = pairFromObject(center, "Center");
@@ -591,6 +633,7 @@ public:
                             py::object center,
                             Real angle,
                             py::object halfwidths) {
+        requireMetasurfaceBuild("SetRegionRectangle");
         requireMaterial(material);
         auto& target = layerByName(layer);
         const auto c = pairFromObject(center, "Center");
@@ -614,6 +657,7 @@ public:
                           py::object center,
                           Real angle,
                           py::object vertices) {
+        requireMetasurfaceBuild("SetRegionPolygon");
         requireMaterial(material);
         auto& target = layerByName(layer);
         const auto c = pairFromObject(center, "Center");
@@ -636,6 +680,7 @@ public:
     void addPolygonRegion(const std::string& layer,
                             const std::string& material,
                             const std::vector<rcwa::Vec2>& vertices) {
+        requireMetasurfaceBuild("patterned region construction");
         requireMaterial(material);
         if (vertices.size() < 3) {
             throw std::invalid_argument("polygon region must contain at least three vertices");
@@ -834,11 +879,13 @@ public:
     }
 
     void setLatticeTruncation(const std::string& truncation) {
+        requirePeriodicBasisConfiguration("SetLatticeTruncation");
         mTruncation = parseTruncation(truncation);
         clearCachedLayers();
     }
 
     void setHarmonics(int harmonicCount) {
+        requirePeriodicBasisConfiguration("SetHarmonics");
         mHarmonicCount = harmonicCount;
         mHarmonicCountMode = true;
         mOrderX = 0;
@@ -847,6 +894,7 @@ public:
     }
 
     void setHarmonicOrders(int orderX, int orderY) {
+        requirePeriodicBasisConfiguration("SetHarmonicOrders");
         mHarmonicCount = 0;
         mHarmonicCountMode = false;
         mOrderX = orderX;
@@ -1302,6 +1350,17 @@ public:
         return sparameterArray(result);
     }
 
+    py::array getSParametersAnalyticContinuationAtGamma(Real wavelengthUm) const {
+        auto solver = makeSolver(wavelengthUm, mPolarization);
+        solver.setIncidence(0.0, 0.0);
+        SParameterResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveSParametersAnalyticContinuationAtGamma();
+        }
+        return sparameterArray(result);
+    }
+
     py::array getZeroOrderAmplitudes(py::object wavelengths,
                                      py::object theta,
                                      py::object phi,
@@ -1394,6 +1453,32 @@ public:
     }
 
 private:
+    void requirePeriodicBasisConfiguration(const char* operation) const {
+        if (mStructureType == StructureType::Multilayer) {
+            throw std::invalid_argument(
+                std::string(operation) +
+                " is unavailable on Multilayer(); its basis is fixed to the zeroth order");
+        }
+    }
+
+    void requireGratingBuild(const char* operation) const {
+        if (mStructureType != StructureType::General &&
+            mStructureType != StructureType::Grating) {
+            throw std::invalid_argument(
+                std::string(operation) +
+                " is only available on Grating() or legacy New() simulations");
+        }
+    }
+
+    void requireMetasurfaceBuild(const char* operation) const {
+        if (mStructureType != StructureType::General &&
+            mStructureType != StructureType::Metasurface) {
+            throw std::invalid_argument(
+                std::string(operation) +
+                " is only available on Metasurface() or legacy New() simulations");
+        }
+    }
+
     void setLattice(py::object lattice) {
         if (py::isinstance<py::float_>(lattice) || py::isinstance<py::int_>(lattice)) {
             mPeriodXUm = lattice.cast<Real>();
@@ -1408,7 +1493,9 @@ private:
     void configureHarmonics(py::object harmonics, py::object orders) {
         if (!orders.is_none()) {
             const auto pair = pairFromObject(std::move(orders), "Orders");
-            setHarmonicOrders(static_cast<int>(pair.first), static_cast<int>(pair.second));
+            setHarmonicOrders(
+                exactNonnegativeInteger(pair.first, "Orders[0]"),
+                exactNonnegativeInteger(pair.second, "Orders[1]"));
             return;
         }
         if (harmonics.is_none()) {
@@ -1420,8 +1507,10 @@ private:
 
     rcwa::HarmonicBasis harmonicBasis() const {
         return mHarmonicCountMode
-            ? rcwa::makeHarmonicBasisCount(mHarmonicCount, mTruncation)
-            : rcwa::makeHarmonicBasisOrders(mOrderX, mOrderY, mTruncation);
+            ? rcwa::makeHarmonicBasisCount(
+                mHarmonicCount, mTruncation, mPeriodXUm, mPeriodYUm)
+            : rcwa::makeHarmonicBasisOrders(
+                mOrderX, mOrderY, mTruncation, mPeriodXUm, mPeriodYUm);
     }
 
     std::pair<rcwa::Matrix, rcwa::Matrix> wavevectorMatrices(
@@ -1445,6 +1534,16 @@ private:
 
     static Real optionalReal(py::object value, Real fallback) {
         return value.is_none() ? fallback : value.cast<Real>();
+    }
+
+    static int exactNonnegativeInteger(Real value, const char* name) {
+        if (!std::isfinite(value) || value < Real{0} ||
+            value > static_cast<Real>(std::numeric_limits<int>::max()) ||
+            std::floor(value) != value) {
+            throw std::invalid_argument(
+                std::string(name) + " must be an exact non-negative integer");
+        }
+        return static_cast<int>(value);
     }
 
     static std::pair<Real, Real> pairFromObject(py::object obj, const char* name) {
@@ -2544,6 +2643,7 @@ private:
     Real mThetaDeg{0.0};
     Real mPhiDeg{0.0};
     Polarization mPolarization{Polarization::TE};
+    StructureType mStructureType{StructureType::General};
     rcwa::FourierConvergenceOptions mFourierOptions{};
     std::map<std::string, rcwa::Material> mMaterials{
         {"Air", rcwa::Material::air()},
@@ -2600,13 +2700,52 @@ Simulation newSimulation(py::object lattice,
                py::object harmonics,
                py::object orders,
                const std::string& truncation) {
-    return Simulation(std::move(lattice), std::move(harmonics), std::move(orders), truncation);
+    return Simulation(
+        std::move(lattice),
+        std::move(harmonics),
+        std::move(orders),
+        truncation,
+        StructureType::General);
+}
+
+Simulation newGratingSimulation(py::object lattice,
+                                py::object harmonics,
+                                py::object orders,
+                                const std::string& truncation) {
+    return Simulation(
+        std::move(lattice),
+        std::move(harmonics),
+        std::move(orders),
+        truncation,
+        StructureType::Grating);
+}
+
+Simulation newMetasurfaceSimulation(py::object lattice,
+                                    py::object harmonics,
+                                    py::object orders,
+                                    const std::string& truncation) {
+    return Simulation(
+        std::move(lattice),
+        std::move(harmonics),
+        std::move(orders),
+        truncation,
+        StructureType::Metasurface);
+}
+
+Simulation newMultilayerSimulation() {
+    return Simulation(
+        py::float_(1.0),
+        py::int_(1),
+        py::make_tuple(0, 0),
+        "Parallelogramic",
+        StructureType::Multilayer);
 }
 
 } // namespace
 
 void bindRcwaCpp(py::module_& m) {
     py::class_<Simulation>(m, "Simulation")
+        .def("GetStructureType", &Simulation::getStructureType)
         .def("SetMaterial",
              &Simulation::setMaterial,
              py::arg("Name"),
@@ -2629,6 +2768,11 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Name"),
              py::arg("Thickness"),
              py::arg("Material"))
+        .def("AddPatternedLayer",
+             &Simulation::addPatternedLayer,
+             py::arg("Name"),
+             py::arg("Thickness"),
+             py::arg("Background"))
         .def("AddGratingLayer",
              &Simulation::addGratingLayer,
              py::arg("Name"),
@@ -2918,6 +3062,12 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Wavelength"),
              py::arg("Theta") = py::none(),
              py::arg("Phi") = py::none())
+        .def("GetSParametersAnalyticContinuationAtGamma",
+             &Simulation::getSParametersAnalyticContinuationAtGamma,
+             py::arg("Wavelength"),
+             "Return the complete amplitude S matrix at Gamma without real-power "
+             "normalization. This is intended for complex-frequency analytic "
+             "continuation represented through complex-scaled epsilon and mu.")
         .def("GetZeroOrderAmplitudes",
              &Simulation::getZeroOrderAmplitudes,
              py::arg("Wavelengths"),
@@ -2957,6 +3107,56 @@ void bindRcwaCpp(py::module_& m) {
         py::arg("LatticeTruncation") = "Circular",
         "Create an S4-style RCWA simulation. Use Harmonics=100 or Orders=(8, 8); "
         "circular truncation is the default.");
+
+    m.def(
+        "Multilayer",
+        &newMultilayerSimulation,
+        "Create the dedicated uniform multilayer interface. All calculation "
+        "methods are shared with Grating() and Metasurface().");
+
+    m.def(
+        "Grating",
+        &newGratingSimulation,
+        py::arg("Lattice"),
+        py::arg("Harmonics") = py::int_(1),
+        py::arg("Orders") = py::none(),
+        py::arg("LatticeTruncation") = "Circular",
+        "Create the dedicated 1D lamellar-grating interface. Build periodic "
+        "layers with AddGratingLayer or its adaptive variants.");
+
+    m.def(
+        "Metasurface",
+        &newMetasurfaceSimulation,
+        py::arg("Lattice"),
+        py::arg("Harmonics") = py::int_(1),
+        py::arg("Orders") = py::none(),
+        py::arg("LatticeTruncation") = "Circular",
+        "Create the dedicated patterned metasurface interface. Build patterned "
+        "layers with AddPatternedLayer and SetRegion... methods.");
+
+    m.def(
+        "NewMultilayer",
+        &newMultilayerSimulation,
+        "Create a uniform multilayer simulation with the single zeroth-order "
+        "Berreman/TMM channel. No lattice or Fourier-order parameters are required.");
+
+    m.def(
+        "NewGrating",
+        &newGratingSimulation,
+        py::arg("Lattice"),
+        py::arg("Harmonics") = py::int_(1),
+        py::arg("Orders") = py::none(),
+        py::arg("LatticeTruncation") = "Circular",
+        "Compatibility alias for Grating().");
+
+    m.def(
+        "NewMetasurface",
+        &newMetasurfaceSimulation,
+        py::arg("Lattice"),
+        py::arg("Harmonics") = py::int_(1),
+        py::arg("Orders") = py::none(),
+        py::arg("LatticeTruncation") = "Circular",
+        "Compatibility alias for Metasurface().");
 
     m.def(
         "MaterialModelTensors",

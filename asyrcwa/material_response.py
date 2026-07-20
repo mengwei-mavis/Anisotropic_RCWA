@@ -40,3 +40,46 @@ def inas_magneto_gamma(
     parameters: Mapping[str, float],
 ) -> np.ndarray:
     return material_tensor_component_ratio(rcwa, "InAsMagneto", wavelengths_um, parameters)
+
+
+def bismuth_iron_garnet_epsilon_tensor(
+    wavelength_um: float,
+    *,
+    refractive_index_a: float = 2.36,
+    refractive_index_b_nm: float = 413.0,
+    extinction_a_nm: float = 1660.0,
+    extinction_b: float = 15.2,
+    gyration_prefactor: float = 100.0,
+    gyration_decay_per_nm: float = 0.011,
+    gyration_floor: float = 0.0,
+    magnetization_sign: float = 1.0,
+) -> np.ndarray:
+    """Return the empirical BIG tensor used by Yan et al. (2023).
+
+    The tensor follows the paper ordering epsilon_xy=-i*g and epsilon_yx=+i*g.
+    ``gyration_floor`` can retain a cited long-wave gyration value when the
+    visible-range exponential fit is extended beyond its measured range.
+    """
+    if not np.isfinite(wavelength_um) or wavelength_um <= 0.0:
+        raise ValueError("wavelength_um must be positive and finite")
+    wavelength_nm = 1000.0 * float(wavelength_um)
+    refractive_index = refractive_index_a + (
+        refractive_index_b_nm / wavelength_nm
+    ) ** 2
+    extinction = wavelength_nm / (4.0 * np.pi) * np.exp(
+        (extinction_a_nm / wavelength_nm) ** 2 - extinction_b
+    )
+    diagonal = complex(refractive_index, extinction) ** 2
+    gyration = max(
+        gyration_prefactor * np.exp(-gyration_decay_per_nm * wavelength_nm),
+        gyration_floor,
+    )
+    signed_gyration = float(magnetization_sign) * gyration
+    return np.asarray(
+        [
+            [diagonal, -1j * signed_gyration, 0.0],
+            [1j * signed_gyration, diagonal, 0.0],
+            [0.0, 0.0, diagonal],
+        ],
+        dtype=np.complex128,
+    )

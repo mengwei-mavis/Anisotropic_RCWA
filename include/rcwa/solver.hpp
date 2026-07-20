@@ -302,6 +302,7 @@ public:
         const std::vector<Real>& wavelengthsUm,
         int workers) const;
     [[nodiscard]] SParameterResult solveSParameters() const;
+    [[nodiscard]] SParameterResult solveSParametersAnalyticContinuationAtGamma() const;
     [[nodiscard]] ZeroOrderAmplitudeResult solveZeroOrderAmplitudes() const;
     [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
         const std::vector<Real>& wavelengthsUm) const;

@@ -58,7 +58,7 @@ theta_deg = 2.0
 phi_deg = 0.0
 angles_deg = (+theta_deg, -theta_deg)
 polarizations = ("TE", "TM")
-orders = (7, 7)
+orders = (6, 6)
 lattice_truncation = "Circular"
 workers = 10
 # Fourier convergence controls. "Default" preserves the original example result.

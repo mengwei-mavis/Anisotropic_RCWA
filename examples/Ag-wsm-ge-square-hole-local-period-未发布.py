@@ -24,20 +24,21 @@ from asyrcwa.spectrum import (
 # toward +z; the substrate begins after the last finite layer. theta is
 # measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 7.1
-ge_hole_width_um = 3.9
-ge_square_width_um = 6.1
-ge_square_hole_height_um = 3.8
+ge_hole_width_um = 3.5
+ge_square_width_um = 6.0
+ge_square_hole_height_um = 4.0
 ge_height_um = 4.2
 wsm_height_um = 2.0
 ag_height_um = 0.5
 
-theta_deg = 3
+theta_deg = 1
 phi_deg = 0.0
 polarizations = ("TE", "TM")
+wavelengths_um = np.linspace(18, 18.5, 721)
 angles_deg = (+theta_deg, -theta_deg)
 orders = (5, 5)
 lattice_truncation = "Circular"
-workers = 20
+workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
 fourier_formulation = "Default"
 lanczos_smoothing = False
@@ -62,12 +63,12 @@ ag_parameters = {
     "damping_rate_rad_s": 2.7e13,
 }
 
-wavelengths_um = np.linspace(16.5, 19, 721)
+
 
 plot_path = project_root / "images" / "Ag-wsm-ge-square-hole-local-period.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")

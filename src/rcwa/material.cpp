@@ -706,6 +706,10 @@ void validateInsbLorentzDrudeParameters(
 }
 
 void validateGrapheneParameters(const GrapheneModelParameters& parameters) {
+    if (!std::isnan(parameters.fermiEnergyEv) &&
+        !std::isfinite(parameters.fermiEnergyEv)) {
+        throw std::invalid_argument("graphene fermi_energy_ev must be finite");
+    }
     if (!(parameters.temperatureK > Real{0.0}) || !std::isfinite(parameters.temperatureK)) {
         throw std::invalid_argument("graphene temperature_k must be positive and finite");
     }
@@ -744,8 +748,12 @@ Complex grapheneKuboEpsilon(Real wavelengthUm, GrapheneModelParameters parameter
         (Real{4.0} * rcwa::pi * hbar) * interbandLog;
 
     const Real thermalEnergy = kB * parameters.temperatureK;
+    // 2*log(2*cosh(mu/(2*kT))) written in an overflow-safe, explicitly
+    // electron/hole symmetric form.
+    const Real absMuC = std::abs(muC);
     const Real occupationFactor =
-        muC / thermalEnergy + Real{2.0} * std::log1p(std::exp(-muC / thermalEnergy));
+        absMuC / thermalEnergy +
+        Real{2.0} * std::log1p(std::exp(-absMuC / thermalEnergy));
     sigma +=
         Complex{0.0, 1.0} * electronCharge * electronCharge * thermalEnergy /
         (rcwa::pi * hbar * hbar * omegaTilde) * occupationFactor;
@@ -981,13 +989,17 @@ rcwa::Material builtinMaterialModel(const std::string& name,
     if (!isDrudeMaterialModel(model)) {
         throw std::invalid_argument("Drude parameters can only be used with Drude models");
     }
+    if (!std::isfinite(parameters.epsInf)) {
+        throw std::invalid_argument("Drude eps_inf must be finite");
+    }
     if (!(parameters.plasmaFrequencyRadS > Real{0.0}) ||
         !std::isfinite(parameters.plasmaFrequencyRadS)) {
         throw std::invalid_argument("Drude plasma_frequency_rad_s must be positive and finite");
     }
-    if (!(parameters.dampingRateRadS > Real{0.0}) ||
+    if (parameters.dampingRateRadS < Real{0.0} ||
         !std::isfinite(parameters.dampingRateRadS)) {
-        throw std::invalid_argument("Drude damping_rate_rad_s must be positive and finite");
+        throw std::invalid_argument(
+            "Drude damping_rate_rad_s must be non-negative and finite");
     }
     return rcwa::Material::dispersive(
         name,

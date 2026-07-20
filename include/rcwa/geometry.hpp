@@ -163,7 +163,8 @@ public:
                                         Real phiDeg,
                                         const Material& superstrate,
                                         const Material& substrate,
-                                        const PeriodicTensorCache* periodicCache = nullptr) const;
+                                        const PeriodicTensorCache* periodicCache = nullptr,
+                                        bool analyticContinuationAtGamma = false) const;
 
 private:
     enum class PeriodicTensorPolicy : unsigned char {
@@ -198,7 +199,8 @@ private:
     Real wavelengthUm,
     Real thetaDeg,
     Real phiDeg,
-    const PeriodicTensorCache* periodicCache = nullptr);
+    const PeriodicTensorCache* periodicCache = nullptr,
+    bool analyticContinuationAtGamma = false);
 [[nodiscard]] PreparedStack prepareStackFromState(const SolverState& s);
 
 [[nodiscard]] TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,

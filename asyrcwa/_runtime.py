@@ -25,6 +25,8 @@ _DLL_DIRECTORY_HANDLES: list[object] = []
 _DLL_DIRECTORY_PATHS: set[str] = set()
 _EXTENSION_GLOBS = ("rcwa_cpp*.pyd", "rcwa_cpp*.so", "rcwa_cpp*.dylib")
 _REQUIRED_SIMULATION_METHODS = (
+    "AddPatternedLayer",
+    "GetStructureType",
     "GetSpectrum",
     "GetDiffractionOrders",
     "GetSpectrumForAngles",
@@ -33,11 +35,18 @@ _REQUIRED_SIMULATION_METHODS = (
     "GetSpectrumForAnglePolarizationPairs",
     "GetDiffractionOrdersForAnglePolarizationPairs",
     "GetSParameters",
+    "GetSParametersAnalyticContinuationAtGamma",
     "GetZeroOrderAmplitudes",
     "GetDirectionalThermalChannels",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
+    "Grating",
     "MaterialModelTensors",
+    "Metasurface",
+    "Multilayer",
+    "NewGrating",
+    "NewMetasurface",
+    "NewMultilayer",
 )
 _API_SOURCE_ROOTS = (
     ROOT / "bindings",

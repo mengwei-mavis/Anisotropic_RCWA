@@ -229,6 +229,150 @@ void updateBasisOrders(HarmonicBasis& basis) {
     }
 }
 
+struct ReciprocalMetric2d {
+    long double xWeight{};
+    long double yWeight{};
+};
+
+ReciprocalMetric2d reciprocalMetric2d(Real periodXUm, Real periodYUm) {
+    if (!(periodXUm > Real{0}) || !(periodYUm > Real{0}) ||
+        !std::isfinite(periodXUm) || !std::isfinite(periodYUm)) {
+        throw std::invalid_argument("harmonic-basis lattice periods must be positive and finite");
+    }
+
+    // The common reciprocal-length scale is irrelevant for ordering.  Scale
+    // by the shorter real-space period so that both weights are in (0, 1]
+    // and the comparison remains invariant if both periods change units.
+    const long double px = static_cast<long double>(periodXUm);
+    const long double py = static_cast<long double>(periodYUm);
+    const long double minimumPeriod = std::min(px, py);
+    const long double x = minimumPeriod / px;
+    const long double y = minimumPeriod / py;
+    return {x * x, y * y};
+}
+
+long double reciprocalRadiusSquared(const HarmonicIndex& index,
+                                    const ReciprocalMetric2d& metric) {
+    const long double m = static_cast<long double>(index.m);
+    const long double n = static_cast<long double>(index.n);
+    return m * m * metric.xWeight + n * n * metric.yWeight;
+}
+
+bool reciprocalRadiiEqual(long double a, long double b) {
+    const long double scale = std::max({std::abs(a), std::abs(b), 1.0L});
+    return std::abs(a - b) <=
+        64.0L * std::numeric_limits<long double>::epsilon() * scale;
+}
+
+int estimatedCircularExtent(int harmonicCount,
+                            long double periodRatio,
+                            int maximumExtent) {
+    const long double estimate =
+        std::sqrt(static_cast<long double>(harmonicCount) * periodRatio /
+                  static_cast<long double>(pi)) +
+        2.0L;
+    if (!std::isfinite(estimate) || estimate >= maximumExtent) {
+        return maximumExtent;
+    }
+    return std::max(1, static_cast<int>(std::ceil(estimate)));
+}
+
+struct MetricHarmonicIndex {
+    HarmonicIndex index;
+    long double radiusSquared{};
+};
+
+std::vector<MetricHarmonicIndex> circularMetricCandidates(
+    int harmonicCount,
+    Real periodXUm,
+    Real periodYUm) {
+    const ReciprocalMetric2d metric = reciprocalMetric2d(periodXUm, periodYUm);
+    const int maximumExtent = harmonicCount / 2;
+    const long double px = static_cast<long double>(periodXUm);
+    const long double py = static_cast<long double>(periodYUm);
+    int extentX = estimatedCircularExtent(
+        harmonicCount, px / py, maximumExtent);
+    int extentY = estimatedCircularExtent(
+        harmonicCount, py / px, maximumExtent);
+
+    for (;;) {
+        const std::size_t widthX =
+            std::size_t{2} * static_cast<std::size_t>(extentX) + 1;
+        const std::size_t widthY =
+            std::size_t{2} * static_cast<std::size_t>(extentY) + 1;
+        const std::size_t candidateCount = checkedProduct(
+            widthX, widthY, "circular harmonic basis candidate");
+        if (candidateCount >
+            static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            throw std::invalid_argument(
+                "circular harmonic basis candidate grid exceeds the supported index range");
+        }
+
+        std::vector<MetricHarmonicIndex> candidates;
+        candidates.reserve(candidateCount);
+        for (int n = -extentY; n <= extentY; ++n) {
+            for (int m = -extentX; m <= extentX; ++m) {
+                const HarmonicIndex index{m, n};
+                candidates.push_back({
+                    index,
+                    reciprocalRadiusSquared(index, metric),
+                });
+            }
+        }
+        std::stable_sort(
+            candidates.begin(),
+            candidates.end(),
+            [](const MetricHarmonicIndex& a, const MetricHarmonicIndex& b) {
+                if (a.radiusSquared != b.radiusSquared) {
+                    return a.radiusSquared < b.radiusSquared;
+                }
+                if (a.index.n != b.index.n) {
+                    return a.index.n < b.index.n;
+                }
+                return a.index.m < b.index.m;
+            });
+
+        if (candidates.size() > static_cast<std::size_t>(harmonicCount)) {
+            const long double excludedRadius =
+                candidates[static_cast<std::size_t>(harmonicCount)].radiusSquared;
+            const HarmonicIndex firstOutsideX{extentX + 1, 0};
+            const HarmonicIndex firstOutsideY{0, extentY + 1};
+            const long double outsideX =
+                reciprocalRadiusSquared(firstOutsideX, metric);
+            const long double outsideY =
+                reciprocalRadiusSquared(firstOutsideY, metric);
+            if (outsideX > excludedRadius && outsideY > excludedRadius &&
+                !reciprocalRadiiEqual(outsideX, excludedRadius) &&
+                !reciprocalRadiiEqual(outsideY, excludedRadius)) {
+                return candidates;
+            }
+
+            bool grew = false;
+            if ((outsideX < excludedRadius ||
+                 reciprocalRadiiEqual(outsideX, excludedRadius)) &&
+                extentX < maximumExtent) {
+                extentX = std::min(maximumExtent, std::max(extentX + 1, 2 * extentX));
+                grew = true;
+            }
+            if ((outsideY < excludedRadius ||
+                 reciprocalRadiiEqual(outsideY, excludedRadius)) &&
+                extentY < maximumExtent) {
+                extentY = std::min(maximumExtent, std::max(extentY + 1, 2 * extentY));
+                grew = true;
+            }
+            if (grew) {
+                continue;
+            }
+        }
+
+        if (extentX == maximumExtent && extentY == maximumExtent) {
+            return candidates;
+        }
+        extentX = std::min(maximumExtent, std::max(extentX + 1, 2 * extentX));
+        extentY = std::min(maximumExtent, std::max(extentY + 1, 2 * extentY));
+    }
+}
+
 std::vector<Complex> binaryComposite(Real fillFactor,
                                       const Tensor3& a,
                                       const Tensor3& b,
@@ -1787,7 +1931,9 @@ int HarmonicBasis::centerIndex() const {
 HarmonicBasis makeHarmonicBasisOrders(
     int orderX,
     int orderY,
-    LatticeTruncation truncation) {
+    LatticeTruncation truncation,
+    Real periodXUm,
+    Real periodYUm) {
     if (orderX < 0 || orderY < 0) {
         throw std::invalid_argument("harmonic orders must be non-negative");
     }
@@ -1815,15 +1961,30 @@ HarmonicBasis makeHarmonicBasisOrders(
     basis.truncation = truncation;
     basis.orders.reserve(candidateCount);
 
+    const ReciprocalMetric2d metric = reciprocalMetric2d(periodXUm, periodYUm);
+    long double circularCutoffSquared = 0.0L;
+    if (truncation == LatticeTruncation::Circular) {
+        if (orderX == 0) {
+            circularCutoffSquared =
+                static_cast<long double>(orderY) * orderY * metric.yWeight;
+        } else if (orderY == 0) {
+            circularCutoffSquared =
+                static_cast<long double>(orderX) * orderX * metric.xWeight;
+        } else {
+            circularCutoffSquared = std::min(
+                static_cast<long double>(orderX) * orderX * metric.xWeight,
+                static_cast<long double>(orderY) * orderY * metric.yWeight);
+        }
+    }
+
     for (int n = -orderY; n <= orderY; ++n) {
         for (int m = -orderX; m <= orderX; ++m) {
             bool keep = true;
             if (truncation == LatticeTruncation::Circular) {
-                const Real mx = orderX == 0 ? Real{0.0}
-                                             : static_cast<Real>(m) / static_cast<Real>(orderX);
-                const Real ny = orderY == 0 ? Real{0.0}
-                                             : static_cast<Real>(n) / static_cast<Real>(orderY);
-                keep = mx * mx + ny * ny <= Real{1.0} + Real{1e-12};
+                const long double radiusSquared =
+                    reciprocalRadiusSquared({m, n}, metric);
+                keep = radiusSquared < circularCutoffSquared ||
+                    reciprocalRadiiEqual(radiusSquared, circularCutoffSquared);
             }
             if (keep) {
                 basis.orders.push_back({m, n});
@@ -1838,12 +1999,15 @@ HarmonicBasis makeHarmonicBasisOrders(
 
 HarmonicBasis makeHarmonicBasisCount(
     int harmonicCount,
-    LatticeTruncation truncation) {
+    LatticeTruncation truncation,
+    Real periodXUm,
+    Real periodYUm) {
     if (harmonicCount <= 0) {
         throw std::invalid_argument("harmonic count must be positive");
     }
     if (harmonicCount == 1) {
-        return makeHarmonicBasisOrders(0, 0, truncation);
+        return makeHarmonicBasisOrders(
+            0, 0, truncation, periodXUm, periodYUm);
     }
 
     if (truncation == LatticeTruncation::Parallelogramic) {
@@ -1857,58 +2021,28 @@ HarmonicBasis makeHarmonicBasisCount(
         return makeHarmonicBasisOrders(
             order,
             order,
-            LatticeTruncation::Parallelogramic);
+            LatticeTruncation::Parallelogramic,
+            periodXUm,
+            periodYUm);
     }
 
-    std::vector<HarmonicIndex> candidates;
-    int order = 0;
-    while (static_cast<int>(candidates.size()) < harmonicCount) {
-        ++order;
-        candidates.clear();
-        const std::size_t width =
-            std::size_t{2} * static_cast<std::size_t>(order) + 1;
-        candidates.reserve(checkedProduct(width, width, "harmonic basis candidate"));
-        for (int n = -order; n <= order; ++n) {
-            for (int m = -order; m <= order; ++m) {
-                if (truncation == LatticeTruncation::Parallelogramic ||
-                    static_cast<std::int64_t>(m) * m +
-                            static_cast<std::int64_t>(n) * n <=
-                        static_cast<std::int64_t>(order) * order) {
-                    candidates.push_back({m, n});
-                }
-            }
-        }
-    }
-
-    std::stable_sort(
-        candidates.begin(),
-        candidates.end(),
-        [](const HarmonicIndex& a, const HarmonicIndex& b) {
-            const std::int64_t ra = static_cast<std::int64_t>(a.m) * a.m +
-                static_cast<std::int64_t>(a.n) * a.n;
-            const std::int64_t rb = static_cast<std::int64_t>(b.m) * b.m +
-                static_cast<std::int64_t>(b.n) * b.n;
-            if (ra != rb) {
-                return ra < rb;
-            }
-            if (a.n != b.n) {
-                return a.n < b.n;
-            }
-            return a.m < b.m;
-        });
+    std::vector<MetricHarmonicIndex> metricCandidates =
+        circularMetricCandidates(harmonicCount, periodXUm, periodYUm);
     std::size_t retained = static_cast<std::size_t>(harmonicCount);
-    if (retained < candidates.size()) {
-        const auto radiusSquared = [](const HarmonicIndex& h) {
-            return static_cast<std::int64_t>(h.m) * h.m +
-                static_cast<std::int64_t>(h.n) * h.n;
-        };
-        const std::int64_t excludedRadius = radiusSquared(candidates[retained]);
+    if (retained < metricCandidates.size()) {
+        const long double excludedRadius = metricCandidates[retained].radiusSquared;
         while (retained > 1 &&
-               radiusSquared(candidates[retained - 1]) == excludedRadius) {
+               reciprocalRadiiEqual(
+                   metricCandidates[retained - 1].radiusSquared,
+                   excludedRadius)) {
             --retained;
         }
     }
-    candidates.resize(retained);
+    std::vector<HarmonicIndex> candidates;
+    candidates.reserve(retained);
+    for (std::size_t i = 0; i < retained; ++i) {
+        candidates.push_back(metricCandidates[i].index);
+    }
     std::stable_sort(candidates.begin(), candidates.end(), [](const HarmonicIndex& a,
                                                               const HarmonicIndex& b) {
         if (a.n != b.n) {

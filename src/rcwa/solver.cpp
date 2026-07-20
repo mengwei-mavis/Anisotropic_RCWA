@@ -178,6 +178,26 @@ std::vector<Result> runPreparedWavelengthBatch(
     return out;
 }
 
+SParameterResult makeSParameterResult(
+    const SolverState& state,
+    PreparedStack stack,
+    Real thetaDeg,
+    Real phiDeg) {
+    SMatrix smatrix = computeStackSmatrix(stack.media);
+    SParameterResult result;
+    result.S11 = std::move(smatrix.S11);
+    result.S12 = std::move(smatrix.S12);
+    result.S21 = std::move(smatrix.S21);
+    result.S22 = std::move(smatrix.S22);
+    result.orders = stack.basis.orders;
+    result.centerIdx = stack.centerIdx;
+    result.wavelengthUm = state.wavelengthUm;
+    result.thetaDeg = thetaDeg;
+    result.phiDeg = phiDeg;
+    result.N = stack.totalHarmonics;
+    return result;
+}
+
 } // namespace
 
 DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
@@ -405,12 +425,13 @@ void RcwaSolver::addPatternedLayer2d(PatternedLayer2D layer) {
 }
 
 void RcwaSolver::addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2D layer) {
-    state().layers.push_back(
-        std::make_shared<const PrecomputedPeriodicLayer2D>(std::move(layer)));
+    PrecomputedPeriodicLayer2DPtr immutableLayer =
+        std::make_shared<const PrecomputedPeriodicLayer2D>(std::move(layer));
+    state().layers.emplace_back(std::move(immutableLayer));
 }
 
 void RcwaSolver::addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2DPtr layer) {
-    state().layers.push_back(std::move(layer));
+    state().layers.emplace_back(std::move(layer));
 }
 
 void RcwaSolver::clearLayers() {
@@ -652,21 +673,28 @@ RcwaSolver::solveSpectrumBatchTotalsForAnglePolarizations(
 
 SParameterResult RcwaSolver::solveSParameters() const {
     const SolverState& s = state();
-    PreparedStack stack = prepareStackFromState(s);
-    SMatrix smatrix = computeStackSmatrix(stack.media);
+    return makeSParameterResult(
+        s,
+        prepareStackFromState(s),
+        s.thetaDeg,
+        s.phiDeg);
+}
 
-    SParameterResult result;
-    result.S11 = std::move(smatrix.S11);
-    result.S12 = std::move(smatrix.S12);
-    result.S21 = std::move(smatrix.S21);
-    result.S22 = std::move(smatrix.S22);
-    result.orders = stack.basis.orders;
-    result.centerIdx = stack.centerIdx;
-    result.wavelengthUm = s.wavelengthUm;
-    result.thetaDeg = s.thetaDeg;
-    result.phiDeg = s.phiDeg;
-    result.N = stack.totalHarmonics;
-    return result;
+SParameterResult RcwaSolver::solveSParametersAnalyticContinuationAtGamma() const {
+    const SolverState& s = state();
+    const StackBuilder builder = makeStackBuilder(s);
+    return makeSParameterResult(
+        s,
+        prepareStackFromState(
+            s,
+            builder,
+            s.wavelengthUm,
+            Real{0},
+            Real{0},
+            nullptr,
+            true),
+        Real{0},
+        Real{0});
 }
 
 ZeroOrderAmplitudeResult RcwaSolver::solveZeroOrderAmplitudes() const {

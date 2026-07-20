@@ -88,6 +88,16 @@ void requireMatrixClose(const rcwa::Matrix& a,
     }
 }
 
+void requireTensorClose(const rcwa::Tensor3& actual,
+                        const rcwa::Tensor3& expected,
+                        double margin) {
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            REQUIRE(std::abs(actual(row, column) - expected(row, column)) <= margin);
+        }
+    }
+}
+
 void requireScalarIdentityMatrix(const rcwa::Matrix& m,
                                     rcwa::Complex value,
                                     double margin) {
@@ -222,6 +232,17 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(metal.isDispersive());
     REQUIRE(std::isfinite(std::real(metal.epsilon(1.55))));
     REQUIRE(std::isfinite(std::imag(metal.epsilon(1.55))));
+
+    drude.dampingRateRadS = 0.0;
+    const Complex losslessDrude =
+        builtinMaterialModel("lossless metal", "Drude", drude).epsilon(1.55);
+    REQUIRE(std::isfinite(std::real(losslessDrude)));
+    REQUIRE(std::imag(losslessDrude) == Catch::Approx(0.0).margin(1e-15));
+
+    drude.dampingRateRadS = -1.0;
+    REQUIRE_THROWS_AS(
+        builtinMaterialModel("active invalid metal", "Drude", drude),
+        std::invalid_argument);
 
     PhononPolaritonModelParameters moo3;
     moo3.epsilonInf = {4.0, 5.2, 2.4};
@@ -380,6 +401,123 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(bpAlias.isDispersive());
 }
 
+TEST_CASE("material models match independently evaluated SI reference values") {
+    using namespace rcwa;
+
+    const auto scalarTensor = [](Complex value) {
+        return Tensor3::isotropic(value);
+    };
+
+    GrapheneModelParameters graphene;
+    graphene.fermiEnergyEv = 0.5;
+    graphene.temperatureK = 300.0;
+    graphene.relaxationTimeS = 500.0e-15;
+    graphene.thicknessM = 0.34e-9;
+    requireTensorClose(
+        builtinMaterialModel("Graphene", "GrapheneKubo", graphene).epsilonTensor(10.0),
+        scalarTensor({-541.447318234931, 5.9412697573027113}),
+        2e-11);
+    graphene.fermiEnergyEv = 100.0;
+    const Tensor3 electronDopedGraphene =
+        builtinMaterialModel("electron-doped Graphene", "GrapheneKubo", graphene)
+            .epsilonTensor(10.0);
+    graphene.fermiEnergyEv = -100.0;
+    const Tensor3 holeDopedGraphene =
+        builtinMaterialModel("hole-doped Graphene", "GrapheneKubo", graphene)
+            .epsilonTensor(10.0);
+    requireTensorClose(electronDopedGraphene, holeDopedGraphene, 1e-11);
+
+    DrudeModelParameters drude;
+    drude.epsInf = 3.4;
+    drude.plasmaFrequencyRadS = 1.39e16;
+    drude.dampingRateRadS = 2.7e13;
+    requireTensorClose(
+        builtinMaterialModel("Ag", "Drude", drude).epsilonTensor(1.55),
+        scalarTensor({-127.36078893273591, 2.9051758360243096}),
+        2e-12);
+
+    PhononPolaritonModelParameters moo3;
+    moo3.epsilonInf = {4.0, 5.2, 2.4};
+    moo3.transverseWavenumberCmInv = {818.0, 545.0, 962.0};
+    moo3.longitudinalWavenumberCmInv = {974.0, 851.0, 1010.0};
+    moo3.dampingWavenumberCmInv = {4.0, 4.0, 2.0};
+    moo3.twistDeg = 23.0;
+    Tensor3 expectedMoo3;
+    expectedMoo3(0, 0) = {3.9644616747388057, 0.12724151371050402};
+    expectedMoo3(0, 1) = {9.5420001048737895, -0.21485817246271546};
+    expectedMoo3(1, 0) = expectedMoo3(0, 1);
+    expectedMoo3(1, 1) = {-14.46474310623028, 0.54221376435611757};
+    expectedMoo3(2, 2) = {2.8247664331745583, 0.00099278081270148962};
+    requireTensorClose(
+        builtinMaterialModel("alpha-MoO3", "PhononPolariton", moo3)
+            .epsilonTensor(16.0),
+        expectedMoo3,
+        2e-12);
+
+    const Tensor3 actualWsm =
+        builtinMaterialModel("WSM", "WSM", WsmModelParameters{})
+            .epsilonTensor(16.9);
+    Tensor3 expectedWsm =
+        Tensor3::isotropic({-38.586651404080605, 0.62345821674069313});
+    expectedWsm(0, 2) = {0.0, 24.990922327697444};
+    expectedWsm(2, 0) = {0.0, -24.990922327697444};
+    requireTensorClose(actualWsm, expectedWsm, 2e-11);
+
+    BlackPhosphorusModelParameters bp;
+    bp.carrierDensityCm2 = 5.0e13;
+    bp.scatteringRateEv = 0.010;
+    bp.thicknessM = 1.0e-9;
+    bp.bandgapEv = 2.0;
+    bp.latticeConstantM = 0.223e-9;
+    bp.twistDeg = 23.0;
+    Tensor3 expectedBp;
+    expectedBp(0, 0) = {-86.41979882438271, 7.0508822884430851};
+    expectedBp(0, 1) = {-10.08722916914976, 0.81358990119738106};
+    expectedBp(1, 0) = expectedBp(0, 1);
+    expectedBp(1, 1) = {-66.937550869273878, 5.4795330186776701};
+    expectedBp(2, 2) = {1.0, 0.0};
+    requireTensorClose(
+        builtinMaterialModel("BP", "BP", bp).epsilonTensor(10.0),
+        expectedBp,
+        2e-11);
+
+    InAsMagnetoModelParameters inas;
+    inas.magneticFieldT = 1.5;
+    Tensor3 expectedInas = Tensor3::isotropic(
+        {7.1207922273044399, 0.0068419706767821695});
+    expectedInas(1, 1) = {7.1440991922454824, 0.006751370495680125};
+    expectedInas(0, 2) = {-0.00090778755743952972, -0.34977607940070787};
+    expectedInas(2, 0) = {0.00090778755743952972, 0.34977607940070787};
+    requireTensorClose(
+        builtinMaterialModel("InAs", "InAsMagneto", inas).epsilonTensor(15.7),
+        expectedInas,
+        2e-12);
+
+    CdTeLorentzDrudeModelParameters cdte;
+    cdte.magneticFieldT = 2.0;
+    Tensor3 expectedCdte =
+        Tensor3::isotropic({4.933367738722187, 0.014563946286959782});
+    expectedCdte(1, 1) = {4.9343192203610098, 0.014544894438219902};
+    expectedCdte(0, 2) = {-8.4241778250072997e-05, -0.0063313618048943749};
+    expectedCdte(2, 0) = {8.4241778250072997e-05, 0.0063313618048943749};
+    requireTensorClose(
+        builtinMaterialModel("CdTe", "CdTeLorentzDrude", cdte).epsilonTensor(10.0),
+        expectedCdte,
+        2e-12);
+
+    InSbLorentzDrudeModelParameters insb;
+    insb.magneticFieldT = 3.0;
+    Tensor3 expectedInsb =
+        Tensor3::isotropic({-0.093781373005735705, 0.089679902329608124});
+    expectedInsb(1, 1) = {0.075316063547777076, 0.086844166856798383};
+    expectedInsb(0, 2) = {-0.0011619614077712163, -0.10371393221133007};
+    expectedInsb(2, 0) = {0.0011619614077712163, 0.10371393221133007};
+    requireTensorClose(
+        builtinMaterialModel("InSb", "InSbLorentzDrude", insb).epsilonTensor(5.153),
+        expectedInsb,
+        2e-12);
+}
+
 TEST_CASE("pattern polygon helpers are available from the core library") {
     using namespace rcwa;
 
@@ -507,6 +645,48 @@ TEST_CASE("sampled Fourier coefficients use FFTW convention") {
         100,
         LatticeTruncation::Parallelogramic);
     REQUIRE(parallelogramic100.size() == 81);
+
+    // S4-compatible circular truncation is performed in the physical
+    // reciprocal-lattice metric.  A 2:1 real-space rectangular lattice has
+    // reciprocal weights 1/4 and 1, so a requested count of 13 stops before
+    // the fourfold shell m^2/4+n^2=2 and retains 11 complete-shell orders.
+    const auto rectangularCircular13 = makeHarmonicBasisCount(
+        13,
+        LatticeTruncation::Circular,
+        2.0,
+        1.0);
+    REQUIRE(rectangularCircular13.size() == 11);
+    REQUIRE(std::find_if(
+        rectangularCircular13.orders.begin(),
+        rectangularCircular13.orders.end(),
+        [](const HarmonicIndex& h) { return h.m == 1 && h.n == 1; }) !=
+        rectangularCircular13.orders.end());
+    REQUIRE(std::find_if(
+        rectangularCircular13.orders.begin(),
+        rectangularCircular13.orders.end(),
+        [](const HarmonicIndex& h) { return h.m == 0 && h.n == 2; }) ==
+        rectangularCircular13.orders.end());
+
+    // Explicit circular orders are maximum index bounds.  The retained disk
+    // is inscribed in those bounds using |m*b1+n*b2|, not an index-space
+    // ellipse that ignores the lattice periods.
+    const auto rectangularCircularOrders = makeHarmonicBasisOrders(
+        2,
+        2,
+        LatticeTruncation::Circular,
+        2.0,
+        1.0);
+    REQUIRE(rectangularCircularOrders.size() == 7);
+    REQUIRE(std::find_if(
+        rectangularCircularOrders.orders.begin(),
+        rectangularCircularOrders.orders.end(),
+        [](const HarmonicIndex& h) { return h.m == 2 && h.n == 0; }) !=
+        rectangularCircularOrders.orders.end());
+    REQUIRE(std::find_if(
+        rectangularCircularOrders.orders.begin(),
+        rectangularCircularOrders.orders.end(),
+        [](const HarmonicIndex& h) { return h.m == 1 && h.n == 1; }) ==
+        rectangularCircularOrders.orders.end());
 
     REQUIRE_THROWS_AS(
         fourierCoeffsBinaryGrating(
@@ -1110,6 +1290,145 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
                 Catch::Approx(0.0).margin(1e-7));
     }
 
+}
+
+TEST_CASE("reconstructed fields satisfy Maxwell curls and material interface conditions") {
+    using namespace rcwa;
+
+    const std::vector<FieldComponent> components{
+        FieldComponent::Ex,
+        FieldComponent::Ey,
+        FieldComponent::Ez,
+        FieldComponent::Hx,
+        FieldComponent::Hy,
+        FieldComponent::Hz,
+    };
+
+    RcwaSolver planeWave;
+    planeWave.setWavelength(1.0);
+    planeWave.setIncidence(23.0, 31.0);
+    planeWave.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    planeWave.setSuperstrate(Material::vacuum());
+    planeWave.setSubstrate(Material::vacuum());
+    planeWave.setPolarization(Polarization::LCP);
+    planeWave.addUniformLayer(Material::vacuum(), 0.5);
+
+    const Real h = 1.0e-5;
+    const auto sampleLine = [&](FieldPlane plane,
+                                Real uMin,
+                                Real uMax,
+                                Real vMin,
+                                Real vMax,
+                                Real fixed) {
+        FieldPlaneRequest request;
+        request.plane = plane;
+        request.uMinUm = uMin;
+        request.uMaxUm = uMax;
+        request.uPoints = uMin == uMax ? 1 : 3;
+        request.vMinUm = vMin;
+        request.vMaxUm = vMax;
+        request.vPoints = vMin == vMax ? 1 : 3;
+        request.fixedUm = fixed;
+        request.components = components;
+        return planeWave.solveFieldPlane(request);
+    };
+
+    const FieldPlaneResult xLine =
+        sampleLine(FieldPlane::XZ, -h, h, 0.2, 0.2, 0.0);
+    const FieldPlaneResult yLine =
+        sampleLine(FieldPlane::YZ, -h, h, 0.2, 0.2, 0.0);
+    const FieldPlaneResult zLine =
+        sampleLine(FieldPlane::XZ, 0.0, 0.0, 0.2 - h, 0.2 + h, 0.0);
+    REQUIRE(xLine.samples.size() == 18);
+    REQUIRE(yLine.samples.size() == 18);
+    REQUIRE(zLine.samples.size() == 18);
+
+    const auto derivative = [&](const FieldPlaneResult& line, std::size_t component) {
+        return (line.samples[12 + component].value -
+                line.samples[component].value) /
+            (Real{2.0} * h);
+    };
+    std::array<Complex, 6> center{};
+    for (std::size_t component = 0; component < center.size(); ++component) {
+        center[component] = zLine.samples[6 + component].value;
+    }
+    const Complex dExDx = derivative(xLine, 0);
+    const Complex dEyDx = derivative(xLine, 1);
+    const Complex dEzDx = derivative(xLine, 2);
+    const Complex dHxDx = derivative(xLine, 3);
+    const Complex dHyDx = derivative(xLine, 4);
+    const Complex dHzDx = derivative(xLine, 5);
+    const Complex dExDy = derivative(yLine, 0);
+    const Complex dEyDy = derivative(yLine, 1);
+    const Complex dEzDy = derivative(yLine, 2);
+    const Complex dHxDy = derivative(yLine, 3);
+    const Complex dHyDy = derivative(yLine, 4);
+    const Complex dHzDy = derivative(yLine, 5);
+    const Complex dExDz = derivative(zLine, 0);
+    const Complex dEyDz = derivative(zLine, 1);
+    const Complex dEzDz = derivative(zLine, 2);
+    const Complex dHxDz = derivative(zLine, 3);
+    const Complex dHyDz = derivative(zLine, 4);
+    const Complex dHzDz = derivative(zLine, 5);
+    (void)dExDx;
+    (void)dEyDy;
+    (void)dEzDz;
+    (void)dHxDx;
+    (void)dHyDy;
+    (void)dHzDz;
+
+    const std::array<Complex, 3> curlE{
+        dEzDy - dEyDz,
+        dExDz - dEzDx,
+        dEyDx - dExDy,
+    };
+    const std::array<Complex, 3> curlH{
+        dHzDy - dHyDz,
+        dHxDz - dHzDx,
+        dHyDx - dHxDy,
+    };
+    const Real k0 = twoPi;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        REQUIRE(std::abs(curlE[axis] - iu * k0 * center[3 + axis]) < 2e-7);
+        REQUIRE(std::abs(curlH[axis] + iu * k0 * center[axis]) < 2e-7);
+    }
+
+    RcwaSolver interface;
+    interface.setWavelength(1.0);
+    interface.setIncidence(27.0, 19.0);
+    interface.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    interface.setSuperstrate(Material::vacuum());
+    interface.setSubstrate(Material::fromIndex("substrate", {1.3, 0.0}));
+    interface.setPolarization(Polarization::LCP);
+    interface.addUniformLayer(Material::fromIndex("layer 1", {1.4, 0.0}), 0.3);
+    interface.addUniformLayer(Material::fromIndex("layer 2", {1.9, 0.0}), 0.4);
+
+    FieldPlaneRequest interfaceRequest;
+    interfaceRequest.plane = FieldPlane::XZ;
+    interfaceRequest.uMinUm = 0.0;
+    interfaceRequest.uMaxUm = 0.0;
+    interfaceRequest.uPoints = 1;
+    interfaceRequest.vMinUm = 0.3 - 1e-9;
+    interfaceRequest.vMaxUm = 0.3 + 1e-9;
+    interfaceRequest.vPoints = 2;
+    interfaceRequest.fixedUm = 0.0;
+    interfaceRequest.components = components;
+    const FieldPlaneResult interfaceFields = interface.solveFieldPlane(interfaceRequest);
+    REQUIRE(interfaceFields.samples.size() == 12);
+    REQUIRE(interfaceFields.samples[0].layerIndex == 0);
+    REQUIRE(interfaceFields.samples[6].layerIndex == 1);
+    for (const std::size_t tangential : {std::size_t{0}, std::size_t{1},
+                                         std::size_t{3}, std::size_t{4}}) {
+        REQUIRE(std::abs(interfaceFields.samples[tangential].value -
+                         interfaceFields.samples[6 + tangential].value) < 2e-7);
+    }
+    const Complex dzAbove = Complex{1.4 * 1.4, 0.0} *
+        interfaceFields.samples[2].value;
+    const Complex dzBelow = Complex{1.9 * 1.9, 0.0} *
+        interfaceFields.samples[8].value;
+    REQUIRE(std::abs(dzAbove - dzBelow) < 2e-7);
+    REQUIRE(std::abs(interfaceFields.samples[5].value -
+                     interfaceFields.samples[11].value) < 2e-7);
 }
 
 TEST_CASE("anisotropic uniform layers remain finite and conservative") {
@@ -4021,6 +4340,17 @@ TEST_CASE("circular inclusion solves with direct Li blocks for both polarization
     REQUIRE(std::isfinite(results[0].tTotal));
     REQUIRE(std::isfinite(results[1].rTotal));
     REQUIRE(std::isfinite(results[1].tTotal));
+    // Independent S4 7fd00a2, default formulation, circular G selection,
+    // 401 retained orders.  This checks the complete 2D Fourier/mode/interface
+    // path rather than conservation alone.
+    REQUIRE(results[0].rTotal ==
+            Catch::Approx(0.046622408243839959).margin(2e-11));
+    REQUIRE(results[0].tTotal ==
+            Catch::Approx(0.95337759175615855).margin(2e-11));
+    REQUIRE(results[1].rTotal ==
+            Catch::Approx(0.047716009233405257).margin(2e-11));
+    REQUIRE(results[1].tTotal ==
+            Catch::Approx(0.95228399076682102).margin(2e-11));
     REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(1e-3));
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(1e-3));
 }
@@ -4107,6 +4437,91 @@ TEST_CASE("analytic lamellar grating matches the independent S4 proper FFF bench
     REQUIRE(results[1].tTotal == Catch::Approx(0.773257160044518).margin(2e-12));
     REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(2e-12));
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(2e-12));
+}
+
+TEST_CASE("genuinely 2D square pillar matches S4 on the CELERIS benchmark") {
+    using namespace rcwa;
+
+    // CELERIS aac766c selftest [8b] uses this TiO2/fused-silica cell, but its
+    // separable directional inverse-rule path gives T0=0.96469 at M=6.  S4
+    // 7fd00a2 with the identical complete [-6,6]^2 G grid gives the values
+    // below.  This is a genuinely 2D interface, so the regression distinguishes
+    // the ordered 2D Li factorization from applying two independent 1D rules.
+    PatternedLayer2D pillar;
+    pillar.background = Material::vacuum();
+    pillar.periodXUm = 0.35;
+    pillar.periodYUm = 0.35;
+    pillar.thicknessUm = 0.60;
+    pillar.regions.push_back(PatternRegion::rectangle(
+        Material::constant("TiO2 n=2.45", {2.45 * 2.45, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.0875, 0.0875}));
+
+    RcwaSolver solver;
+    solver.setWavelength(0.532);
+    solver.setHarmonicOrders(6, 6, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::constant(
+        "fused silica at 532 nm",
+        {2.1336630260081355, 0.0}));
+    solver.addPatternedLayer2d(pillar);
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+
+    REQUIRE(results.size() == 2);
+    REQUIRE(results[0].N == 169);
+    REQUIRE(results[0].rTotal ==
+            Catch::Approx(0.13118449726498552).margin(3e-11));
+    REQUIRE(results[0].tTotal ==
+            Catch::Approx(0.86881550273502028).margin(3e-11));
+    REQUIRE(results[1].rTotal ==
+            Catch::Approx(0.13118449726486656).margin(3e-11));
+    REQUIRE(results[1].tTotal ==
+            Catch::Approx(0.86881550273515695).margin(3e-11));
+    REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(3e-11));
+    REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(3e-11));
+}
+
+TEST_CASE("y-invariant 2D grid reduces to the S4 one-dimensional limit") {
+    using namespace rcwa;
+
+    PatternedLayer2D lamellar;
+    lamellar.background = Material::vacuum();
+    lamellar.periodXUm = 0.30;
+    lamellar.periodYUm = 0.30;
+    lamellar.thicknessUm = 0.50;
+    lamellar.regions.push_back(PatternRegion::rectangle(
+        Material::constant("n=1.5 ridge", {2.25, 0.0}),
+        {0.0, 0.0},
+        0.0,
+        {0.075, 0.150}));
+
+    const auto solve = [&](int orderY) {
+        RcwaSolver solver;
+        solver.setWavelength(0.50);
+        solver.setHarmonicOrders(4, orderY, LatticeTruncation::Parallelogramic);
+        solver.setSuperstrate(Material::vacuum());
+        solver.setSubstrate(Material::vacuum());
+        solver.addPatternedLayer2d(lamellar);
+        return solver.solveSpectrumOnlyForPolarizations(
+            {Polarization::TE, Polarization::TM});
+    };
+
+    const auto oneDimensional = solve(0);
+    const auto twoDimensionalGrid = solve(2);
+    REQUIRE(oneDimensional.size() == 2);
+    REQUIRE(twoDimensionalGrid.size() == 2);
+    REQUIRE(oneDimensional[0].tTotal ==
+            Catch::Approx(0.93334495211482837).margin(3e-12));
+    REQUIRE(oneDimensional[1].tTotal ==
+            Catch::Approx(0.96326685470441886).margin(3e-12));
+    for (std::size_t polarization = 0; polarization < 2; ++polarization) {
+        REQUIRE(twoDimensionalGrid[polarization].rTotal ==
+                Catch::Approx(oneDimensional[polarization].rTotal).margin(3e-12));
+        REQUIRE(twoDimensionalGrid[polarization].tTotal ==
+                Catch::Approx(oneDimensional[polarization].tTotal).margin(3e-12));
+    }
 }
 
 TEST_CASE("library patterned 2D layers parse simple regions") {

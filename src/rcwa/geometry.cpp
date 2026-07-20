@@ -1226,8 +1226,17 @@ StackGeometry makeStackGeometry(int harmonicCount,
     StackGeometry geometry;
     geometry.lattice = inferStackLattice(layers);
     geometry.basis = harmonicCountMode
-        ? makeHarmonicBasisCount(harmonicCount, truncation)
-        : makeHarmonicBasisOrders(orderX, orderY, truncation);
+        ? makeHarmonicBasisCount(
+            harmonicCount,
+            truncation,
+            geometry.lattice.periodXUm,
+            geometry.lattice.periodYUm)
+        : makeHarmonicBasisOrders(
+            orderX,
+            orderY,
+            truncation,
+            geometry.lattice.periodXUm,
+            geometry.lattice.periodYUm);
     geometry.totalHarmonics = static_cast<int>(geometry.basis.size());
     geometry.centerIdx = geometry.basis.centerIndex();
     return geometry;
@@ -1331,7 +1340,8 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
                                     Real phiDeg,
                                     const Material& superstrate,
                                     const Material& substrate,
-                                    const PeriodicTensorCache* periodicCache) const {
+                                    const PeriodicTensorCache* periodicCache,
+                                    bool analyticContinuationAtGamma) const {
     requirePositive(wavelengthUm, "wavelength");
     requireFinite(thetaDeg, "theta_deg");
     requireFinite(phiDeg, "phi_deg");
@@ -1343,11 +1353,36 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
         throw std::invalid_argument("periodic tensor cache must match layer count");
     }
 
-    const Real theta = degToRad(thetaDeg);
-    const Real phi = degToRad(std::remainder(phiDeg, Real{360}));
-    const Complex nInc = validatedIncidentIndex(superstrate, wavelengthUm);
-    const Real kx0 = std::real(nInc) * std::sin(theta) * std::cos(phi);
-    const Real ky0 = std::real(nInc) * std::sin(theta) * std::sin(phi);
+    Real kx0{};
+    Real ky0{};
+    if (analyticContinuationAtGamma) {
+        if (std::abs(thetaDeg) > Real{1e-12}) {
+            throw std::invalid_argument(
+                "analytic-continuation S parameters require Gamma-point theta=0");
+        }
+        const auto requireScalarExterior = [&](const Material& material,
+                                               const char* location) {
+            const auto [eps, mu] = material.tensors(wavelengthUm);
+            Complex epsScalar{};
+            Complex muScalar{};
+            if (!tensorIsScalar(eps, &epsScalar) ||
+                !tensorIsScalar(mu, &muScalar) ||
+                !(std::abs(epsScalar) > Real{0}) ||
+                !(std::abs(muScalar) > Real{0})) {
+                throw std::invalid_argument(
+                    std::string("analytic-continuation ") + location +
+                    " must have finite nonzero isotropic scalar epsilon and mu");
+            }
+        };
+        requireScalarExterior(superstrate, "superstrate");
+        requireScalarExterior(substrate, "substrate");
+    } else {
+        const Real theta = degToRad(thetaDeg);
+        const Real phi = degToRad(std::remainder(phiDeg, Real{360}));
+        const Complex nInc = validatedIncidentIndex(superstrate, wavelengthUm);
+        kx0 = std::real(nInc) * std::sin(theta) * std::cos(phi);
+        ky0 = std::real(nInc) * std::sin(theta) * std::sin(phi);
+    }
 
     PreparedStack out;
     out.basis = mGeometry.basis;
@@ -1414,14 +1449,16 @@ PreparedStack prepareStackFromState(const SolverState& s,
                                        Real wavelengthUm,
                                        Real thetaDeg,
                                        Real phiDeg,
-                                       const PeriodicTensorCache* periodicCache) {
+                                       const PeriodicTensorCache* periodicCache,
+                                       bool analyticContinuationAtGamma) {
     return builder.prepare(
         wavelengthUm,
         thetaDeg,
         phiDeg,
         s.superstrate,
         s.substrate,
-        periodicCache);
+        periodicCache,
+        analyticContinuationAtGamma);
 }
 
 PreparedStack prepareStackFromState(const SolverState& s) {

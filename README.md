@@ -138,7 +138,8 @@ python examples/run_wsm_ag_spectrum.py
 推荐从 Python 入口使用本项目，流程和 S4 类似：
 
 1. 通过 `import asyrcwa` 加载编译好的 `rcwa_cpp`。
-2. 调用 `rcwa.New(Lattice=..., Orders=... 或 Harmonics=...)` 创建仿真。
+2. 按结构选择 `rcwa.Multilayer()`、`rcwa.Grating(...)` 或
+   `rcwa.Metasurface(...)` 顶层接口。
 3. 用 `SetMaterial` 或 `SetMaterialModel` 定义材料。
 4. 用 `SetSuperstrate`、`SetSubstrate` 定义上下半空间。
 5. 用 `AddLayer`、`AddGratingLayer` 和 `SetRegion...` 建立层堆栈。
@@ -157,14 +158,18 @@ import numpy as np
 import asyrcwa
 
 rcwa = asyrcwa
-sim = rcwa.New(Lattice=(8.3, 8.3), Orders=(6, 6), LatticeTruncation="Circular")
+sim = rcwa.Metasurface(
+    Lattice=(8.3, 8.3),
+    Orders=(6, 6),
+    LatticeTruncation="Circular",
+)
 
 sim.SetMaterial("Air", 1.0 + 0.0j)
 sim.SetMaterial("Si", 3.48**2 + 0.0j)
 sim.SetSuperstrate("Air")
 sim.SetSubstrate("Air")
 
-sim.AddLayer("Si_nanopore", 2.3, "Si")
+sim.AddPatternedLayer("Si_nanopore", 2.3, "Si")
 sim.SetRegionRectangle(
     "Si_nanopore",
     "Air",
@@ -185,6 +190,40 @@ sim.SetFourierOptions(
 rows = sim.GetSpectrum(np.linspace(16.4, 17.6, 101), ["TE", "TM"], Workers=8)
 print(rows[["lambda_um", "pol", "R", "T", "A", "conservation"]])
 ```
+
+三个顶层接口的构建入口不同，但材料、激励和全部计算方法一致：
+
+| 结构 | 创建 | 主要构建方法 |
+| --- | --- | --- |
+| 多层膜 | `rcwa.Multilayer()` | `AddLayer` |
+| 1D 光栅 | `rcwa.Grating(Lattice=..., Orders=...)` | `AddLayer`、`AddGratingLayer`、自适应光栅层 |
+| 2D 超表面 | `rcwa.Metasurface(Lattice=..., Orders=...)` | `AddLayer`、`AddPatternedLayer`、`SetRegion...` |
+
+例如三类结构都使用相同的
+`GetSpectrum(...)`、`GetSpectrumForAngles(...)`、`GetSParameters(...)`、
+`GetDirectionalThermalChannels(...)` 和 `GetFieldPlane(...)` 调用方式。
+
+均匀各向同性或各向异性多层膜示例：
+
+```python
+sim = rcwa.Multilayer()
+sim.SetMaterial("Air", 1.0 + 0.0j)
+sim.SetMaterial("Film", 2.25 + 0.01j)
+sim.SetSuperstrate("Air")
+sim.SetSubstrate("Air")
+sim.AddLayer("film", 0.5, "Film")
+rows = sim.GetSpectrumForAngles(
+    np.linspace(0.8, 1.2, 101),
+    Angles=(30.0, -30.0),
+    Polarizations=("TE", "TM"),
+    Workers=4,
+)
+```
+
+`Multilayer()` 固定使用唯一的零阶通道，并直接进入均匀层的
+Berreman/TMM 路径；它不要求也不接受周期、截断或 Fourier 收敛参数。
+`New()` 和 `NewMultilayer()` 保留为兼容入口；新代码推荐使用三个按结构命名的
+顶层接口。
 
 这些选项默认关闭，因此现有脚本结果不变。`PolBasisVL/NV/Jones` 用于标量
 介电常数图案；`Kottke` 可处理标量或张量材料，并按原版 S4 的优先级覆盖
@@ -227,6 +266,12 @@ rows = sim.GetSpectrumForAnglePolarizationPairs(
 | `examples/run_wsm_ag_field_maps.py` | 在谱峰附近生成 WSM/Ag 结构场图。 |
 | `examples/run_builtin_pattern_gallery.py` | 生成所有内置图案结构图库。 |
 | `examples/run_cdte_grating_nonreciprocal_spectrum.py` | 磁化 CdTe 1D 光栅非互易光谱。 |
+| `examples/run_ma_2016_one_way_absorber_fig2_fig3.py` | 用专用多层接口复现 Ma 2016 单向吸收器 Fig. 2/3。 |
+| `examples/run_song_2018_pcsel_fig1.py` | 复现 Song 2018 PCSEL 的 Fig. 1 反射带图、复频率极点和 Γ 点反射谱。 |
+| `examples/run_yan_2023_big_au_fig3.py` | 复现 Yan 2023 Au/BIG/GGG 四种结构的 Faraday 旋转与透射 Fig. 3。 |
+| `examples/run_wu_2024_hbn_tamm_fig3.py` | 复现 Wu 2024 hBN Tamm 声子极化激元 Fig. 3 的反射条件、相位和场增强。 |
+| `examples/run_shi_2025_ge_hollow_array_inas_ag_fig2.py` | 复现 Shi 2025 Ge 圆孔方阵/InAs/Ag 的 TE 三通道、TM 四通道非互易热辐射 Fig. 2。 |
+| `examples/run_au_sio2_si_three_profiles_spectrum.py` | 计算 500 nm 周期 Au/SiO₂/Si 平顶、三角和半椭圆三种结构的 0.3–1.5 μm 光谱。 |
 | `examples/run_si_nanopore_graphene_inas_spectrum.py` | Si nanopore / graphene / InAs / Al 结构光谱。 |
 | `examples/run_al_graphene_inas_tunable_spectrum.py` | Graphene/InAs 可调参数光谱。 |
 | `examples/run_mutlu_2012_hcg_circular_polarizer_spectrum.py` | HCG 圆偏振器的 LCP/RCP 与 Jones 系数示例。 |

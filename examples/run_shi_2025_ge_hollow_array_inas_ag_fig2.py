@@ -20,6 +20,8 @@ circular_hole_diameter_um = 3.08
 ge_hollow_array_height_um = 8.13
 inas_height_um = 5.44
 ag_height_um = 1.00
+# The paper does not tabulate dispersive Ge or SiO2 data; these are the
+# repository's explicit nondispersive mid-IR assumptions for those two media.
 ge_refractive_index = 4.00
 sio2_refractive_index = 1.45
 
@@ -44,9 +46,11 @@ polarizations = ("TE", "TM")
 angles_deg = (+theta_deg, -theta_deg)
 
 # Fig. 10(a) reports that (8,8) spatial harmonics are sufficient and that
-# increasing the order to (10,10) produces almost no further change.
-orders = (5, 5)
-lattice_truncation = "Circular"
+# increasing the order to (10,10) produces almost no further change.  The
+# paper's pair denotes the retained x/y order limits, so use the full
+# parallelogramic (2*8+1)^2 basis rather than circular truncation.
+orders = (8, 8)
+lattice_truncation = "Parallelogramic"
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
 fourier_formulation = "Default"
@@ -95,7 +99,7 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.Metasurface(
         Lattice=(period_um, period_um),
         Orders=orders,
         LatticeTruncation=lattice_truncation,
@@ -117,7 +121,11 @@ def build_simulation(rcwa: object) -> object:
 
     # The rectangle-with-inner-circle geometry has exact analytic material
     # Fourier coefficients; the direct-Li backend does not sample epsilon.
-    sim.AddLayer("Ge_square_with_circular_hole", ge_hollow_array_height_um, "Air")
+    sim.AddPatternedLayer(
+        "Ge_square_with_circular_hole",
+        ge_hollow_array_height_um,
+        "Air",
+    )
     sim.SetRegionRectangle(
         "Ge_square_with_circular_hole",
         "Ge",

@@ -507,7 +507,7 @@ def add_complete_physics_derivation(doc: Document, start_equation: int = 19) -> 
     add_body(doc, "对正交周期 Λx、Λy，任一场分量采用二维 Floquet 展开。α 表示 HarmonicBasis 中的离散二元序号 (mα,nα)，N 表示实际保留的谐波总数；Circular 截断可能使 N 小于外接矩形网格点数。")
     equation("F(x,y,z)=Σ_{α=1}^{N} F_α(z) exp[i k₀(Kx,α x+Ky,α y)]")
     equation("Kx,α=n_inc sinθ cosφ+mα λ/Λx,    Ky,α=n_inc sinθ sinφ+nα λ/Λy")
-    add_body(doc, "Kx 与 Ky 因而是 N×N 对角矩阵。makeHarmonicBasisCount() 先按 m²+n² 半径排序并保留完整的最后一圈之前的全部点，避免只截取简并壳层的一部分；makeHarmonicBasisOrders() 则按给定 orderX/orderY 构造圆形或平行四边形截断。零级 (0,0) 必须存在并显式记录 centerIdx。")
+    add_body(doc, "Kx 与 Ky 因而是 N×N 对角矩阵。makeHarmonicBasisCount() 按实际倒格矢半径 m²/Λx²+n²/Λy² 排序并保留完整的最后一圈之前的全部点，避免只截取简并壳层的一部分；makeHarmonicBasisOrders() 的 Circular 模式取同时满足给定 orderX/orderY 上限的最大倒空间圆盘，Parallelogramic 模式保留完整矩形索引范围。零级 (0,0) 必须存在并显式记录 centerIdx。")
     add_body(doc, "入射上半空间必须是无损、各向同性且具有正实折射率的标量介质。该限制并非 Maxwell 方程限制，而是为了使单个远场入射端口具有唯一的功率归一化。下半空间可以参与一般模态求解；只有具有实轴向通量的通道才进入远场功率与热通道求和。")
 
     add_heading(doc, "3.3 Constitutive models implemented in material.cpp", 2)

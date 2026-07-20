@@ -1,4 +1,4 @@
-"""Evaluate a Ge square-hole/MoO3/WSM/Ag nonreciprocal spectrum.
+"""Evaluate a Ge square-hole/Ge/WSM/Ag nonreciprocal spectrum.
 
 This unpublished parameter study keeps its geometry, material, solver, and
 plotting constants explicit and follows the paper-example script layout.
@@ -17,20 +17,21 @@ from asyrcwa.spectrum import plot_fr_axes, solve_fr
 
 # Air is the incident superstrate at z < 0. Finite layers start at z = 0
 # and are stacked in AddLayer order toward +z.
-period_um = 6.9
-ge_hole_width_um = 2.95
-ge_hole_layer_height_um = 7.78
-moo3_height_um = 0.235
-wsm_height_um = 0.455
-ag_height_um = 0.2
+period_um = 7.3
+ge_hole_width_um = 3.75
+ge_hole_layer_height_um = 2.74
+ge_height_um = 3.72
+wsm_height_um = 0.6
+ag_height_um = 0.5
 
-theta_deg = 5.0
+theta_deg = 2.0
 phi_deg = 0.0
 polarizations = ("TE", "TM")
+wavelengths_um = np.linspace(17,18.5,1001)
 angles_deg = (+theta_deg, -theta_deg)
-orders = (7, 7)
+orders = (5, 5)
 lattice_truncation = "Circular"
-workers = 10
+workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
 fourier_formulation = "Default"
 lanczos_smoothing = False
@@ -39,14 +40,8 @@ lanczos_width = 1.0
 fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
-wavelength_min_um = 15.5
-wavelength_max_um = 16.5
-wavelength_point_count = 1021
-wavelengths_um = np.linspace(
-    wavelength_min_um,
-    wavelength_max_um,
-    wavelength_point_count,
-)
+
+
 
 wsm_parameters = {
     "node_separation_m_inv": 2.0e9,
@@ -63,18 +58,10 @@ ag_parameters = {
     "plasma_frequency_rad_s": 1.39e16,
     "damping_rate_rad_s": 2.7e13,
 }
-moo3_parameters = {
-    "epsilon_inf": (4.0, 5.2, 2.4),
-    "omega_to_cm_inv": (818.0, 545.0, 962.0),
-    "omega_lo_cm_inv": (974.0, 851.0, 1010.0),
-    "damping_cm_inv": (4.0, 4.0, 2.0),
-    "twist_deg": 0.0,
-}
-
-plot_path = project_root / "images" / "Ag-wsm-moo3-ge-square-hole.png"
+plot_path = project_root / "images" / "Ag-wsm-ge-square-hole.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -99,7 +86,6 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Ge", 4.0**2 + 0.0j)
-    sim.SetMaterialModel("MoO3", "PhononPolariton", moo3_parameters)
     sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
     sim.SetMaterialModel("Ag", "Drude", ag_parameters)
     sim.SetSuperstrate("Air")
@@ -113,7 +99,7 @@ def build_simulation(rcwa: object) -> object:
         Angle=0.0,
         Halfwidths=(0.5 * ge_hole_width_um, 0.5 * ge_hole_width_um),
     )
-    sim.AddLayer("MoO3", moo3_height_um, "MoO3")
+    sim.AddLayer("Ge", ge_height_um, "Ge")
     sim.AddLayer("WSM", wsm_height_um, "WSM")
     sim.AddLayer("Ag", ag_height_um, "Ag")
     return sim
@@ -143,7 +129,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
     for ax in axes:
         ax.set_xlim(float(wavelengths_um.min()), float(wavelengths_um.max()))
     fig.suptitle(
-        "Ge square-hole / alpha-MoO3 / WSM / Ag spectrum, "
+        "Ge square-hole / Ge / WSM / Ag spectrum, "
         f"orders={orders}"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)

@@ -24,51 +24,21 @@ from asyrcwa.spectrum import (
 # at z < 0. Finite layers start at z = 0 and are stacked in AddLayer order
 # toward +z; the substrate begins after the last finite layer. theta is
 # measured from +z, and phi is the in-plane azimuth from +x toward +y.
-period_um = 6.63
-ge_patch_width_um = 1.8
-ge_patch_height_um = 4.72
-ge_height_um = 3.93
+period_um = 6.65
+ge_patch_width_um = 2.5
+ge_patch_height_um = 7.7
+ge_height_um = 3.83
 wsm_height_um = 2.0
 ag_height_um = 0.5
-
-# Structure sketch in one period. The top finite layer is an Air layer with a
-# centered Ge square patch; layers below are uniform in x-y.
-#
-# Top view (x-y), one period:
-#
-#        y
-#        ^
-#        |
-#        +-------------------------+
-#        |           Air           |
-#        |      +-----------+      |
-#        |      | Ge square |      |   Ge square width = 2.51 um
-#        |      +-----------+      |
-#        |                         |
-#        +-------------------------+ --> x
-#              period = 6.63 um
-#
-# X-Z section through the patch center; z grows in AddLayer order:
-#
-#        Air superstrate, z < 0
-#        +-------------------------+  z = 0
-#        | Air |    Ge patch  | Air |  h = 7.42 um
-#        +-------------------------+
-#        |           Ge            |  h = 3.83 um
-#        +-------------------------+
-#        |           WSM           |  h = 2.00 um
-#        +-------------------------+
-#        |           Ag            |  h = 0.50 um
-#        +-------------------------+
-#        Air substrate
 
 theta_deg = 1
 phi_deg = 0.0
 polarizations = ("TE", "TM")
 angles_deg = (+theta_deg, -theta_deg)
+wavelengths_um = np.linspace(15, 16, 1001)
 orders = (5, 5)
 lattice_truncation = "Circular"
-workers = 20
+workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
 fourier_formulation = "Default"
 lanczos_smoothing = False
@@ -109,7 +79,7 @@ ag_parameters = {
     "damping_rate_rad_s": 2.7e13,
 }
 
-wavelengths_um = np.linspace(15, 16, 1001)
+
 
 plot_path = project_root / "images" / "Ag-wsm-ge-gesquare.png"
 figure_size = (12.0, 4.8)

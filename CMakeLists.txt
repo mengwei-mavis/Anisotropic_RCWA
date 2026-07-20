@@ -175,4 +175,32 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
             RUNTIME_OUTPUT_DIRECTORY_${_rcwa_config} "${_rcwa_python_output_dir}"
         )
     endforeach()
+
+    rcwa_collect_windows_runtime_dirs(_rcwa_python_runtime_dirs)
+    if(WIN32 AND _rcwa_python_runtime_dirs)
+        cmake_path(
+            CONVERT "${_rcwa_python_runtime_dirs}"
+            TO_NATIVE_PATH_LIST _rcwa_python_runtime_path
+            NORMALIZE)
+        string(REPLACE ";" "\;" _rcwa_python_runtime_path "${_rcwa_python_runtime_path}")
+        string(REPLACE ";" "\;" _rcwa_python_host_path "$ENV{PATH}")
+        add_test(
+            NAME rcwaPythonBindingTests
+            COMMAND "${CMAKE_COMMAND}" -E env
+                "PATH=${_rcwa_python_runtime_path}\;${_rcwa_python_host_path}"
+                "MKL_NUM_THREADS=1"
+                "OMP_NUM_THREADS=1"
+                "MKL_THREADING_LAYER=SEQUENTIAL"
+                "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
+                "$<TARGET_FILE_DIR:rcwa_cpp>"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+    else()
+        add_test(
+            NAME rcwaPythonBindingTests
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
+                "$<TARGET_FILE_DIR:rcwa_cpp>"
+                "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
 endif()

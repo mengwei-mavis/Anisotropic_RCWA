@@ -85,8 +85,8 @@ represents the same transverse wavevector direction as
 | --- | --- |
 | `setWavelength(lambda_um)` | Sets the active wavelength. |
 | `setIncidence(theta_deg, phi_deg = 0.0)` | Sets finite incident angles with `-90 < theta_deg < 90`; `phi_deg` is periodic. |
-| `setHarmonicCount(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders. |
-| `setHarmonicOrders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits. |
+| `setHarmonicCount(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders; circular selection uses the physical reciprocal-lattice metric. |
+| `setHarmonicOrders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits; the circular reciprocal-space disk is inscribed in those limits. |
 | `setPolarization(pol)` | Sets `TE`, `TM`, `Both`, `LCP`, or `RCP` for single-solve entry points. |
 | `setSuperstrate(material)` | Sets the incident half space. |
 | `setSubstrate(material)` | Sets the transmission half space. |
@@ -308,21 +308,51 @@ import numpy as np
 import asyrcwa
 ```
 
-Create a simulation with the S4-style constructor:
+Choose one of the three structure-specific top-level interfaces:
 
 ```python
-sim = asyrcwa.New(
+multilayer = asyrcwa.Multilayer()
+grating = asyrcwa.Grating(
+    Lattice=5.5,
+    Orders=(20, 0),
+    LatticeTruncation="Parallelogramic",
+)
+metasurface = asyrcwa.Metasurface(
     Lattice=(8.3, 8.3),
     Harmonics=81,
     LatticeTruncation="Circular",
 )
 ```
 
+| Interface | Intended geometry | Structure construction |
+| --- | --- | --- |
+| `Multilayer()` | Laterally uniform isotropic or anisotropic stacks | `AddLayer` |
+| `Grating(...)` | 1D lamellar and adaptively sliced gratings | `AddLayer`, `AddGratingLayer`, `AddAdaptive...GratingLayer` |
+| `Metasurface(...)` | 2D periodic patterned layers and sliced 3D inclusions | `AddLayer`, `AddPatternedLayer`, `SetRegion...`, `AddCone`, `AddConicalFrustum` |
+
+All three return `Simulation` objects and expose exactly the same calculation
+methods: spectra, angle batches, diffraction orders, S parameters, directional
+thermal channels, and field planes use identical calls. `GetStructureType()`
+returns `"Multilayer"`, `"Grating"`, or `"Metasurface"` for diagnostics.
+Construction methods from another structure family are rejected early. Uniform
+`AddLayer` entries remain available in all three interfaces because gratings
+and metasurfaces commonly include homogeneous spacer and substrate-side films.
+
+`New(...)` remains as an unrestricted compatibility interface, and
+`NewMultilayer()`, `NewGrating(...)`, and `NewMetasurface(...)` are compatibility
+aliases. New code should use the three named top-level interfaces.
+
 `Lattice` may be a scalar period or a two-value `(period_x_um, period_y_um)`
 sequence. Use `Harmonics=N` for count-based truncation or `Orders=(Nx, Ny)` for
 explicit order limits. `LatticeTruncation` accepts `"Circular"` or
 `"Parallelogramic"`; `"Parallelogram"` and `"Rectangular"` are accepted aliases
-for parallelogramic truncation.
+for parallelogramic truncation. Circular truncation ranks orders by
+`(m / period_x_um)^2 + (n / period_y_um)^2`, preserving complete degenerate
+reciprocal-radius shells. With explicit orders, the retained physical disk is
+the largest one contained in both requested axis limits. Consequently, on a
+rectangular lattice `Orders=(Nx, Ny)` generally retains a different count than
+an index-space ellipse; choose `Nx / period_x_um` approximately equal to
+`Ny / period_y_um` when both limits should touch the same physical disk.
 
 Configuration methods can be called after construction:
 
@@ -330,9 +360,9 @@ Configuration methods can be called after construction:
 | --- | --- |
 | `SetWavelength(Wavelength)` | Sets the active wavelength for single-state methods. |
 | `SetFrequency(Frequency)` | Sets the active wavelength to `1 / Frequency`. |
-| `SetLatticeTruncation(LatticeTruncation)` | Changes the truncation mode and clears patterned-layer caches. |
-| `SetHarmonics(Harmonics)` | Switches to count-based harmonic selection. |
-| `SetHarmonicOrders(OrderX, OrderY)` | Switches to explicit order limits. |
+| `SetLatticeTruncation(LatticeTruncation)` | Changes the periodic-interface truncation mode and clears patterned-layer caches. |
+| `SetHarmonics(Harmonics)` | Switches a grating, metasurface, or legacy simulation to count-based harmonic selection. |
+| `SetHarmonicOrders(OrderX, OrderY)` | Switches a grating, metasurface, or legacy simulation to explicit order limits. |
 | `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | Overrides the sampled Fourier grid for one patterned layer. |
 | `SetFourierFormulation(Formulation)` | Selects `Default`, `PolBasisVL`, `PolBasisNV`, `PolBasisJones`, or `Kottke`. |
 | `SetFourierOptions(Formulation, LanczosSmoothing, LanczosPower, LanczosWidth, Resolution)` | Sets the formulation and smoothing controls atomically. |
@@ -405,13 +435,40 @@ advanced options explicitly instead of silently applying a different rule.
 
 ### Python Stack Setup
 
+For a stack containing only laterally uniform layers, use `Multilayer()`. It
+fixes the basis to the single zeroth-order channel and rejects later attempts to
+change harmonic orders or add periodic geometry:
+
 ```python
+sim = rcwa.Multilayer()
+sim.SetMaterial("Air", 1.0 + 0.0j)
+sim.SetMaterial("Film", 2.25 + 0.01j)
+sim.SetSuperstrate("Air")
+sim.SetSubstrate("Air")
+sim.AddLayer("film", 0.5, "Film")
+rows = sim.GetSpectrumForAngles(
+    np.linspace(0.8, 1.2, 101),
+    Angles=(30.0, -30.0),
+    Polarizations=("TE", "TM"),
+    Workers=4,
+)
+```
+
+`Multilayer()` uses the same calculation API as the two periodic interfaces, so
+constant anisotropic tensors, dispersive material models, directional thermal
+channels, and field-plane reconstruction remain available.
+
+For a 2D patterned layer, start from `Metasurface(...)`, declare the layer
+background with `AddPatternedLayer`, and then add regions:
+
+```python
+sim = rcwa.Metasurface(Lattice=(8.3, 8.3), Orders=(6, 6))
 sim.SetMaterial("Air", 1.0 + 0.0j)
 sim.SetMaterial("Si", 3.48**2 + 0.0j)
 
 sim.SetSuperstrate("Air")
 sim.SetSubstrate("Air")
-sim.AddLayer("Si_nanopore", 2.3, "Si")
+sim.AddPatternedLayer("Si_nanopore", 2.3, "Si")
 sim.SetRegionRectangle(
     "Si_nanopore",
     "Air",
@@ -434,11 +491,17 @@ sim.SetExcitationPlanewave(
 )
 ```
 
-Use `AddGratingLayer` for a 1D binary lamellar grating. This maps directly to
+Start from `Grating(...)` and use `AddGratingLayer` for a 1D binary lamellar
+grating. This maps directly to
 the C++ `GratingLayer` path instead of the general sampled 2D patterned-layer
 path:
 
 ```python
+sim = rcwa.Grating(
+    Lattice=5.5,
+    Orders=(20, 0),
+    LatticeTruncation="Parallelogramic",
+)
 sim.AddGratingLayer(
     "Si_grating",
     Thickness=0.65,
@@ -562,6 +625,7 @@ Supported material dictionaries:
 {"kind": "vacuum"}
 {"kind": "constant", "epsilon": 12.0 + 0.0j, "mu": 1.0 + 0.0j}
 {"kind": "index", "n": 3.48 + 0.0j}
+{"kind": "tabulated_index", "wavelength_um": wavelength, "n": n, "k": k, "extrapolation": "error"}
 {"kind": "tensor", "epsilon": eps_3x3, "mu": mu_3x3}
 {"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp": 1.39e16, "gamma": 2.7e13}}
 {"kind": "builtin", "model": "PhononPolariton", "parameters": {"epsilon_inf": [4.0, 5.2, 2.4], "omega_to_cm_inv": [818.0, 545.0, 962.0], "omega_lo_cm_inv": [974.0, 851.0, 1010.0], "damping_cm_inv": [4.0, 4.0, 2.0]}}
@@ -574,10 +638,24 @@ Supported material dictionaries:
 {"kind": "builtin", "model": "InSbLorentzDrude", "parameters": {"magnetic_field_t": 3.0}}
 ```
 
+`tabulated_index` accepts equal-length, strictly increasing one-dimensional
+arrays and linearly interpolates the complex refractive index `n + i*k` before
+forming epsilon. Wavelengths are in microns. `n` and `k` must be finite and
+non-negative. The default `extrapolation="error"` rejects wavelengths outside
+the supplied table; `"clamp"` explicitly holds the nearest endpoint value.
+
 `SetMaterialModel(Name, Model, Parameters=None)` is the built-in material
 entry point. `Parameters` must be a dictionary whenever the selected built-in
 model has variable physical parameters. The old scalar `parameter` key and
 scalar third argument were removed.
+
+The scalar Drude model accepts `damping_rate_rad_s=0` for the lossless limit
+used in idealized paper comparisons. Negative damping is rejected.
+
+Parameter dictionaries are strict: an unknown key, a non-finite numeric
+value, two aliases for the same quantity, or the same physical quantity in
+two unit systems raises `ValueError`. This is intentional so a misspelled
+paper parameter cannot be silently replaced by a model default.
 
 Built-in materials are grouped by calculation model, not by one-off material
 names. Use the same model name and change the parameter dictionary for
@@ -804,7 +882,7 @@ Black phosphorus parameter keys:
 | Effective thickness | `thickness_m`, `bp_thickness_m`, `thickness_nm`, `bp_thickness_nm`, `thickness_um`, `bp_thickness_um` | m, nm, or um by key | `1.0 nm` |
 | Bandgap Delta | `bandgap_ev`, `delta_ev`, `Delta_ev` | eV | `2.0` |
 | Lattice constant a | `lattice_constant_m`, `a_m`, `lattice_constant_nm`, `a_nm` | m or nm by key | `0.223 nm` |
-| In-plane dielectric-tensor twist | `twistDeg` | degrees, counterclockwise from solver +x toward +y | `0.0` |
+| In-plane dielectric-tensor twist | `twist_deg`, `rotation_deg` (`twistDeg` retained for compatibility) | degrees, counterclockwise from solver +x toward +y | `0.0` |
 
 InAsMagneto parameter keys:
 
@@ -1060,6 +1138,15 @@ s = sim.GetSParameters(16.9, Theta=5.0, Phi=0.0)
 `GetSParameters(Wavelength, Theta=None, Phi=None)` returns one structured row
 per complex matrix entry in `S11`, `S12`, `S21`, and `S22`. If `Theta` or `Phi`
 is omitted, the current `SetExcitationPlanewave` angles are used.
+
+`GetSParametersAnalyticContinuationAtGamma(Wavelength)` provides the same full
+amplitude matrix at the Gamma point while intentionally bypassing real-power
+normalization of the exterior channels. It is restricted to zero tangential
+wavevector and is intended for complex-frequency pole maps. For a
+nondispersive system, choose a real reference frequency and multiply every
+region's relative epsilon and mu, including both exterior half spaces, by the
+complex frequency ratio before calling this method. Ordinary spectra must keep
+using `GetSParameters` or `GetSpectrum`.
 
 Structured-array fields:
 

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 import numpy as np
+
+
+POWER_ATOL = 1.0e-8
+ANGLE_ATOL_DEG = 1.0e-10
 
 
 FORWARD_REVERSE_DTYPE = np.dtype([
@@ -25,6 +30,124 @@ FORWARD_REVERSE_DTYPE = np.dtype([
 ])
 
 
+@dataclass(frozen=True)
+class PeakMetrics:
+    """Sub-grid peak location and sampled-data full width at half maximum."""
+
+    wavelength_um: float
+    value: float
+    fwhm_um: float
+    left_half_max_um: float
+    right_half_max_um: float
+
+
+def measure_peak(
+    wavelengths_um: Sequence[float],
+    values: Sequence[float],
+    *,
+    window_um: tuple[float, float] | None = None,
+) -> PeakMetrics:
+    """Measure one strongest peak using a quadratic vertex and linear FWHM.
+
+    The linewidth is the conventional full width at half of the peak value,
+    without background subtraction.  A peak on the analysis-window boundary,
+    or a peak whose two half-maximum crossings are not sampled, is rejected
+    instead of returning a misleading linewidth.
+    """
+    wavelength = np.asarray(wavelengths_um, dtype=float)
+    observable = np.asarray(values, dtype=float)
+    if wavelength.ndim != 1 or observable.ndim != 1:
+        raise ValueError("wavelengths_um and values must be one-dimensional")
+    if len(wavelength) != len(observable) or len(wavelength) < 3:
+        raise ValueError("wavelengths_um and values must have equal length >= 3")
+    if not np.all(np.isfinite(wavelength)) or not np.all(np.isfinite(observable)):
+        raise ValueError("peak inputs must contain only finite values")
+    if np.any(np.diff(wavelength) <= 0.0):
+        raise ValueError("wavelengths_um must be strictly increasing")
+
+    if window_um is None:
+        first = 0
+        last = len(wavelength) - 1
+    else:
+        lower_um, upper_um = (float(value) for value in window_um)
+        if not np.isfinite(lower_um) or not np.isfinite(upper_um) or lower_um >= upper_um:
+            raise ValueError("window_um must be a finite increasing pair")
+        selected = np.flatnonzero(
+            (wavelength >= lower_um) & (wavelength <= upper_um)
+        )
+        if len(selected) < 3:
+            raise ValueError("window_um must contain at least three wavelength samples")
+        first = int(selected[0])
+        last = int(selected[-1])
+
+    peak_index = first + int(np.argmax(observable[first : last + 1]))
+    if peak_index == first or peak_index == last:
+        raise ValueError("strongest peak lies on the analysis-window boundary")
+
+    x0 = float(wavelength[peak_index])
+    local_x = wavelength[peak_index - 1 : peak_index + 2] - x0
+    local_y = observable[peak_index - 1 : peak_index + 2]
+    quadratic, linear, constant = np.polyfit(local_x, local_y, 2)
+    peak_offset = 0.0
+    peak_value = float(observable[peak_index])
+    if quadratic < 0.0:
+        candidate_offset = float(-linear / (2.0 * quadratic))
+        if float(local_x[0]) <= candidate_offset <= float(local_x[-1]):
+            candidate_value = float(
+                quadratic * candidate_offset**2
+                + linear * candidate_offset
+                + constant
+            )
+            if candidate_value >= peak_value:
+                peak_offset = candidate_offset
+                peak_value = candidate_value
+    if peak_value <= 0.0:
+        raise ValueError("strongest peak must have a positive value")
+
+    half_maximum = 0.5 * peak_value
+    left_candidates = np.flatnonzero(
+        observable[first:peak_index] <= half_maximum
+    )
+    right_candidates = np.flatnonzero(
+        observable[peak_index + 1 : last + 1] <= half_maximum
+    )
+    if len(left_candidates) == 0 or len(right_candidates) == 0:
+        raise ValueError(
+            "analysis window does not contain both half-maximum crossings"
+        )
+
+    left_low = first + int(left_candidates[-1])
+    left_high = left_low + 1
+    right_high = peak_index + 1 + int(right_candidates[0])
+    right_low = right_high - 1
+
+    def crossing(index_a: int, index_b: int) -> float:
+        value_a = float(observable[index_a])
+        value_b = float(observable[index_b])
+        if value_a == value_b:
+            raise ValueError("cannot interpolate a flat half-maximum crossing")
+        fraction = (half_maximum - value_a) / (value_b - value_a)
+        if fraction < -1.0e-12 or fraction > 1.0 + 1.0e-12:
+            raise ValueError("half-maximum crossing is not bracketed")
+        return float(
+            wavelength[index_a]
+            + fraction * (wavelength[index_b] - wavelength[index_a])
+        )
+
+    left_crossing = crossing(left_low, left_high)
+    right_crossing = crossing(right_high, right_low)
+    width_um = right_crossing - left_crossing
+    if width_um <= 0.0:
+        raise ValueError("interpolated FWHM must be positive")
+    return PeakMetrics(
+        wavelength_um=x0 + peak_offset,
+        value=peak_value,
+        fwhm_um=width_um,
+        left_half_max_um=left_crossing,
+        right_half_max_um=right_crossing,
+    )
+
+
 def solve_forward_reverse_spectrum(
     *,
     rcwa: object,
@@ -35,12 +158,33 @@ def solve_forward_reverse_spectrum(
     phi_deg: float,
     workers_per_angle: int = 1,
 ) -> np.ndarray:
-    """Solve an ordered forward/reverse angle pair and return one paired table."""
+    """Solve an ordered forward/reverse angle pair and return one paired table.
+
+    An incident ray labelled ``+theta`` is time-reversed by the outgoing row
+    in the ``-theta`` Bloch sector.  Consequently
+    ``emissivity_same_channel`` is the exact row deficiency from the reverse
+    solve, not an assumed ``1-R(-theta)`` surrogate.
+    """
+    wavelength_values = np.asarray(wavelengths_um, dtype=float)
+    if wavelength_values.ndim != 1 or len(wavelength_values) == 0:
+        raise ValueError("wavelengths_um must be a nonempty one-dimensional sequence")
+    if not np.all(np.isfinite(wavelength_values)) or np.any(wavelength_values <= 0.0):
+        raise ValueError("wavelengths_um must contain finite positive values")
+    if len(np.unique(wavelength_values)) != len(wavelength_values):
+        raise ValueError("wavelengths_um must not contain duplicates")
+    polarization_values = tuple(str(value) for value in polarizations)
+    if len(polarization_values) == 0 or len(set(polarization_values)) != len(
+        polarization_values
+    ):
+        raise ValueError("polarizations must be nonempty and unique")
     if len(angles_deg) != 2:
         raise ValueError("angles_deg must contain the forward and reverse angles")
     forward_angle_deg = float(angles_deg[0])
     reverse_angle_deg = float(angles_deg[1])
     if (
+        not np.isfinite(forward_angle_deg)
+        or not np.isfinite(reverse_angle_deg)
+        or
         forward_angle_deg * reverse_angle_deg >= 0.0
         or not np.isclose(
             abs(forward_angle_deg),
@@ -52,6 +196,14 @@ def solve_forward_reverse_spectrum(
         raise ValueError(
             "angles_deg must be an ordered pair of nonzero opposite angles"
         )
+    phi_value_deg = float(phi_deg)
+    if not np.isfinite(phi_value_deg):
+        raise ValueError("phi_deg must be finite")
+    if isinstance(workers_per_angle, (bool, np.bool_)) or int(workers_per_angle) != workers_per_angle:
+        raise ValueError("workers_per_angle must be a positive integer")
+    workers_per_angle_value = int(workers_per_angle)
+    if workers_per_angle_value < 1:
+        raise ValueError("workers_per_angle must be a positive integer")
 
     sim = build_simulation(rcwa)
     if not hasattr(sim, "GetSpectrumAndDirectionalThermalChannelsForAngles"):
@@ -59,27 +211,27 @@ def solve_forward_reverse_spectrum(
             "rcwa backend must expose the combined exact spectrum/thermal API"
         )
 
-    workers = max(1, workers_per_angle * len(angles_deg))
+    workers = workers_per_angle_value * len(angles_deg)
     raw, thermal_channels = (
         sim.GetSpectrumAndDirectionalThermalChannelsForAngles(
-        wavelengths_um,
-        angles_deg,
-        polarizations,
-        Phi=phi_deg,
-        Workers=workers,
+            wavelength_values,
+            angles_deg,
+            polarization_values,
+            Phi=phi_value_deg,
+            Workers=workers,
         )
     )
     forward_channels = thermal_channels[np.isclose(
         thermal_channels["theta_deg"],
         forward_angle_deg,
         rtol=0.0,
-        atol=1e-10,
+        atol=ANGLE_ATOL_DEG,
     )]
     reverse_channels = thermal_channels[np.isclose(
         thermal_channels["theta_deg"],
         reverse_angle_deg,
         rtol=0.0,
-        atol=1e-10,
+        atol=ANGLE_ATOL_DEG,
     )]
     return combine_forward_reverse_spectrum(
         raw,
@@ -98,10 +250,49 @@ def combine_forward_reverse_spectrum(
     forward_angle_deg: float,
     reverse_angle_deg: float,
 ) -> np.ndarray:
-    def channel_map(rows: np.ndarray, side: str) -> dict[tuple[float, str], np.void]:
+    def require_fields(rows: np.ndarray, fields: set[str], label: str) -> None:
+        if rows.ndim != 1 or rows.dtype.names is None:
+            raise ValueError(f"{label} must be a one-dimensional structured array")
+        missing = fields.difference(rows.dtype.names)
+        if missing:
+            raise ValueError(f"{label} is missing fields: {sorted(missing)}")
+
+    raw = np.asarray(raw)
+    forward_channels = np.asarray(forward_channels)
+    reverse_channels = np.asarray(reverse_channels)
+    require_fields(
+        raw,
+        {
+            "lambda_um", "pol", "theta_deg", "phi_deg", "harmonics",
+            "R", "T", "A",
+        },
+        "raw spectrum",
+    )
+    thermal_fields = {
+        "lambda_um", "pol", "theta_deg", "phi_deg", "harmonics",
+        "absorptivity", "emissivity", "incident_scattering",
+    }
+    require_fields(forward_channels, thermal_fields, "forward thermal channels")
+    require_fields(reverse_channels, thermal_fields, "reverse thermal channels")
+
+    def channel_map(
+        rows: np.ndarray,
+        side: str,
+        expected_angle_deg: float,
+    ) -> dict[tuple[float, str], np.void]:
         mapped: dict[tuple[float, str], np.void] = {}
         for row in rows:
-            key = (round(float(row["lambda_um"]), 12), str(row["pol"]))
+            angle_deg = float(row["theta_deg"])
+            if not np.isclose(
+                angle_deg,
+                expected_angle_deg,
+                rtol=0.0,
+                atol=ANGLE_ATOL_DEG,
+            ):
+                raise ValueError(
+                    f"unexpected {side} thermal-channel angle {angle_deg:.12g} deg"
+                )
+            key = (float(row["lambda_um"]), str(row["pol"]))
             if key in mapped:
                 raise ValueError(
                     f"duplicate {side} thermal-channel row for "
@@ -110,29 +301,80 @@ def combine_forward_reverse_spectrum(
             mapped[key] = row
         return mapped
 
-    absorption_by_channel = channel_map(forward_channels, "forward")
-    emissivity_by_channel = channel_map(reverse_channels, "reverse")
+    absorption_by_channel = channel_map(
+        forward_channels,
+        "forward",
+        forward_angle_deg,
+    )
+    emissivity_by_channel = channel_map(
+        reverse_channels,
+        "reverse",
+        reverse_angle_deg,
+    )
 
-    def radiative_transmission(
+    def checked_power_row(
         channel_row: np.void,
         spectrum_row: np.void,
         side: str,
-    ) -> float:
-        value = (
+    ) -> tuple[float, float]:
+        values = np.asarray(
+            [
+                spectrum_row["R"],
+                spectrum_row["T"],
+                spectrum_row["A"],
+                channel_row["absorptivity"],
+                channel_row["emissivity"],
+                channel_row["incident_scattering"],
+            ],
+            dtype=float,
+        )
+        if not np.all(np.isfinite(values)):
+            raise ValueError(f"{side} spectrum/thermal row contains non-finite power")
+        reflection, transmission, raw_absorption, absorption, emissivity, incident = values
+        for name, value in (
+            ("R", reflection),
+            ("T", transmission),
+            ("A", raw_absorption),
+            ("absorptivity", absorption),
+            ("emissivity", emissivity),
+        ):
+            if value < -POWER_ATOL or value > 1.0 + POWER_ATOL:
+                raise ValueError(f"{side} {name} lies outside [0,1]: {value:.12g}")
+        channel_transmission = (
             float(channel_row["incident_scattering"])
             - float(spectrum_row["R"])
         )
-        if value < -1e-6:
+        if abs(channel_transmission - transmission) > POWER_ATOL:
             raise ValueError(
-                f"{side} radiative transmission is negative ({value:.6g}); "
-                "thermal-channel and spectrum power normalizations disagree"
+                f"{side} transmission mismatch: spectrum={transmission:.12g}, "
+                f"thermal channel={channel_transmission:.12g}"
             )
-        return max(0.0, value)
+        if abs(raw_absorption - absorption) > POWER_ATOL:
+            raise ValueError(
+                f"{side} absorption mismatch: spectrum={raw_absorption:.12g}, "
+                f"thermal channel={absorption:.12g}"
+            )
+        conservation = reflection + transmission + absorption
+        if abs(conservation - 1.0) > POWER_ATOL:
+            raise ValueError(
+                f"{side} energy balance failed: R+T+A={conservation:.12g}"
+            )
+        return transmission, absorption
 
     def angle_side(angle_deg: float) -> str:
-        if np.isclose(angle_deg, forward_angle_deg, rtol=0.0, atol=1e-10):
+        if np.isclose(
+            angle_deg,
+            forward_angle_deg,
+            rtol=0.0,
+            atol=ANGLE_ATOL_DEG,
+        ):
             return "forward"
-        if np.isclose(angle_deg, reverse_angle_deg, rtol=0.0, atol=1e-10):
+        if np.isclose(
+            angle_deg,
+            reverse_angle_deg,
+            rtol=0.0,
+            atol=ANGLE_ATOL_DEG,
+        ):
             return "reverse"
         raise ValueError(
             f"unexpected spectrum angle {angle_deg:.12g} deg; expected "
@@ -141,7 +383,7 @@ def combine_forward_reverse_spectrum(
 
     grouped: dict[tuple[float, str], dict[str, np.void]] = {}
     for row in raw:
-        key = (round(float(row["lambda_um"]), 12), str(row["pol"]))
+        key = (float(row["lambda_um"]), str(row["pol"]))
         side = angle_side(float(row["theta_deg"]))
         pair = grouped.setdefault(key, {})
         if side in pair:
@@ -149,6 +391,12 @@ def combine_forward_reverse_spectrum(
                 f"duplicate {side} spectrum row for lambda={key[0]:.12g} um, pol={key[1]}"
             )
         pair[side] = row
+
+    spectrum_keys = set(grouped)
+    if set(absorption_by_channel) != spectrum_keys:
+        raise ValueError("forward thermal-channel keys do not match spectrum keys")
+    if set(emissivity_by_channel) != spectrum_keys:
+        raise ValueError("reverse thermal-channel keys do not match spectrum keys")
 
     out = np.empty(len(grouped), dtype=FORWARD_REVERSE_DTYPE)
     for i, ((wavelength_um, polarization), pair) in enumerate(sorted(grouped.items())):
@@ -169,20 +417,40 @@ def combine_forward_reverse_spectrum(
                 f"lambda={wavelength_um:.12g} um, "
                 f"pol={polarization}"
             )
-        absorption = float(absorption_row["absorptivity"])
         emissivity = float(emissivity_row["emissivity"])
-        transmission = radiative_transmission(
+        transmission, absorption = checked_power_row(
             absorption_row,
             forward,
             "forward",
         )
-        reverse_absorption = float(emissivity_row["absorptivity"])
         reverse_emissivity = float(absorption_row["emissivity"])
-        reverse_transmission = radiative_transmission(
+        reverse_transmission, reverse_absorption = checked_power_row(
             emissivity_row,
             reverse,
             "reverse",
         )
+        phi_values = np.asarray(
+            [
+                forward["phi_deg"],
+                reverse["phi_deg"],
+                absorption_row["phi_deg"],
+                emissivity_row["phi_deg"],
+            ],
+            dtype=float,
+        )
+        if not np.all(np.isfinite(phi_values)) or not np.allclose(
+            phi_values,
+            phi_values[0],
+            rtol=0.0,
+            atol=ANGLE_ATOL_DEG,
+        ):
+            raise ValueError("spectrum and thermal channels use inconsistent phi angles")
+        if int(forward["harmonics"]) != int(reverse["harmonics"]):
+            raise ValueError("forward and reverse spectra use different harmonic counts")
+        if int(absorption_row["harmonics"]) != int(forward["harmonics"]):
+            raise ValueError("forward spectrum and thermal channel use different harmonics")
+        if int(emissivity_row["harmonics"]) != int(reverse["harmonics"]):
+            raise ValueError("reverse spectrum and thermal channel use different harmonics")
         out[i] = (
             float(forward["lambda_um"]),
             polarization,
@@ -198,8 +466,8 @@ def combine_forward_reverse_spectrum(
             emissivity,
             reverse_emissivity,
             abs(absorption - emissivity),
-            float(forward["R"]) + transmission + absorption,
-            float(reverse["R"]) + reverse_transmission + reverse_absorption,
+            float(forward["R"]) + float(forward["T"]) + absorption,
+            float(reverse["R"]) + float(reverse["T"]) + reverse_absorption,
         )
     return out
 

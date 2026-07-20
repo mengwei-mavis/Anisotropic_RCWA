@@ -50,7 +50,7 @@ angles_deg = (+theta_deg, -theta_deg)
 # The paper reports convergence at 100 retained Fourier harmonics.
 harmonic_count = 100
 lattice_truncation = "Circular"
-workers = 20
+workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
 fourier_formulation = "Default"
 lanczos_smoothing = False
@@ -91,6 +91,9 @@ paper_markers = {
 }
 
 plot_path = project_root / "images" / "huang_2026_wsm_si_square_holes_fig2.png"
+tm_spectrum_data_path = (
+    project_root / "data" / "huang_2026_wsm_si_square_holes_fig2_tm.csv"
+)
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True
@@ -152,6 +155,48 @@ def solve_spectrum() -> np.ndarray:
     )
 
 
+def export_tm_spectrum(spectrum: np.ndarray) -> None:
+    rows = np.sort(spectrum[spectrum["pol"] == "TM"], order="lambda_um")
+    if len(rows) != wavelength_point_count:
+        raise RuntimeError("incomplete TM spectrum returned by backend")
+
+    columns = [
+        rows["lambda_um"],
+        rows["lambda_um"] * 1000.0,
+        rows["theta_deg"],
+        np.full(len(rows), angles_deg[1], dtype=float),
+        rows["phi_deg"],
+        rows["harmonics"],
+        rows["R"],
+        rows["T"],
+        rows["A"],
+        rows["R_reverse"],
+        rows["T_reverse"],
+        rows["A_reverse"],
+        rows["emissivity_same_channel"],
+        rows["emissivity_reverse_channel"],
+        rows["eta"],
+        rows["conservation"],
+        rows["reverse_conservation"],
+    ]
+    header = (
+        "wavelength_um,wavelength_nm,theta_plus_deg,theta_minus_deg,phi_deg,"
+        "harmonics,R_plus,T_plus,A_plus,R_minus,T_minus,A_minus,"
+        "emissivity_same_channel,emissivity_reverse_channel,eta,"
+        "conservation_plus,conservation_minus"
+    )
+    tm_spectrum_data_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savetxt(
+        tm_spectrum_data_path,
+        np.column_stack(columns),
+        delimiter=",",
+        header=header,
+        comments="",
+        fmt="%.10f",
+    )
+    print(f"Saved {tm_spectrum_data_path}.")
+
+
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, axes = plt.subplots(
         1,
@@ -186,6 +231,7 @@ def main() -> np.ndarray:
                     f"{polarization}: eta({wavelength_um:.3f} um)="
                     f"{row['eta']:.4f}; paper {paper_eta:.4f}"
                 )
+    export_tm_spectrum(spectrum)
     with asyrcwa.timed_step("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum

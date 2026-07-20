@@ -83,14 +83,23 @@ std::vector<Complex> fourierCoeffsFromSamples(
 
 std::vector<HarmonicIndex> harmonicIndices2d(int Nx, int Ny);
 
+// Circular selection follows the physical reciprocal-lattice metric
+// |m*b1+n*b2|.  The current lattice model is orthogonal, with
+// b1=(2*pi/periodX,0) and b2=(0,2*pi/periodY).
 HarmonicBasis makeHarmonicBasisCount(
     int harmonicCount,
-    LatticeTruncation truncation = LatticeTruncation::Circular
+    LatticeTruncation truncation = LatticeTruncation::Circular,
+    Real periodXUm = 1.0,
+    Real periodYUm = 1.0
 );
+// For explicit circular limits, the physical reciprocal-space disk is
+// inscribed in the requested |m|<=orderX, |n|<=orderY bounds.
 HarmonicBasis makeHarmonicBasisOrders(
     int orderX,
     int orderY,
-    LatticeTruncation truncation = LatticeTruncation::Circular
+    LatticeTruncation truncation = LatticeTruncation::Circular,
+    Real periodXUm = 1.0,
+    Real periodYUm = 1.0
 );
 
 std::vector<Complex> fourierCoeffsFromSamples2d(
