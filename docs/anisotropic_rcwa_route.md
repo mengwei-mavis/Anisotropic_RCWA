@@ -1,6 +1,6 @@
 # RCWA 实现路径与算法说明
 
-本文档说明整个项目的实现路线、主要算法、源码模块职责和后续扩展位置。公开 API 的具体参数、返回字段和 Python 调用示例见 `docs/rcwa_api_reference.md`；内置图案结构见 `docs/builtin_pattern_structures.md`。
+本文档说明整个项目的实现路线、主要算法、源码模块职责和后续扩展位置。公开 API、内置图案结构、返回字段和 Python 调用示例统一见 `docs/rcwa_api_reference.md`。
 
 ## 总体架构
 
@@ -61,14 +61,14 @@ Python examples / C++ caller
 
 `StackBuilder` 会推断所有周期层共享的 `period_x/period_y`。如果一个 stack 中出现多个不一致周期，`infer_stack_lattice()` 会抛错，而不是静默复用第一个周期。
 
-对每个 retained order，归一化横向波矢由 `makeKxMatrix()` 和 `makeKyMatrix()` 构造。概念上：
+对每个 retained order，归一化横向波矢由 `makeKxOperator()` 和 `makeKyOperator()` 构造；旧 `makeKxMatrix()` / `makeKyMatrix()` 只保留为稠密兼容接口。概念上：
 
 ```text
 kx_h = Re(n_inc) * sin(theta) * cos(phi) + m * lambda / period_x
 ky_h = Re(n_inc) * sin(theta) * sin(phi) + n * lambda / period_y
 ```
 
-这里 `Kx/Ky` 是以 `k0 = 2*pi/lambda` 归一化后的对角矩阵。
+这里 `Kx/Ky` 是以 `k0 = 2*pi/lambda` 归一化后的结构化对角算子，内部只存 N 个对角值。
 
 ## 材料路径
 
@@ -150,6 +150,13 @@ Toeplitz 变换和第二次块逆。epsilon 和 mu 分别执行相同算法。
 默认平均 `L2*L1` 与 `L1*L2`，因为有限截断下二者不相等，平均还可能破坏所选
 形式的内部一致性。
 
+Li 2003 的 Cartesian 张量推导要求材料 facet 与所选坐标面平行。因此，有序
+`L2*L1` 对轴对齐矩形/lamellar 张量界面具有标准因子分解依据；圆、旋转矩形和
+斜边 polygon 的张量界面属于采样收敛路线，不能把任意一个有限谐波/有限采样
+结果称为与连续曲边问题严格对等。后端通过
+`tensor_factorization_applicability`、`factorization_uses_sampled_geometry`
+和 `requires_joint_convergence` 报告这一区别。
+
 采样网格必须覆盖保留阶差范围。代码要求：
 
 ```text
@@ -172,6 +179,11 @@ epsilon/mu 图案，都会优先构造解析 material Fourier blocks。对于真
 函数从同一几何缓存的材料槽样本直接计算，再执行有序 `L2*L1`；不能把各因子的
 二维 Fourier 系数先相乘来替代复合函数系数。只有复杂部分相交、自交、跨单元等
 不能安全解析的普通材料卷积才完全回退到 FFTW 采样。
+
+满高/满宽的单个张量矩形会直接委托给对应 x-normal/y-normal 解析 binary-grating
+Li 路线；一般二维
+轴对齐张量图案虽然满足 Cartesian facet 条件，但当前 `L2*L1` 复合函数仍来自
+几何缓存，所以仍要求 sample-grid/harmonic 联合收敛。
 
 ## 层模式算法
 
@@ -387,7 +399,12 @@ NumPy 输出由 `make_structured_array()` 和 dtype 字段手动组装。谱输�
 
 - double precision 是默认和回归基线。
 - single precision 可编译，但需要用户自行做精度验证。
-- MKL 是唯一 dense backend。
+- Fourier 卷积、完整模态本征问题、界面矩阵和 S-matrix 使用 MKL dense
+  BLAS/LAPACK；这些对象一般是全耦合稠密矩阵。
+- `PreparedStack::Kx/Ky` 使用 O(N) `DiagonalOperator`，传播相位使用一维数组，
+  对角乘法直接缩放行/列。旧 dense `Matrix` 重载只作严格对角验证后的兼容委托。
+- 不使用只求少数本征对的 sparse eigensolver，因为 RCWA 界面匹配需要完整保留
+  模态集合，包括倏逝模。
 
 ## 回归测试覆盖
 
@@ -431,7 +448,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 1. 如果底层可用 circle/rectangle/polygon 表示，优先只在 `bindings/rcwaSimulation.cpp` 添加 `SetRegion...` 方法，把几何转换为已有 region。
 2. 如果需要新的 analytic Fourier route，再修改 `src/rcwa/pattern.cpp`。
-3. 更新 `docs/builtin_pattern_structures.md`。
+3. 更新 `docs/rcwa_api_reference.md` 的 pattern geometry 章节。
 4. 添加 gallery 绘图或最小谱测试。
 
 ### 添加新的层类型

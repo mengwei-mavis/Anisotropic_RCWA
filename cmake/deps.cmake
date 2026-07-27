@@ -49,6 +49,21 @@ function(rcwa_add_fftw)
         return()
     endif()
 
+    # CMake find_* results are cached. A moved/uninstalled package must not
+    # remain truthy and produce an imported target with nonexistent paths.
+    foreach(_rcwa_fftw_cached_path FFTW3_INCLUDE_DIR FFTW3_LIBRARY)
+        if(DEFINED ${_rcwa_fftw_cached_path} AND
+           NOT "${${_rcwa_fftw_cached_path}}" STREQUAL "" AND
+           NOT "${${_rcwa_fftw_cached_path}}" MATCHES "-NOTFOUND$" AND
+           NOT EXISTS "${${_rcwa_fftw_cached_path}}")
+            message(STATUS
+                "RCWA: discarding stale ${_rcwa_fftw_cached_path}="
+                "${${_rcwa_fftw_cached_path}}")
+            unset(${_rcwa_fftw_cached_path} CACHE)
+            unset(${_rcwa_fftw_cached_path})
+        endif()
+    endforeach()
+
     find_path(FFTW3_INCLUDE_DIR
         NAMES fftw3.h
         HINTS /opt/local /opt/homebrew /usr/local C:/mingw64
@@ -77,6 +92,17 @@ function(rcwa_add_fftw)
         message(STATUS "RCWA: using system FFTW3")
         return()
     endif()
+
+    # Do not leave half of an old system installation cached while using the
+    # fetched target. On a later configure that could be paired accidentally
+    # with an unrelated header or library found elsewhere.
+    if(FFTW3_INCLUDE_DIR OR FFTW3_LIBRARY)
+        message(STATUS "RCWA: discarding incomplete cached system FFTW3 pair")
+    endif()
+    unset(FFTW3_INCLUDE_DIR CACHE)
+    unset(FFTW3_INCLUDE_DIR)
+    unset(FFTW3_LIBRARY CACHE)
+    unset(FFTW3_LIBRARY)
 
     message(STATUS "RCWA: FFTW3 not found locally; downloading FFTW 3.3.11")
     if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_FFTW3)

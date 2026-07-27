@@ -22,6 +22,11 @@ struct PeriodicLayer2D {
 
 struct PrecomputedPeriodicLayer2D {
     TensorFourierMatrices tensors;
+    // Retained so thermal-channel solves can still verify material passivity
+    // after the geometry/Fourier blocks have been precomputed. Direct callers
+    // that construct only opaque blocks leave this empty and cannot use the
+    // thermodynamic thermal-channel API.
+    std::vector<Material> sourceMaterials;
     Real periodXUm{1.0};
     Real periodYUm{1.0};
     Real thicknessUm{0.3};
@@ -103,6 +108,10 @@ using PatternedLayer2DGeometryCachePtr = std::shared_ptr<const PatternedLayer2DG
                                                    const HarmonicBasis& basis,
                                                    Real wavelengthUm);
 [[nodiscard]] bool patternedLayerHasTensorBoundary(
+    const PatternedLayer2D& layer,
+    Real wavelengthUm);
+[[nodiscard]] TensorFactorizationApplicability
+patternedTensorFactorizationApplicability(
     const PatternedLayer2D& layer,
     Real wavelengthUm);
 [[nodiscard]] PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,

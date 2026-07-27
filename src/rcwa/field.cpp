@@ -272,8 +272,8 @@ Matrix physicalIncidentAmplitudes(const PreparedStack& stack,
     const Tensor3 muTensor = superstrate.muTensor(wavelengthUm);
     const Complex eps = isotropicScalar(epsTensor, "superstrate epsilon");
     const Complex mu = isotropicScalar(muTensor, "superstrate permeability");
-    const auto kx = diagonalEntries(stack.Kx);
-    const auto ky = diagonalEntries(stack.Ky);
+    const auto& kx = stack.Kx.values();
+    const auto& ky = stack.Ky.values();
     const std::size_t center = static_cast<std::size_t>(stack.centerIdx);
     const std::size_t harmonicCount = static_cast<std::size_t>(stack.totalHarmonics);
     const Complex kz = forwardSqrt(eps * mu - kx[center] * kx[center] -
@@ -693,8 +693,8 @@ FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) c
     const FieldLayerOperators substrateOps = buildFieldLayerOperators(
         UniformLayer{s.substrate, 0.0}, stack.basis, s.wavelengthUm, nullptr);
 
-    const auto kx = diagonalEntries(stack.Kx);
-    const auto ky = diagonalEntries(stack.Ky);
+    const auto& kx = stack.Kx.values();
+    const auto& ky = stack.Ky.values();
     const auto harmonicCount = static_cast<std::size_t>(stack.totalHarmonics);
     const SpatialPhaseCache phaseCache =
         buildSpatialPhaseCache(request, kx, ky, s.wavelengthUm);

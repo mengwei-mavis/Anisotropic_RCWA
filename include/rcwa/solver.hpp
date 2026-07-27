@@ -22,6 +22,7 @@ struct SolverState {
     bool harmonicCountMode{true};
     LatticeTruncation truncation{LatticeTruncation::Circular};
     Polarization pol{Polarization::TE};
+    StackingAlgorithm stackingAlgorithm{StackingAlgorithm::ScatteringMatrix};
     FourierConvergenceOptions fourierOptions{};
     Material superstrate{Material::air()};
     Material substrate{Material::air()};
@@ -168,6 +169,8 @@ public:
         int orderY,
         LatticeTruncation truncation = LatticeTruncation::Circular);
     void setPolarization(Polarization pol);
+    void setStackingAlgorithm(StackingAlgorithm algorithm);
+    [[nodiscard]] StackingAlgorithm stackingAlgorithm() const noexcept;
     void setFourierConvergenceOptions(FourierConvergenceOptions options);
     [[nodiscard]] const FourierConvergenceOptions& fourierConvergenceOptions() const;
 
@@ -247,6 +250,13 @@ public:
         int workers) const;
     [[nodiscard]] SParameterResult solveSParameters() const;
     [[nodiscard]] SParameterResult solveSParametersAnalyticContinuationAtGamma() const;
+    [[nodiscard]] SpectrumResult findAbsorptivityPeak(
+        Real wavelengthMinUm,
+        Real wavelengthMaxUm,
+        Polarization polarization,
+        int gridPoints = 17,
+        int refinements = 3,
+        int workers = 1) const;
     [[nodiscard]] ZeroOrderAmplitudeResult solveZeroOrderAmplitudes() const;
     [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
         const std::vector<Real>& wavelengthsUm) const;

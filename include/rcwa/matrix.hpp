@@ -41,10 +41,48 @@ public:
                                std::size_t nc) const;
     void setBlock(std::size_t r, std::size_t c, const Matrix& src);
 
+    // Internal workspace helpers. resizeForOverwrite retains allocation and
+    // deliberately preserves existing entries when the element count is
+    // unchanged; callers must overwrite the complete logical matrix.
+    void reset(std::size_t rows, std::size_t cols, Complex fill = {});
+    void resizeForOverwrite(std::size_t rows, std::size_t cols);
+
 private:
     std::size_t mRows{};
     std::size_t mCols{};
     std::vector<Complex> mData{};
+};
+
+// Exact O(N) storage for diagonal Fourier-space operators such as Kx, Ky,
+// and modal propagation factors.  RCWA convolution, modal, and scattering
+// matrices remain dense; materializing this operator is therefore explicit.
+class DiagonalOperator {
+public:
+    DiagonalOperator() = default;
+    explicit DiagonalOperator(std::vector<Complex> values);
+
+    // Compatibility boundary for legacy dense APIs.  No tolerance is used:
+    // a matrix presented as an exact diagonal operator must have identically
+    // zero off-diagonal entries.
+    [[nodiscard]] static DiagonalOperator fromDense(const Matrix& matrix);
+
+    [[nodiscard]] std::size_t size() const noexcept { return mValues.size(); }
+    [[nodiscard]] std::size_t rows() const noexcept { return size(); }
+    [[nodiscard]] std::size_t cols() const noexcept { return size(); }
+    [[nodiscard]] bool empty() const noexcept { return mValues.empty(); }
+    [[nodiscard]] const std::vector<Complex>& values() const noexcept {
+        return mValues;
+    }
+    [[nodiscard]] const Complex& operator[](std::size_t index) const {
+        return mValues[index];
+    }
+    [[nodiscard]] Complex operator()(std::size_t row, std::size_t column) const {
+        return row == column ? mValues[row] : Complex{};
+    }
+    [[nodiscard]] Matrix toDense() const;
+
+private:
+    std::vector<Complex> mValues{};
 };
 
 [[nodiscard]] Matrix add(const Matrix& a, const Matrix& b);
@@ -52,6 +90,18 @@ private:
 [[nodiscard]] Matrix negate(const Matrix& a);
 [[nodiscard]] Matrix scale(Complex s, const Matrix& a);
 [[nodiscard]] Matrix multiply(const Matrix& a, const Matrix& b);
+[[nodiscard]] Matrix multiply(const DiagonalOperator& a, const Matrix& b);
+[[nodiscard]] Matrix multiply(const Matrix& a, const DiagonalOperator& b);
+[[nodiscard]] Matrix leftScaleRows(
+    const std::vector<Complex>& diagonal,
+    const Matrix& matrix);
+[[nodiscard]] Matrix rightScaleColumns(
+    const Matrix& matrix,
+    const std::vector<Complex>& diagonal);
+void multiplyAccumulate(Matrix& target,
+                        const Matrix& a,
+                        const Matrix& b,
+                        Complex alpha = {1.0, 0.0});
 [[nodiscard]] Matrix multiplyColumnBlock(const Matrix& a,
                                            std::size_t columnOffset,
                                            std::size_t columnCount,
@@ -72,6 +122,7 @@ struct Eigensystem {
 [[nodiscard]] Eigensystem eig(const Matrix& A);
 
 [[nodiscard]] Real maxAbs(const Matrix& a);
+[[nodiscard]] Real maxAbs(const DiagonalOperator& a);
 
 [[nodiscard]] inline Matrix operator+(const Matrix& a, const Matrix& b) {
     return add(a, b);

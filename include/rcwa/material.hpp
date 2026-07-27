@@ -40,6 +40,20 @@ struct Tensor3 {
     }
 };
 
+struct MaterialPassivityResult {
+    Real epsilonMinimumLossEigenvalue{};
+    Real muMinimumLossEigenvalue{};
+    Real tolerance{};
+    bool passive{};
+};
+
+// For the project-wide exp(-i*omega*t) convention, a local material without
+// magnetoelectric coupling is passive when the Hermitian loss operators
+// (epsilon-epsilon^H)/(2i) and (mu-mu^H)/(2i) are positive semidefinite.
+[[nodiscard]] MaterialPassivityResult materialPassivity(
+    const Tensor3& epsilon,
+    const Tensor3& mu);
+
 inline bool tensorIsScalar(const Tensor3& tensor,
                              Complex* value = nullptr,
                              Real tol =
@@ -95,6 +109,7 @@ public:
     [[nodiscard]] std::pair<Tensor3, Tensor3> tensors(Real wavelengthUm = 1.0) const;
     [[nodiscard]] Tensor3 epsilonTensor(Real wavelengthUm = 1.0) const;
     [[nodiscard]] Tensor3 muTensor(Real wavelengthUm = 1.0) const;
+    [[nodiscard]] MaterialPassivityResult passivity(Real wavelengthUm = 1.0) const;
     [[nodiscard]] Complex refractiveIndex(Real wavelengthUm = 1.0) const;
     [[nodiscard]] bool isDispersive() const noexcept {
         return static_cast<bool>(mDispersion) || static_cast<bool>(mTensorDispersion);

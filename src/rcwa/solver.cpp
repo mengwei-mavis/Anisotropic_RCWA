@@ -1,7 +1,9 @@
 #include "rcwa/solver.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -96,7 +98,7 @@ SParameterResult makeSParameterResult(
     PreparedStack stack,
     Real thetaDeg,
     Real phiDeg) {
-    SMatrix smatrix = computeStackSmatrix(stack.media);
+    SMatrix smatrix = computeStackSmatrix(stack.media, state.stackingAlgorithm);
     SParameterResult result;
     result.S11 = std::move(smatrix.S11);
     result.S12 = std::move(smatrix.S12);
@@ -109,6 +111,10 @@ SParameterResult makeSParameterResult(
     result.phiDeg = phiDeg;
     result.N = stack.totalHarmonics;
     return result;
+}
+
+Real absorptivity(const SpectrumResult& result) {
+    return Real{1.0} - result.rTotal - result.tTotal;
 }
 
 } // namespace
@@ -220,6 +226,20 @@ void RcwaSolver::setPolarization(Polarization pol) {
     mState.pol = pol;
 }
 
+void RcwaSolver::setStackingAlgorithm(StackingAlgorithm algorithm) {
+    switch (algorithm) {
+    case StackingAlgorithm::ScatteringMatrix:
+    case StackingAlgorithm::EnhancedTransmittanceMatrix:
+        mState.stackingAlgorithm = algorithm;
+        return;
+    }
+    throw std::invalid_argument("unsupported RCWA stacking algorithm");
+}
+
+StackingAlgorithm RcwaSolver::stackingAlgorithm() const noexcept {
+    return mState.stackingAlgorithm;
+}
+
 void RcwaSolver::setFourierConvergenceOptions(FourierConvergenceOptions options) {
     validateFourierConvergenceOptions(options);
     SolverState& s = mState;
@@ -304,7 +324,8 @@ SpectrumResult RcwaSolver::solveSpectrumOnly() const {
         stack.media,
         stack.totalHarmonics,
         stack.centerIdx,
-        {s.pol});
+        {s.pol},
+        s.stackingAlgorithm);
     return makeSpectrumResult(
         stack,
         std::move(results.front()),
@@ -324,7 +345,8 @@ std::vector<SpectrumResult> RcwaSolver::solveSpectrumOnlyForPolarizations(
         stack.media,
         stack.totalHarmonics,
         stack.centerIdx,
-        polarizations);
+        polarizations,
+        s.stackingAlgorithm);
 
     std::vector<SpectrumResult> results;
     results.reserve(polarizations.size());
@@ -361,12 +383,91 @@ SParameterResult RcwaSolver::solveSParametersAnalyticContinuationAtGamma() const
         Real{0});
 }
 
+SpectrumResult RcwaSolver::findAbsorptivityPeak(
+    Real wavelengthMinUm,
+    Real wavelengthMaxUm,
+    Polarization polarization,
+    int gridPoints,
+    int refinements,
+    int workers) const {
+    if (!std::isfinite(wavelengthMinUm) || !std::isfinite(wavelengthMaxUm) ||
+        wavelengthMinUm <= Real{0.0} || wavelengthMaxUm <= wavelengthMinUm) {
+        throw std::invalid_argument(
+            "absorptivity peak wavelength bracket must be finite, positive, and increasing");
+    }
+    if (polarization != Polarization::TE && polarization != Polarization::TM) {
+        throw std::invalid_argument(
+            "absorptivity peak search requires TE or TM polarization");
+    }
+    if (gridPoints < 5 || gridPoints > 1001) {
+        throw std::invalid_argument(
+            "absorptivity peak grid points must lie in [5, 1001]");
+    }
+    if (refinements < 1 || refinements > 10) {
+        throw std::invalid_argument(
+            "absorptivity peak refinements must lie in [1, 10]");
+    }
+
+    Real lower = wavelengthMinUm;
+    Real upper = wavelengthMaxUm;
+    std::vector<Real> wavelengths;
+    std::vector<SpectrumResult> spectra;
+    std::size_t peakIndex{};
+    for (int refinement = 0; refinement < refinements; ++refinement) {
+        wavelengths.resize(static_cast<std::size_t>(gridPoints));
+        const Real step = (upper - lower) / static_cast<Real>(gridPoints - 1);
+        for (int point = 0; point < gridPoints; ++point) {
+            wavelengths[static_cast<std::size_t>(point)] =
+                lower + static_cast<Real>(point) * step;
+        }
+        spectra = solveSpectrumBatchOnly(
+            wavelengths,
+            std::vector<Polarization>{polarization},
+            workers);
+        peakIndex = 0;
+        Real peakValue = -std::numeric_limits<Real>::infinity();
+        for (std::size_t index = 0; index < spectra.size(); ++index) {
+            const Real value = absorptivity(spectra[index]);
+            if (value > peakValue) {
+                peakValue = value;
+                peakIndex = index;
+            }
+        }
+        if (peakIndex == 0 || peakIndex + 1 == spectra.size()) {
+            throw std::runtime_error(
+                "absorptivity maximum lies on the wavelength bracket boundary");
+        }
+        lower = wavelengths[peakIndex - 1];
+        upper = wavelengths[peakIndex + 1];
+    }
+
+    const Real yMinus = absorptivity(spectra[peakIndex - 1]);
+    const Real yZero = absorptivity(spectra[peakIndex]);
+    const Real yPlus = absorptivity(spectra[peakIndex + 1]);
+    const Real denominator = yMinus - Real{2.0} * yZero + yPlus;
+    Real offset{};
+    if (denominator != Real{0.0}) {
+        offset = Real{0.5} * (yMinus - yPlus) / denominator;
+        offset = std::clamp(offset, Real{-1.0}, Real{1.0});
+    }
+    const Real step = wavelengths[1] - wavelengths[0];
+    const Real peakWavelength = wavelengths[peakIndex] + offset * step;
+    RcwaSolver peakSolver = *this;
+    peakSolver.setWavelength(peakWavelength);
+    peakSolver.setPolarization(polarization);
+    return peakSolver.solveSpectrumOnly();
+}
+
 ZeroOrderAmplitudeResult RcwaSolver::solveZeroOrderAmplitudes() const {
     const SolverState& s = mState;
     PreparedStack stack = prepareStackFromState(s);
     return makeZeroOrderAmplitudeResult(
         stack,
-        computeZeroOrderAmplitudes(stack.media, stack.totalHarmonics, stack.centerIdx),
+        computeZeroOrderAmplitudes(
+            stack.media,
+            stack.totalHarmonics,
+            stack.centerIdx,
+            s.stackingAlgorithm),
         s.wavelengthUm,
         s.thetaDeg,
         s.phiDeg);
@@ -391,7 +492,8 @@ std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchO
                 computeZeroOrderAmplitudes(
                     stack.media,
                     stack.totalHarmonics,
-                    stack.centerIdx),
+                    stack.centerIdx,
+                    s.stackingAlgorithm),
                 wavelengthUm,
                 s.thetaDeg,
                 s.phiDeg);
@@ -400,13 +502,22 @@ std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchO
 
 DirectionalThermalChannelResult RcwaSolver::solveDirectionalThermalChannels() const {
     const SolverState& s = mState;
-    PreparedStack stack = prepareStackFromState(s);
+    const StackBuilder builder = makeStackBuilder(s);
+    builder.validateThermalPassivity(
+        s.wavelengthUm, s.superstrate, s.substrate);
+    PreparedStack stack = prepareStackFromState(
+        s,
+        builder,
+        s.wavelengthUm,
+        s.thetaDeg,
+        s.phiDeg);
     TopDirectionalThermalChannels channel =
         computeStackTotalsAndTopDirectionalThermalChannels(
             stack.media,
             stack.totalHarmonics,
             stack.centerIdx,
-            {}).thermal;
+            {},
+            s.stackingAlgorithm).thermal;
     return makeDirectionalThermalChannelResult(
         channel,
         stack,
@@ -426,6 +537,11 @@ RcwaSolver::solveDirectionalThermalChannelsBatchOnly(
     const std::vector<Real>& wavelengthsUm,
     int workers) const {
     const SolverState& s = mState;
+    const StackBuilder passivityBuilder = makeStackBuilder(s);
+    for (const Real wavelengthUm : wavelengthsUm) {
+        passivityBuilder.validateThermalPassivity(
+            wavelengthUm, s.superstrate, s.substrate);
+    }
     return runPreparedWavelengthBatch<DirectionalThermalChannelResult>(
         s,
         wavelengthsUm,
@@ -436,7 +552,8 @@ RcwaSolver::solveDirectionalThermalChannelsBatchOnly(
                     stack.media,
                     stack.totalHarmonics,
                     stack.centerIdx,
-                    {}).thermal;
+                    {},
+                    s.stackingAlgorithm).thermal;
             return makeDirectionalThermalChannelResult(
                 channel,
                 stack,

@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -583,8 +584,8 @@ std::optional<UniformTensorPair> exactUniformTensors(
 }
 
 LayerModes modesForMaterial(const Material& mat,
-                              const Matrix& Kx,
-                              const Matrix& Ky,
+                              const DiagonalOperator& Kx,
+                              const DiagonalOperator& Ky,
                               int totalHarmonics,
                               Real thicknessUm,
                               Real wavelengthUm) {
@@ -603,8 +604,8 @@ LayerModes modesForMaterial(const Material& mat,
 }
 
 LayerModes computeUniformLayerModes(const UniformLayer& layer,
-                                       const Matrix& Kx,
-                                       const Matrix& Ky,
+                                       const DiagonalOperator& Kx,
+                                       const DiagonalOperator& Ky,
                                        int totalHarmonics,
                                        Real wavelengthUm) {
     validateThickness(layer.thicknessUm, "uniform layer");
@@ -613,8 +614,8 @@ LayerModes computeUniformLayerModes(const UniformLayer& layer,
 }
 
 LayerModes computeGratingLayerModes(const GratingLayer& layer,
-                                       const Matrix& Kx,
-                                       const Matrix& Ky,
+                                       const DiagonalOperator& Kx,
+                                       const DiagonalOperator& Ky,
                                        const HarmonicBasis& basis,
                                        Real wavelengthUm) {
     if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
@@ -644,8 +645,8 @@ LayerModes computeGratingLayerModes(const GratingLayer& layer,
 }
 
 LayerModes computePeriodicLayerModes(const PeriodicLayer2D& layer,
-                                        const Matrix& Kx,
-                                        const Matrix& Ky,
+                                        const DiagonalOperator& Kx,
+                                        const DiagonalOperator& Ky,
                                         const HarmonicBasis& basis,
                                         Real wavelengthUm) {
     if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
@@ -664,8 +665,8 @@ LayerModes computePeriodicLayerModes(const PeriodicLayer2D& layer,
 }
 
 LayerModes computePatternedLayerModes(const PatternedLayer2D& layer,
-                                         const Matrix& Kx,
-                                         const Matrix& Ky,
+                                         const DiagonalOperator& Kx,
+                                         const DiagonalOperator& Ky,
                                          const HarmonicBasis& basis,
                                          Real wavelengthUm) {
     if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
@@ -931,8 +932,8 @@ std::shared_ptr<const TensorFourierMatrices> periodicTensorCacheForLayer(
 }
 
 LayerModes computePrecomputedPeriodicLayerModes(const PrecomputedPeriodicLayer2D& layer,
-                                                    const Matrix& Kx,
-                                                    const Matrix& Ky,
+                                                    const DiagonalOperator& Kx,
+                                                    const DiagonalOperator& Ky,
                                                     Real wavelengthUm) {
     validatePrecomputedPeriodicLayer2d(layer);
     if (const auto uniform = exactUniformTensors(layer)) {
@@ -948,8 +949,8 @@ LayerModes computePrecomputedPeriodicLayerModes(const PrecomputedPeriodicLayer2D
 }
 
 struct LayerModeContext {
-    const Matrix& Kx;
-    const Matrix& Ky;
+    const DiagonalOperator& Kx;
+    const DiagonalOperator& Ky;
     const HarmonicBasis& basis;
     Real wavelengthUm{};
     const TensorFourierMatrices* cachedTensors{};
@@ -1048,8 +1049,8 @@ LayerModes computeLayerModes(const PrecomputedPeriodicLayer2DPtr& layer,
 }
 
 LayerModes computeLayerModes(const LayerSpec& spec,
-                               const Matrix& Kx,
-                               const Matrix& Ky,
+                               const DiagonalOperator& Kx,
+                               const DiagonalOperator& Ky,
                                const HarmonicBasis& basis,
                                Real wavelengthUm,
                                const TensorFourierMatrices* cachedTensors) {
@@ -1059,6 +1060,21 @@ LayerModes computeLayerModes(const LayerSpec& spec,
             return computeLayerModes(layer, context);
         },
         spec);
+}
+
+LayerModes computeLayerModes(const LayerSpec& spec,
+                               const Matrix& Kx,
+                               const Matrix& Ky,
+                               const HarmonicBasis& basis,
+                               Real wavelengthUm,
+                               const TensorFourierMatrices* cachedTensors) {
+    return computeLayerModes(
+        spec,
+        DiagonalOperator::fromDense(Kx),
+        DiagonalOperator::fromDense(Ky),
+        basis,
+        wavelengthUm,
+        cachedTensors);
 }
 
 std::vector<Real> finiteLayerThicknesses(const std::vector<LayerSpec>& layers) {
@@ -1162,6 +1178,106 @@ bool layerHasDispersiveMaterial(const PatternedLayer2D& layer) {
 
 bool layerHasDispersiveMaterial(const PrecomputedPeriodicLayer2DPtr&) {
     return false;
+}
+
+bool tensorsEqual(const std::pair<Tensor3, Tensor3>& left,
+                  const std::pair<Tensor3, Tensor3>& right) {
+    return left.first.v == right.first.v && left.second.v == right.second.v;
+}
+
+void validatePassiveMaterial(
+    const Material& material,
+    Real wavelengthUm,
+    const char* location,
+    std::vector<std::pair<Tensor3, Tensor3>>& checkedTensors) {
+    const auto tensors = material.tensors(wavelengthUm);
+    if (std::any_of(
+            checkedTensors.begin(),
+            checkedTensors.end(),
+            [&](const auto& checked) { return tensorsEqual(checked, tensors); })) {
+        return;
+    }
+    checkedTensors.push_back(tensors);
+    const MaterialPassivityResult result = materialPassivity(
+        tensors.first,
+        tensors.second);
+    if (result.passive) {
+        return;
+    }
+
+    std::ostringstream message;
+    message.precision(8);
+    message << "directional thermal channels require a passive local stack with "
+               "positive-semidefinite loss operators under the exp(-i*omega*t) "
+               "convention; material '"
+            << material.name() << "' in " << location
+            << " has minimum epsilon/mu loss-operator eigenvalues "
+            << result.epsilonMinimumLossEigenvalue << " and "
+            << result.muMinimumLossEigenvalue << " (tolerance "
+            << result.tolerance << "). Use the ordinary spectrum/S-parameter APIs "
+               "for active media; their scattering deficits are not thermodynamic "
+               "emissivities.";
+    throw std::invalid_argument(message.str());
+}
+
+void validatePassiveLayer(
+    const UniformLayer& layer,
+    Real wavelengthUm,
+    std::vector<std::pair<Tensor3, Tensor3>>& checkedTensors) {
+    validatePassiveMaterial(
+        layer.material, wavelengthUm, "uniform layer", checkedTensors);
+}
+
+void validatePassiveLayer(
+    const GratingLayer& layer,
+    Real wavelengthUm,
+    std::vector<std::pair<Tensor3, Tensor3>>& checkedTensors) {
+    validatePassiveMaterial(
+        layer.materialRidge, wavelengthUm, "grating ridge", checkedTensors);
+    validatePassiveMaterial(
+        layer.materialGroove, wavelengthUm, "grating groove", checkedTensors);
+}
+
+void validatePassiveLayer(
+    const PeriodicLayer2D& layer,
+    Real wavelengthUm,
+    std::vector<std::pair<Tensor3, Tensor3>>& checkedTensors) {
+    for (const Material& material : layer.cells) {
+        validatePassiveMaterial(
+            material, wavelengthUm, "sampled 2D layer", checkedTensors);
+    }
+}
+
+void validatePassiveLayer(
+    const PatternedLayer2D& layer,
+    Real wavelengthUm,
+    std::vector<std::pair<Tensor3, Tensor3>>& checkedTensors) {
+    validatePassiveMaterial(
+        layer.background, wavelengthUm, "patterned-layer background", checkedTensors);
+    for (const PatternRegion& region : layer.regions) {
+        validatePassiveMaterial(
+            region.material, wavelengthUm, "patterned-layer region", checkedTensors);
+    }
+}
+
+void validatePassiveLayer(
+    const PrecomputedPeriodicLayer2DPtr& layer,
+    Real wavelengthUm,
+    std::vector<std::pair<Tensor3, Tensor3>>& checkedTensors) {
+    if (!layer) {
+        throw std::invalid_argument(
+            "precomputed 2D periodic layer pointer must not be null");
+    }
+    if (layer->sourceMaterials.empty()) {
+        throw std::invalid_argument(
+            "directional thermal channels cannot establish passivity for an opaque "
+            "PrecomputedPeriodicLayer2D without sourceMaterials; use "
+            "precomputePatternedLayer2d or a material-based layer");
+    }
+    for (const Material& material : layer->sourceMaterials) {
+        validatePassiveMaterial(
+            material, wavelengthUm, "precomputed 2D layer", checkedTensors);
+    }
 }
 
 bool hasCacheEntries(const PeriodicTensorCache& cache) {
@@ -1278,6 +1394,27 @@ bool StackBuilder::hasDispersiveMaterials() const noexcept {
     return mHasDispersiveMaterials;
 }
 
+void StackBuilder::validateThermalPassivity(
+    Real wavelengthUm,
+    const Material& superstrate,
+    const Material& substrate) const {
+    requirePositive(wavelengthUm, "thermal-channel wavelength");
+    std::vector<std::pair<Tensor3, Tensor3>> checkedTensors;
+    checkedTensors.reserve(mLayers.size() + 2);
+    validatePassiveMaterial(
+        superstrate, wavelengthUm, "superstrate", checkedTensors);
+    validatePassiveMaterial(
+        substrate, wavelengthUm, "substrate", checkedTensors);
+    for (const LayerSpec& layer : mLayers) {
+        std::visit(
+            [&](const auto& concreteLayer) {
+                validatePassiveLayer(
+                    concreteLayer, wavelengthUm, checkedTensors);
+            },
+            layer);
+    }
+}
+
 PeriodicTensorCache StackBuilder::makePeriodicTensorCache(Real wavelengthUm) const {
     return makePeriodicTensorCache(wavelengthUm, nullptr);
 }
@@ -1329,7 +1466,8 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
                                     const Material& superstrate,
                                     const Material& substrate,
                                     const PeriodicTensorCache* periodicCache,
-                                    bool analyticContinuationAtGamma) const {
+                                    bool analyticContinuationAtGamma,
+                                    const PreparedStack* xMirrorSource) const {
     requirePositive(wavelengthUm, "wavelength");
     requireFinite(thetaDeg, "theta_deg");
     requireFinite(phiDeg, "phi_deg");
@@ -1377,8 +1515,14 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
     out.totalHarmonics = mGeometry.totalHarmonics;
     out.centerIdx = mGeometry.centerIdx;
     out.lattice = mGeometry.lattice;
-    out.Kx = makeKxMatrix(kx0, wavelengthUm / mGeometry.lattice.periodXUm, mGeometry.basis);
-    out.Ky = makeKyMatrix(ky0, wavelengthUm / mGeometry.lattice.periodYUm, mGeometry.basis);
+    out.Kx = makeKxOperator(
+        kx0,
+        wavelengthUm / mGeometry.lattice.periodXUm,
+        mGeometry.basis);
+    out.Ky = makeKyOperator(
+        ky0,
+        wavelengthUm / mGeometry.lattice.periodYUm,
+        mGeometry.basis);
     out.media.reserve(mLayers.size() + 2);
     out.media.push_back(modesForMaterial(
         superstrate, out.Kx, out.Ky, mGeometry.totalHarmonics, 0.0, wavelengthUm));
@@ -1387,8 +1531,26 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
         const TensorFourierMatrices* cachedTensors = periodicCache == nullptr
             ? nullptr
             : periodicCache->at(layerIndex).get();
-        LayerModes modes = computeLayerModes(
-            spec, out.Kx, out.Ky, mGeometry.basis, wavelengthUm, cachedTensors);
+        std::optional<LayerModes> mirrored;
+        if (cachedTensors != nullptr && xMirrorSource != nullptr &&
+            xMirrorSource->media.size() == mLayers.size() + 2) {
+            mirrored = tryMakeXMirroredPeriodicModes(
+                xMirrorSource->media[layerIndex + 1],
+                *cachedTensors,
+                xMirrorSource->Kx,
+                xMirrorSource->Ky,
+                out.Kx,
+                out.Ky);
+        }
+        LayerModes modes = mirrored
+            ? std::move(*mirrored)
+            : computeLayerModes(
+                spec,
+                out.Kx,
+                out.Ky,
+                mGeometry.basis,
+                wavelengthUm,
+                cachedTensors);
         out.media.push_back(std::move(modes));
     }
     out.media.push_back(modesForMaterial(
@@ -1639,14 +1801,7 @@ StackAmplitudes solveStackAmplitudes(const PreparedStack& stack, Polarization po
 }
 
 std::vector<Complex> diagonalEntries(const Matrix& m) {
-    const std::size_t n = std::min(m.rows(), m.cols());
-    std::vector<Complex> out(n);
-    const auto& data = m.data();
-    const std::size_t cols = m.cols();
-    for (std::size_t i = 0; i < n; ++i) {
-        out[i] = data[i * cols + i];
-    }
-    return out;
+    return DiagonalOperator::fromDense(m).values();
 }
 
 SpectrumResult makeSpectrumResult(const PreparedStack& stack,

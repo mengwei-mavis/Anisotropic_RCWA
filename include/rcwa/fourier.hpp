@@ -37,6 +37,17 @@ enum class FourierFormulation {
     Kottke,
 };
 
+// Applicability of Li's Cartesian tensor factorization to discontinuous
+// anisotropic material interfaces.  CoordinateAligned means every relevant
+// facet is parallel to x=const or y=const; curved/oblique interfaces require a
+// convergence study and are not claimed to be finite-order strict equivalents.
+enum class TensorFactorizationApplicability {
+    Unknown,
+    NotApplicable,
+    CoordinateAligned,
+    CurvedOrOblique,
+};
+
 struct FourierConvergenceOptions {
     bool polarizationDecomposition{false};
     PolarizationBasis polarizationBasis{PolarizationBasis::VectorField};
@@ -153,6 +164,10 @@ struct TensorFourierMatrices {
         Complex commonScalarMu{};
         bool diagonalEpsilonBlocks{false};
         bool sequentialLiFactorization2d{false};
+        TensorFactorizationApplicability tensorFactorizationApplicability{
+            TensorFactorizationApplicability::Unknown};
+        bool factorizationUsesSampledGeometry{false};
+        bool requiresJointConvergence{false};
         FourierFormulation formulation{FourierFormulation::Default};
         bool lanczosSmoothingApplied{false};
         int formulationResolution{};
@@ -193,6 +208,18 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     Real periodXUm,
     Real periodYUm,
     const FourierConvergenceOptions& options
+);
+
+// Analytic y-normal counterpart used when a full-width PatternedLayer2D
+// rectangle is exactly a lamellar tensor grating.
+TensorFourierMatrices tensorFourierMatricesBinaryGratingY(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
+    const HarmonicBasis& basis,
+    Real centerOffsetFraction = 0.0
 );
 
 TensorFourierMatrices tensorFourierMatricesBinaryGrating2d(
@@ -248,9 +275,30 @@ TensorFourierMatrices tensorFourierMatricesFromIndexedSamples2d(
 Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, int N);
 Matrix makeKyMatrix(Real ky0Normalized, int N);
 
+DiagonalOperator makeKxOperator(Real kx0Normalized, Real gxNormalized, int N);
+DiagonalOperator makeKyOperator(Real ky0Normalized, int N);
+
 Matrix makeKxMatrix2d(Real kx0Normalized, Real gxNormalized, int Nx, int Ny);
 Matrix makeKyMatrix2d(Real ky0Normalized, Real gyNormalized, int Nx, int Ny);
+DiagonalOperator makeKxOperator2d(
+    Real kx0Normalized,
+    Real gxNormalized,
+    int Nx,
+    int Ny);
+DiagonalOperator makeKyOperator2d(
+    Real ky0Normalized,
+    Real gyNormalized,
+    int Nx,
+    int Ny);
 Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, const HarmonicBasis& basis);
 Matrix makeKyMatrix(Real ky0Normalized, Real gyNormalized, const HarmonicBasis& basis);
+DiagonalOperator makeKxOperator(
+    Real kx0Normalized,
+    Real gxNormalized,
+    const HarmonicBasis& basis);
+DiagonalOperator makeKyOperator(
+    Real ky0Normalized,
+    Real gyNormalized,
+    const HarmonicBasis& basis);
 
 } // namespace rcwa

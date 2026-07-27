@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import unittest
@@ -7,7 +8,9 @@ import unittest
 import numpy as np
 
 
-sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve()))
+extension_dir = pathlib.Path(sys.argv[1]).resolve()
+os.environ["RCWA_EXTENSION_DIR"] = str(extension_dir)
+sys.path.insert(0, str(extension_dir))
 sys.path.insert(0, str(pathlib.Path(sys.argv[2]).resolve()))
 import asyrcwa as rcwa  # noqa: E402
 from asyrcwa.spectrum import (  # noqa: E402
@@ -89,6 +92,68 @@ class PythonBindingValidationTests(unittest.TestCase):
                     rtol=0.0,
                     atol=2.0e-12,
                 )
+
+    def test_compiled_peak_search_interface(self) -> None:
+        simulation = rcwa.NewMultilayer()
+        simulation.SetMaterial("Air", 1.0 + 0.0j)
+        simulation.SetMaterial("Film", complex(2.0, 0.15) ** 2)
+        simulation.SetSuperstrate("Air")
+        simulation.SetSubstrate("Air")
+        simulation.AddLayer("film", 0.25, "Film")
+
+        peak = simulation.FindAbsorptivityPeak(
+            (0.8, 1.2),
+            "TE",
+            Theta=0.0,
+            Phi=0.0,
+            GridPoints=9,
+            Refinements=3,
+            Workers=1,
+        )
+        self.assertGreater(peak["wavelength_um"], 0.8)
+        self.assertLess(peak["wavelength_um"], 1.2)
+        self.assertGreater(peak["A"], 0.0)
+
+    def test_stacking_algorithm_frontend_selects_enhanced_t_matrix(self) -> None:
+        simulation = rcwa.NewGrating(
+            Lattice=1.0,
+            Orders=(2, 0),
+            LatticeTruncation="Parallelogramic",
+        )
+        simulation.SetMaterial("Air", 1.0 + 0.0j)
+        simulation.SetMaterial("Ridge", 4.0 + 0.02j)
+        simulation.SetSuperstrate("Air")
+        simulation.SetSubstrate("Air")
+        simulation.AddGratingLayer(
+            "grating",
+            0.4,
+            "Ridge",
+            "Air",
+            0.47,
+        )
+
+        self.assertEqual(simulation.GetStackingAlgorithm(), "SMatrix")
+        scattering = simulation.GetSpectrum(
+            np.asarray([0.91]),
+            Polarizations=("TE", "TM"),
+            Workers=1,
+        )
+        simulation.SetStackingAlgorithm("EnhancedTMatrix")
+        self.assertEqual(simulation.GetStackingAlgorithm(), "EnhancedTMatrix")
+        enhanced = simulation.GetSpectrum(
+            np.asarray([0.91]),
+            Polarizations=("TE", "TM"),
+            Workers=1,
+        )
+        for field in ("R", "T", "A", "conservation"):
+            np.testing.assert_allclose(
+                enhanced[field],
+                scattering[field],
+                rtol=0.0,
+                atol=2.0e-11,
+            )
+        with self.assertRaisesRegex(ValueError, "SMatrix or EnhancedTMatrix"):
+            simulation.SetStackingAlgorithm("classic-transfer-matrix")
 
     def test_dedicated_structure_interfaces_share_the_calculation_api(self) -> None:
         simulations = {
@@ -183,6 +248,35 @@ class PythonBindingValidationTests(unittest.TestCase):
 
         legacy = rcwa.New(Lattice=1.0, Orders=(0, 0))
         self.assertEqual(legacy.GetStructureType(), "General")
+
+    def test_tensor_pattern_metadata_marks_curved_joint_convergence(self) -> None:
+        simulation = rcwa.Metasurface(
+            Lattice=(1.0, 1.0),
+            Orders=(1, 1),
+            LatticeTruncation="Parallelogramic",
+        )
+        tensor = np.asarray(
+            [
+                [2.25 + 0.01j, 0.05 + 0.02j, 0.0],
+                [0.05 - 0.02j, 2.56 + 0.01j, 0.0],
+                [0.0, 0.0, 2.89 + 0.01j],
+            ],
+            dtype=complex,
+        )
+        simulation.SetMaterial("Air", 1.0 + 0.0j)
+        simulation.SetMaterial("Tensor", tensor)
+        simulation.AddPatternedLayer("meta", 0.2, "Air")
+        simulation.SetRegionCircle("meta", "Tensor", (0.0, 0.0), 0.2)
+
+        metadata = simulation.GetLayerFourierMatrices(
+            "meta", 0.9
+        )["metadata"]
+        self.assertEqual(
+            metadata["tensor_factorization_applicability"],
+            "CurvedOrOblique",
+        )
+        self.assertTrue(metadata["factorization_uses_sampled_geometry"])
+        self.assertTrue(metadata["requires_joint_convergence"])
 
     def test_gamma_analytic_s_parameters_allow_complex_scaled_exterior(self) -> None:
         scale = 0.38 - 0.01j

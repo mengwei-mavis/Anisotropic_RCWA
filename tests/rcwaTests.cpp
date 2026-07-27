@@ -3,12 +3,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -128,7 +130,7 @@ void requireComplexMultisetClose(std::vector<rcwa::Complex> a,
 }
 
 std::pair<double, double> circularZeroOrderTotals(const rcwa::SParameterResult& s,
-                                                     bool leftHanded) {
+                                                      bool leftHanded) {
     using C = std::complex<double>;
     REQUIRE(s.N == 1);
     const C te = C{1.0 / std::sqrt(2.0), 0.0};
@@ -143,7 +145,205 @@ std::pair<double, double> circularZeroOrderTotals(const rcwa::SParameterResult& 
     };
 }
 
+struct DirectBerremanLayer {
+    rcwa::Tensor3 epsilon;
+    rcwa::Tensor3 mu;
+    double thicknessUm{};
+};
+
+struct DirectBerremanPower {
+    double reflectance{};
+    double transmittance{};
+};
+
+rcwa::Matrix isotropicPortState(double epsilon,
+                                rcwa::Complex kx,
+                                bool forward,
+                                rcwa::Polarization polarization) {
+    using namespace rcwa;
+    Complex gamma = std::sqrt(Complex{epsilon, 0.0} - kx * kx);
+    if (std::real(gamma) < 0.0 ||
+        (std::real(gamma) == 0.0 && std::imag(gamma) < 0.0)) {
+        gamma = -gamma;
+    }
+    if (!forward) {
+        gamma = -gamma;
+    }
+
+    Matrix state(4, 1);
+    if (polarization == Polarization::TE) {
+        state(1, 0) = {1.0, 0.0};
+        state(2, 0) = -gamma;
+    } else if (polarization == Polarization::TM) {
+        state(0, 0) = {1.0, 0.0};
+        state(3, 0) = epsilon / gamma;
+    } else {
+        throw std::invalid_argument("direct Berreman port state requires TE or TM");
+    }
+    return state;
+}
+
+double tangentialStateFlux(const rcwa::Matrix& state) {
+    if (state.rows() != 4 || state.cols() != 1) {
+        throw std::invalid_argument("Berreman flux state must be 4x1");
+    }
+    return std::real(
+        state(0, 0) * std::conj(state(3, 0)) -
+        state(1, 0) * std::conj(state(2, 0)));
+}
+
+rcwa::Matrix scaledState(const rcwa::Matrix& state, rcwa::Complex amplitude) {
+    return amplitude * state;
+}
+
+// Test-only global transfer reference. Production multilayers use the stable
+// local-interface S-matrix cascade. This deliberately different algebraic path
+// propagates psi=[Ex,Ey,Hx,Hy]^T through exp(i*k0*Delta*d), then solves the four
+// exterior boundary unknowns at once. It is suitable for these bounded test
+// stacks, but must not replace the production cascade for optically thick media.
+DirectBerremanPower directBerremanStackPower(
+    const std::vector<DirectBerremanLayer>& layers,
+    double wavelengthUm,
+    double thetaDeg,
+    double entryIndex,
+    double substrateIndex,
+    rcwa::Polarization incidentPolarization) {
+    using namespace rcwa;
+    const double theta = thetaDeg * pi / 180.0;
+    const Complex kx{entryIndex * std::sin(theta), 0.0};
+    const Complex ky{};
+    const Complex phaseScale{0.0, 2.0 * pi / wavelengthUm};
+
+    Matrix transfer = Matrix::identity(4);
+    for (const auto& layer : layers) {
+        const Eigensystem modes = eig(
+            berremanStateMatrix(layer.epsilon, layer.mu, kx, ky));
+        std::vector<Complex> phase(4);
+        for (std::size_t mode = 0; mode < phase.size(); ++mode) {
+            phase[mode] = std::exp(
+                phaseScale * layer.thicknessUm * modes.values[mode]);
+        }
+        const Matrix propagation =
+            rightScaleColumns(modes.vectors, phase) * inverse(modes.vectors);
+        transfer = propagation * transfer;
+    }
+
+    const Matrix incident = isotropicPortState(
+        entryIndex * entryIndex, kx, true, incidentPolarization);
+    const Matrix reflectedTe = isotropicPortState(
+        entryIndex * entryIndex, kx, false, Polarization::TE);
+    const Matrix reflectedTm = isotropicPortState(
+        entryIndex * entryIndex, kx, false, Polarization::TM);
+    const Matrix transmittedTe = isotropicPortState(
+        substrateIndex * substrateIndex, kx, true, Polarization::TE);
+    const Matrix transmittedTm = isotropicPortState(
+        substrateIndex * substrateIndex, kx, true, Polarization::TM);
+
+    const Matrix propagatedIncident = transfer * incident;
+    const Matrix propagatedReflectedTe = transfer * reflectedTe;
+    const Matrix propagatedReflectedTm = transfer * reflectedTm;
+    Matrix boundary(4, 4);
+    Matrix rhs(4, 1);
+    for (std::size_t row = 0; row < 4; ++row) {
+        boundary(row, 0) = propagatedReflectedTe(row, 0);
+        boundary(row, 1) = propagatedReflectedTm(row, 0);
+        boundary(row, 2) = -transmittedTe(row, 0);
+        boundary(row, 3) = -transmittedTm(row, 0);
+        rhs(row, 0) = -propagatedIncident(row, 0);
+    }
+    const Matrix amplitudes = solveLinear(boundary, rhs);
+
+    const Matrix reflected =
+        scaledState(reflectedTe, amplitudes(0, 0)) +
+        scaledState(reflectedTm, amplitudes(1, 0));
+    const Matrix transmitted =
+        scaledState(transmittedTe, amplitudes(2, 0)) +
+        scaledState(transmittedTm, amplitudes(3, 0));
+    const double incidentFlux = tangentialStateFlux(incident);
+    return {
+        -tangentialStateFlux(reflected) / incidentFlux,
+        tangentialStateFlux(transmitted) / incidentFlux,
+    };
+}
+
 } // namespace
+
+TEST_CASE("diagonal operators use structured storage and exact dense semantics") {
+    using namespace rcwa;
+
+    const std::vector<Complex> values{
+        {1.25, -0.5},
+        {-2.0, 0.25},
+        {0.75, 1.5},
+    };
+    const DiagonalOperator diagonal(values);
+
+    REQUIRE(diagonal.size() == values.size());
+    REQUIRE(diagonal.values().size() == values.size());
+    requireMatrixClose(diagonal.toDense(), Matrix::diagonal(values), 0.0);
+
+    Matrix matrix(3, 2);
+    matrix(0, 0) = {1.0, 2.0};
+    matrix(0, 1) = {-0.5, 0.25};
+    matrix(1, 0) = {3.0, -1.0};
+    matrix(1, 1) = {0.75, 0.5};
+    matrix(2, 0) = {-2.0, 0.0};
+    matrix(2, 1) = {1.5, -0.75};
+
+    requireMatrixClose(
+        multiply(diagonal, matrix),
+        diagonal.toDense() * matrix,
+        1e-14);
+
+    Matrix transposeShape(2, 3);
+    transposeShape(0, 0) = {1.0, 2.0};
+    transposeShape(0, 1) = {-0.5, 0.25};
+    transposeShape(0, 2) = {0.75, 0.5};
+    transposeShape(1, 0) = {3.0, -1.0};
+    transposeShape(1, 1) = {-2.0, 0.0};
+    transposeShape(1, 2) = {1.5, -0.75};
+    requireMatrixClose(
+        multiply(transposeShape, diagonal),
+        transposeShape * diagonal.toDense(),
+        1e-14);
+
+    Matrix invalid = Matrix::diagonal(values);
+    invalid(0, 2) = {1e-30, 0.0};
+    REQUIRE(throwsContaining(
+        [&] { (void)DiagonalOperator::fromDense(invalid); },
+        "strictly diagonal"));
+
+    const Tensor3 vacuum = Tensor3::isotropic({1.0, 0.0});
+    REQUIRE(throwsContaining(
+        [&] {
+            (void)computeUniformModes(
+                vacuum,
+                vacuum,
+                invalid,
+                Matrix::diagonal(values),
+                0.0,
+                1.0);
+        },
+        "strictly diagonal"));
+}
+
+TEST_CASE("prepared stacks retain transverse wavevectors in linear storage") {
+    using namespace rcwa;
+
+    static_assert(std::is_same_v<decltype(PreparedStack{}.Kx), DiagonalOperator>);
+    static_assert(std::is_same_v<decltype(PreparedStack{}.Ky), DiagonalOperator>);
+
+    const HarmonicBasis basis = makeHarmonicBasisOrders(
+        2,
+        1,
+        LatticeTruncation::Parallelogramic);
+    const DiagonalOperator kx = makeKxOperator(0.13, 0.7, basis);
+    const DiagonalOperator ky = makeKyOperator(-0.08, 0.9, basis);
+    REQUIRE(kx.size() == basis.size());
+    REQUIRE(ky.size() == basis.size());
+    REQUIRE(kx.values().capacity() >= kx.size());
+    REQUIRE(ky.values().capacity() >= ky.size());
+}
 
 TEST_CASE("third-party numerical backends are active") {
     using namespace rcwa;
@@ -567,6 +767,40 @@ TEST_CASE("matrix shape errors throw in release builds") {
         "non-finite"));
 }
 
+TEST_CASE("matrix workspaces and in-place GEMM preserve dense arithmetic") {
+    using namespace rcwa;
+
+    Matrix A(3, 2);
+    Matrix B(2, 3);
+    Matrix base(3, 3, Complex{0.2, -0.1});
+    for (std::size_t i = 0; i < A.size(); ++i) {
+        A.data()[i] = {0.15 * static_cast<Real>(i + 1), -0.03 * i};
+    }
+    for (std::size_t i = 0; i < B.size(); ++i) {
+        B.data()[i] = {-0.08 * static_cast<Real>(i + 1), 0.02 * i};
+    }
+    Matrix accumulated = base;
+    multiplyAccumulate(accumulated, A, B, {0.7, -0.2});
+    requireMatrixClose(
+        accumulated,
+        base + Complex{0.7, -0.2} * (A * B),
+        2e-13);
+
+    Matrix workspace(1, 9, Complex{3.0, 0.0});
+    const Complex* allocation = workspace.data().data();
+    workspace.resizeForOverwrite(3, 3);
+    REQUIRE(workspace.data().data() == allocation);
+    workspace.reset(3, 3, {0.4, 0.1});
+    REQUIRE(std::all_of(
+        workspace.data().begin(),
+        workspace.data().end(),
+        [](Complex value) { return value == Complex{0.4, 0.1}; }));
+
+    REQUIRE_THROWS_AS(
+        multiplyAccumulate(workspace, B, A),
+        std::invalid_argument);
+}
+
 TEST_CASE("conditioned linear solve rejects unstable Schur complements") {
     using namespace rcwa;
 
@@ -854,6 +1088,30 @@ TEST_CASE("uniform film agrees with Airy result") {
             1.0, 2.1, 1.52, 0.11, 0.633, 31.0, pol)).margin(1e-8));
         REQUIRE(ro.conservation == Catch::Approx(1.0).margin(1e-8));
     }
+}
+
+TEST_CASE("compiled absorptivity peak refinement returns an interior maximum") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.setWavelength(1.0);
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addUniformLayer(Material::fromIndex("lossy film", {2.0, 0.15}), 0.25);
+    const SpectrumResult peak = solver.findAbsorptivityPeak(
+        0.8, 1.2, Polarization::TE, 9, 3, 1);
+    REQUIRE(peak.wavelengthUm > 0.8);
+    REQUIRE(peak.wavelengthUm < 1.2);
+    const Real peakAbsorptivity = Real{1.0} - peak.rTotal - peak.tTotal;
+
+    RcwaSolver edge = solver;
+    edge.setWavelength(0.8);
+    const SpectrumResult left = edge.solveSpectrumOnly();
+    edge.setWavelength(1.2);
+    const SpectrumResult right = edge.solveSpectrumOnly();
+    REQUIRE(peakAbsorptivity >= Real{1.0} - left.rTotal - left.tTotal);
+    REQUIRE(peakAbsorptivity >= Real{1.0} - right.rTotal - right.tTotal);
 }
 
 TEST_CASE("RcwaSolver direct state preserves copy and move behavior") {
@@ -1499,7 +1757,7 @@ TEST_CASE("anisotropic uniform layers remain finite and conservative") {
     REQUIRE(rm.conservation == Catch::Approx(1.0).margin(1e-7));
 }
 
-TEST_CASE("uniform TMM uses the BerreMueller 4x4 state convention") {
+TEST_CASE("uniform TMM uses the canonical Berreman 4x4 state convention") {
     using namespace rcwa;
 
     Tensor3 eps = Tensor3::diagonal(
@@ -1513,9 +1771,9 @@ TEST_CASE("uniform TMM uses the BerreMueller 4x4 state convention") {
     const Tensor3 mu = Tensor3::isotropic({1.0, 0.0});
     const Complex kx{0.27, 0.0};
 
-    // BerreMueller/Pyllama uses psi=[Ex,Hy,Ey,-Hx]^T.  Transform this
-    // project's [Ex,Ey,Hx,Hy]^T matrix into that state and compare every
-    // element with the independent Berreman formula used by that project.
+    // Transform the project's [Ex,Ey,Hx,Hy]^T matrix into the canonical
+    // psi=[Ex,Hy,Ey,-Hx]^T state and compare every element with the explicit
+    // Maxwell-elimination formula below.
     const Matrix state = berremanStateMatrix(eps, mu, kx, {});
     constexpr std::array<std::size_t, 4> component{0, 3, 1, 2};
     constexpr std::array<Real, 4> sign{1.0, 1.0, 1.0, -1.0};
@@ -1595,7 +1853,7 @@ TEST_CASE("uniform TMM uses the BerreMueller 4x4 state convention") {
     }
 }
 
-TEST_CASE("uniform 4x4 TMM matches the BerreMueller anisotropic slab") {
+TEST_CASE("uniform 4x4 TMM matches the local direct Berreman stack reference") {
     using namespace rcwa;
 
     Tensor3 eps;
@@ -1615,22 +1873,42 @@ TEST_CASE("uniform 4x4 TMM matches the BerreMueller anisotropic slab") {
     solver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
     solver.setSuperstrate(Material::vacuum());
     solver.setSubstrate(Material::fromIndex("n=1.52", {1.52, 0.0}));
-    solver.addUniformLayer(Material::anisotropic("BerreMueller slab", eps), 0.173);
+    solver.addUniformLayer(Material::anisotropic("Berreman slab", eps), 0.173);
 
-    // Generated independently with D:\weyl-BerreMueller\BerreMueller using
-    // SlabModel and all three implementations (SM, eigenmode TM, and direct
-    // expm Berreman EM); the three agree to better than 1e-15.
+    const auto directTm = directBerremanStackPower(
+        {{eps, Tensor3::isotropic({1.0, 0.0}), 0.173}},
+        0.6328,
+        23.0,
+        1.0,
+        1.52,
+        Polarization::TM);
+    const auto directTe = directBerremanStackPower(
+        {{eps, Tensor3::isotropic({1.0, 0.0}), 0.173}},
+        0.6328,
+        23.0,
+        1.0,
+        1.52,
+        Polarization::TE);
+
     solver.setPolarization(Polarization::TM);
     const auto p = solver.solveSpectrumOnly();
-    REQUIRE(p.rTotal == Catch::Approx(0.034470574954951826).margin(3e-12));
-    REQUIRE(p.tTotal == Catch::Approx(0.929249773938293).margin(3e-12));
+    REQUIRE(p.rTotal == Catch::Approx(directTm.reflectance).margin(3e-12));
+    REQUIRE(p.tTotal == Catch::Approx(directTm.transmittance).margin(3e-12));
     REQUIRE(p.conservation == Catch::Approx(0.9637203488932448).margin(3e-12));
+    REQUIRE(directTm.reflectance ==
+            Catch::Approx(0.034470574954951826).margin(3e-12));
+    REQUIRE(directTm.transmittance ==
+            Catch::Approx(0.929249773938293).margin(3e-12));
 
     solver.setPolarization(Polarization::TE);
     const auto s = solver.solveSpectrumOnly();
-    REQUIRE(s.rTotal == Catch::Approx(0.057979359696230000).margin(3e-12));
-    REQUIRE(s.tTotal == Catch::Approx(0.913216551144567).margin(3e-12));
+    REQUIRE(s.rTotal == Catch::Approx(directTe.reflectance).margin(3e-12));
+    REQUIRE(s.tTotal == Catch::Approx(directTe.transmittance).margin(3e-12));
     REQUIRE(s.conservation == Catch::Approx(0.9711959108407970).margin(3e-12));
+    REQUIRE(directTe.reflectance ==
+            Catch::Approx(0.057979359696230000).margin(3e-12));
+    REQUIRE(directTe.transmittance ==
+            Catch::Approx(0.913216551144567).margin(3e-12));
 }
 
 TEST_CASE("all physically uniform layer specifications use the same TMM backend") {
@@ -1730,6 +2008,101 @@ TEST_CASE("all physically uniform layer specifications use the same TMM backend"
     REQUIRE(patterned.media[1].kind == LayerComputationKind::PatternedRcwa);
 }
 
+TEST_CASE("enhanced T-matrix is stable for the deep Moharam multilevel grating") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.setWavelength(1.0);
+    solver.setIncidence(10.0, 0.0);
+    solver.setHarmonicOrders(3, 0, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::fromIndex("n=2.04", {2.04, 0.0}));
+
+    // JOSA A 12, 1077-1086 (1995), Figs. 3-4: a 16-level asymmetric
+    // staircase represented by 15 binary layers at a total depth of 49 lambda.
+    for (int level = 1; level <= 15; ++level) {
+        GratingLayer layer;
+        layer.materialRidge = Material::fromIndex("ridge n=2.04", {2.04, 0.0});
+        layer.materialGroove = Material::vacuum();
+        layer.fillFactor = static_cast<Real>(level) / Real{16.0};
+        layer.periodUm = 1.0;
+        layer.periodYUm = 1.0;
+        layer.ridgeOffsetUm = -Real{0.5} * (Real{1.0} - layer.fillFactor);
+        layer.thicknessUm = Real{49.0} / Real{15.0};
+        solver.addGratingLayer(std::move(layer));
+    }
+
+    REQUIRE(solver.stackingAlgorithm() == StackingAlgorithm::ScatteringMatrix);
+    const auto scatteringSpectra = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    const SParameterResult scattering = solver.solveSParameters();
+    const ZeroOrderAmplitudeResult scatteringZero = solver.solveZeroOrderAmplitudes();
+
+    solver.setStackingAlgorithm(StackingAlgorithm::EnhancedTransmittanceMatrix);
+    REQUIRE(solver.stackingAlgorithm() ==
+            StackingAlgorithm::EnhancedTransmittanceMatrix);
+    const auto enhancedSpectra = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+    const SParameterResult enhanced = solver.solveSParameters();
+    const ZeroOrderAmplitudeResult enhancedZero = solver.solveZeroOrderAmplitudes();
+
+    REQUIRE(enhancedSpectra.size() == scatteringSpectra.size());
+    for (std::size_t i = 0; i < enhancedSpectra.size(); ++i) {
+        REQUIRE(std::isfinite(enhancedSpectra[i].rTotal));
+        REQUIRE(std::isfinite(enhancedSpectra[i].tTotal));
+        REQUIRE(enhancedSpectra[i].conservation == Catch::Approx(1.0).margin(2e-10));
+        REQUIRE(enhancedSpectra[i].rTotal ==
+                Catch::Approx(scatteringSpectra[i].rTotal).margin(2e-10));
+        REQUIRE(enhancedSpectra[i].tTotal ==
+                Catch::Approx(scatteringSpectra[i].tTotal).margin(2e-10));
+    }
+    requireMatrixClose(enhanced.S11, scattering.S11, 3e-10);
+    requireMatrixClose(enhanced.S12, scattering.S12, 3e-10);
+    requireMatrixClose(enhanced.S21, scattering.S21, 3e-10);
+    requireMatrixClose(enhanced.S22, scattering.S22, 3e-10);
+    requireMatrixClose(enhancedZero.R, scatteringZero.R, 3e-10);
+    requireMatrixClose(enhancedZero.T, scatteringZero.T, 3e-10);
+}
+
+TEST_CASE("enhanced T-matrix constructs both ports of a nonreciprocal stack") {
+    using namespace rcwa;
+
+    Tensor3 gyrotropic = Tensor3::diagonal(
+        {3.2, 0.02}, {3.4, 0.03}, {3.1, 0.01});
+    gyrotropic(0, 2) = {0.0, -0.18};
+    gyrotropic(2, 0) = {0.0, 0.18};
+
+    RcwaSolver solver;
+    solver.setWavelength(1.03);
+    solver.setIncidence(21.0, 13.0);
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::constant("lossy substrate", {2.1, 0.04}));
+    solver.addUniformLayer(Material::anisotropic("gyrotropic layer", gyrotropic), 0.37);
+    solver.addUniformLayer(Material::constant("lossy cap", {2.1, 0.04}), 0.19);
+
+    const SParameterResult scattering = solver.solveSParameters();
+    const DirectionalThermalChannelResult scatteringThermal =
+        solver.solveDirectionalThermalChannels();
+    solver.setStackingAlgorithm(StackingAlgorithm::EnhancedTransmittanceMatrix);
+    const SParameterResult enhanced = solver.solveSParameters();
+    const DirectionalThermalChannelResult enhancedThermal =
+        solver.solveDirectionalThermalChannels();
+
+    requireMatrixClose(enhanced.S11, scattering.S11, 3e-12);
+    requireMatrixClose(enhanced.S12, scattering.S12, 3e-12);
+    requireMatrixClose(enhanced.S21, scattering.S21, 3e-12);
+    requireMatrixClose(enhanced.S22, scattering.S22, 3e-12);
+    REQUIRE(enhancedThermal.teAbsorptivity ==
+            Catch::Approx(scatteringThermal.teAbsorptivity).margin(3e-12));
+    REQUIRE(enhancedThermal.tmAbsorptivity ==
+            Catch::Approx(scatteringThermal.tmAbsorptivity).margin(3e-12));
+    REQUIRE(enhancedThermal.teEmissivity ==
+            Catch::Approx(scatteringThermal.teEmissivity).margin(3e-12));
+    REQUIRE(enhancedThermal.tmEmissivity ==
+            Catch::Approx(scatteringThermal.tmEmissivity).margin(3e-12));
+}
+
 TEST_CASE("uniform TMM selects forward modes by decay or energy flow") {
     using namespace rcwa;
 
@@ -1792,8 +2165,8 @@ TEST_CASE("uniform anisotropic modes match periodic tensor route") {
 
     const Real wavelengthUm = 0.74;
     const auto basis = makeHarmonicBasisOrders(1, 1, LatticeTruncation::Parallelogramic);
-    const Matrix Kx = makeKxMatrix(0.18, wavelengthUm, basis);
-    const Matrix Ky = makeKyMatrix(-0.07, wavelengthUm, basis);
+    const DiagonalOperator Kx = makeKxOperator(0.18, wavelengthUm, basis);
+    const DiagonalOperator Ky = makeKyOperator(-0.07, wavelengthUm, basis);
 
     Tensor3 eps = Tensor3::diagonal({2.25, 0.01}, {2.56, 0.02}, {2.89, 0.015});
     eps(0, 1) = {0.04, 0.003};
@@ -1814,6 +2187,149 @@ TEST_CASE("uniform anisotropic modes match periodic tensor route") {
         computePeriodicModes(tensors, Kx, Ky, 0.19, wavelengthUm);
 
     requireComplexMultisetClose(uniformModes.gamma, periodicModes.gamma, 2e-9);
+
+    const Tensor3 vacuum = Tensor3::isotropic({1.0, 0.0});
+    const Tensor3 substrateEps = Tensor3::isotropic({2.13, 0.015});
+    const Tensor3 exteriorMu = Tensor3::isotropic({1.0, 0.0});
+    const LayerModes superstrate = computeUniformModes(
+        vacuum, exteriorMu, Kx, Ky, 0.0, wavelengthUm);
+    const LayerModes substrate = computeUniformModes(
+        substrateEps, exteriorMu, Kx, Ky, 0.0, wavelengthUm);
+    const std::vector<LayerModes> uniformMedia{
+        superstrate, uniformModes, substrate};
+    const std::vector<LayerModes> periodicMedia{
+        superstrate, periodicModes, substrate};
+
+    const SMatrix uniformS = computeStackSmatrix(uniformMedia);
+    const SMatrix periodicS = computeStackSmatrix(periodicMedia);
+    requireMatrixClose(uniformS.S11, periodicS.S11, 3e-8);
+    requireMatrixClose(uniformS.S12, periodicS.S12, 3e-8);
+    requireMatrixClose(uniformS.S21, periodicS.S21, 3e-8);
+    requireMatrixClose(uniformS.S22, periodicS.S22, 3e-8);
+
+    const std::vector<Polarization> polarizations{
+        Polarization::TE,
+        Polarization::TM,
+        Polarization::LCP,
+        Polarization::RCP,
+    };
+    const auto uniformTotals = computeStackTotalsForPolarizations(
+        uniformMedia,
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    const auto periodicTotals = computeStackTotalsForPolarizations(
+        periodicMedia,
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    REQUIRE(uniformTotals.size() == periodicTotals.size());
+    for (std::size_t index = 0; index < uniformTotals.size(); ++index) {
+        REQUIRE(uniformTotals[index].R0 ==
+                Catch::Approx(periodicTotals[index].R0).margin(3e-8));
+        REQUIRE(uniformTotals[index].T0 ==
+                Catch::Approx(periodicTotals[index].T0).margin(3e-8));
+        REQUIRE(uniformTotals[index].rTotal ==
+                Catch::Approx(periodicTotals[index].rTotal).margin(3e-8));
+        REQUIRE(uniformTotals[index].tTotal ==
+                Catch::Approx(periodicTotals[index].tTotal).margin(3e-8));
+    }
+
+    const auto makePrepared = [&](const LayerModes& finiteModes) {
+        PreparedStack stack;
+        stack.Kx = Kx;
+        stack.Ky = Ky;
+        stack.media = {superstrate, finiteModes, substrate};
+        stack.basis = basis;
+        stack.totalHarmonics = static_cast<int>(basis.size());
+        stack.centerIdx = basis.centerIndex();
+        stack.lattice = {1.0, 1.0, true};
+        return stack;
+    };
+    const PreparedStack uniformStack = makePrepared(uniformModes);
+    const PreparedStack periodicStack = makePrepared(periodicModes);
+    const auto physicalStateAtDepth = [&](const LayerModes& modes,
+                                          const StackAmplitudes& amplitudes,
+                                          Real depthUm) {
+        const std::size_t harmonics = basis.size();
+        const std::size_t directionalModes = 2 * harmonics;
+        Matrix modal(4 * harmonics, 1);
+        const Real downDistance = twoPi * depthUm / wavelengthUm;
+        const Real upDistance = twoPi * (Real{0.19} - depthUm) / wavelengthUm;
+        for (std::size_t mode = 0; mode < directionalModes; ++mode) {
+            modal(mode, 0) = amplitudes.layerDownTop.front()(mode, 0) *
+                std::exp(iu * modes.gamma[mode] * downDistance);
+            const std::size_t upMode = directionalModes + mode;
+            modal(upMode, 0) = amplitudes.layerUpBottom.front()(mode, 0) *
+                std::exp(iu * (-modes.gamma[upMode]) * upDistance);
+        }
+        return materializeModeMatrix(modes) * modal;
+    };
+    for (const Polarization polarization : {Polarization::TE, Polarization::TM}) {
+        const Matrix incident = makeIncidentAmplitudes(
+            basis.size(), basis.centerIndex(), polarization);
+        const StackAmplitudes uniformAmplitudes =
+            solveStackAmplitudes(uniformStack, incident);
+        const StackAmplitudes periodicAmplitudes =
+            solveStackAmplitudes(periodicStack, incident);
+        for (const Real depthUm : {Real{0.0}, Real{0.071}, Real{0.19}}) {
+            requireMatrixClose(
+                physicalStateAtDepth(uniformModes, uniformAmplitudes, depthUm),
+                physicalStateAtDepth(periodicModes, periodicAmplitudes, depthUm),
+                6e-8);
+        }
+    }
+}
+
+TEST_CASE("reduced uniform Berreman modes preserve the full 4x4 eigensystem") {
+    using namespace rcwa;
+
+    const Real wavelengthUm = 0.83;
+    const auto basis = makeHarmonicBasisOrders(
+        2, 1, LatticeTruncation::Parallelogramic);
+    const Matrix Kx = makeKxMatrix(0.16, wavelengthUm / 1.17, basis);
+    const Matrix Ky = makeKyMatrix(-0.09, wavelengthUm / 0.91, basis);
+    Tensor3 eps = Tensor3::diagonal(
+        {2.41, 0.03}, {2.78, 0.02}, {3.16, 0.015});
+    eps(0, 1) = {0.06, 0.08};
+    eps(1, 0) = {-0.04, -0.07};
+    const Tensor3 mu = Tensor3::isotropic({1.07, 0.01});
+
+    const LayerModes reduced =
+        computeUniformModes(eps, mu, Kx, Ky, 0.27, wavelengthUm);
+    REQUIRE(reduced.kind == LayerComputationKind::UniformTmm);
+    REQUIRE_FALSE(reduced.usesAnalyticScalarBasis);
+    const std::size_t N = basis.size();
+    REQUIRE(reduced.gamma.size() == 4 * N);
+
+    for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+        const Matrix state = berremanStateMatrix(
+            eps,
+            mu,
+            Kx(harmonic, harmonic),
+            Ky(harmonic, harmonic));
+        const Eigensystem full = eig(state);
+        std::vector<Complex> localGamma(4);
+        for (std::size_t slot = 0; slot < 4; ++slot) {
+            const std::size_t column = slot * N + harmonic;
+            localGamma[slot] = reduced.gamma[column];
+            for (std::size_t row = 0; row < 4; ++row) {
+                Complex residual{};
+                for (std::size_t inner = 0; inner < 4; ++inner) {
+                    residual += state(row, inner) * modeStateValue(
+                        reduced,
+                        inner * N + harmonic,
+                        column);
+                }
+                residual -= localGamma[slot] * modeStateValue(
+                    reduced,
+                    row * N + harmonic,
+                    column);
+                REQUIRE(std::abs(residual) <= 3e-10);
+            }
+        }
+        requireComplexMultisetClose(localGamma, full.values, 3e-10);
+    }
 }
 
 TEST_CASE("y-mirror periodic eigenproblems split generically and fall back strictly") {
@@ -1934,6 +2450,99 @@ TEST_CASE("y-mirror periodic eigenproblems split generically and fall back stric
         symmetricLayer.thicknessUm,
         wavelengthUm);
     REQUIRE_FALSE(nonMirrorFourier.usedYMirrorSymmetrySplit);
+}
+
+TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
+    using namespace rcwa;
+
+    const Real wavelengthUm = 0.79;
+    const Real periodXUm = 1.13;
+    const Real periodYUm = 0.94;
+    const auto basis = makeHarmonicBasisOrders(
+        2, 2, LatticeTruncation::Circular);
+    const Matrix sourceKx = makeKxMatrix(
+        0.14, wavelengthUm / periodXUm, basis);
+    const Matrix targetKx = makeKxMatrix(
+        -0.14, wavelengthUm / periodXUm, basis);
+    const Matrix Ky = makeKyMatrix(
+        0.0, wavelengthUm / periodYUm, basis);
+
+    PatternedLayer2D centered;
+    centered.background = Material::constant("mirror background", {4.3, 0.02});
+    centered.periodXUm = periodXUm;
+    centered.periodYUm = periodYUm;
+    centered.thicknessUm = 0.31;
+    centered.regions.push_back(PatternRegion::rectangle(
+        Material::constant("mirror inclusion", {1.6, 0.01}),
+        {0.0, 0.0},
+        0.0,
+        {0.19, 0.14}));
+    const TensorFourierMatrices tensors =
+        tensorFourierMatricesPatternedLayer2d(centered, basis, wavelengthUm);
+    const LayerModes source = computePeriodicModes(
+        tensors,
+        sourceKx,
+        Ky,
+        centered.thicknessUm,
+        wavelengthUm);
+    const LayerModes directTarget = computePeriodicModes(
+        tensors,
+        targetKx,
+        Ky,
+        centered.thicknessUm,
+        wavelengthUm);
+    const auto mirroredTarget = tryMakeXMirroredPeriodicModes(
+        source, tensors, sourceKx, Ky, targetKx, Ky);
+    REQUIRE(mirroredTarget.has_value());
+    requireComplexMultisetClose(
+        mirroredTarget->gamma, directTarget.gamma, 3e-9);
+
+    const Tensor3 vacuum = Tensor3::isotropic({1.0, 0.0});
+    const Tensor3 substrateEps = Tensor3::isotropic({2.31, 0.01});
+    const Tensor3 mu = Tensor3::isotropic({1.0, 0.0});
+    const LayerModes superstrate = computeUniformModes(
+        vacuum, mu, targetKx, Ky, 0.0, wavelengthUm);
+    const LayerModes substrate = computeUniformModes(
+        substrateEps, mu, targetKx, Ky, 0.0, wavelengthUm);
+    const std::vector<Polarization> polarizations{
+        Polarization::TE,
+        Polarization::TM,
+        Polarization::LCP,
+        Polarization::RCP,
+    };
+    const auto mirroredTotals = computeStackTotalsForPolarizations(
+        {superstrate, *mirroredTarget, substrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    const auto directTotals = computeStackTotalsForPolarizations(
+        {superstrate, directTarget, substrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    REQUIRE(mirroredTotals.size() == directTotals.size());
+    for (std::size_t i = 0; i < directTotals.size(); ++i) {
+        REQUIRE(mirroredTotals[i].R0 ==
+                Catch::Approx(directTotals[i].R0).margin(3e-9));
+        REQUIRE(mirroredTotals[i].T0 ==
+                Catch::Approx(directTotals[i].T0).margin(3e-9));
+        REQUIRE(mirroredTotals[i].rTotal ==
+                Catch::Approx(directTotals[i].rTotal).margin(3e-9));
+        REQUIRE(mirroredTotals[i].tTotal ==
+                Catch::Approx(directTotals[i].tTotal).margin(3e-9));
+    }
+
+    PatternedLayer2D shifted = centered;
+    shifted.regions.clear();
+    shifted.regions.push_back(PatternRegion::rectangle(
+        Material::constant("mirror inclusion", {1.6, 0.01}),
+        {0.11, 0.0},
+        0.0,
+        {0.19, 0.14}));
+    const TensorFourierMatrices shiftedTensors =
+        tensorFourierMatricesPatternedLayer2d(shifted, basis, wavelengthUm);
+    REQUIRE_FALSE(tryMakeXMirroredPeriodicModes(
+        source, shiftedTensors, sourceKx, Ky, targetKx, Ky));
 }
 
 TEST_CASE("compact uniform modes preserve dense stack scattering results") {
@@ -2342,6 +2951,76 @@ TEST_CASE("uniform Si Ge WSM Ag stack matches the closed-form multilayer transfe
     REQUIRE(tmReverse.tTotal < 1e-20);
 }
 
+TEST_CASE("Wu WSM SiO2 multilayer matches the local direct Berreman stack") {
+    using namespace rcwa;
+
+    WsmModelParameters wsm;
+    wsm.nodeSeparationMInv = 2.0e9;
+    wsm.nodeSeparationDirection = {0.0, 1.0, 0.0};
+    wsm.fermiVelocityMS = 0.83e5;
+    wsm.cutoffXi = 3.0;
+    wsm.backgroundEpsilon = 6.2;
+    wsm.temperatureK = 300.0;
+    wsm.degeneracy = 2.0;
+    wsm.relaxationTimeS = 1000.0e-15;
+    wsm.fermiEnergyEv = 0.15;
+
+    DrudeModelParameters silver;
+    silver.epsInf = 3.4;
+    silver.plasmaFrequencyRadS = 1.39e16;
+    silver.dampingRateRadS = 2.7e13;
+
+    RcwaSolver solver;
+    solver.setWavelength(9.882);
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Circular);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::fromIndex("substrate", {1.45, 0.0}));
+    const Material wsmMaterial = builtinMaterialModel("WSM", "WSM", wsm);
+    const Material silica = Material::fromIndex("SiO2", {1.45, 0.0});
+    std::vector<DirectBerremanLayer> directLayers;
+    for (std::size_t pair = 0; pair < 5; ++pair) {
+        solver.addUniformLayer(wsmMaterial, 0.050);
+        solver.addUniformLayer(silica, 3.652);
+        const auto [wsmEpsilon, wsmMu] = wsmMaterial.tensors(9.882);
+        const auto [silicaEpsilon, silicaMu] = silica.tensors(9.882);
+        directLayers.push_back({wsmEpsilon, wsmMu, 0.050});
+        directLayers.push_back({silicaEpsilon, silicaMu, 3.652});
+    }
+    const Material silverMaterial = builtinMaterialModel("Ag", "Drude", silver);
+    solver.addUniformLayer(silverMaterial, 0.300);
+    const auto [silverEpsilon, silverMu] = silverMaterial.tensors(9.882);
+    directLayers.push_back({silverEpsilon, silverMu, 0.300});
+    solver.setPolarization(Polarization::TM);
+
+    solver.setIncidence(30.0, 0.0);
+    const auto forward = solver.solveSpectrumOnly();
+    const auto directForward = directBerremanStackPower(
+        directLayers, 9.882, 30.0, 1.0, 1.45, Polarization::TM);
+    REQUIRE(forward.rTotal == Catch::Approx(directForward.reflectance).margin(3e-11));
+    REQUIRE(forward.tTotal == Catch::Approx(directForward.transmittance).margin(3e-16));
+    REQUIRE(directForward.reflectance ==
+            Catch::Approx(0.839782340557609).margin(3e-11));
+    REQUIRE(directForward.transmittance ==
+            Catch::Approx(2.17407305201711e-14).margin(3e-16));
+
+    solver.setIncidence(-30.0, 0.0);
+    const auto reverse = solver.solveSpectrumOnly();
+    const auto directReverse = directBerremanStackPower(
+        directLayers, 9.882, -30.0, 1.0, 1.45, Polarization::TM);
+    REQUIRE(reverse.rTotal == Catch::Approx(directReverse.reflectance).margin(3e-11));
+    REQUIRE(reverse.tTotal == Catch::Approx(directReverse.transmittance).margin(3e-16));
+    REQUIRE(directReverse.reflectance ==
+            Catch::Approx(0.196321891152458).margin(3e-11));
+    REQUIRE(directReverse.transmittance ==
+            Catch::Approx(5.93467228115177e-14).margin(3e-16));
+    REQUIRE(std::abs(
+        (Real{1.0} - forward.rTotal - forward.tTotal) -
+        0.160217659442369) < 3e-11);
+    REQUIRE(std::abs(
+        (Real{1.0} - reverse.rTotal - reverse.tTotal) -
+        0.803678108847482) < 3e-11);
+}
+
 TEST_CASE("circular polarization spectra use coherent TE/TM amplitudes") {
     using namespace rcwa;
 
@@ -2745,11 +3424,75 @@ TEST_CASE("directional thermal channels are power-normalized scattering deficits
             Catch::Approx(reciprocalMinus.tmEmissivity).margin(3e-11));
 }
 
+TEST_CASE("thermal channels require positive-semidefinite material loss operators") {
+    using namespace rcwa;
+
+    Tensor3 passiveGyrotropic = Tensor3::diagonal(
+        {3.2, 0.02}, {3.4, 0.03}, {3.1, 0.01});
+    passiveGyrotropic(0, 2) = {0.0, -0.18};
+    passiveGyrotropic(2, 0) = {0.0, 0.18};
+    const MaterialPassivityResult passive = materialPassivity(
+        passiveGyrotropic,
+        Tensor3::isotropic({1.0, 0.0}));
+    REQUIRE(passive.passive);
+    REQUIRE(passive.epsilonMinimumLossEigenvalue ==
+            Catch::Approx(0.01).margin(2e-14));
+
+    // Positive imaginary diagonal entries alone are insufficient: this
+    // Hermitian loss operator has eigenvalues 0.06, 0.01, and -0.04.
+    Tensor3 indefiniteLoss = Tensor3::diagonal(
+        {2.0, 0.01}, {2.1, 0.01}, {2.2, 0.01});
+    indefiniteLoss(0, 1) = {0.0, 0.05};
+    indefiniteLoss(1, 0) = {0.0, 0.05};
+    const Material nonPassiveTensor = Material::anisotropic(
+        "indefinite tensor loss",
+        indefiniteLoss);
+    const MaterialPassivityResult indefinite = nonPassiveTensor.passivity(1.0);
+    REQUIRE_FALSE(indefinite.passive);
+    REQUIRE(indefinite.epsilonMinimumLossEigenvalue ==
+            Catch::Approx(-0.04).margin(2e-14));
+
+    RcwaSolver tensorSolver;
+    tensorSolver.setWavelength(1.0);
+    tensorSolver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    tensorSolver.setSuperstrate(Material::vacuum());
+    tensorSolver.setSubstrate(Material::vacuum());
+    tensorSolver.addUniformLayer(nonPassiveTensor, 0.1);
+    REQUIRE_NOTHROW(tensorSolver.solveSParameters());
+    REQUIRE(throwsContaining(
+        [&] { (void)tensorSolver.solveDirectionalThermalChannels(); },
+        "positive"));
+
+    RcwaSolver gainSolver;
+    gainSolver.setWavelength(1.0);
+    gainSolver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    gainSolver.setSuperstrate(Material::vacuum());
+    gainSolver.setSubstrate(Material::vacuum());
+    gainSolver.addUniformLayer(
+        Material::constant("gain film", {2.0, -0.002}),
+        0.05);
+    REQUIRE_NOTHROW(gainSolver.solveSpectrumOnly());
+    REQUIRE(throwsContaining(
+        [&] { (void)gainSolver.solveDirectionalThermalChannels(); },
+        "gain film"));
+    REQUIRE(throwsContaining(
+        [&] {
+            (void)gainSolver.solveSpectrumThermalBatchForAngles(
+                {0.0},
+                0.0,
+                {0.9, 1.0},
+                {Polarization::TE},
+                2);
+        },
+        "not thermodynamic emissivities"));
+}
+
 TEST_CASE("circular thermal deficits include coherent diffracted TE TM channels") {
     using namespace rcwa;
 
     const Material air = Material::vacuum();
     const Material absorber = Material::constant("absorber", {2.7, 0.35});
+    const Material tailFilm = Material::constant("tail film", {2.1, 0.08});
     PatternedLayer2D pattern;
     pattern.background = air;
     pattern.periodXUm = 1.0;
@@ -2761,7 +3504,9 @@ TEST_CASE("circular thermal deficits include coherent diffracted TE TM channels"
         17.0,
         {0.27, 0.19}));
 
-    const std::vector<LayerSpec> layers{pattern};
+    const std::vector<LayerSpec> layers{
+        pattern,
+        UniformLayer{tailFilm, 0.19}};
     const PreparedStack prepared = prepareStack(
         0.72,
         24.0,
@@ -2829,6 +3574,7 @@ TEST_CASE("circular thermal deficits include coherent diffracted TE TM channels"
     solver.setSuperstrate(air);
     solver.setSubstrate(air);
     solver.addPatternedLayer2d(pattern);
+    solver.addUniformLayer(tailFilm, 0.19);
 
     const auto thermal = solver.solveDirectionalThermalChannels();
     const auto projected = solver.solveSpectrumThermalBatchForAngles(
@@ -5392,6 +6138,10 @@ TEST_CASE("sampled 2D anisotropic patterned layers solve through full tensor rou
         sampled.sampleCountX,
         sampled.sampleCountY,
         basis);
+    REQUIRE(tensors.metadata.tensorFactorizationApplicability ==
+            TensorFactorizationApplicability::Unknown);
+    REQUIRE(tensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE(tensors.metadata.requiresJointConvergence);
     REQUIRE(std::abs(tensors.eps[0][1](basis.centerIndex(), basis.centerIndex())) >
             0.0);
     const auto singleAxisBasis =
@@ -5422,6 +6172,93 @@ TEST_CASE("sampled 2D anisotropic patterned layers solve through full tensor rou
     REQUIRE(std::isfinite(result.rTotal));
     REQUIRE(std::isfinite(result.tTotal));
     REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-6));
+}
+
+TEST_CASE("tensor pattern metadata distinguishes strict Li applicability from convergence routes") {
+    using namespace rcwa;
+
+    Tensor3 anisotropic = Tensor3::diagonal(
+        {2.25, 0.0}, {2.56, 0.0}, {2.89, 0.0});
+    anisotropic(0, 1) = {0.07, 0.02};
+    anisotropic(1, 0) = {0.07, -0.02};
+    const Material tensorMaterial = Material::anisotropic("tensor", anisotropic);
+    const HarmonicBasis basis = makeHarmonicBasisOrders(
+        1, 1, LatticeTruncation::Parallelogramic);
+
+    PatternedLayer2D aligned;
+    aligned.background = Material::vacuum();
+    aligned.periodXUm = 1.0;
+    aligned.periodYUm = 1.0;
+    aligned.thicknessUm = 0.2;
+    aligned.regions.push_back(PatternRegion::rectangle(
+        tensorMaterial,
+        {0.0, 0.0},
+        0.0,
+        {0.2, 0.3}));
+    const TensorFourierMatrices alignedTensors =
+        tensorFourierMatricesPatternedLayer2d(aligned, basis, 0.9);
+    REQUIRE(alignedTensors.metadata.tensorFactorizationApplicability ==
+            TensorFactorizationApplicability::CoordinateAligned);
+    REQUIRE(alignedTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE(alignedTensors.metadata.requiresJointConvergence);
+
+    PatternedLayer2D lamellar = aligned;
+    lamellar.regions.front() = PatternRegion::rectangle(
+        tensorMaterial,
+        {0.0, 0.0},
+        0.0,
+        {0.2, 0.5});
+    const TensorFourierMatrices lamellarTensors =
+        tensorFourierMatricesPatternedLayer2d(lamellar, basis, 0.9);
+    REQUIRE(lamellarTensors.metadata.tensorFactorizationApplicability ==
+            TensorFactorizationApplicability::CoordinateAligned);
+    REQUIRE_FALSE(lamellarTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE_FALSE(lamellarTensors.metadata.requiresJointConvergence);
+
+    PatternedLayer2D lamellarY = aligned;
+    lamellarY.regions.front() = PatternRegion::rectangle(
+        tensorMaterial,
+        {0.0, 0.0},
+        0.0,
+        {0.5, 0.2});
+    const TensorFourierMatrices lamellarYTensors =
+        tensorFourierMatricesPatternedLayer2d(lamellarY, basis, 0.9);
+    REQUIRE(lamellarYTensors.metadata.tensorFactorizationApplicability ==
+            TensorFactorizationApplicability::CoordinateAligned);
+    REQUIRE_FALSE(lamellarYTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE_FALSE(lamellarYTensors.metadata.requiresJointConvergence);
+    REQUIRE(maxAbs(
+        lamellarYTensors.liEpsQ[1][1] -
+        lamellarYTensors.eps[1][1]) > 1e-3);
+
+    PatternedLayer2D rotated = aligned;
+    rotated.regions.front().angleDeg = 17.0;
+    const TensorFourierMatrices rotatedTensors =
+        tensorFourierMatricesPatternedLayer2d(rotated, basis, 0.9);
+    REQUIRE(rotatedTensors.metadata.tensorFactorizationApplicability ==
+            TensorFactorizationApplicability::CurvedOrOblique);
+    REQUIRE(rotatedTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE(rotatedTensors.metadata.requiresJointConvergence);
+
+    PatternedLayer2D curved = aligned;
+    curved.regions.front() = PatternRegion::circle(
+        tensorMaterial,
+        {0.0, 0.0},
+        0.2);
+    const TensorFourierMatrices curvedTensors =
+        tensorFourierMatricesPatternedLayer2d(curved, basis, 0.9);
+    REQUIRE(curvedTensors.metadata.tensorFactorizationApplicability ==
+            TensorFactorizationApplicability::CurvedOrOblique);
+    REQUIRE(curvedTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE(curvedTensors.metadata.requiresJointConvergence);
+
+    PatternedLayer2D scalarCircle = curved;
+    scalarCircle.regions.front().material = Material::constant(
+        "scalar", {3.0, 0.0});
+    const TensorFourierMatrices scalarTensors =
+        tensorFourierMatricesPatternedLayer2d(scalarCircle, basis, 0.9);
+    REQUIRE(scalarTensors.metadata.tensorFactorizationApplicability ==
+            TensorFactorizationApplicability::NotApplicable);
 }
 
 TEST_CASE("periodic modes handle scalar and tensor epsilon blocks") {

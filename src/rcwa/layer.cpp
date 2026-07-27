@@ -1,6 +1,7 @@
 #include "rcwa/layer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -117,41 +118,6 @@ Matrix block2(const Matrix& a00, const Matrix& a01, const Matrix& a10, const Mat
     out.setBlock(0, n, a01);
     out.setBlock(n, 0, a10);
     out.setBlock(n, n, a11);
-    return out;
-}
-
-Matrix leftScaleRows(const std::vector<Complex>& diag, const Matrix& m) {
-    if (diag.size() != m.rows()) {
-        throw std::invalid_argument("left diagonal scale size must match matrix rows");
-    }
-    Matrix out(m.rows(), m.cols());
-    const auto& src = m.data();
-    auto& dst = out.data();
-    const std::size_t cols = m.cols();
-    for (std::size_t r = 0; r < m.rows(); ++r) {
-        const Complex scale = diag[r];
-        const std::size_t base = r * cols;
-        for (std::size_t c = 0; c < cols; ++c) {
-            dst[base + c] = scale * src[base + c];
-        }
-    }
-    return out;
-}
-
-Matrix rightScaleColumns(const Matrix& m, const std::vector<Complex>& diag) {
-    if (diag.size() != m.cols()) {
-        throw std::invalid_argument("right diagonal scale size must match matrix columns");
-    }
-    Matrix out(m.rows(), m.cols());
-    const auto& src = m.data();
-    auto& dst = out.data();
-    const std::size_t cols = m.cols();
-    for (std::size_t r = 0; r < m.rows(); ++r) {
-        const std::size_t base = r * cols;
-        for (std::size_t c = 0; c < cols; ++c) {
-            dst[base + c] = src[base + c] * diag[c];
-        }
-    }
     return out;
 }
 
@@ -495,8 +461,8 @@ bool finiteComplex(Complex value) {
 }
 
 std::optional<std::vector<std::size_t>> yMirrorHarmonicMap(
-    const Matrix& Kx,
-    const Matrix& Ky) {
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky) {
     if (Kx.rows() == 0 || Kx.rows() != Kx.cols() ||
         Ky.rows() != Kx.rows() || Ky.cols() != Kx.cols()) {
         return std::nullopt;
@@ -506,14 +472,7 @@ std::optional<std::vector<std::size_t>> yMirrorHarmonicMap(
     const Real scale = std::max({Real{1}, maxAbs(Kx), maxAbs(Ky)});
     const Real tolerance = mirrorSymmetryCheckTol * scale;
     for (std::size_t row = 0; row < N; ++row) {
-        for (std::size_t column = 0; column < N; ++column) {
-            if (row != column &&
-                (std::abs(Kx(row, column)) > tolerance ||
-                 std::abs(Ky(row, column)) > tolerance)) {
-                return std::nullopt;
-            }
-        }
-        if (!finiteComplex(Kx(row, row)) || !finiteComplex(Ky(row, row))) {
+        if (!finiteComplex(Kx[row]) || !finiteComplex(Ky[row])) {
             return std::nullopt;
         }
     }
@@ -522,8 +481,8 @@ std::optional<std::vector<std::size_t>> yMirrorHarmonicMap(
     for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
         std::size_t candidate = N;
         for (std::size_t other = 0; other < N; ++other) {
-            if (std::abs(Kx(other, other) - Kx(harmonic, harmonic)) <= tolerance &&
-                std::abs(Ky(other, other) + Ky(harmonic, harmonic)) <= tolerance) {
+            if (std::abs(Kx[other] - Kx[harmonic]) <= tolerance &&
+                std::abs(Ky[other] + Ky[harmonic]) <= tolerance) {
                 if (candidate != N) {
                     // A valid Fourier basis has one unique (kx,-ky) partner.
                     return std::nullopt;
@@ -544,9 +503,9 @@ std::optional<std::vector<std::size_t>> yMirrorHarmonicMap(
     return mirror;
 }
 
-bool matrixHasYMirrorParity(const Matrix& matrix,
-                            const std::vector<std::size_t>& mirror,
-                            Real parity) {
+bool matrixHasMirrorParity(const Matrix& matrix,
+                           const std::vector<std::size_t>& mirror,
+                           Real parity) {
     const std::size_t N = mirror.size();
     if (matrix.rows() != N || matrix.cols() != N) {
         return false;
@@ -586,18 +545,96 @@ bool tensorFourierMatricesHaveYMirrorSymmetry(
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
             const Real parity = componentParity[row] * componentParity[column];
-            if (!matrixHasYMirrorParity(tensors.eps[row][column], mirror, parity) ||
-                !matrixHasYMirrorParity(tensors.mu[row][column], mirror, parity) ||
-                !matrixHasYMirrorParity(tensors.liEpsQ[row][column], mirror, parity) ||
-                !matrixHasYMirrorParity(tensors.liMuQ[row][column], mirror, parity)) {
+            if (!matrixHasMirrorParity(tensors.eps[row][column], mirror, parity) ||
+                !matrixHasMirrorParity(tensors.mu[row][column], mirror, parity) ||
+                !matrixHasMirrorParity(tensors.liEpsQ[row][column], mirror, parity) ||
+                !matrixHasMirrorParity(tensors.liMuQ[row][column], mirror, parity)) {
                 return false;
             }
         }
     }
     return (tensors.liEpsQZzInverse.empty() ||
-            matrixHasYMirrorParity(tensors.liEpsQZzInverse, mirror, Real{1})) &&
+            matrixHasMirrorParity(tensors.liEpsQZzInverse, mirror, Real{1})) &&
            (tensors.liMuQZzInverse.empty() ||
-            matrixHasYMirrorParity(tensors.liMuQZzInverse, mirror, Real{1}));
+            matrixHasMirrorParity(tensors.liMuQZzInverse, mirror, Real{1}));
+}
+
+std::optional<std::vector<std::size_t>> xMirrorHarmonicMap(
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy) {
+    if (sourceKx.rows() == 0 || sourceKx.rows() != sourceKx.cols() ||
+        sourceKy.rows() != sourceKx.rows() || sourceKy.cols() != sourceKx.cols() ||
+        targetKx.rows() != sourceKx.rows() || targetKx.cols() != sourceKx.cols() ||
+        targetKy.rows() != sourceKx.rows() || targetKy.cols() != sourceKx.cols()) {
+        return std::nullopt;
+    }
+
+    const std::size_t N = sourceKx.rows();
+    const Real scale = std::max({
+        Real{1}, maxAbs(sourceKx), maxAbs(sourceKy),
+        maxAbs(targetKx), maxAbs(targetKy)});
+    const Real tolerance = mirrorSymmetryCheckTol * scale;
+    for (const DiagonalOperator* matrix :
+         {&sourceKx, &sourceKy, &targetKx, &targetKy}) {
+        for (std::size_t row = 0; row < N; ++row) {
+            if (!finiteComplex((*matrix)[row])) {
+                return std::nullopt;
+            }
+        }
+    }
+
+    // targetToSource[t] identifies the source harmonic whose wavevector is
+    // reflected into target harmonic t: (-kx_source, ky_source)=k_target.
+    std::vector<std::size_t> targetToSource(N, N);
+    std::vector<bool> sourceUsed(N, false);
+    for (std::size_t target = 0; target < N; ++target) {
+        for (std::size_t source = 0; source < N; ++source) {
+            if (std::abs(targetKx(target, target) + sourceKx(source, source)) <=
+                    tolerance &&
+                std::abs(targetKy(target, target) - sourceKy(source, source)) <=
+                    tolerance) {
+                if (targetToSource[target] != N || sourceUsed[source]) {
+                    return std::nullopt;
+                }
+                targetToSource[target] = source;
+                sourceUsed[source] = true;
+            }
+        }
+        if (targetToSource[target] == N) {
+            return std::nullopt;
+        }
+    }
+    for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+        if (targetToSource[targetToSource[harmonic]] != harmonic) {
+            return std::nullopt;
+        }
+    }
+    return targetToSource;
+}
+
+bool tensorFourierMatricesHaveXMirrorSymmetry(
+    const TensorFourierMatrices& tensors,
+    const std::vector<std::size_t>& mirror) {
+    // Polar-vector signs under (x,y,z)->(-x,y,z). The determinant factors
+    // carried by both axial vectors cancel in the permeability tensor.
+    constexpr std::array<Real, 3> componentParity{Real{-1}, Real{1}, Real{1}};
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            const Real parity = componentParity[row] * componentParity[column];
+            if (!matrixHasMirrorParity(tensors.eps[row][column], mirror, parity) ||
+                !matrixHasMirrorParity(tensors.mu[row][column], mirror, parity) ||
+                !matrixHasMirrorParity(tensors.liEpsQ[row][column], mirror, parity) ||
+                !matrixHasMirrorParity(tensors.liMuQ[row][column], mirror, parity)) {
+                return false;
+            }
+        }
+    }
+    return (tensors.liEpsQZzInverse.empty() ||
+            matrixHasMirrorParity(tensors.liEpsQZzInverse, mirror, Real{1})) &&
+           (tensors.liMuQZzInverse.empty() ||
+            matrixHasMirrorParity(tensors.liMuQZzInverse, mirror, Real{1}));
 }
 
 SparseSymmetryColumn singleSymmetryColumn(std::size_t row) {
@@ -621,8 +658,8 @@ SparseSymmetryColumn pairedSymmetryColumn(std::size_t first,
 
 std::optional<YMirrorSplitBasis> makeYMirrorSplitBasis(
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky) {
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky) {
     auto mirror = yMirrorHarmonicMap(Kx, Ky);
     if (!mirror || !tensorFourierMatricesHaveYMirrorSymmetry(tensors, *mirror)) {
         return std::nullopt;
@@ -851,8 +888,8 @@ std::optional<MirrorSplitReducedModes> tryYMirrorSplitEigensystem(
     const Matrix& reducedOperator,
     const Matrix& magneticOperator,
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky) {
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky) {
     const std::size_t N = Kx.rows();
     if (reducedOperator.rows() != 2 * N || reducedOperator.cols() != 2 * N) {
         return std::nullopt;
@@ -887,8 +924,8 @@ std::optional<MirrorSplitReducedModes> tryYMirrorSplitProductEigensystem(
     const Matrix& electricFromMagnetic,
     const Matrix& magneticFromElectric,
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky) {
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky) {
     const std::size_t N = Kx.rows();
     if (electricFromMagnetic.rows() != 2 * N ||
         electricFromMagnetic.cols() != 2 * N ||
@@ -1032,8 +1069,8 @@ LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
 
 std::optional<LayerModes> computePeriodicModesReduced(
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Complex muR,
     Real thicknessUm,
     Real wavelengthUm,
@@ -1042,9 +1079,10 @@ std::optional<LayerModes> computePeriodicModesReduced(
         return std::nullopt;
     }
 
+    const std::size_t N = Kx.rows();
     const Complex invMu = Complex{1.0, 0.0} / muR;
-    const auto kx = diagonalEntries(Kx);
-    const auto ky = diagonalEntries(Ky);
+    const auto& kx = Kx.values();
+    const auto& ky = Ky.values();
 
     const Matrix& E11 = tensors.liEpsQ[0][0];
     const Matrix& E22 = tensors.liEpsQ[1][1];
@@ -1067,13 +1105,17 @@ std::optional<LayerModes> computePeriodicModesReduced(
 
     const Matrix kxE11 = leftScaleRows(kx, E11);
     const Matrix kyE22 = leftScaleRows(ky, E22);
-    Matrix R00 = muR * E11 - kxInvE33 * kxE11;
+    Matrix R00 = muR * E11;
+    multiplyAccumulate(R00, kxInvE33, kxE11, {-1.0, 0.0});
     subtractDiagonalProductInPlace(R00, ky, ky);
-    Matrix R01 = -(kxInvE33 * kyE22);
+    Matrix R01(N, N);
+    multiplyAccumulate(R01, kxInvE33, kyE22, {-1.0, 0.0});
     addDiagonalProductInPlace(R01, kx, ky);
-    Matrix R10 = -(kyInvE33 * kxE11);
+    Matrix R10(N, N);
+    multiplyAccumulate(R10, kyInvE33, kxE11, {-1.0, 0.0});
     addDiagonalProductInPlace(R10, kx, ky);
-    Matrix R11 = muR * E22 - kyInvE33 * kyE22;
+    Matrix R11 = muR * E22;
+    multiplyAccumulate(R11, kyInvE33, kyE22, {-1.0, 0.0});
     subtractDiagonalProductInPlace(R11, kx, kx);
     const Matrix reducedOperator = block2(R00, R01, R10, R11);
 
@@ -1108,8 +1150,8 @@ std::optional<LayerModes> computePeriodicModesReduced(
 
 std::optional<LayerModes> computePeriodicModesInPlaneReduced(
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Complex muR,
     Real thicknessUm,
     Real wavelengthUm,
@@ -1120,8 +1162,8 @@ std::optional<LayerModes> computePeriodicModesInPlaneReduced(
 
     const std::size_t N = Kx.rows();
     const Complex invMu = Complex{1.0, 0.0} / muR;
-    const auto kx = diagonalEntries(Kx);
-    const auto ky = diagonalEntries(Ky);
+    const auto& kx = Kx.values();
+    const auto& ky = Ky.values();
 
     const Matrix& E11 = tensors.liEpsQ[0][0];
     const Matrix& E12 = tensors.liEpsQ[0][1];
@@ -1210,7 +1252,7 @@ LayerModes modesFromStateMatrix(const Matrix& A,
     };
 }
 
-Matrix berremanStateMatrixImpl(const Tensor3& eps,
+Matrix berremanDeltaMatrixImpl(const Tensor3& eps,
                                const Tensor3& mu,
                                Complex kx,
                                Complex ky) {
@@ -1219,67 +1261,93 @@ Matrix berremanStateMatrixImpl(const Tensor3& eps,
             "uniform anisotropic layer has singular epsilon_zz or mu_zz");
     }
 
-    // Eliminate Ez and Hz directly from the z components of Maxwell's
-    // equations.  With exp(-i omega t) and exp(i*k0*(kx*x+ky*y+gamma*z)),
-    // k x E = mu H and k x H = -eps E give
-    //
-    //   Ez = ez[0] Ex + ez[1] Ey + ez[2] Hx + ez[3] Hy,
-    //   Hz = hz[0] Ex + hz[1] Ey + hz[2] Hx + hz[3] Hy.
-    //
-    // Constructing the four tangential equations from these two rows keeps
-    // the epsilon/mu coupling signs in one derivation and covers arbitrary
-    // complex anisotropic epsilon and mu without a scalar-mu shortcut.
+    // Canonical Berreman/Passler state psi=[Ex, Hy, Ey, -Hx]^T. For the
+    // project-wide exp(-i*omega*t+i*k0*k.r) convention, eliminate Ez and Hz
+    // from k x E=mu H and k x H=-eps E, then form Delta psi=gamma psi.
+    // See Passler and Paarmann, JOSA B 34 (2017) 2128, Eq. (5); the expression
+    // below is derived directly from Maxwell's equations.
     const Complex invE33 = Complex{1.0, 0.0} / eps(2, 2);
     const Complex invM33 = Complex{1.0, 0.0} / mu(2, 2);
 
     const std::array<Complex, 4> ez{
         -eps(2, 0) * invE33,
-        -eps(2, 1) * invE33,
-        ky * invE33,
         -kx * invE33,
+        -eps(2, 1) * invE33,
+        -ky * invE33,
     };
     const std::array<Complex, 4> hz{
         -ky * invM33,
-        kx * invM33,
-        -mu(2, 0) * invM33,
         -mu(2, 1) * invM33,
+        kx * invM33,
+        mu(2, 0) * invM33,
     };
 
-    Matrix A(4, 4);
+    Matrix delta(4, 4);
     for (std::size_t column = 0; column < 4; ++column) {
-        // gamma Ex = kx Ez + mu_yx Hx + mu_yy Hy + mu_yz Hz
-        A(0, column) = kx * ez[column] + mu(1, 2) * hz[column];
-        if (column == 2) {
-            A(0, column) += mu(1, 0);
+        // gamma Ex = kx Ez + mu_yy Hy - mu_yx(-Hx) + mu_yz Hz
+        delta(0, column) = kx * ez[column] + mu(1, 2) * hz[column];
+        if (column == 1) {
+            delta(0, column) += mu(1, 1);
         } else if (column == 3) {
-            A(0, column) += mu(1, 1);
-        }
-
-        // gamma Ey = ky Ez - mu_xx Hx - mu_xy Hy - mu_xz Hz
-        A(1, column) = ky * ez[column] - mu(0, 2) * hz[column];
-        if (column == 2) {
-            A(1, column) -= mu(0, 0);
-        } else if (column == 3) {
-            A(1, column) -= mu(0, 1);
-        }
-
-        // gamma Hx = kx Hz - eps_yx Ex - eps_yy Ey - eps_yz Ez
-        A(2, column) = kx * hz[column] - eps(1, 2) * ez[column];
-        if (column == 0) {
-            A(2, column) -= eps(1, 0);
-        } else if (column == 1) {
-            A(2, column) -= eps(1, 1);
+            delta(0, column) -= mu(1, 0);
         }
 
         // gamma Hy = ky Hz + eps_xx Ex + eps_xy Ey + eps_xz Ez
-        A(3, column) = ky * hz[column] + eps(0, 2) * ez[column];
+        delta(1, column) = ky * hz[column] + eps(0, 2) * ez[column];
         if (column == 0) {
-            A(3, column) += eps(0, 0);
-        } else if (column == 1) {
-            A(3, column) += eps(0, 1);
+            delta(1, column) += eps(0, 0);
+        } else if (column == 2) {
+            delta(1, column) += eps(0, 1);
+        }
+
+        // gamma Ey = ky Ez + mu_xx(-Hx) - mu_xy Hy - mu_xz Hz
+        delta(2, column) = ky * ez[column] - mu(0, 2) * hz[column];
+        if (column == 1) {
+            delta(2, column) -= mu(0, 1);
+        } else if (column == 3) {
+            delta(2, column) += mu(0, 0);
+        }
+
+        // gamma(-Hx) = eps_yx Ex + eps_yy Ey + eps_yz Ez - kx Hz
+        delta(3, column) = eps(1, 2) * ez[column] - kx * hz[column];
+        if (column == 0) {
+            delta(3, column) += eps(1, 0);
+        } else if (column == 2) {
+            delta(3, column) += eps(1, 1);
         }
     }
-    return A;
+    return delta;
+}
+
+Matrix electricMagneticStateMatrix(const Matrix& delta) {
+    if (delta.rows() != 4 || delta.cols() != 4) {
+        throw std::invalid_argument("Berreman delta matrix must be 4x4");
+    }
+    // [Ex,Ey,Hx,Hy]^T = [psi0,psi2,-psi3,psi1]^T.
+    constexpr std::array<std::size_t, 4> component{0, 2, 3, 1};
+    constexpr std::array<Real, 4> sign{1.0, 1.0, -1.0, 1.0};
+    Matrix state(4, 4);
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 4; ++column) {
+            state(row, column) = sign[row] *
+                delta(component[row], component[column]) * sign[column];
+        }
+    }
+    return state;
+}
+
+Matrix electricMagneticStateVectors(const Matrix& berremanVectors) {
+    if (berremanVectors.rows() != 4) {
+        throw std::invalid_argument("Berreman eigenvector matrix must have four rows");
+    }
+    Matrix state(4, berremanVectors.cols());
+    for (std::size_t column = 0; column < berremanVectors.cols(); ++column) {
+        state(0, column) = berremanVectors(0, column);
+        state(1, column) = berremanVectors(2, column);
+        state(2, column) = -berremanVectors(3, column);
+        state(3, column) = berremanVectors(1, column);
+    }
+    return state;
 }
 
 Real uniformBlockFlux(const UniformModeBlock& block, std::size_t column) {
@@ -1412,25 +1480,26 @@ void setOrderMode(std::vector<UniformModeBlock>& blocks,
 
 LayerModes tensorBerremanModes(const Tensor3& eps,
                                const Tensor3& mu,
-                               const Matrix& Kx,
-                               const Matrix& Ky,
+                               const DiagonalOperator& Kx,
+                               const DiagonalOperator& Ky,
                                Real thicknessUm,
                                Real wavelengthUm) {
     const std::size_t N = Kx.rows();
     const std::size_t modeCount = 2 * N;
     std::vector<UniformModeBlock> blocks(N);
     std::vector<Complex> gamma(4 * N);
-    const auto kx = diagonalEntries(Kx);
-    const auto ky = diagonalEntries(Ky);
+    const auto& kx = Kx.values();
+    const auto& ky = Ky.values();
 
     for (std::size_t h = 0; h < N; ++h) {
-        Eigensystem er = eig(berremanStateMatrixImpl(eps, mu, kx[h], ky[h]));
+        Eigensystem er = eig(berremanDeltaMatrixImpl(eps, mu, kx[h], ky[h]));
         normalizeColumns(er.vectors);
-        const auto order = fluxModeOrder(er.values, er.vectors, 2);
-        setOrderMode(blocks, gamma, h, N, 0, er.vectors, order[0], er.values[order[0]]);
-        setOrderMode(blocks, gamma, h, N, 1, er.vectors, order[1], er.values[order[1]]);
-        setOrderMode(blocks, gamma, h, N, 2, er.vectors, order[2], er.values[order[2]]);
-        setOrderMode(blocks, gamma, h, N, 3, er.vectors, order[3], er.values[order[3]]);
+        Matrix stateVectors = electricMagneticStateVectors(er.vectors);
+        const auto order = fluxModeOrder(er.values, stateVectors, 2);
+        setOrderMode(blocks, gamma, h, N, 0, stateVectors, order[0], er.values[order[0]]);
+        setOrderMode(blocks, gamma, h, N, 1, stateVectors, order[1], er.values[order[1]]);
+        setOrderMode(blocks, gamma, h, N, 2, stateVectors, order[2], er.values[order[2]]);
+        setOrderMode(blocks, gamma, h, N, 3, stateVectors, order[3], er.values[order[3]]);
     }
     prepareUniformBlockInverses(blocks);
 
@@ -1449,14 +1518,14 @@ LayerModes tensorBerremanModes(const Tensor3& eps,
 
 LayerModes scalarBerremanModes(Complex epsR,
                                Complex muR,
-                               const Matrix& Kx,
-                               const Matrix& Ky,
+                               const DiagonalOperator& Kx,
+                               const DiagonalOperator& Ky,
                                Real thicknessUm,
                                Real wavelengthUm) {
     const std::size_t N = Kx.rows();
     std::vector<UniformModeBlock> blocks(N);
-    const auto kx = diagonalEntries(Kx);
-    const auto ky = diagonalEntries(Ky);
+    const auto& kx = Kx.values();
+    const auto& ky = Ky.values();
     std::vector<Complex> gamma(4 * N);
 
     auto fillState = [&](Matrix& local,
@@ -1569,6 +1638,81 @@ LayerModes scalarBerremanModes(Complex epsR,
 }
 
 } // namespace
+
+std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy) {
+    if (source.kind != LayerComputationKind::PatternedRcwa ||
+        hasCompactUniformModes(source)) {
+        return std::nullopt;
+    }
+    const auto mirror = xMirrorHarmonicMap(
+        sourceKx, sourceKy, targetKx, targetKy);
+    if (!mirror || !tensorFourierMatricesHaveXMirrorSymmetry(tensors, *mirror)) {
+        return std::nullopt;
+    }
+
+    const std::size_t N = mirror->size();
+    const std::size_t stateSize = 4 * N;
+    if (source.W.rows() != stateSize || source.W.cols() != stateSize ||
+        source.gamma.size() != stateSize ||
+        propagationPhase(source).size() != stateSize) {
+        return std::nullopt;
+    }
+
+    // E is polar and H is axial. Under x reflection the tangential state
+    // [Ex,Ey,Hx,Hy] therefore transforms as [-Ex,Ey,Hx,-Hy]. Gamma and the
+    // forward/up modal columns are unchanged because the z-directed flux is
+    // invariant.
+    constexpr std::array<Real, 4> stateParity{
+        Real{-1}, Real{1}, Real{1}, Real{-1}};
+    Matrix targetW(stateSize, stateSize);
+    const auto& sourceValues = source.W.data();
+    auto& targetValues = targetW.data();
+    for (std::size_t component = 0; component < 4; ++component) {
+        for (std::size_t targetHarmonic = 0; targetHarmonic < N;
+             ++targetHarmonic) {
+            const std::size_t sourceHarmonic = (*mirror)[targetHarmonic];
+            const std::size_t sourceBase =
+                (component * N + sourceHarmonic) * stateSize;
+            const std::size_t targetBase =
+                (component * N + targetHarmonic) * stateSize;
+            for (std::size_t column = 0; column < stateSize; ++column) {
+                targetValues[targetBase + column] =
+                    stateParity[component] * sourceValues[sourceBase + column];
+            }
+        }
+    }
+    return LayerModes{
+        std::move(targetW),
+        source.phase,
+        source.gamma,
+        LayerComputationKind::PatternedRcwa,
+        false,
+        source.usedYMirrorSymmetrySplit,
+        {},
+    };
+}
+
+std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const Matrix& sourceKx,
+    const Matrix& sourceKy,
+    const Matrix& targetKx,
+    const Matrix& targetKy) {
+    return tryMakeXMirroredPeriodicModes(
+        source,
+        tensors,
+        DiagonalOperator::fromDense(sourceKx),
+        DiagonalOperator::fromDense(sourceKy),
+        DiagonalOperator::fromDense(targetKx),
+        DiagonalOperator::fromDense(targetKy));
+}
 
 void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
                                       std::size_t harmonicCount) {
@@ -1697,8 +1841,8 @@ Matrix propagationMatrixBlock(const LayerModes& modes, std::size_t offset, std::
 LayerModes computeUniformModes(
     const Tensor3& eps,
     const Tensor3& mu,
-    const Matrix& Kx,
-    const Matrix& Ky,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Real thicknessUm,
     Real wavelengthUm) {
     if (Kx.rows() != Kx.cols() || Ky.rows() != Ky.cols() || Kx.rows() != Ky.rows()) {
@@ -1722,25 +1866,41 @@ LayerModes computeUniformModes(
     return tensorBerremanModes(eps, mu, Kx, Ky, thicknessUm, wavelengthUm);
 }
 
-static LayerModes computeIsotropicPeriodicModesImpl(
-    const TensorFourierMatrices& tensors,
+LayerModes computeUniformModes(
+    const Tensor3& eps,
+    const Tensor3& mu,
     const Matrix& Kx,
     const Matrix& Ky,
+    Real thicknessUm,
+    Real wavelengthUm) {
+    return computeUniformModes(
+        eps,
+        mu,
+        DiagonalOperator::fromDense(Kx),
+        DiagonalOperator::fromDense(Ky),
+        thicknessUm,
+        wavelengthUm);
+}
+
+static LayerModes computeIsotropicPeriodicModesImpl(
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Real thicknessUm,
     Real wavelengthUm,
     bool allowYMirrorSymmetrySplit);
 
 static LayerModes computeAnisotropicTensorPeriodicModesImpl(
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Real thicknessUm,
     Real wavelengthUm);
 
 LayerModes computePeriodicModes(
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Real thicknessUm,
     Real wavelengthUm,
     bool allowYMirrorSymmetrySplit) {
@@ -1784,10 +1944,26 @@ LayerModes computePeriodicModes(
         effective, Kx, Ky, thicknessUm, wavelengthUm);
 }
 
-static LayerModes computeIsotropicPeriodicModesImpl(
+LayerModes computePeriodicModes(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,
     const Matrix& Ky,
+    Real thicknessUm,
+    Real wavelengthUm,
+    bool allowYMirrorSymmetrySplit) {
+    return computePeriodicModes(
+        tensors,
+        DiagonalOperator::fromDense(Kx),
+        DiagonalOperator::fromDense(Ky),
+        thicknessUm,
+        wavelengthUm,
+        allowYMirrorSymmetrySplit);
+}
+
+static LayerModes computeIsotropicPeriodicModesImpl(
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Real thicknessUm,
     Real wavelengthUm,
     bool allowYMirrorSymmetrySplit) {
@@ -1817,8 +1993,8 @@ static LayerModes computeIsotropicPeriodicModesImpl(
 
 static LayerModes computeAnisotropicTensorPeriodicModesImpl(
     const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
     Real thicknessUm,
     Real wavelengthUm) {
     const std::size_t N = Kx.rows();
@@ -1826,8 +2002,8 @@ static LayerModes computeAnisotropicTensorPeriodicModesImpl(
         throw std::invalid_argument("Kx and Ky must be square matrices with equal size");
     }
     validateTensorBlockSize(tensors, N);
-    const auto kx = diagonalEntries(Kx);
-    const auto ky = diagonalEntries(Ky);
+    const auto& kx = Kx.values();
+    const auto& ky = Ky.values();
 
     const Matrix& E11 = tensors.liEpsQ[0][0];
     const Matrix& E12 = tensors.liEpsQ[0][1];
@@ -1900,7 +2076,8 @@ Matrix berremanStateMatrix(const Tensor3& eps,
                            const Tensor3& mu,
                            Complex kx,
                            Complex ky) {
-    return berremanStateMatrixImpl(eps, mu, kx, ky);
+    return electricMagneticStateMatrix(
+        berremanDeltaMatrixImpl(eps, mu, kx, ky));
 }
 
 } // namespace rcwa

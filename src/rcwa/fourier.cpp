@@ -363,6 +363,27 @@ std::vector<Complex> lift1dCoeffsTo2d(const std::vector<Complex>& coeffs1d,
     return out;
 }
 
+std::vector<Complex> lift1dYCoeffsTo2d(
+    const std::vector<Complex>& coeffs1d,
+    int coeffCountX,
+    int coeffCountY) {
+    const int Mx = coeffCountX / 2;
+    const int My = coeffCountY / 2;
+    if (coeffs1d.size() != static_cast<std::size_t>(coeffCountY)) {
+        throw std::invalid_argument(
+            "1D coefficient count must match y coefficient grid");
+    }
+    std::vector<Complex> out(checkedGridSize(
+        coeffCountX,
+        coeffCountY,
+        "2D Fourier coefficient"));
+    for (int q = -My; q <= My; ++q) {
+        out[static_cast<std::size_t>((q + My) * coeffCountX + Mx)] =
+            coeffs1d[static_cast<std::size_t>(q + My)];
+    }
+    return out;
+}
+
 Matrix liftedBinaryConvMatrix(Real fillFactor,
                                  const Tensor3& ridge,
                                  const Tensor3& groove,
@@ -583,6 +604,26 @@ bool allScalarTensors(const std::vector<Tensor3>& samples,
         }
     }
     return true;
+}
+
+void annotateAnalyticLamellarApplicability(
+    TensorFourierMatrices& tensors,
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove) {
+    const bool noMaterialBoundary = fillFactor <= Real{0} || fillFactor >= Real{1} ||
+        (epsRidge.v == epsGroove.v && muRidge.v == muGroove.v);
+    const bool tensorMaterial = !tensorIsScalar(epsRidge) ||
+        !tensorIsScalar(epsGroove) || !tensorIsScalar(muRidge) ||
+        !tensorIsScalar(muGroove);
+    tensors.metadata.tensorFactorizationApplicability =
+        !noMaterialBoundary && tensorMaterial
+        ? TensorFactorizationApplicability::CoordinateAligned
+        : TensorFactorizationApplicability::NotApplicable;
+    tensors.metadata.factorizationUsesSampledGeometry = false;
+    tensors.metadata.requiresJointConvergence = false;
 }
 
 bool tensorSamplesAreConstant(const std::vector<Tensor3>& samples, Tensor3* value) {
@@ -1215,6 +1256,19 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
         convFromSamples,
         &sequentialMu);
     out.metadata.sequentialLiFactorization2d = sequentialEpsilon || sequentialMu;
+    Tensor3 uniformEpsilon;
+    Tensor3 uniformMu;
+    const bool uniformMaterial =
+        tensorSamplesAreConstant(epsSamples, &uniformEpsilon) &&
+        tensorSamplesAreConstant(muSamples, &uniformMu);
+    const bool tensorMaterial = !allScalarTensors(epsSamples) ||
+        !allScalarTensors(muSamples);
+    out.metadata.tensorFactorizationApplicability =
+        tensorMaterial && !uniformMaterial
+        ? TensorFactorizationApplicability::Unknown
+        : TensorFactorizationApplicability::NotApplicable;
+    out.metadata.factorizationUsesSampledGeometry = !uniformMaterial;
+    out.metadata.requiresJointConvergence = !uniformMaterial;
     return out;
 }
 std::size_t periodicIndex(int k, int size) {
@@ -2172,6 +2226,8 @@ TensorFourierMatrices tensorFourierMatricesUniform(
     fillUniformTensorBlocks(out.mu, mu, size);
     fillLiEpsQUniform(out, eps, N);
     fillLiMuQUniform(out, mu, N);
+    out.metadata.tensorFactorizationApplicability =
+        TensorFactorizationApplicability::NotApplicable;
     return out;
 }
 
@@ -2184,6 +2240,8 @@ TensorFourierMatrices tensorFourierMatricesUniform(
     fillUniformTensorBlocks(out.mu, mu, basis.size());
     fillLiEpsQUniform(out, eps, basis);
     fillLiMuQUniform(out, mu, basis);
+    out.metadata.tensorFactorizationApplicability =
+        TensorFactorizationApplicability::NotApplicable;
     return out;
 }
 
@@ -2219,6 +2277,8 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     }
     fillLiEpsQBinary(out, fillFactor, epsRidge, epsGroove, N, centerOffsetFraction);
     fillLiMuQBinary(out, fillFactor, muRidge, muGroove, N, centerOffsetFraction);
+    annotateAnalyticLamellarApplicability(
+        out, fillFactor, epsRidge, epsGroove, muRidge, muGroove);
     return out;
 }
 
@@ -2285,6 +2345,8 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating2d(
         retainedCountX,
         retainedCountY,
         centerOffsetFraction);
+    annotateAnalyticLamellarApplicability(
+        out, fillFactor, epsRidge, epsGroove, muRidge, muGroove);
     return out;
 }
 
@@ -2374,6 +2436,73 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
         out, fillFactor, epsRidge, epsGroove, basis, centerOffsetFraction);
     fillLiMuQBinary(
         out, fillFactor, muRidge, muGroove, basis, centerOffsetFraction);
+    annotateAnalyticLamellarApplicability(
+        out, fillFactor, epsRidge, epsGroove, muRidge, muGroove);
+    return out;
+}
+
+TensorFourierMatrices tensorFourierMatricesBinaryGratingY(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
+    const HarmonicBasis& basis,
+    Real centerOffsetFraction) {
+    const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
+    const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
+    const auto convolution = [&](const Tensor3& ridge,
+                                 const Tensor3& groove,
+                                 Complex (*component)(const Tensor3&)) {
+        const auto coefficients = lift1dYCoeffsTo2d(
+            fourierCoeffsBinaryGrating(
+                fillFactor,
+                component(ridge),
+                component(groove),
+                coeffCountY,
+                centerOffsetFraction),
+            coeffCountX,
+            coeffCountY);
+        return convMatrix2d(coefficients, coeffCountX, coeffCountY, basis);
+    };
+
+    TensorFourierMatrices out;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            const auto epsCoefficients = lift1dYCoeffsTo2d(
+                fourierCoeffsBinaryGrating(
+                    fillFactor,
+                    epsRidge(row, column),
+                    epsGroove(row, column),
+                    coeffCountY,
+                    centerOffsetFraction),
+                coeffCountX,
+                coeffCountY);
+            const auto muCoefficients = lift1dYCoeffsTo2d(
+                fourierCoeffsBinaryGrating(
+                    fillFactor,
+                    muRidge(row, column),
+                    muGroove(row, column),
+                    coeffCountY,
+                    centerOffsetFraction),
+                coeffCountX,
+                coeffCountY);
+            out.eps[row][column] = convMatrix2d(
+                epsCoefficients, coeffCountX, coeffCountY, basis);
+            out.mu[row][column] = convMatrix2d(
+                muCoefficients, coeffCountX, coeffCountY, basis);
+        }
+    }
+    auto epsConvolution = [&](Complex (*component)(const Tensor3&)) {
+        return convolution(epsRidge, epsGroove, component);
+    };
+    auto muConvolution = [&](Complex (*component)(const Tensor3&)) {
+        return convolution(muRidge, muGroove, component);
+    };
+    fillYNormalLiEpsQFromConvolution(out, epsConvolution);
+    fillYNormalLiMuQFromConvolution(out, muConvolution);
+    annotateAnalyticLamellarApplicability(
+        out, fillFactor, epsRidge, epsGroove, muRidge, muGroove);
     return out;
 }
 
@@ -2561,54 +2690,98 @@ TensorFourierMatrices tensorFourierMatricesFromIndexedSamples2d(
         });
 }
 
-Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, int N) {
+DiagonalOperator makeKxOperator(Real kx0Normalized, Real gxNormalized, int N) {
     const int M = halfOrder(N);
     std::vector<Complex> d(static_cast<std::size_t>(N));
     for (int i = 0; i < N; ++i) {
         const int m = i - M;
         d[static_cast<std::size_t>(i)] = Complex{kx0Normalized + m * gxNormalized, 0.0};
     }
-    return Matrix::diagonal(d);
+    return DiagonalOperator(std::move(d));
 }
 
-Matrix makeKyMatrix(Real ky0Normalized, int N) {
+DiagonalOperator makeKyOperator(Real ky0Normalized, int N) {
     halfOrder(N);
     std::vector<Complex> d(static_cast<std::size_t>(N), Complex{ky0Normalized, 0.0});
-    return Matrix::diagonal(d);
+    return DiagonalOperator(std::move(d));
 }
 
-Matrix makeKxMatrix2d(Real kx0Normalized, Real gxNormalized, int Nx, int Ny) {
+DiagonalOperator makeKxOperator2d(
+    Real kx0Normalized,
+    Real gxNormalized,
+    int Nx,
+    int Ny) {
     const auto indices = harmonicIndices2d(Nx, Ny);
     std::vector<Complex> d(indices.size());
     for (std::size_t i = 0; i < indices.size(); ++i) {
         d[i] = Complex{kx0Normalized + indices[i].m * gxNormalized, 0.0};
     }
-    return Matrix::diagonal(d);
+    return DiagonalOperator(std::move(d));
 }
 
-Matrix makeKyMatrix2d(Real ky0Normalized, Real gyNormalized, int Nx, int Ny) {
+DiagonalOperator makeKyOperator2d(
+    Real ky0Normalized,
+    Real gyNormalized,
+    int Nx,
+    int Ny) {
     const auto indices = harmonicIndices2d(Nx, Ny);
     std::vector<Complex> d(indices.size());
     for (std::size_t i = 0; i < indices.size(); ++i) {
         d[i] = Complex{ky0Normalized + indices[i].n * gyNormalized, 0.0};
     }
-    return Matrix::diagonal(d);
+    return DiagonalOperator(std::move(d));
 }
 
-Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, const HarmonicBasis& basis) {
+DiagonalOperator makeKxOperator(
+    Real kx0Normalized,
+    Real gxNormalized,
+    const HarmonicBasis& basis) {
     std::vector<Complex> d(basis.orders.size());
     for (std::size_t i = 0; i < basis.orders.size(); ++i) {
         d[i] = Complex{kx0Normalized + basis.orders[i].m * gxNormalized, 0.0};
     }
-    return Matrix::diagonal(d);
+    return DiagonalOperator(std::move(d));
 }
 
-Matrix makeKyMatrix(Real ky0Normalized, Real gyNormalized, const HarmonicBasis& basis) {
+DiagonalOperator makeKyOperator(
+    Real ky0Normalized,
+    Real gyNormalized,
+    const HarmonicBasis& basis) {
     std::vector<Complex> d(basis.orders.size());
     for (std::size_t i = 0; i < basis.orders.size(); ++i) {
         d[i] = Complex{ky0Normalized + basis.orders[i].n * gyNormalized, 0.0};
     }
-    return Matrix::diagonal(d);
+    return DiagonalOperator(std::move(d));
+}
+
+Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, int N) {
+    return makeKxOperator(kx0Normalized, gxNormalized, N).toDense();
+}
+
+Matrix makeKyMatrix(Real ky0Normalized, int N) {
+    return makeKyOperator(ky0Normalized, N).toDense();
+}
+
+Matrix makeKxMatrix2d(Real kx0Normalized, Real gxNormalized, int Nx, int Ny) {
+    return makeKxOperator2d(kx0Normalized, gxNormalized, Nx, Ny).toDense();
+}
+
+Matrix makeKyMatrix2d(Real ky0Normalized, Real gyNormalized, int Nx, int Ny) {
+    return makeKyOperator2d(ky0Normalized, gyNormalized, Nx, Ny).toDense();
+}
+
+Matrix makeKxMatrix(
+    Real kx0Normalized,
+    Real gxNormalized,
+    const HarmonicBasis& basis) {
+    return makeKxOperator(kx0Normalized, gxNormalized, basis).toDense();
+}
+
+Matrix makeKyMatrix(
+    Real ky0Normalized,
+    Real gyNormalized,
+    const HarmonicBasis& basis) {
+    return makeKyOperator(ky0Normalized, gyNormalized, basis).toDense();
 }
 
 } // namespace rcwa

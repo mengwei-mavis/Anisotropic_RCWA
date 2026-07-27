@@ -8,6 +8,11 @@
 
 namespace rcwa {
 
+enum class StackingAlgorithm {
+    ScatteringMatrix,
+    EnhancedTransmittanceMatrix,
+};
+
 struct SMatrix {
     Matrix S11;
     Matrix S12;
@@ -62,14 +67,16 @@ std::vector<DiffractionResult> computeStackEfficienciesForPolarizations(
     const std::vector<LayerModes>& media,
     int harmonicCount,
     int centerIdx,
-    const std::vector<Polarization>& polarizations
+    const std::vector<Polarization>& polarizations,
+    StackingAlgorithm algorithm = StackingAlgorithm::ScatteringMatrix
 );
 
 std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
     const std::vector<LayerModes>& media,
     int harmonicCount,
     int centerIdx,
-    const std::vector<Polarization>& polarizations
+    const std::vector<Polarization>& polarizations,
+    StackingAlgorithm algorithm = StackingAlgorithm::ScatteringMatrix
 );
 
 std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
@@ -85,13 +92,17 @@ computeStackTotalsAndTopDirectionalThermalChannels(
     const std::vector<LayerModes>& media,
     int harmonicCount,
     int centerIdx,
-    const std::vector<Polarization>& polarizations);
+    const std::vector<Polarization>& polarizations,
+    StackingAlgorithm algorithm = StackingAlgorithm::ScatteringMatrix);
 
-[[nodiscard]] SMatrix computeStackSmatrix(const std::vector<LayerModes>& media);
+[[nodiscard]] SMatrix computeStackSmatrix(
+    const std::vector<LayerModes>& media,
+    StackingAlgorithm algorithm = StackingAlgorithm::ScatteringMatrix);
 [[nodiscard]] ZeroOrderAmplitudes computeZeroOrderAmplitudes(
     const std::vector<LayerModes>& media,
     int harmonicCount,
-    int centerIdx);
+    int centerIdx,
+    StackingAlgorithm algorithm = StackingAlgorithm::ScatteringMatrix);
 [[nodiscard]] TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
     const std::vector<LayerModes>& media,
     const SMatrix& smatrix);

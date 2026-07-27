@@ -5,6 +5,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -13,6 +14,77 @@
 namespace rcwa {
 
 namespace {
+
+Real minimumHermitianEigenvalue(const Tensor3& tensor) {
+    const Real a00 = std::real(tensor(0, 0));
+    const Real a11 = std::real(tensor(1, 1));
+    const Real a22 = std::real(tensor(2, 2));
+    const Real offDiagonalNormSquared =
+        std::norm(tensor(0, 1)) +
+        std::norm(tensor(0, 2)) +
+        std::norm(tensor(1, 2));
+    if (offDiagonalNormSquared == Real{0}) {
+        return std::min({a00, a11, a22});
+    }
+
+    // Stable closed form for the eigenvalues of a 3x3 Hermitian matrix.
+    // See Kopp, Int. J. Mod. Phys. C 19, 523-548 (2008), Sec. 3.
+    const Real q = (a00 + a11 + a22) / Real{3};
+    const Real pSquared = (
+        (a00 - q) * (a00 - q) +
+        (a11 - q) * (a11 - q) +
+        (a22 - q) * (a22 - q) +
+        Real{2} * offDiagonalNormSquared) / Real{6};
+    if (!(pSquared > Real{0})) {
+        return q;
+    }
+    const Real p = std::sqrt(pSquared);
+
+    Tensor3 normalized = tensor;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            normalized(row, column) /= p;
+        }
+        normalized(row, row) -= q / p;
+    }
+    const Complex determinant =
+        normalized(0, 0) * (
+            normalized(1, 1) * normalized(2, 2) -
+            normalized(1, 2) * normalized(2, 1)) -
+        normalized(0, 1) * (
+            normalized(1, 0) * normalized(2, 2) -
+            normalized(1, 2) * normalized(2, 0)) +
+        normalized(0, 2) * (
+            normalized(1, 0) * normalized(2, 1) -
+            normalized(1, 1) * normalized(2, 0));
+    const Real r = std::clamp(std::real(determinant) / Real{2}, Real{-1}, Real{1});
+    const Real phi = std::acos(r) / Real{3};
+    return q + Real{2} * p *
+        std::cos(phi + Real{2} * std::numbers::pi_v<Real> / Real{3});
+}
+
+Tensor3 hermitianLossOperator(const Tensor3& tensor) {
+    Tensor3 loss;
+    const Complex inverseTwoI{0.0, -0.5};
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            loss(row, column) = inverseTwoI * (
+                tensor(row, column) - std::conj(tensor(column, row)));
+        }
+    }
+    return loss;
+}
+
+Real passivityScale(const Tensor3& epsilonLoss, const Tensor3& muLoss) {
+    Real scale{1};
+    for (const Complex value : epsilonLoss.v) {
+        scale = std::max(scale, std::abs(value));
+    }
+    for (const Complex value : muLoss.v) {
+        scale = std::max(scale, std::abs(value));
+    }
+    return scale;
+}
 
 void validateComplexMaterialValue(Complex value,
                                   const std::string& materialName,
@@ -42,6 +114,28 @@ void validateMaterialTensors(const std::pair<Tensor3, Tensor3>& tensors,
 }
 
 } // namespace
+
+MaterialPassivityResult materialPassivity(const Tensor3& epsilon,
+                                           const Tensor3& mu) {
+    validateMaterialTensor(epsilon, "passivity input", "epsilon");
+    validateMaterialTensor(mu, "passivity input", "mu");
+    const Tensor3 epsilonLoss = hermitianLossOperator(epsilon);
+    const Tensor3 muLoss = hermitianLossOperator(mu);
+    const Real tolerance = passivityScale(epsilonLoss, muLoss) *
+#ifdef RCWA_SINGLE_PRECISION
+        Real{5e-5f};
+#else
+        Real{1e-11};
+#endif
+    const Real epsilonMinimum = minimumHermitianEigenvalue(epsilonLoss);
+    const Real muMinimum = minimumHermitianEigenvalue(muLoss);
+    return {
+        epsilonMinimum,
+        muMinimum,
+        tolerance,
+        epsilonMinimum >= -tolerance && muMinimum >= -tolerance,
+    };
+}
 
 struct Material::TensorCache {
     mutable std::mutex mutex;
@@ -189,6 +283,11 @@ Tensor3 Material::muTensor(Real wavelengthUm) const {
         return mMuTensor;
     }
     return Tensor3::isotropic(mu(wavelengthUm));
+}
+
+MaterialPassivityResult Material::passivity(Real wavelengthUm) const {
+    const auto [eps, muv] = tensors(wavelengthUm);
+    return materialPassivity(eps, muv);
 }
 
 Complex Material::refractiveIndex(Real wavelengthUm) const {

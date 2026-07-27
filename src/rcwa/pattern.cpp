@@ -1194,6 +1194,67 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
         return false;
     }
 
+    // A single tensor rectangle spanning the complete transverse cell is an
+    // analytic lamellar problem. Keep it on the directional Li inverse-rule
+    // path instead of sampling merely because it entered through the general
+    // PatternedLayer2D facade.
+    if (layer.regions.size() == 1) {
+        constexpr Real tensorLamellarTolerance = Real{1e-12};
+        const PatternRegion& region = layer.regions.front();
+        const bool alongX = axis == LamellarAxis::X;
+        const Real normalPeriod = alongX ? layer.periodXUm : layer.periodYUm;
+        const Real transverseHalfCell = Real{0.5} *
+            (alongX ? layer.periodYUm : layer.periodXUm);
+        const Real normalCenter = alongX ? region.center.x : region.center.y;
+        const Real normalHalfwidth =
+            alongX ? region.halfwidthXUm : region.halfwidthYUm;
+        const Real transverseHalfwidth =
+            alongX ? region.halfwidthYUm : region.halfwidthXUm;
+        const Real reducedAngle = std::remainder(region.angleDeg, Real{180});
+        const Real intervalStart = normalCenter - normalHalfwidth;
+        const Real intervalEnd = normalCenter + normalHalfwidth;
+        if (region.shape == PatternRegionShape::Rectangle &&
+            std::abs(reducedAngle) <= tensorLamellarTolerance &&
+            std::abs(transverseHalfwidth - transverseHalfCell) <=
+                tensorLamellarTolerance *
+                    std::max(Real{1}, transverseHalfCell) &&
+            normalHalfwidth > Real{0} &&
+            intervalStart >= -Real{0.5} * normalPeriod -
+                tensorLamellarTolerance &&
+            intervalEnd <= Real{0.5} * normalPeriod +
+                tensorLamellarTolerance) {
+            const auto [backgroundEps, backgroundMu] =
+                layer.background.tensors(wavelengthUm);
+            const auto [regionEps, regionMu] =
+                region.material.tensors(wavelengthUm);
+            const bool tensorMaterial = !tensorIsScalar(backgroundEps) ||
+                !tensorIsScalar(backgroundMu) || !tensorIsScalar(regionEps) ||
+                !tensorIsScalar(regionMu);
+            if (tensorMaterial) {
+                const Real fillFactor = Real{2} * normalHalfwidth / normalPeriod;
+                const Real centerOffset = normalCenter / normalPeriod;
+                *out = alongX
+                    ? tensorFourierMatricesBinaryGrating(
+                        fillFactor,
+                        regionEps,
+                        backgroundEps,
+                        regionMu,
+                        backgroundMu,
+                        basis,
+                        centerOffset)
+                    : tensorFourierMatricesBinaryGratingY(
+                        fillFactor,
+                        regionEps,
+                        backgroundEps,
+                        regionMu,
+                        backgroundMu,
+                        basis,
+                        centerOffset);
+                return true;
+            }
+        }
+    }
+
     Complex epsBackground{};
     Complex muBackground{};
     const auto [backgroundEpsTensor, backgroundMuTensor] =
@@ -1328,16 +1389,67 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
 bool patternedLayerHasTensorBoundary(const PatternedLayer2D& layer,
                                      Real wavelengthUm) {
     const auto [backgroundEps, backgroundMu] = layer.background.tensors(wavelengthUm);
-    if (!tensorIsScalar(backgroundEps) || !tensorIsScalar(backgroundMu)) {
-        return true;
-    }
     for (const auto& region : layer.regions) {
         const auto [eps, mu] = region.material.tensors(wavelengthUm);
-        if (!tensorIsScalar(eps) || !tensorIsScalar(mu)) {
+        const bool materialChanges = eps.v != backgroundEps.v || mu.v != backgroundMu.v;
+        if (materialChanges &&
+            (!tensorIsScalar(backgroundEps) || !tensorIsScalar(backgroundMu) ||
+             !tensorIsScalar(eps) || !tensorIsScalar(mu))) {
             return true;
         }
     }
     return false;
+}
+
+TensorFactorizationApplicability patternedTensorFactorizationApplicability(
+    const PatternedLayer2D& layer,
+    Real wavelengthUm) {
+    if (!patternedLayerHasTensorBoundary(layer, wavelengthUm)) {
+        return TensorFactorizationApplicability::NotApplicable;
+    }
+
+    const Real geometryScale = std::max({
+        Real{1.0},
+        std::abs(layer.periodXUm),
+        std::abs(layer.periodYUm)});
+    const Real tolerance = Real{64} * std::numeric_limits<Real>::epsilon() *
+        geometryScale;
+    const auto edgeIsCoordinateAligned = [&](Real dx, Real dy) {
+        return std::abs(dx) <= tolerance || std::abs(dy) <= tolerance;
+    };
+
+    for (const PatternRegion& region : layer.regions) {
+        if (region.shape == PatternRegionShape::Circle) {
+            return TensorFactorizationApplicability::CurvedOrOblique;
+        }
+        const Real angle = degToRad(std::remainder(region.angleDeg, Real{360}));
+        const Real cosine = std::cos(angle);
+        const Real sine = std::sin(angle);
+        if (region.shape == PatternRegionShape::Rectangle) {
+            const Real edgeXx = Real{2} * region.halfwidthXUm * cosine;
+            const Real edgeXy = Real{2} * region.halfwidthXUm * sine;
+            const Real edgeYx = -Real{2} * region.halfwidthYUm * sine;
+            const Real edgeYy = Real{2} * region.halfwidthYUm * cosine;
+            if (!edgeIsCoordinateAligned(edgeXx, edgeXy) ||
+                !edgeIsCoordinateAligned(edgeYx, edgeYy)) {
+                return TensorFactorizationApplicability::CurvedOrOblique;
+            }
+            continue;
+        }
+
+        for (std::size_t index = 0; index < region.vertices.size(); ++index) {
+            const Vec2& first = region.vertices[index];
+            const Vec2& second = region.vertices[(index + 1) % region.vertices.size()];
+            const Real localDx = second.x - first.x;
+            const Real localDy = second.y - first.y;
+            const Real globalDx = cosine * localDx - sine * localDy;
+            const Real globalDy = sine * localDx + cosine * localDy;
+            if (!edgeIsCoordinateAligned(globalDx, globalDy)) {
+                return TensorFactorizationApplicability::CurvedOrOblique;
+            }
+        }
+    }
+    return TensorFactorizationApplicability::CoordinateAligned;
 }
 
 std::vector<Vec2> regularEllipseVertices(Real radiusXUm,
@@ -3138,6 +3250,8 @@ TensorFourierMatrices kottkePatternedTensors(const PatternedLayer2D& layer,
     out.liEpsQZzInverse = inverse(out.liEpsQ[2][2]);
     out.liMuQZzInverse = inverse(out.liMuQ[2][2]);
     out.metadata.sequentialLiFactorization2d = false;
+    out.metadata.factorizationUsesSampledGeometry = true;
+    out.metadata.requiresJointConvergence = true;
     out.metadata.formulation = FourierFormulation::Kottke;
     out.metadata.lanczosSmoothingApplied = false;
     out.metadata.formulationResolution = layer.fourierOptions.resolution;
@@ -3151,14 +3265,27 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
     const HarmonicBasis& basis,
     Real wavelengthUm) {
     validateFourierConvergenceOptions(layer.fourierOptions);
+    const auto annotateApplicability = [&](TensorFourierMatrices& tensors) {
+        tensors.metadata.tensorFactorizationApplicability =
+            patternedTensorFactorizationApplicability(layer, wavelengthUm);
+        if (tensors.metadata.tensorFactorizationApplicability !=
+                TensorFactorizationApplicability::NotApplicable &&
+            tensors.metadata.factorizationUsesSampledGeometry) {
+            tensors.metadata.requiresJointConvergence = true;
+        }
+    };
     const FourierFormulation formulation =
         effectiveFourierFormulation(layer.fourierOptions);
     if (formulation == FourierFormulation::Kottke && !layer.regions.empty()) {
-        return kottkePatternedTensors(layer, basis, wavelengthUm);
+        TensorFourierMatrices out = kottkePatternedTensors(
+            layer, basis, wavelengthUm);
+        annotateApplicability(out);
+        return out;
     }
 
     TensorFourierMatrices out =
         tensorFourierMatricesPatternedLayer2dDefault(layer, basis, wavelengthUm);
+    annotateApplicability(out);
     out.metadata.formulation = formulation;
     out.metadata.formulationResolution = layer.fourierOptions.resolution;
     if (!layer.fourierOptions.lanczosSmoothing &&
@@ -3254,6 +3381,11 @@ PrecomputedPeriodicLayer2D precomputePatternedLayer2d(const PatternedLayer2D& la
                                                          Real wavelengthUm) {
     PrecomputedPeriodicLayer2D out;
     out.tensors = tensorFourierMatricesPatternedLayer2d(layer, basis, wavelengthUm);
+    out.sourceMaterials.reserve(layer.regions.size() + 1);
+    out.sourceMaterials.push_back(layer.background);
+    for (const PatternRegion& region : layer.regions) {
+        out.sourceMaterials.push_back(region.material);
+    }
     out.periodXUm = layer.periodXUm;
     out.periodYUm = layer.periodYUm;
     out.thicknessUm = layer.thicknessUm;

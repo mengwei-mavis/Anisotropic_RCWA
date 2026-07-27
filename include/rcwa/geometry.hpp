@@ -106,8 +106,8 @@ struct StackLattice {
 
 // Geometry and modal state prepared for one wavelength/incidence solve.
 struct PreparedStack {
-    Matrix Kx;
-    Matrix Ky;
+    DiagonalOperator Kx;
+    DiagonalOperator Ky;
     std::vector<LayerModes> media;
     HarmonicBasis basis;
     int totalHarmonics{};
@@ -152,6 +152,9 @@ public:
     [[nodiscard]] bool hasPeriodicLayers() const noexcept;
     [[nodiscard]] bool hasDynamicPeriodicLayers() const noexcept;
     [[nodiscard]] bool hasDispersiveMaterials() const noexcept;
+    void validateThermalPassivity(Real wavelengthUm,
+                                   const Material& superstrate,
+                                   const Material& substrate) const;
     [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(Real wavelengthUm) const;
     [[nodiscard]] PeriodicTensorCache makePeriodicTensorCache(
         Real wavelengthUm,
@@ -164,7 +167,8 @@ public:
                                         const Material& superstrate,
                                         const Material& substrate,
                                         const PeriodicTensorCache* periodicCache = nullptr,
-                                        bool analyticContinuationAtGamma = false) const;
+                                        bool analyticContinuationAtGamma = false,
+                                        const PreparedStack* xMirrorSource = nullptr) const;
 
 private:
     enum class PeriodicTensorPolicy : unsigned char {
@@ -206,6 +210,13 @@ private:
 [[nodiscard]] TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,
                                                               const HarmonicBasis& basis,
                                                               Real wavelengthUm);
+[[nodiscard]] LayerModes computeLayerModes(
+    const LayerSpec& spec,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
+    const HarmonicBasis& basis,
+    Real wavelengthUm,
+    const TensorFourierMatrices* cachedTensors = nullptr);
 [[nodiscard]] LayerModes computeLayerModes(
     const LayerSpec& spec,
     const Matrix& Kx,

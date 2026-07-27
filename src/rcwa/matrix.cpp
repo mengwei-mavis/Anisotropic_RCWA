@@ -158,6 +158,50 @@ void Matrix::setBlock(std::size_t r, std::size_t c, const Matrix& src) {
     }
 }
 
+void Matrix::reset(std::size_t rows, std::size_t cols, Complex fill) {
+    const std::size_t count = checkedProduct(rows, cols, "matrix workspace");
+    mRows = rows;
+    mCols = cols;
+    mData.resize(count);
+    std::fill(mData.begin(), mData.end(), fill);
+}
+
+void Matrix::resizeForOverwrite(std::size_t rows, std::size_t cols) {
+    const std::size_t count = checkedProduct(rows, cols, "matrix workspace");
+    mRows = rows;
+    mCols = cols;
+    mData.resize(count);
+}
+
+DiagonalOperator::DiagonalOperator(std::vector<Complex> values)
+    : mValues(std::move(values)) {}
+
+DiagonalOperator DiagonalOperator::fromDense(const Matrix& matrix) {
+    if (matrix.rows() != matrix.cols()) {
+        std::ostringstream message;
+        message << "diagonal operator requires a square matrix, got "
+                << matrix.rows() << "x" << matrix.cols();
+        throw std::invalid_argument(message.str());
+    }
+    std::vector<Complex> values(matrix.rows());
+    for (std::size_t row = 0; row < matrix.rows(); ++row) {
+        values[row] = matrix(row, row);
+        for (std::size_t column = 0; column < matrix.cols(); ++column) {
+            if (row != column && matrix(row, column) != Complex{}) {
+                std::ostringstream message;
+                message << "diagonal operator compatibility input must be strictly diagonal; "
+                        << "entry (" << row << ", " << column << ") is nonzero";
+                throw std::invalid_argument(message.str());
+            }
+        }
+    }
+    return DiagonalOperator(std::move(values));
+}
+
+Matrix DiagonalOperator::toDense() const {
+    return Matrix::diagonal(mValues);
+}
+
 Matrix add(const Matrix& a, const Matrix& b) {
     requireSameShape(a, b, "matrix addition");
     Matrix out(a.rows(), a.cols());
@@ -295,6 +339,154 @@ Matrix multiply(const Matrix& a, const Matrix& b) {
     return out;
 }
 
+Matrix multiply(const DiagonalOperator& a, const Matrix& b) {
+    return leftScaleRows(a.values(), b);
+}
+
+Matrix leftScaleRows(
+    const std::vector<Complex>& diagonal,
+    const Matrix& matrix) {
+    if (diagonal.size() != matrix.rows()) {
+        std::ostringstream message;
+        message << "left diagonal multiplication expects operator size to match "
+                << "matrix rows, got " << diagonal.size() << " and "
+                << matrix.rows() << "x" << matrix.cols();
+        throw std::invalid_argument(message.str());
+    }
+    Matrix out(matrix.rows(), matrix.cols());
+    const auto& source = matrix.data();
+    auto& target = out.data();
+    for (std::size_t row = 0; row < matrix.rows(); ++row) {
+        const Complex factor = diagonal[row];
+        const std::size_t offset = row * matrix.cols();
+        for (std::size_t column = 0; column < matrix.cols(); ++column) {
+            target[offset + column] = factor * source[offset + column];
+        }
+    }
+    return out;
+}
+
+Matrix multiply(const Matrix& a, const DiagonalOperator& b) {
+    return rightScaleColumns(a, b.values());
+}
+
+Matrix rightScaleColumns(
+    const Matrix& matrix,
+    const std::vector<Complex>& diagonal) {
+    if (matrix.cols() != diagonal.size()) {
+        std::ostringstream message;
+        message << "right diagonal multiplication expects operator size to match "
+                << "matrix columns, got " << matrix.rows() << "x" << matrix.cols()
+                << " and " << diagonal.size();
+        throw std::invalid_argument(message.str());
+    }
+    Matrix out(matrix.rows(), matrix.cols());
+    const auto& source = matrix.data();
+    auto& target = out.data();
+    for (std::size_t row = 0; row < matrix.rows(); ++row) {
+        const std::size_t offset = row * matrix.cols();
+        for (std::size_t column = 0; column < matrix.cols(); ++column) {
+            target[offset + column] = source[offset + column] * diagonal[column];
+        }
+    }
+    return out;
+}
+
+void multiplyAccumulate(Matrix& target,
+                        const Matrix& a,
+                        const Matrix& b,
+                        Complex alpha) {
+    const std::size_t aRows = a.rows();
+    const std::size_t aCols = a.cols();
+    const std::size_t bCols = b.cols();
+    if (aCols != b.rows() || target.rows() != aRows || target.cols() != bCols) {
+        std::ostringstream message;
+        message << "matrix multiply-accumulate expects target="
+                << aRows << "x" << bCols << ", lhs="
+                << aRows << "x" << aCols << ", rhs="
+                << b.rows() << "x" << bCols << ", got target="
+                << target.rows() << "x" << target.cols();
+        throw std::invalid_argument(message.str());
+    }
+    if (aRows == 0 || aCols == 0 || bCols == 0 || alpha == Complex{}) {
+        return;
+    }
+    if (aRows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        aCols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        bCols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
+    }
+    const Complex beta{1.0, 0.0};
+    const Complex* aPtr = a.data().data();
+    const Complex* bPtr = b.data().data();
+    Complex* targetPtr = target.data().data();
+    if (bCols == 1) {
+#ifdef RCWA_SINGLE_PRECISION
+        cblas_cgemv(
+            CblasRowMajor,
+            CblasNoTrans,
+            static_cast<int>(aRows),
+            static_cast<int>(aCols),
+            &alpha,
+            aPtr,
+            static_cast<int>(aCols),
+            bPtr,
+            1,
+            &beta,
+            targetPtr,
+            1);
+#else
+        cblas_zgemv(
+            CblasRowMajor,
+            CblasNoTrans,
+            static_cast<int>(aRows),
+            static_cast<int>(aCols),
+            &alpha,
+            aPtr,
+            static_cast<int>(aCols),
+            bPtr,
+            1,
+            &beta,
+            targetPtr,
+            1);
+#endif
+        return;
+    }
+#ifdef RCWA_SINGLE_PRECISION
+    cblas_cgemm(
+        CblasRowMajor,
+        CblasNoTrans,
+        CblasNoTrans,
+        static_cast<int>(aRows),
+        static_cast<int>(bCols),
+        static_cast<int>(aCols),
+        &alpha,
+        aPtr,
+        static_cast<int>(aCols),
+        bPtr,
+        static_cast<int>(bCols),
+        &beta,
+        targetPtr,
+        static_cast<int>(bCols));
+#else
+    cblas_zgemm(
+        CblasRowMajor,
+        CblasNoTrans,
+        CblasNoTrans,
+        static_cast<int>(aRows),
+        static_cast<int>(bCols),
+        static_cast<int>(aCols),
+        &alpha,
+        aPtr,
+        static_cast<int>(aCols),
+        bPtr,
+        static_cast<int>(bCols),
+        &beta,
+        targetPtr,
+        static_cast<int>(bCols));
+#endif
+}
+
 Matrix multiplyColumnBlock(const Matrix& a,
                              std::size_t columnOffset,
                              std::size_t columnCount,
@@ -398,6 +590,14 @@ Real maxAbs(const Matrix& a) {
         m = std::max(m, std::abs(v));
     }
     return m;
+}
+
+Real maxAbs(const DiagonalOperator& a) {
+    Real maximum = 0.0;
+    for (const Complex value : a.values()) {
+        maximum = std::max(maximum, std::abs(value));
+    }
+    return maximum;
 }
 
 namespace {

@@ -1,5 +1,6 @@
 # Build directory
 build/
+build-*/
 
 # Compiled object and binary artifacts
 *.exe

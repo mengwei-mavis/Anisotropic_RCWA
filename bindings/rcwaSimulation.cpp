@@ -96,6 +96,21 @@ const char* fourierFormulationName(rcwa::FourierFormulation formulation) {
     return "Default";
 }
 
+const char* tensorFactorizationApplicabilityName(
+    rcwa::TensorFactorizationApplicability applicability) {
+    switch (applicability) {
+    case rcwa::TensorFactorizationApplicability::Unknown:
+        return "Unknown";
+    case rcwa::TensorFactorizationApplicability::NotApplicable:
+        return "NotApplicable";
+    case rcwa::TensorFactorizationApplicability::CoordinateAligned:
+        return "CoordinateAligned";
+    case rcwa::TensorFactorizationApplicability::CurvedOrOblique:
+        return "CurvedOrOblique";
+    }
+    return "Unknown";
+}
+
 const char* polarizationBasisName(rcwa::PolarizationBasis basis) {
     switch (basis) {
     case rcwa::PolarizationBasis::VectorField:
@@ -106,6 +121,29 @@ const char* polarizationBasisName(rcwa::PolarizationBasis basis) {
         return "Jones";
     }
     return "VectorField";
+}
+
+rcwa::StackingAlgorithm parseStackingAlgorithm(std::string value) {
+    const std::string name = normalizedFourierOptionName(std::move(value));
+    if (name == "smatrix" || name == "scatteringmatrix" || name == "redheffer") {
+        return rcwa::StackingAlgorithm::ScatteringMatrix;
+    }
+    if (name == "enhancedtmatrix" || name == "enhancedtransmittancematrix" ||
+        name == "etm") {
+        return rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix;
+    }
+    throw std::invalid_argument(
+        "stacking algorithm must be SMatrix or EnhancedTMatrix");
+}
+
+const char* stackingAlgorithmName(rcwa::StackingAlgorithm algorithm) {
+    switch (algorithm) {
+    case rcwa::StackingAlgorithm::ScatteringMatrix:
+        return "SMatrix";
+    case rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix:
+        return "EnhancedTMatrix";
+    }
+    return "SMatrix";
 }
 
 struct Region {
@@ -872,6 +910,14 @@ public:
         mWavelengthUm = wavelengthUm;
     }
 
+    void setStackingAlgorithm(const std::string& algorithm) {
+        mStackingAlgorithm = parseStackingAlgorithm(algorithm);
+    }
+
+    std::string getStackingAlgorithm() const {
+        return stackingAlgorithmName(mStackingAlgorithm);
+    }
+
     void setLatticeTruncation(const std::string& truncation) {
         requirePeriodicBasisConfiguration("SetLatticeTruncation");
         mTruncation = parseTruncation(truncation);
@@ -1089,6 +1135,44 @@ public:
         out[py::str("W")] = matrixToArray(rcwa::materializeModeMatrix(modes));
         out[py::str("gamma")] = complexVectorToArray(modes.gamma);
         out[py::str("phase")] = complexVectorToArray(modes.phase);
+        return out;
+    }
+
+    py::dict findAbsorptivityPeak(
+        py::object wavelengthBracket,
+        const std::string& polarization,
+        py::object theta,
+        py::object phi,
+        int gridPoints,
+        int refinements,
+        int workers) const {
+        const auto bracket = pairFromObject(wavelengthBracket, "WavelengthBracket");
+        const Polarization pol = parsePolarization(polarization);
+        const Real thetaDeg = optionalReal(theta, mThetaDeg);
+        const Real phiDeg = optionalReal(phi, mPhiDeg);
+        auto solver = makeSolver(Real{0.5} * (bracket.first + bracket.second), pol);
+        solver.setIncidence(thetaDeg, phiDeg);
+        SpectrumResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.findAbsorptivityPeak(
+                bracket.first,
+                bracket.second,
+                pol,
+                gridPoints,
+                refinements,
+                workers);
+        }
+        py::dict out;
+        out[py::str("wavelength_um")] = result.wavelengthUm;
+        out[py::str("polarization")] = rcwa::toString(pol);
+        out[py::str("theta_deg")] = result.thetaDeg;
+        out[py::str("phi_deg")] = result.phiDeg;
+        out[py::str("harmonics")] = result.N;
+        out[py::str("R")] = result.rTotal;
+        out[py::str("T")] = result.tTotal;
+        out[py::str("A")] = Real{1.0} - result.rTotal - result.tTotal;
+        out[py::str("conservation")] = result.conservation;
         return out;
     }
 
@@ -1540,6 +1624,17 @@ private:
         return static_cast<int>(value);
     }
 
+    static int exactInteger(Real value, const char* name) {
+        if (!std::isfinite(value) ||
+            value < static_cast<Real>(std::numeric_limits<int>::min()) ||
+            value > static_cast<Real>(std::numeric_limits<int>::max()) ||
+            std::floor(value) != value) {
+            throw std::invalid_argument(
+                std::string(name) + " must be an exact integer");
+        }
+        return static_cast<int>(value);
+    }
+
     static std::pair<Real, Real> pairFromObject(py::object obj, const char* name) {
         py::sequence seq = py::reinterpret_borrow<py::sequence>(obj);
         if (seq.size() != 2) {
@@ -1683,6 +1778,13 @@ private:
                 static_cast<double>(std::real(metadata.commonScalarMu)),
                 static_cast<double>(std::imag(metadata.commonScalarMu))};
         out[py::str("diagonal_epsilon_blocks")] = metadata.diagonalEpsilonBlocks;
+        out[py::str("tensor_factorization_applicability")] =
+            tensorFactorizationApplicabilityName(
+                metadata.tensorFactorizationApplicability);
+        out[py::str("factorization_uses_sampled_geometry")] =
+            metadata.factorizationUsesSampledGeometry;
+        out[py::str("requires_joint_convergence")] =
+            metadata.requiresJointConvergence;
         out[py::str("fourier_formulation")] =
             fourierFormulationName(metadata.formulation);
         out[py::str("lanczos_smoothing_applied")] =
@@ -2239,6 +2341,15 @@ private:
         throw std::invalid_argument("unknown layer: " + name);
     }
 
+    std::size_t finiteLayerIndexByName(const std::string& name) const {
+        for (std::size_t index = 0; index < mLayers.size(); ++index) {
+            if (mLayers[index].name == name) {
+                return index;
+            }
+        }
+        throw std::invalid_argument("unknown layer: " + name);
+    }
+
     static bool generatedSliceNameMatches(const std::string& name,
                                              const std::string& base) {
         if (name.size() <= base.size() + 1 ||
@@ -2542,6 +2653,7 @@ private:
             solver.setHarmonicOrders(mOrderX, mOrderY, mTruncation);
         }
         solver.setPolarization(pol);
+        solver.setStackingAlgorithm(mStackingAlgorithm);
         solver.setFourierConvergenceOptions(mFourierOptions);
         solver.setSuperstrate(requireMaterial(mSuperstrateName));
         solver.setSubstrate(requireMaterial(mSubstrateName));
@@ -2584,6 +2696,8 @@ private:
     Real mThetaDeg{0.0};
     Real mPhiDeg{0.0};
     Polarization mPolarization{Polarization::TE};
+    rcwa::StackingAlgorithm mStackingAlgorithm{
+        rcwa::StackingAlgorithm::ScatteringMatrix};
     StructureType mStructureType{StructureType::General};
     rcwa::FourierConvergenceOptions mFourierOptions{};
     std::map<std::string, rcwa::Material> mMaterials{
@@ -2877,6 +2991,10 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Order") = 0)
         .def("SetFrequency", &Simulation::setFrequency, py::arg("Frequency"))
         .def("SetWavelength", &Simulation::setWavelength, py::arg("Wavelength"))
+        .def("SetStackingAlgorithm",
+             &Simulation::setStackingAlgorithm,
+             py::arg("Algorithm"))
+        .def("GetStackingAlgorithm", &Simulation::getStackingAlgorithm)
         .def("SetLatticeTruncation",
              &Simulation::setLatticeTruncation,
              py::arg("LatticeTruncation"))
@@ -2946,6 +3064,15 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Wavelength") = py::none(),
              py::arg("Theta") = py::none(),
              py::arg("Phi") = py::none())
+        .def("FindAbsorptivityPeak",
+             &Simulation::findAbsorptivityPeak,
+             py::arg("WavelengthBracket"),
+             py::arg("Polarization"),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none(),
+             py::arg("GridPoints") = 17,
+             py::arg("Refinements") = 3,
+             py::arg("Workers") = 1)
         .def("PrecomputeLayerCache",
              &Simulation::precomputeLayerCache,
              py::arg("Layer") = py::none(),

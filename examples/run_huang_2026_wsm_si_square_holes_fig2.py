@@ -17,8 +17,8 @@ from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
 
 
 # Huang et al., Fig. 1, Fig. 2, and Section 3.1.
-period_um = 8.30
-square_hole_width_um = 2.40
+period_um = 8.27
+square_hole_width_um = 2.41
 si_square_hole_height_um = 2.30
 ge_height_um = 2.30
 wsm_height_um = 2.00
@@ -28,7 +28,9 @@ ge_refractive_index = 4.00
 
 wsm_parameters = {
     "node_separation_m_inv": 2.0e9,
-    "node_separation_direction": (0.0, 1.0, 0.0),
+    # The paper uses +z out of the stack; this backend stacks layers along +z.
+    # Keeping +x fixed in the right-handed coordinate transform maps +y to -y.
+    "node_separation_direction": (0.0, -1.0, 0.0),
     "fermi_velocity_m_s": 0.83e5,
     "cutoff_xi": 3.0,
     "background_epsilon": 6.2,
@@ -47,11 +49,13 @@ theta_deg = 5.0
 phi_deg = 0.0
 polarizations = ("TE", "TM")
 angles_deg = (+theta_deg, -theta_deg)
-# The paper reports convergence at 100 retained Fourier harmonics.
-harmonic_count = 100
+# The paper reports convergence at 100 requested Fourier harmonics. Circular
+# reciprocal-space selection retains the inversion-complete set of 97 vectors.
+harmonic_count = 120
 lattice_truncation = "Circular"
+stacking_algorithm = "SMatrix" 
 workers = 14
-# Fourier convergence controls. "Default" preserves the original example result.
+# The analytic direct-Li route matches the pinned S4 default scalar benchmark.
 fourier_formulation = "Default"
 lanczos_smoothing = False
 lanczos_power = 1
@@ -119,6 +123,7 @@ def build_simulation(rcwa: object) -> object:
         LanczosWidth=lanczos_width,
         Resolution=fourier_resolution,
     )
+    sim.SetStackingAlgorithm(stacking_algorithm)
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
     sim.SetMaterialModel("Ge", "Ge")
@@ -127,7 +132,7 @@ def build_simulation(rcwa: object) -> object:
     sim.SetSuperstrate("Air")
     # The paper specifies a finite, optically opaque Ag layer but no backing
     # material below it, so the lower half-space is modeled as Air.
-    sim.SetSubstrate("Air")
+    sim.SetSubstrate("Si")
 
     sim.AddLayer("Si_square_holes", si_square_hole_height_um, "Si")
     sim.SetRegionRectangle(
@@ -210,7 +215,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
         "Si square-hole array / Ge / WSM / Ag, "
-        f"Harmonics={harmonic_count}"
+        f"{fourier_formulation}, {stacking_algorithm}, Harmonics={harmonic_count}"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(plot_path, dpi=figure_dpi)

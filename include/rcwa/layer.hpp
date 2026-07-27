@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <vector>
 
 #include "rcwa/fourier.hpp"
@@ -64,6 +65,31 @@ struct LayerModes {
 [[nodiscard]] Real stateFluxZ(const Matrix& state, std::size_t column);
 [[nodiscard]] Real propagatingFluxWeight(const LayerModes& modes, std::size_t column);
 
+[[nodiscard]] std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy);
+[[nodiscard]] std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const Matrix& sourceKx,
+    const Matrix& sourceKy,
+    const Matrix& targetKx,
+    const Matrix& targetKy);
+
+LayerModes computeUniformModes(
+    const Tensor3& eps,
+    const Tensor3& mu,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
+    Real thicknessUm,
+    Real wavelengthUm
+);
+// Legacy dense compatibility boundary. Kx and Ky are accepted only when they
+// are exactly diagonal, then delegated to the structured implementation.
 LayerModes computeUniformModes(
     const Tensor3& eps,
     const Tensor3& mu,
@@ -74,15 +100,24 @@ LayerModes computeUniformModes(
 );
 
 // Dimensionless Berreman state matrix for one homogeneous material and one
-// retained transverse harmonic.  The state convention is
-// [Ex, Ey, Hx, Hy]^T and the eigenproblem is A v = gamma v, with fields
-// proportional to exp(i*k0*gamma*z).  This is the general anisotropic
-// epsilon/mu formulation used by the uniform-layer TMM path.
+// retained transverse harmonic.  The uniform-layer eigensolver constructs the
+// canonical Delta matrix in psi=[Ex,Hy,Ey,-Hx]^T, then this public diagnostic
+// returns its exactly equivalent [Ex,Ey,Hx,Hy]^T representation.  In either
+// state the eigenproblem is A v=gamma v and fields are proportional to
+// exp(i*k0*gamma*z).
 [[nodiscard]] Matrix berremanStateMatrix(const Tensor3& eps,
                                           const Tensor3& mu,
                                           Complex kx,
                                           Complex ky);
 
+LayerModes computePeriodicModes(
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& Kx,
+    const DiagonalOperator& Ky,
+    Real thicknessUm,
+    Real wavelengthUm,
+    bool allowYMirrorSymmetrySplit = true
+);
 LayerModes computePeriodicModes(
     const TensorFourierMatrices& tensors,
     const Matrix& Kx,

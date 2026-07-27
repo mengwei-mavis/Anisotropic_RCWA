@@ -3,6 +3,11 @@
 本项目是一个 C++20 RCWA（Rigorous Coupled-Wave Analysis，严格耦合波分析）求解器，并提供
 S4 风格的 Python 绑定、回归测试、示例脚本和绘图工具。它面向周期性光学/光子结构的远场谱和近场平面采样，支持均匀层、1D 光栅层、2D 采样周期层、图案化 2D 层，以及各向异性和色散材料。
 
+“严格耦合波”描述 Maxwell/Fourier-modal 离散路线，不表示任意有限谐波和采样
+网格已经等于连续极限。尤其是圆形、曲线或斜边张量界面必须联合检查谐波数与
+几何采样收敛，不能无条件宣称有限阶严格对等；完整边界见
+`docs/backend_algorithm_audit.md`。
+
 长度单位默认是微米，角度单位默认是度。整个项目只使用一套符号约定：时间因子为
 `exp(-i*omega*t)`，入射超层位于 `z < 0`，有限层按添加顺序沿 `+z` 堆叠，周期结构位于
 `x/y` 平面；`theta` 从 `+z` 测量，`phi` 从 `+x` 朝 `+y` 测量。材料张量、磁场方向、
@@ -21,8 +26,8 @@ S4 风格的 Python 绑定、回归测试、示例脚本和绘图工具。它面
 | `README.md` | 项目说明、环境准备、构建、运行测试、Python 使用流程和常见问题。 |
 | `docs/rcwa_api_reference.md` | C++ / Python 公开 API、材料字典、图案接口、谱和场平面返回字段。 |
 | `docs/backend_algorithm_audit.md` | 全局符号约定、GitHub RCWA 实现对照、后端审计结论和精度边界。 |
-| `docs/builtin_pattern_structures.md` | Python 内置图案结构的中文说明和示例。 |
 | `docs/anisotropic_rcwa_route.md` | 求解器实现路径、RCWA 算法步骤、源码模块职责和扩展路径。 |
+| `tests/rcwaTests.cpp` | 本地解析基准、直接 Berreman 单层/多层交叉路径和完整 C++ 回归测试。 |
 
 ## 项目结构
 
@@ -38,6 +43,9 @@ utils/      Python 示例共享工具
 ```
 
 生成文件不应进入源码包：`build/`、`.venv/`、`__pycache__/`、`images/`、`*.pyd`、`*.dll`、`*.lib`、`*.obj`、`*.exe`。`.gitignore` 已经覆盖这些输出。
+
+本项目当前版本为闭源专有软件，详见 `LICENSE`。MKL、FFTW、Catch2、pybind11
+等第三方组件仍分别遵守其自身许可证；项目不复制、链接或内嵌 S4 的 GPL 源码。
 
 ## 依赖
 
@@ -71,7 +79,11 @@ FFTW 3.3.11
 Catch2 3.7.1
 ```
 
-Intel oneAPI MKL 是当前唯一的 dense numerical backend。CMake 必须能找到 `mkl_lapacke.h`、`mkl_cblas.h` 和 `mkl_rt`。
+配置时会验证缓存的 FFTW 头文件和库路径；若软件被移动或卸载，失效的
+`FFTW3_INCLUDE_DIR`/`FFTW3_LIBRARY` 会被丢弃并重新发现，避免生成指向旧
+FreeFEM 等安装目录的导入目标。
+
+Intel oneAPI MKL 是当前唯一的 dense numerical backend。CMake 必须能找到 `mkl_lapacke.h`、`mkl_cblas.h` 和 `mkl_rt`。`Kx/Ky` 与传播相位等严格对角算子使用 O(N) 结构化存储；Fourier 卷积、完整模态本征系统和 S-matrix 保持稠密，不使用会丢失完整模态基的少模 sparse eigensolver。
 
 ## Windows 快速开始
 
@@ -148,6 +160,8 @@ python examples/run_wsm_ag_spectrum.py
 7. 非互易热辐射用 `GetDirectionalThermalChannels` 求功率归一化散射矩阵的
    吸收列亏损和发射行亏损；接口保留 TE–TM 相干项，并可通过
    `Polarizations` 显式返回 LCP/RCP，不要把 `A(-theta)` 通用于存在通道转换的结构。
+   热接口要求全部局域材料被动，并把堆栈视为同温发射体；普通光谱/S 参数接口仍允许
+   主动介质。多温结构必须按各区域涨落源分别求和，不能只用全局 `I-SS†`。
 8. 需要近场时再用 `GetFieldPlane` 求 `XY`、`XZ` 或 `YZ` 平面。
 
 最小示例：
@@ -186,6 +200,9 @@ sim.SetFourierOptions(
     LanczosWidth=1.0,
     Resolution=8,
 )
+
+# 可选：使用 Moharam 1995 增强透射矩阵；默认值为 "SMatrix"。
+sim.SetStackingAlgorithm("EnhancedTMatrix")
 
 rows = sim.GetSpectrum(np.linspace(16.4, 17.6, 101), ["TE", "TM"], Workers=8)
 print(rows[["lambda_um", "pol", "R", "T", "A", "conservation"]])
@@ -254,9 +271,8 @@ rows = sim.GetSpectrumForAnglePolarizationPairs(
 )
 ```
 
-更多 Python/C++ API、材料参数、图案接口、谱字段和场图字段统一维护在
-`docs/rcwa_api_reference.md`；内置图案结构的逐项示例统一维护在
-`docs/builtin_pattern_structures.md`。
+更多 Python/C++ API、材料参数、图案接口、内置图案结构、谱字段和场图字段统一维护在
+`docs/rcwa_api_reference.md`。
 
 ## 示例脚本
 
@@ -300,6 +316,9 @@ $env:RCWA_BUILD_DIR = "D:\RCWA-C++-codex\build"
   `GetSpectrumForAnglePolarizationPairs` 描述每个角度需要的 handedness；这样同一
   angle/wavelength 的 TE/TM 通道和 S-matrix 不会重复计算。
 - `conservation` 应接近 `R + T`。无损结构通常接近 1；有损结构中吸收为 `1 - R - T`。
+- 热通道会按 `exp(-iωt)` 约定检查
+  `(ε-ε†)/(2i) ⪰ 0` 与 `(μ-μ†)/(2i) ⪰ 0`；逐元素虚部为正并不足以证明
+  一般张量被动。
 
 ## 常见问题
 

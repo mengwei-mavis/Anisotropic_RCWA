@@ -5,11 +5,13 @@ solver. Length units are microns unless a parameter name says otherwise.
 Angles are in degrees.
 
 The supported production route is double precision MKL LAPACKE/CBLAS plus
-FFTW-backed sampled Fourier blocks. Spectrum solves use S-matrix cascading.
+FFTW-backed sampled Fourier blocks. Spectrum solves default to Redheffer
+S-matrix cascading and can alternatively use the enhanced transmittance-matrix
+recurrence of Moharam et al., JOSA A 12, 1077-1086 (1995).
 
 本文档是公开接口的维护位置：写调用方法、参数、返回字段和支持边界；构建步骤放在
-`../README.md`，算法和源码实现路径放在 `anisotropic_rcwa_route.md`，内置图案的逐项
-几何说明放在 `builtin_pattern_structures.md`。
+`../README.md`，算法和源码实现路径放在 `anisotropic_rcwa_route.md`；内置图案说明
+统一放在本文的 pattern geometry 章节。
 
 ## Quick Index
 
@@ -88,6 +90,8 @@ represents the same transverse wavevector direction as
 | `setHarmonicCount(harmonic_count, truncation = Circular)` | Builds a basis containing approximately `harmonic_count` retained orders; circular selection uses the physical reciprocal-lattice metric. |
 | `setHarmonicOrders(order_x, order_y, truncation = Circular)` | Builds a basis from explicit order limits; the circular reciprocal-space disk is inscribed in those limits. |
 | `setPolarization(pol)` | Sets `TE`, `TM`, `Both`, `LCP`, or `RCP` for single-solve entry points. |
+| `setStackingAlgorithm(algorithm)` | Selects `ScatteringMatrix` (default) or `EnhancedTransmittanceMatrix`. |
+| `stackingAlgorithm()` | Returns the active finite-layer stacking algorithm. |
 | `setSuperstrate(material)` | Sets the incident half space. |
 | `setSubstrate(material)` | Sets the transmission half space. |
 | `addUniformLayer(material, thickness_um)` | Adds a finite uniform layer. |
@@ -363,6 +367,8 @@ Configuration methods can be called after construction:
 | `SetLatticeTruncation(LatticeTruncation)` | Changes the periodic-interface truncation mode and clears patterned-layer caches. |
 | `SetHarmonics(Harmonics)` | Switches a grating, metasurface, or legacy simulation to count-based harmonic selection. |
 | `SetHarmonicOrders(OrderX, OrderY)` | Switches a grating, metasurface, or legacy simulation to explicit order limits. |
+| `SetStackingAlgorithm(Algorithm)` | Selects `"SMatrix"` (default) or `"EnhancedTMatrix"`. Aliases `"Redheffer"` and `"ETM"` are accepted. |
+| `GetStackingAlgorithm()` | Returns the canonical active name, `"SMatrix"` or `"EnhancedTMatrix"`. |
 | `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | Overrides the sampled Fourier grid for one patterned layer. |
 | `SetFourierFormulation(Formulation)` | Selects `Default`, `PolBasisVL`, `PolBasisNV`, `PolBasisJones`, or `Kottke`. |
 | `SetFourierOptions(Formulation, LanczosSmoothing, LanczosPower, LanczosWidth, Resolution)` | Sets the formulation and smoothing controls atomically. |
@@ -373,6 +379,21 @@ When a 2D pattern falls back to sampling, the default grid is conservative: at l
 the higher default `max(16 * max(order_x, order_y) + 1, 129)`. Explicit
 `SetLayerSampleGrid` values take precedence only for sampled fallback routes;
 analytic Fourier routes ignore the sample grid.
+
+The stacking algorithm is selected independently of Fourier factorization:
+
+```python
+sim.SetStackingAlgorithm("EnhancedTMatrix")
+assert sim.GetStackingAlgorithm() == "EnhancedTMatrix"
+```
+
+`EnhancedTMatrix` implements the full-solution recurrence in Eqs. (28)-(32)
+of Moharam et al. The diagonal decay matrices remain on linear-solve right-hand
+sides, so their exponentially growing inverses are never formed. The backend
+applies the recurrence in both directions when a complete two-port result is
+needed by `GetSParameters` or the directional thermal APIs. `GetFieldPlane`
+continues to use its simultaneous global boundary solve for internal layer
+amplitudes; it is independent of this far-field stacking selection.
 
 Fourier factorization is selected in the backend from the retained harmonic
 basis, layer geometry, and material tensors, never from incident polarization.
@@ -416,7 +437,7 @@ then uses the block constructions in `fmm_PolBasisVL.cpp`,
 and simple-polygon pixels use geometric intersection areas before the
 Kottke-Farjadpour-Johnson tau-tensor average. Partially overlapping shapes,
 which S4's containment model does not accept, remain an explicit sampled
-fallback. The implementation is independently expressed for this MIT codebase;
+fallback. The implementation is independently expressed for this proprietary codebase;
 no GPL S4 source text is incorporated.
 
 `PolBasis*` follows S4's scalar-material limitation and raises an explicit error
@@ -439,7 +460,13 @@ sim.SetResolution(8)
 
 Changing any of these options invalidates patterned-layer Fourier caches.
 `GetLayerFourierMatrices(...)['metadata']` reports `fourier_formulation`,
-`lanczos_smoothing_applied`, and `formulation_resolution`. An explicitly
+`lanczos_smoothing_applied`, `formulation_resolution`,
+`tensor_factorization_applicability`,
+`factorization_uses_sampled_geometry`, and `requires_joint_convergence`.
+`CoordinateAligned` means that the Cartesian-facet applicability condition of
+Li's anisotropic formulation is satisfied; it does not remove finite harmonic
+error. `CurvedOrOblique` is explicitly a convergence route rather than a
+finite-order strict equivalence claim. An explicitly
 precomputed C++ layer is immutable and therefore retains the options with which
 it was created. Geometry-aware formulations operate on `PatternedLayer2D` and
 analytic grating layers. A raw `PeriodicLayer2D` material-cell array has already
@@ -931,9 +958,9 @@ InSbLorentzDrude parameter keys:
 
 ### Python Geometry Regions
 
-For a detailed guide with one example per built-in pattern structure, see
-[`docs/builtin_pattern_structures.md`](builtin_pattern_structures.md). A visual
-gallery can be generated with `python examples\run_builtin_pattern_gallery.py`.
+The region methods and built-in pattern structures are documented in this
+section. A visual gallery can be generated with
+`python examples\run_builtin_pattern_gallery.py`.
 
 Regions are added to an existing layer and replace the layer background inside
 the region. Later regions override earlier regions where they overlap.
@@ -982,7 +1009,9 @@ at the slice mid-plane, so increasing `Slices` improves the z-direction taper
 resolution.
 
 Full-height or full-width scalar lamellar rectangles use analytic 1D Li
-factorization. Simple circle/rectangle/polygon combinations use analytic
+factorization. A single full-height or full-width tensor rectangle also
+delegates to the corresponding x-normal or y-normal analytic tensor lamellar
+Li route. Simple circle/rectangle/polygon combinations use analytic
 Fourier indicators first, including tensor materials when the region logic is
 disjoint or nested. Genuinely 2D sampled materials use ordered Li `L2*L1`.
 For analytic tensor geometry, ordinary material convolutions retain the exact
@@ -990,6 +1019,9 @@ indicator coefficients while the composite functions between the two partial
 Fourier transforms are evaluated from the geometry sample cache. Unsupported
 compositions sample the complete material geometry with FFTW. Use
 `SetLayerSampleGrid` to control sampled composite-function accuracy.
+For tensor circles, rotated rectangles, and oblique polygon facets, increase
+the layer sample grid and harmonic orders together and verify convergence of
+both R/T/A and the requested field components.
 
 ### Python Spectrum API
 
@@ -1142,6 +1174,26 @@ For a compact local script that exercises totals, diffraction orders,
 angle/polarization batches, S-parameters, and zero-order amplitudes together,
 run `examples/run_python_api_interfaces.py`.
 
+### Python peak-search API
+
+For an independent RCWA peak in a narrow, single-maximum bracket, use:
+
+```python
+peak = sim.FindAbsorptivityPeak(
+    (15.54, 15.63),
+    "TE",
+    Theta=-8.0,
+    Phi=0.0,
+    GridPoints=13,
+    Refinements=3,
+    Workers=14,
+)
+```
+
+The backend performs successively refined wavelength batches and returns the
+final `R`, `T`, `A`, and wavelength. A boundary maximum is rejected instead of
+being silently reported as an interior resonance.
+
 ### Python S-Parameter API
 
 ```python
@@ -1235,6 +1287,24 @@ deficit of the flux-normalized complete scattering matrix. Both sums include
 every propagating diffraction and polarization channel at both lossless
 exterior ports. A lossy semi-infinite substrate is part of the absorbing body,
 so its complex-`kz` modes are excluded from the radiative-port sum.
+
+The thermal APIs require a passive, local, linear stack. Under the project-wide
+`exp(-i*omega*t)` convention, every material is checked using the complete
+Hermitian loss operators `(epsilon-epsilon^H)/(2i)` and
+`(mu-mu^H)/(2i)`, including off-diagonal tensor terms. A materially negative
+eigenvalue raises an error naming the material; ordinary spectrum and
+S-parameter APIs continue to support active media. Opaque manually constructed
+`PrecomputedPeriodicLayer2D` blocks are rejected by thermal APIs unless their
+`sourceMaterials` are retained by `precomputePatternedLayer2d`.
+
+`I-S^H S` and `I-S S^H` describe one passive body (or a stack whose emitting
+constituents share one temperature). They are not a substitute for summing the
+separate fluctuating-current correlations of layers held at different
+temperatures. This scope follows Beenakker's scattering formulation of thermal
+emission (DOI `10.1103/PhysRevLett.81.1829`), the general fluctuational-
+electrodynamics trace formulation (DOI `10.1103/PhysRevB.86.115423`), and the
+adjoint Kirchhoff law for nonreciprocal emitters (DOI
+`10.1103/PhysRevX.12.021023`).
 
 Returned fields are `lambda_um`, `pol`, `theta_deg`, `phi_deg`, `harmonics`,
 `absorptivity`, `emissivity`, `incident_scattering`, and
@@ -1363,6 +1433,9 @@ Current material and patterning support:
   checked by increasing `SetLayerSampleGrid` and harmonic order together.
 - Sampled 2D layers require enough samples to cover the retained
   order-difference range.
+- Curved or oblique anisotropic interfaces are supported as sampled convergence
+  paths, not as unconditional finite-order strict equivalents. Their metadata
+  reports `CurvedOrOblique` and `requires_joint_convergence=true`.
 - `PrecomputedPeriodicLayer2D` inputs must provide complete factorized epsilon
   and mu Q blocks plus their zz-inverse blocks. Missing blocks raise an error;
   the solver no longer substitutes ordinary material convolution implicitly.
