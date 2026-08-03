@@ -142,14 +142,15 @@ struct TensorFourierMatrices {
     std::array<std::array<Matrix, 3>, 3> eps{};
     std::array<std::array<Matrix, 3>, 3> mu{};
 
-    // Fourier-factorized material blocks used by the modal layer solver.
-    // For lamellar 1D gratings this contains the Li inverse-rule Q tensor,
-    // including when an x-only grating is lifted into a 2D harmonic grid.
-    // Uniform media use uniform blocks, x/y-lamellar gratings use the matching
-    // Li inverse rule, and sampled genuinely 2D tensor media use Li's ordered
-    // L2*L1 factorization on a complete rectangular harmonic envelope before
-    // projection to the requested basis. Explicit PolBasis/Kottke formulations
-    // may replace that default route for patterned scalar media.
+    // Fourier-factorized material blocks used by the modal layer solver. The
+    // interface-normal block follows Li's inverse rule and tangential blocks
+    // follow the direct rule. TE and TM therefore consume different blocks of
+    // this one Maxwell operator; incident polarization never selects a second
+    // material factorization. Uniform media use uniform blocks, x/y-lamellar
+    // gratings use the matching normal, and coordinate-aligned sampled 2D
+    // media use the ordered L2*L1 factorization on a complete rectangular
+    // harmonic envelope before projection. Normal-vector and subpixel methods
+    // for curved or oblique interfaces are separate convergence formulations.
     std::array<std::array<Matrix, 3>, 3> liEpsQ{};
     Matrix liEpsQZzInverse{};
     std::array<std::array<Matrix, 3>, 3> liMuQ{};

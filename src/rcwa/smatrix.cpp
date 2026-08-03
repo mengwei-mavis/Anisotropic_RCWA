@@ -2002,10 +2002,9 @@ SpectrumSolvePlan makeSpectrumSolvePlan(const std::vector<Polarization>& polariz
     bool needTe = false;
     bool needTm = false;
     for (Polarization pol : polarizations) {
-        needTe = needTe || pol == Polarization::TE || pol == Polarization::Both ||
-                  pol == Polarization::LCP || pol == Polarization::RCP;
-        needTm = needTm || pol == Polarization::TM || pol == Polarization::Both ||
-                  pol == Polarization::LCP || pol == Polarization::RCP;
+        const PolarizationAmplitudes amplitudes = polarizationAmplitudes(pol);
+        needTe = needTe || std::abs(amplitudes.te) > Real{0};
+        needTm = needTm || std::abs(amplitudes.tm) > Real{0};
     }
     std::size_t teColumn = 0;
     std::size_t tmColumn = 0;
@@ -2023,31 +2022,24 @@ SpectrumSolvePlan makeSpectrumSolvePlan(const std::vector<Polarization>& polariz
 
     plan.incidents.reserve(polarizations.size());
     for (Polarization pol : polarizations) {
+        const PolarizationAmplitudes amplitudes = polarizationAmplitudes(pol);
         IncidentChannelPlan incident;
-        if (pol == Polarization::TE) {
+        if (std::abs(amplitudes.te) > Real{0} &&
+            std::abs(amplitudes.tm) > Real{0}) {
+            incident.channels = {te0, tm0};
+            incident.columns = {teColumn, tmColumn};
+            incident.amplitudes = {amplitudes.te, amplitudes.tm};
+            incident.count = 2;
+        } else if (std::abs(amplitudes.te) > Real{0}) {
             incident.channels = {te0, 0};
             incident.columns = {teColumn, 0};
-            incident.amplitudes = {Complex{1.0, 0.0}, Complex{}};
+            incident.amplitudes = {amplitudes.te, {}};
             incident.count = 1;
-        } else if (pol == Polarization::TM) {
+        } else {
             incident.channels = {tm0, 0};
             incident.columns = {tmColumn, 0};
-            incident.amplitudes = {Complex{1.0, 0.0}, Complex{}};
+            incident.amplitudes = {amplitudes.tm, {}};
             incident.count = 1;
-        } else if (pol == Polarization::Both) {
-            const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
-            incident.channels = {te0, tm0};
-            incident.columns = {teColumn, tmColumn};
-            incident.amplitudes = {amplitude, amplitude};
-            incident.count = 2;
-        } else {
-            const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
-            const Complex handedPhase =
-                pol == Polarization::LCP ? Complex{0.0, 1.0} : Complex{0.0, -1.0};
-            incident.channels = {te0, tm0};
-            incident.columns = {teColumn, tmColumn};
-            incident.amplitudes = {amplitude, handedPhase * amplitude};
-            incident.count = 2;
         }
         plan.incidents.push_back(incident);
     }

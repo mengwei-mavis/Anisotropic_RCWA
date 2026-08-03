@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "rcwa/geometry.hpp"
+#include "rcwa/physics.hpp"
 
 namespace rcwa {
 
@@ -302,15 +303,6 @@ std::vector<std::size_t> fluxModeOrder(const std::vector<Complex>& values,
         throw std::runtime_error("mode partition expected exactly 2*half eigenvalues");
     }
     return idx;
-}
-
-Complex gammaBranch(Complex gammaSq) {
-    Complex g = std::sqrt(gammaSq);
-    if (std::imag(g) < -1e-14 ||
-        (std::abs(std::imag(g)) <= 1e-14 && std::real(g) < 0.0)) {
-        g = -g;
-    }
-    return g;
 }
 
 std::vector<Complex> makePropagationPhases(const std::vector<Complex>& gamma,
@@ -1012,7 +1004,7 @@ LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
     std::vector<Complex> inverseGamma(modeCount);
 
     for (std::size_t mode = 0; mode < modeCount; ++mode) {
-        const Complex g = gammaBranch(gammaSq[mode]);
+        const Complex g = outgoingSqrt(gammaSq[mode]);
         if (std::abs(g) < Real{1e-12} ||
             !std::isfinite(std::real(g)) ||
             !std::isfinite(std::imag(g))) {
@@ -1569,8 +1561,8 @@ LayerModes scalarBerremanModes(Complex epsR,
     };
 
     for (std::size_t i = 0; i < N; ++i) {
-        const Complex gamma2 = epsR * muR - kx[i] * kx[i] - ky[i] * ky[i];
-        const Complex gz = gammaBranch(gamma2);
+        const Complex gz = isotropicLongitudinalWaveNumber(
+            epsR, muR, kx[i], ky[i]);
         Matrix local(4, 4);
         fillState(local, 0, i, gz, true);
         fillState(local, 1, i, gz, false);
@@ -1738,6 +1730,27 @@ const std::vector<Complex>& propagationPhase(const LayerModes& modes) {
         return modes.phase;
     }
     throw std::invalid_argument("layer modes do not contain propagation phase storage");
+}
+
+LayerModes layerModesWithThickness(const LayerModes& modalBasisSource,
+                                   Real thicknessUm,
+                                   Real wavelengthUm) {
+    if (thicknessUm < Real{0} || !std::isfinite(thicknessUm)) {
+        throw std::invalid_argument("layer thickness must be finite and non-negative");
+    }
+    requirePositive(wavelengthUm, "wavelength");
+    if (modalBasisSource.gamma.empty() || modalBasisSource.gamma.size() % 2 != 0) {
+        throw std::invalid_argument(
+            "modal basis gamma storage must contain equal forward and backward blocks");
+    }
+
+    LayerModes out = modalBasisSource;
+    out.phase = makePropagationPhases(
+        out.gamma,
+        out.gamma.size() / 2,
+        thicknessUm,
+        wavelengthUm);
+    return out;
 }
 
 bool hasCompactUniformModes(const LayerModes& modes) noexcept {

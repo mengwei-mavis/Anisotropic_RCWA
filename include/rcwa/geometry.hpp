@@ -113,6 +113,8 @@ struct PreparedStack {
     int totalHarmonics{};
     int centerIdx{};
     StackLattice lattice;
+    std::size_t finiteLayerModalBasisBuilds{};
+    std::size_t finiteLayerModalBasisReuses{};
 };
 
 // Solved modal amplitudes for reflected/transmitted waves and finite layers.
@@ -167,8 +169,10 @@ public:
                                         const Material& superstrate,
                                         const Material& substrate,
                                         const PeriodicTensorCache* periodicCache = nullptr,
-                                        bool analyticContinuationAtGamma = false,
-                                        const PreparedStack* xMirrorSource = nullptr) const;
+                                        bool analyticContinuation = false,
+                                        const PreparedStack* xMirrorSource = nullptr,
+                                        Real blochKxReduced = 0.0,
+                                        Real blochKyReduced = 0.0) const;
 
 private:
     enum class PeriodicTensorPolicy : unsigned char {
@@ -204,7 +208,9 @@ private:
     Real thetaDeg,
     Real phiDeg,
     const PeriodicTensorCache* periodicCache = nullptr,
-    bool analyticContinuationAtGamma = false);
+    bool analyticContinuation = false,
+    Real blochKxReduced = 0.0,
+    Real blochKyReduced = 0.0);
 [[nodiscard]] PreparedStack prepareStackFromState(const SolverState& s);
 
 [[nodiscard]] TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,

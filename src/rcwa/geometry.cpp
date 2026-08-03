@@ -16,6 +16,7 @@
 
 #include "rcwa/fourier.hpp"
 #include "rcwa/layer.hpp"
+#include "rcwa/physics.hpp"
 #include "rcwa/solver.hpp"
 
 namespace rcwa {
@@ -532,6 +533,13 @@ bool tensorExactlyEqual(const Tensor3& a, const Tensor3& b) {
 using UniformTensorPair = std::pair<Tensor3, Tensor3>;
 
 std::optional<UniformTensorPair> exactUniformTensors(
+    const UniformLayer& layer,
+    Real wavelengthUm) {
+    validateThickness(layer.thicknessUm, "uniform layer");
+    return layer.material.tensors(wavelengthUm);
+}
+
+std::optional<UniformTensorPair> exactUniformTensors(
     const GratingLayer& layer,
     Real wavelengthUm) {
     validateGratingLayer(layer);
@@ -764,6 +772,101 @@ const PrecomputedPeriodicLayer2D& requirePrecomputedLayer(
     return *layer;
 }
 
+std::optional<UniformTensorPair> exactUniformTensors(
+    const PrecomputedPeriodicLayer2DPtr& layer,
+    Real) {
+    return exactUniformTensors(requirePrecomputedLayer(layer));
+}
+
+std::optional<UniformTensorPair> exactUniformTensors(
+    const LayerSpec& spec,
+    Real wavelengthUm) {
+    return std::visit(
+        [&](const auto& layer) {
+            return exactUniformTensors(layer, wavelengthUm);
+        },
+        spec);
+}
+
+bool matrixExactlyEqual(const Matrix& a, const Matrix& b) {
+    return a.rows() == b.rows() &&
+           a.cols() == b.cols() &&
+           a.data() == b.data();
+}
+
+bool tensorFourierMetadataExactlyEqual(
+    const TensorFourierMatrices::Metadata& a,
+    const TensorFourierMatrices::Metadata& b) {
+    return a.valid == b.valid &&
+           a.harmonicCount == b.harmonicCount &&
+           a.factorizationComplete == b.factorizationComplete &&
+           a.scalarEpsilonBlocks == b.scalarEpsilonBlocks &&
+           a.commonScalarMuIdentity == b.commonScalarMuIdentity &&
+           a.commonScalarMu == b.commonScalarMu &&
+           a.diagonalEpsilonBlocks == b.diagonalEpsilonBlocks &&
+           a.sequentialLiFactorization2d == b.sequentialLiFactorization2d &&
+           a.tensorFactorizationApplicability == b.tensorFactorizationApplicability &&
+           a.factorizationUsesSampledGeometry == b.factorizationUsesSampledGeometry &&
+           a.requiresJointConvergence == b.requiresJointConvergence &&
+           a.formulation == b.formulation &&
+           a.lanczosSmoothingApplied == b.lanczosSmoothingApplied &&
+           a.formulationResolution == b.formulationResolution;
+}
+
+bool tensorFourierMatricesExactlyEqual(const TensorFourierMatrices& a,
+                                       const TensorFourierMatrices& b) {
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            if (!matrixExactlyEqual(a.eps[row][column], b.eps[row][column]) ||
+                !matrixExactlyEqual(a.mu[row][column], b.mu[row][column]) ||
+                !matrixExactlyEqual(a.liEpsQ[row][column], b.liEpsQ[row][column]) ||
+                !matrixExactlyEqual(a.liMuQ[row][column], b.liMuQ[row][column])) {
+                return false;
+            }
+        }
+    }
+    return matrixExactlyEqual(a.liEpsQZzInverse, b.liEpsQZzInverse) &&
+           matrixExactlyEqual(a.liMuQZzInverse, b.liMuQZzInverse) &&
+           tensorFourierMetadataExactlyEqual(a.metadata, b.metadata);
+}
+
+struct LayerModalInput {
+    std::optional<UniformTensorPair> uniform;
+    const TensorFourierMatrices* periodic{};
+};
+
+std::optional<LayerModalInput> layerModalInput(
+    const LayerSpec& spec,
+    Real wavelengthUm,
+    const TensorFourierMatrices* cachedTensors) {
+    if (cachedTensors != nullptr) {
+        return LayerModalInput{std::nullopt, cachedTensors};
+    }
+    if (auto uniform = exactUniformTensors(spec, wavelengthUm)) {
+        return LayerModalInput{std::move(uniform), nullptr};
+    }
+    return std::nullopt;
+}
+
+bool layerModalInputsExactlyEqual(const LayerModalInput& a,
+                                  const LayerModalInput& b) {
+    if (a.uniform.has_value() != b.uniform.has_value()) {
+        return false;
+    }
+    if (a.uniform) {
+        return tensorExactlyEqual(a.uniform->first, b.uniform->first) &&
+               tensorExactlyEqual(a.uniform->second, b.uniform->second);
+    }
+    return a.periodic == b.periodic ||
+           (a.periodic != nullptr && b.periodic != nullptr &&
+            tensorFourierMatricesExactlyEqual(*a.periodic, *b.periodic));
+}
+
+struct ModalBasisCacheEntry {
+    LayerModalInput input;
+    std::size_t mediaIndex{};
+};
+
 TensorFourierMatrices tensorMatricesForLayer(const UniformLayer& layer,
                                                 const HarmonicBasis& basis,
                                                 Real wavelengthUm) {
@@ -887,6 +990,7 @@ std::shared_ptr<const TensorFourierMatrices> periodicTensorCacheForLayer(
     if (exactUniformTensors(layer, wavelengthUm)) {
         return {};
     }
+    validatePeriodicSampling(layer, basis);
     return makeCachedTensorMatrices(
         tensorPeriodicMatrices2d(layer, basis, wavelengthUm),
         basis);
@@ -1289,38 +1393,6 @@ bool hasCacheEntries(const PeriodicTensorCache& cache) {
     return false;
 }
 
-Complex validatedIncidentIndex(const Material& superstrate, Real wavelengthUm) {
-    const auto [eps, mu] = superstrate.tensors(wavelengthUm);
-    Complex epsScalar{};
-    Complex muScalar{};
-    if (!tensorIsScalar(eps, &epsScalar) || !tensorIsScalar(mu, &muScalar)) {
-        throw std::invalid_argument(
-            "incident superstrate must be an isotropic scalar material");
-    }
-    const Real materialScale = std::max({
-        Real{1}, std::abs(epsScalar), std::abs(muScalar)});
-    const Real lossTolerance =
-#ifdef RCWA_SINGLE_PRECISION
-        Real{1e-5f};
-#else
-        Real{1e-12};
-#endif
-    if (std::abs(std::imag(epsScalar)) > lossTolerance * materialScale ||
-        std::abs(std::imag(muScalar)) > lossTolerance * materialScale) {
-        throw std::invalid_argument(
-            "incident superstrate must be lossless; injection from a lossy or active "
-            "half-space has no unambiguous far-field power normalization");
-    }
-    const Complex n = std::sqrt(epsScalar * muScalar);
-    if (!std::isfinite(std::real(n)) || !std::isfinite(std::imag(n)) ||
-        std::abs(std::imag(n)) > lossTolerance * std::max(Real{1}, std::abs(n)) ||
-        !(std::real(n) > Real{0})) {
-        throw std::invalid_argument(
-            "incident superstrate must have a positive real refractive index");
-    }
-    return {std::real(n), Real{0}};
-}
-
 StackGeometry makeStackGeometry(int harmonicCount,
                                   int orderX,
                                   int orderY,
@@ -1466,8 +1538,10 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
                                     const Material& superstrate,
                                     const Material& substrate,
                                     const PeriodicTensorCache* periodicCache,
-                                    bool analyticContinuationAtGamma,
-                                    const PreparedStack* xMirrorSource) const {
+                                    bool analyticContinuation,
+                                    const PreparedStack* xMirrorSource,
+                                    Real blochKxReduced,
+                                    Real blochKyReduced) const {
     requirePositive(wavelengthUm, "wavelength");
     requireFinite(thetaDeg, "theta_deg");
     requireFinite(phiDeg, "phi_deg");
@@ -1479,13 +1553,18 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
         throw std::invalid_argument("periodic tensor cache must match layer count");
     }
 
+    PeriodicTensorCache ownedPeriodicCache;
+    const PeriodicTensorCache* effectivePeriodicCache = periodicCache;
+    if (effectivePeriodicCache == nullptr && mHasPeriodicLayers) {
+        ownedPeriodicCache.resize(mLayers.size());
+        effectivePeriodicCache = &ownedPeriodicCache;
+    }
+
     Real kx0{};
     Real ky0{};
-    if (analyticContinuationAtGamma) {
-        if (std::abs(thetaDeg) > Real{1e-12}) {
-            throw std::invalid_argument(
-                "analytic-continuation S parameters require Gamma-point theta=0");
-        }
+    if (analyticContinuation) {
+        requireFinite(blochKxReduced, "bloch_kx_reduced");
+        requireFinite(blochKyReduced, "bloch_ky_reduced");
         const auto requireScalarExterior = [&](const Material& material,
                                                const char* location) {
             const auto [eps, mu] = material.tensors(wavelengthUm);
@@ -1502,6 +1581,11 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
         };
         requireScalarExterior(superstrate, "superstrate");
         requireScalarExterior(substrate, "substrate");
+        // blochK*Reduced is expressed in reciprocal-lattice coordinates:
+        // kx = blochKxReduced * 2*pi/periodX and likewise for y.  Kx/Ky in
+        // the layer eigensystems are normalized by k0 = 2*pi/wavelength.
+        kx0 = blochKxReduced * wavelengthUm / mGeometry.lattice.periodXUm;
+        ky0 = blochKyReduced * wavelengthUm / mGeometry.lattice.periodYUm;
     } else {
         const Real theta = degToRad(thetaDeg);
         const Real phi = degToRad(std::remainder(phiDeg, Real{360}));
@@ -1526,11 +1610,37 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
     out.media.reserve(mLayers.size() + 2);
     out.media.push_back(modesForMaterial(
         superstrate, out.Kx, out.Ky, mGeometry.totalHarmonics, 0.0, wavelengthUm));
+    std::vector<ModalBasisCacheEntry> modalBasisCache;
+    modalBasisCache.reserve(mLayers.size());
     for (std::size_t layerIndex = 0; layerIndex < mLayers.size(); ++layerIndex) {
         const auto& spec = mLayers[layerIndex];
-        const TensorFourierMatrices* cachedTensors = periodicCache == nullptr
+        if (periodicCache == nullptr && mHasPeriodicLayers) {
+            ownedPeriodicCache[layerIndex] = periodicTensorCacheForLayer(
+                spec,
+                mGeometry.basis,
+                wavelengthUm);
+        }
+        const TensorFourierMatrices* cachedTensors = effectivePeriodicCache == nullptr
             ? nullptr
-            : periodicCache->at(layerIndex).get();
+            : effectivePeriodicCache->at(layerIndex).get();
+        const auto modalInput = layerModalInput(spec, wavelengthUm, cachedTensors);
+        const auto cachedBasis = modalInput
+            ? std::find_if(
+                modalBasisCache.begin(),
+                modalBasisCache.end(),
+                [&](const ModalBasisCacheEntry& entry) {
+                    return layerModalInputsExactlyEqual(entry.input, *modalInput);
+                })
+            : modalBasisCache.end();
+        if (cachedBasis != modalBasisCache.end()) {
+            out.media.push_back(layerModesWithThickness(
+                out.media[cachedBasis->mediaIndex],
+                layerThicknessUm(spec),
+                wavelengthUm));
+            ++out.finiteLayerModalBasisReuses;
+            continue;
+        }
+
         std::optional<LayerModes> mirrored;
         if (cachedTensors != nullptr && xMirrorSource != nullptr &&
             xMirrorSource->media.size() == mLayers.size() + 2) {
@@ -1552,6 +1662,10 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
                 wavelengthUm,
                 cachedTensors);
         out.media.push_back(std::move(modes));
+        ++out.finiteLayerModalBasisBuilds;
+        if (modalInput) {
+            modalBasisCache.push_back({*modalInput, out.media.size() - 1});
+        }
     }
     out.media.push_back(modesForMaterial(
         substrate, out.Kx, out.Ky, mGeometry.totalHarmonics, 0.0, wavelengthUm));
@@ -1600,7 +1714,9 @@ PreparedStack prepareStackFromState(const SolverState& s,
                                        Real thetaDeg,
                                        Real phiDeg,
                                        const PeriodicTensorCache* periodicCache,
-                                       bool analyticContinuationAtGamma) {
+                                       bool analyticContinuation,
+                                       Real blochKxReduced,
+                                       Real blochKyReduced) {
     return builder.prepare(
         wavelengthUm,
         thetaDeg,
@@ -1608,7 +1724,10 @@ PreparedStack prepareStackFromState(const SolverState& s,
         s.superstrate,
         s.substrate,
         periodicCache,
-        analyticContinuationAtGamma);
+        analyticContinuation,
+        nullptr,
+        blochKxReduced,
+        blochKyReduced);
 }
 
 PreparedStack prepareStackFromState(const SolverState& s) {
@@ -1633,20 +1752,9 @@ Matrix makeIncidentAmplitudes(std::size_t totalHarmonics,
     Matrix inc(2 * totalHarmonics, 1);
     const std::size_t te0 = static_cast<std::size_t>(centerIdx);
     const std::size_t tm0 = totalHarmonics + static_cast<std::size_t>(centerIdx);
-    if (pol == Polarization::TE) {
-        inc(te0, 0) = {1.0, 0.0};
-    } else if (pol == Polarization::TM) {
-        inc(tm0, 0) = {1.0, 0.0};
-    } else if (pol == Polarization::Both) {
-        inc(te0, 0) = {1.0 / std::sqrt(2.0), 0.0};
-        inc(tm0, 0) = {1.0 / std::sqrt(2.0), 0.0};
-    } else {
-        const Complex amplitude{1.0 / std::sqrt(2.0), 0.0};
-        inc(te0, 0) = amplitude;
-        inc(tm0, 0) =
-            pol == Polarization::LCP ? Complex{0.0, 1.0} * amplitude
-                                     : Complex{0.0, -1.0} * amplitude;
-    }
+    const PolarizationAmplitudes amplitudes = polarizationAmplitudes(pol);
+    inc(te0, 0) = amplitudes.te;
+    inc(tm0, 0) = amplitudes.tm;
     return inc;
 }
 
@@ -1799,66 +1907,5 @@ StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
 StackAmplitudes solveStackAmplitudes(const PreparedStack& stack, Polarization pol) {
     return StackAmplitudeSolver(stack).solve(pol);
 }
-
-std::vector<Complex> diagonalEntries(const Matrix& m) {
-    return DiagonalOperator::fromDense(m).values();
-}
-
-SpectrumResult makeSpectrumResult(const PreparedStack& stack,
-                                    DiffractionResult d,
-                                    Real wavelengthUm,
-                                    Real thetaDeg,
-                                    Real phiDeg) {
-    SpectrumResult result;
-    result.rOrders = std::move(d.R);
-    result.tOrders = std::move(d.T);
-    result.centerIdx = stack.centerIdx;
-    result.R0 = d.R0;
-    result.T0 = d.T0;
-    result.rTotal = d.rTotal;
-    result.tTotal = d.tTotal;
-    result.conservation = d.conservation;
-    result.wavelengthUm = wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = stack.totalHarmonics;
-    return result;
-}
-
-SpectrumTotalsResult makeSpectrumTotalsResult(const PreparedStack& stack,
-                                                 DiffractionTotals d,
-                                                 Real wavelengthUm,
-                                                 Real thetaDeg,
-                                                 Real phiDeg) {
-    SpectrumTotalsResult result;
-    result.centerIdx = stack.centerIdx;
-    result.R0 = d.R0;
-    result.T0 = d.T0;
-    result.rTotal = d.rTotal;
-    result.tTotal = d.tTotal;
-    result.conservation = d.conservation;
-    result.wavelengthUm = wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = stack.totalHarmonics;
-    return result;
-}
-
-ZeroOrderAmplitudeResult makeZeroOrderAmplitudeResult(const PreparedStack& stack,
-                                                          ZeroOrderAmplitudes amplitudes,
-                                                          Real wavelengthUm,
-                                                          Real thetaDeg,
-                                                          Real phiDeg) {
-    ZeroOrderAmplitudeResult result;
-    result.R = std::move(amplitudes.R);
-    result.T = std::move(amplitudes.T);
-    result.centerIdx = stack.centerIdx;
-    result.wavelengthUm = wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = stack.totalHarmonics;
-    return result;
-}
-
 
 } // namespace rcwa

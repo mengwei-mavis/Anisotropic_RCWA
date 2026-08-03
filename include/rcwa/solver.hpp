@@ -131,7 +131,17 @@ struct SpectrumThermalBatchResult {
 };
 
 // Result shapers and spectrum runners shared by split implementation files.
+[[nodiscard]] SParameterResult makeSParameterResult(
+    const SolverState& state,
+    PreparedStack stack,
+    Real thetaDeg,
+    Real phiDeg);
 [[nodiscard]] SpectrumResult makeSpectrumResult(const PreparedStack& stack,
+                                                  DiffractionResult d,
+                                                  Real wavelengthUm,
+                                                  Real thetaDeg,
+                                                  Real phiDeg);
+[[nodiscard]] SpectrumResult makeSpectrumResult(const StackGeometry& geometry,
                                                   DiffractionResult d,
                                                   Real wavelengthUm,
                                                   Real thetaDeg,
@@ -141,6 +151,12 @@ struct SpectrumThermalBatchResult {
                                                                Real wavelengthUm,
                                                                Real thetaDeg,
                                                                Real phiDeg);
+[[nodiscard]] SpectrumTotalsResult makeSpectrumTotalsResult(
+    const StackGeometry& geometry,
+    DiffractionTotals d,
+    Real wavelengthUm,
+    Real thetaDeg,
+    Real phiDeg);
 [[nodiscard]] ZeroOrderAmplitudeResult makeZeroOrderAmplitudeResult(
     const PreparedStack& stack,
     ZeroOrderAmplitudes amplitudes,
@@ -249,6 +265,9 @@ public:
         const std::vector<Real>& wavelengthsUm,
         int workers) const;
     [[nodiscard]] SParameterResult solveSParameters() const;
+    [[nodiscard]] SParameterResult solveSParametersAnalyticContinuation(
+        Real blochKxReduced,
+        Real blochKyReduced) const;
     [[nodiscard]] SParameterResult solveSParametersAnalyticContinuationAtGamma() const;
     [[nodiscard]] SpectrumResult findAbsorptivityPeak(
         Real wavelengthMinUm,
@@ -276,6 +295,7 @@ public:
         const std::vector<Polarization>& polarizations,
         int workers) const;
     [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
+    [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request) const;
 
 private:
     SolverState mState;

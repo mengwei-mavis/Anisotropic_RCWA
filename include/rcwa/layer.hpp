@@ -60,8 +60,12 @@ struct LayerModes {
 [[nodiscard]] Matrix materializeModeMatrix(const LayerModes& modes);
 [[nodiscard]] const std::vector<Complex>& propagationPhase(const LayerModes& modes);
 [[nodiscard]] Matrix propagationMatrixBlock(const LayerModes& modes,
-                                              std::size_t offset,
-                                              std::size_t count);
+                                               std::size_t offset,
+                                               std::size_t count);
+[[nodiscard]] LayerModes layerModesWithThickness(
+    const LayerModes& modalBasisSource,
+    Real thicknessUm,
+    Real wavelengthUm);
 [[nodiscard]] Real stateFluxZ(const Matrix& state, std::size_t column);
 [[nodiscard]] Real propagatingFluxWeight(const LayerModes& modes, std::size_t column);
 

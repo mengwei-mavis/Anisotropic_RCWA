@@ -72,6 +72,25 @@ struct FieldPlaneResult {
     int vPoints{};
 };
 
+// Compact component-major field storage. Values are contiguous in
+// [component][v][u] order; axes and depth metadata are stored only once.
+struct FieldGridResult {
+    std::vector<Complex> values;
+    std::vector<Real> uUm;
+    std::vector<Real> vUm;
+    std::vector<int> layerIndexByV;
+    std::vector<Real> zLocalUmByV;
+    std::vector<FieldComponent> components;
+    FieldPlane plane{FieldPlane::XY};
+    Real fixedUm{};
+    Real wavelengthUm{};
+    Real thetaDeg{};
+    Real phiDeg{};
+    int N{};
+    int uPoints{};
+    int vPoints{};
+};
+
 [[nodiscard]] const char* fieldComponentName(FieldComponent component);
 [[nodiscard]] const char* fieldPlaneName(FieldPlane plane);
 

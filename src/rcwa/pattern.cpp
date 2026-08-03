@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "rcwa/matrix.hpp"
+#include "rcwa/li_factorization.hpp"
 
 namespace rcwa {
 
@@ -1168,23 +1169,6 @@ std::vector<Complex> intervalCoefficients2d(const std::vector<Interval1D>& inter
     return coeffs;
 }
 
-void fillLamellarLiBlocks(std::array<std::array<Matrix, 3>, 3>& q,
-                          Matrix& zzInverse,
-                          const Matrix& direct,
-                          const Matrix& reciprocal,
-                          LamellarAxis axis) {
-    const Matrix zero(direct.rows(), direct.cols());
-    for (auto& row : q) {
-        for (Matrix& block : row) {
-            block = zero;
-        }
-    }
-    q[0][0] = axis == LamellarAxis::X ? inverse(reciprocal) : direct;
-    q[1][1] = axis == LamellarAxis::Y ? inverse(reciprocal) : direct;
-    q[2][2] = direct;
-    zzInverse = inverse(direct);
-}
-
 bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
                                    const HarmonicBasis& basis,
                                    Real wavelengthUm,
@@ -1351,7 +1335,15 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
         convMatrix2d(invEpsCoeffs, coeffCountX, coeffCountY, basis);
 
     fillIsotropicTensorBlocks(out->eps, epsConv, basis.size());
-    fillLamellarLiBlocks(out->liEpsQ, out->liEpsQZzInverse, epsConv, invEpsConv, axis);
+    auto epsLi = detail::liFactorizeScalarLamellar(
+        epsConv,
+        invEpsConv,
+        axis == LamellarAxis::X
+            ? detail::LiInterfaceAxis::X
+            : detail::LiInterfaceAxis::Y,
+        "epsilon");
+    out->liEpsQ = std::move(epsLi.q);
+    out->liEpsQZzInverse = std::move(epsLi.zzInverse);
 
     Matrix muConv;
     Matrix invMuConv;
@@ -1380,7 +1372,15 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
         invMuConv = convMatrix2d(invMuCoeffs, coeffCountX, coeffCountY, basis);
     }
     fillIsotropicTensorBlocks(out->mu, muConv, basis.size());
-    fillLamellarLiBlocks(out->liMuQ, out->liMuQZzInverse, muConv, invMuConv, axis);
+    auto muLi = detail::liFactorizeScalarLamellar(
+        muConv,
+        invMuConv,
+        axis == LamellarAxis::X
+            ? detail::LiInterfaceAxis::X
+            : detail::LiInterfaceAxis::Y,
+        "mu");
+    out->liMuQ = std::move(muLi.q);
+    out->liMuQZzInverse = std::move(muLi.zzInverse);
     return true;
 }
 

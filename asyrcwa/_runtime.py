@@ -37,10 +37,12 @@ _REQUIRED_SIMULATION_METHODS = (
     "GetSpectrumForAnglePolarizationPairs",
     "GetDiffractionOrdersForAnglePolarizationPairs",
     "GetSParameters",
+    "GetSParametersAnalyticContinuation",
     "GetSParametersAnalyticContinuationAtGamma",
     "FindAbsorptivityPeak",
     "GetZeroOrderAmplitudes",
     "GetDirectionalThermalChannels",
+    "GetFieldGrid",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
     "Grating",

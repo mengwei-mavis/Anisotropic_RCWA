@@ -242,6 +242,153 @@ def solve_forward_reverse_spectrum(
     )
 
 
+def _try_combine_forward_reverse_spectrum_fast(
+    raw: np.ndarray,
+    forward_channels: np.ndarray,
+    reverse_channels: np.ndarray,
+    forward_angle_deg: float,
+    reverse_angle_deg: float,
+) -> np.ndarray | None:
+    row_count = len(forward_channels)
+    if len(reverse_channels) != row_count or len(raw) != 2 * row_count:
+        return None
+    if row_count == 0:
+        return np.empty(0, dtype=FORWARD_REVERSE_DTYPE)
+    if any(
+        rows.dtype.fields["pol"][0].kind != "U"
+        for rows in (raw, forward_channels, reverse_channels)
+    ):
+        return None
+
+    raw_forward = raw[:row_count]
+    raw_reverse = raw[row_count:]
+    angle_groups = (
+        (raw_forward, forward_angle_deg),
+        (raw_reverse, reverse_angle_deg),
+        (forward_channels, forward_angle_deg),
+        (reverse_channels, reverse_angle_deg),
+    )
+    if any(
+        not np.all(np.isclose(
+            rows["theta_deg"],
+            expected,
+            rtol=0.0,
+            atol=ANGLE_ATOL_DEG,
+        ))
+        for rows, expected in angle_groups
+    ):
+        return None
+
+    def sorted_rows(rows: np.ndarray) -> np.ndarray:
+        order = np.lexsort((rows["pol"], rows["lambda_um"]))
+        return rows[order]
+
+    forward = sorted_rows(raw_forward)
+    reverse = sorted_rows(raw_reverse)
+    absorption_rows = sorted_rows(forward_channels)
+    emissivity_rows = sorted_rows(reverse_channels)
+
+    def same_keys(left: np.ndarray, right: np.ndarray) -> bool:
+        return bool(
+            np.array_equal(left["lambda_um"], right["lambda_um"])
+            and np.array_equal(left["pol"], right["pol"])
+        )
+
+    duplicate_keys = (
+        (forward["lambda_um"][1:] == forward["lambda_um"][:-1])
+        & (forward["pol"][1:] == forward["pol"][:-1])
+    )
+    if np.any(duplicate_keys) or not all(
+        same_keys(forward, rows)
+        for rows in (reverse, absorption_rows, emissivity_rows)
+    ):
+        return None
+
+    try:
+        forward_transmission = (
+            np.asarray(absorption_rows["incident_scattering"], dtype=float)
+            - np.asarray(forward["R"], dtype=float)
+        )
+        reverse_transmission = (
+            np.asarray(emissivity_rows["incident_scattering"], dtype=float)
+            - np.asarray(reverse["R"], dtype=float)
+        )
+        forward_absorption = np.asarray(
+            absorption_rows["absorptivity"], dtype=float
+        )
+        reverse_absorption = np.asarray(
+            emissivity_rows["absorptivity"], dtype=float
+        )
+        bounded_power = np.column_stack((
+            forward["R"], forward["T"], forward["A"],
+            absorption_rows["absorptivity"], absorption_rows["emissivity"],
+            reverse["R"], reverse["T"], reverse["A"],
+            emissivity_rows["absorptivity"], emissivity_rows["emissivity"],
+        )).astype(float, copy=False)
+        finite_power = np.column_stack((
+            bounded_power,
+            absorption_rows["incident_scattering"],
+            emissivity_rows["incident_scattering"],
+        )).astype(float, copy=False)
+    except (TypeError, ValueError):
+        return None
+
+    if (
+        not np.all(np.isfinite(finite_power))
+        or np.any(bounded_power < -POWER_ATOL)
+        or np.any(bounded_power > 1.0 + POWER_ATOL)
+        or np.any(np.abs(forward_transmission - forward["T"]) > POWER_ATOL)
+        or np.any(np.abs(reverse_transmission - reverse["T"]) > POWER_ATOL)
+        or np.any(np.abs(forward_absorption - forward["A"]) > POWER_ATOL)
+        or np.any(np.abs(reverse_absorption - reverse["A"]) > POWER_ATOL)
+        or np.any(np.abs(
+            forward["R"] + forward["T"] + forward_absorption - 1.0
+        ) > POWER_ATOL)
+        or np.any(np.abs(
+            reverse["R"] + reverse["T"] + reverse_absorption - 1.0
+        ) > POWER_ATOL)
+    ):
+        return None
+
+    phi_values = np.column_stack((
+        forward["phi_deg"],
+        reverse["phi_deg"],
+        absorption_rows["phi_deg"],
+        emissivity_rows["phi_deg"],
+    )).astype(float, copy=False)
+    if (
+        not np.all(np.isfinite(phi_values))
+        or np.any(np.abs(phi_values - phi_values[:, :1]) > ANGLE_ATOL_DEG)
+        or np.any(forward["harmonics"] != reverse["harmonics"])
+        or np.any(absorption_rows["harmonics"] != forward["harmonics"])
+        or np.any(emissivity_rows["harmonics"] != reverse["harmonics"])
+    ):
+        return None
+
+    out = np.empty(row_count, dtype=FORWARD_REVERSE_DTYPE)
+    out["lambda_um"] = forward["lambda_um"]
+    out["pol"] = forward["pol"]
+    out["theta_deg"] = forward["theta_deg"]
+    out["phi_deg"] = forward["phi_deg"]
+    out["harmonics"] = forward["harmonics"]
+    out["R"] = forward["R"]
+    out["T"] = forward_transmission
+    out["A"] = forward_absorption
+    out["R_reverse"] = reverse["R"]
+    out["T_reverse"] = reverse_transmission
+    out["A_reverse"] = reverse_absorption
+    out["emissivity_same_channel"] = emissivity_rows["emissivity"]
+    out["emissivity_reverse_channel"] = absorption_rows["emissivity"]
+    out["eta"] = np.abs(
+        forward_absorption - emissivity_rows["emissivity"]
+    )
+    out["conservation"] = forward["R"] + forward["T"] + forward_absorption
+    out["reverse_conservation"] = (
+        reverse["R"] + reverse["T"] + reverse_absorption
+    )
+    return out
+
+
 def combine_forward_reverse_spectrum(
     raw: np.ndarray,
     forward_channels: np.ndarray,
@@ -274,6 +421,16 @@ def combine_forward_reverse_spectrum(
     }
     require_fields(forward_channels, thermal_fields, "forward thermal channels")
     require_fields(reverse_channels, thermal_fields, "reverse thermal channels")
+
+    fast_result = _try_combine_forward_reverse_spectrum_fast(
+        raw,
+        forward_channels,
+        reverse_channels,
+        forward_angle_deg,
+        reverse_angle_deg,
+    )
+    if fast_result is not None:
+        return fast_result
 
     def channel_map(
         rows: np.ndarray,

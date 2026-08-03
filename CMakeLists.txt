@@ -21,18 +21,24 @@ rcwa_add_catch2()
 
 set(RCWA_CORE_SOURCES
     src/rcwa/fourier.cpp
+    src/rcwa/li_factorization.cpp
     src/rcwa/material.cpp
     src/rcwa/matrix.cpp
+    src/rcwa/physics.cpp
+    src/rcwa/wavevector.cpp
 )
 
 set(RCWA_SOLVER_SOURCES
     src/rcwa/field.cpp
     src/rcwa/geometry.cpp
+    src/rcwa/engine.cpp
     src/rcwa/layer.cpp
     src/rcwa/pattern.cpp
     src/rcwa/solver.cpp
     src/rcwa/smatrix.cpp
     src/rcwa/spectrum.cpp
+    src/rcwa/results.cpp
+    src/rcwa/scalar_stack.cpp
 )
 
 set(RCWA_SOURCES
@@ -176,31 +182,39 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         )
     endforeach()
 
-    rcwa_collect_windows_runtime_dirs(_rcwa_python_runtime_dirs)
-    if(WIN32 AND _rcwa_python_runtime_dirs)
-        cmake_path(
-            CONVERT "${_rcwa_python_runtime_dirs}"
-            TO_NATIVE_PATH_LIST _rcwa_python_runtime_path
-            NORMALIZE)
-        string(REPLACE ";" "\;" _rcwa_python_runtime_path "${_rcwa_python_runtime_path}")
-        string(REPLACE ";" "\;" _rcwa_python_host_path "$ENV{PATH}")
-        add_test(
-            NAME rcwaPythonBindingTests
-            COMMAND "${CMAKE_COMMAND}" -E env
-                "PATH=${_rcwa_python_runtime_path}\;${_rcwa_python_host_path}"
-                "MKL_NUM_THREADS=1"
-                "OMP_NUM_THREADS=1"
-                "MKL_THREADING_LAYER=SEQUENTIAL"
-                "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
-                "$<TARGET_FILE_DIR:rcwa_cpp>"
-                "${CMAKE_CURRENT_SOURCE_DIR}")
+    # Keep the binding target buildable for downstream users that do not ship
+    # the optional repository-level Python smoke test.  Register it only when
+    # the script is present; otherwise CTest would report a false backend
+    # failure before executing any code.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py")
+        rcwa_collect_windows_runtime_dirs(_rcwa_python_runtime_dirs)
+        if(WIN32 AND _rcwa_python_runtime_dirs)
+            cmake_path(
+                CONVERT "${_rcwa_python_runtime_dirs}"
+                TO_NATIVE_PATH_LIST _rcwa_python_runtime_path
+                NORMALIZE)
+            string(REPLACE ";" "\;" _rcwa_python_runtime_path "${_rcwa_python_runtime_path}")
+            string(REPLACE ";" "\;" _rcwa_python_host_path "$ENV{PATH}")
+            add_test(
+                NAME rcwaPythonBindingTests
+                COMMAND "${CMAKE_COMMAND}" -E env
+                    "PATH=${_rcwa_python_runtime_path}\;${_rcwa_python_host_path}"
+                    "MKL_NUM_THREADS=1"
+                    "OMP_NUM_THREADS=1"
+                    "MKL_THREADING_LAYER=SEQUENTIAL"
+                    "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
+                    "$<TARGET_FILE_DIR:rcwa_cpp>"
+                    "${CMAKE_CURRENT_SOURCE_DIR}")
+        else()
+            add_test(
+                NAME rcwaPythonBindingTests
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
+                    "$<TARGET_FILE_DIR:rcwa_cpp>"
+                    "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif()
     else()
-        add_test(
-            NAME rcwaPythonBindingTests
-            COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
-                "$<TARGET_FILE_DIR:rcwa_cpp>"
-                "${CMAKE_CURRENT_SOURCE_DIR}")
+        message(STATUS "RCWA: optional tests/pythonBindingTests.py not present; skipping binding smoke test")
     endif()
 endif()

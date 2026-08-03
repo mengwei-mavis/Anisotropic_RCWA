@@ -527,8 +527,8 @@ void validateFieldPlaneRequest(const FieldPlaneRequest& request) {
     if (request.components.empty()) {
         throw std::invalid_argument("field plane component list must not be empty");
     }
-    if (request.workers < 1) {
-        throw std::invalid_argument("field plane workers must be positive");
+    if (request.workers < 0) {
+        throw std::invalid_argument("field plane workers must be non-negative");
     }
 }
 
@@ -655,7 +655,7 @@ Complex fieldComponentValue(const FieldValue& value, FieldComponent component) {
     throw std::invalid_argument("unsupported field component");
 }
 
-FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) const {
+FieldGridResult RcwaSolver::solveFieldGrid(const FieldPlaneRequest& request) const {
     validateFieldPlaneRequest(request);
     const SolverState& s = mState;
 
@@ -701,19 +701,37 @@ FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) c
     const FieldComponentMask componentMask =
         requestedFieldComponents(request.components);
 
-    FieldPlaneResult out;
+    FieldGridResult out;
     out.plane = request.plane;
+    out.fixedUm = request.fixedUm;
     out.wavelengthUm = s.wavelengthUm;
     out.thetaDeg = s.thetaDeg;
     out.phiDeg = s.phiDeg;
     out.N = stack.totalHarmonics;
     out.uPoints = request.uPoints;
     out.vPoints = request.vPoints;
+    out.components = request.components;
+    out.uUm.resize(static_cast<std::size_t>(request.uPoints));
+    out.vUm.resize(static_cast<std::size_t>(request.vPoints));
+    for (int uIndex = 0; uIndex < request.uPoints; ++uIndex) {
+        out.uUm[static_cast<std::size_t>(uIndex)] = interpolateAxis(
+            request.uMinUm,
+            request.uMaxUm,
+            request.uPoints,
+            uIndex);
+    }
+    for (int vIndex = 0; vIndex < request.vPoints; ++vIndex) {
+        out.vUm[static_cast<std::size_t>(vIndex)] = interpolateAxis(
+            request.vMinUm,
+            request.vMaxUm,
+            request.vPoints,
+            vIndex);
+    }
 
     const auto pointCount = static_cast<std::size_t>(request.uPoints) *
         static_cast<std::size_t>(request.vPoints);
     const auto componentCount = request.components.size();
-    out.samples.resize(checkedProduct(pointCount, componentCount, "field plane output sample"));
+    out.values.resize(checkedProduct(pointCount, componentCount, "field grid output value"));
     const auto makeDepthState = [&](int iv) {
         const Vec3 point = fieldPlanePoint(request, 0, iv);
         const LocatedGlobalDepth depth = locateGlobalDepth(thicknesses, point.z);
@@ -739,30 +757,17 @@ FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) c
         const std::size_t linear = static_cast<std::size_t>(vIndex) *
             static_cast<std::size_t>(request.uPoints) +
             static_cast<std::size_t>(uIndex);
-        const Vec3 point = fieldPlanePoint(request, uIndex, vIndex);
         const FieldValue value = accumulateFieldValueAt(
             rowState.fields,
             phaseCache,
             static_cast<std::size_t>(uIndex),
             static_cast<std::size_t>(vIndex),
             componentMask);
-        const std::size_t sampleBase = linear * componentCount;
         for (std::size_t componentIndex = 0; componentIndex < componentCount;
              ++componentIndex) {
             const FieldComponent component = request.components[componentIndex];
-            const Complex componentValue = fieldComponentValue(value, component);
-            out.samples[sampleBase + componentIndex] = FieldPlaneSample{
-                uIndex,
-                vIndex,
-                rowState.depth.layerIndex,
-                point.x,
-                point.y,
-                point.z,
-                rowState.depth.zLocalUm,
-                component,
-                componentValue,
-                std::abs(componentValue),
-            };
+            const std::size_t valueIndex = componentIndex * pointCount + linear;
+            out.values[valueIndex] = fieldComponentValue(value, component);
         }
     };
 
@@ -773,6 +778,17 @@ FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) c
     runIndexedJobs(depthCount, request.workers, [&](std::size_t depthIndex) {
         depthStates[depthIndex] = makeDepthState(static_cast<int>(depthIndex));
     });
+    out.layerIndexByV.resize(static_cast<std::size_t>(request.vPoints));
+    out.zLocalUmByV.resize(static_cast<std::size_t>(request.vPoints));
+    for (int vIndex = 0; vIndex < request.vPoints; ++vIndex) {
+        const std::size_t depthIndex = request.plane == FieldPlane::XY
+            ? std::size_t{0}
+            : static_cast<std::size_t>(vIndex);
+        out.layerIndexByV[static_cast<std::size_t>(vIndex)] =
+            depthStates[depthIndex].depth.layerIndex;
+        out.zLocalUmByV[static_cast<std::size_t>(vIndex)] =
+            depthStates[depthIndex].depth.zLocalUm;
+    }
     runIndexedJobs(pointCount, request.workers, [&](std::size_t linear) {
         const int uIndex =
             static_cast<int>(linear % static_cast<std::size_t>(request.uPoints));
@@ -784,6 +800,53 @@ FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) c
                 : static_cast<std::size_t>(vIndex)],
             uIndex,
             vIndex);
+    });
+    return out;
+}
+
+FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) const {
+    const FieldGridResult grid = solveFieldGrid(request);
+    FieldPlaneResult out;
+    out.plane = grid.plane;
+    out.wavelengthUm = grid.wavelengthUm;
+    out.thetaDeg = grid.thetaDeg;
+    out.phiDeg = grid.phiDeg;
+    out.N = grid.N;
+    out.uPoints = grid.uPoints;
+    out.vPoints = grid.vPoints;
+
+    const std::size_t pointCount = checkedProduct(
+        static_cast<std::size_t>(grid.uPoints),
+        static_cast<std::size_t>(grid.vPoints),
+        "field plane output point");
+    const std::size_t componentCount = grid.components.size();
+    out.samples.resize(checkedProduct(
+        pointCount,
+        componentCount,
+        "field plane output sample"));
+    runIndexedJobs(pointCount, request.workers, [&](std::size_t linear) {
+        const int uIndex = static_cast<int>(
+            linear % static_cast<std::size_t>(grid.uPoints));
+        const int vIndex = static_cast<int>(
+            linear / static_cast<std::size_t>(grid.uPoints));
+        const Vec3 point = fieldPlanePoint(request, uIndex, vIndex);
+        const std::size_t sampleBase = linear * componentCount;
+        for (std::size_t componentIndex = 0; componentIndex < componentCount;
+             ++componentIndex) {
+            const Complex value = grid.values[componentIndex * pointCount + linear];
+            out.samples[sampleBase + componentIndex] = FieldPlaneSample{
+                uIndex,
+                vIndex,
+                grid.layerIndexByV[static_cast<std::size_t>(vIndex)],
+                point.x,
+                point.y,
+                point.z,
+                grid.zLocalUmByV[static_cast<std::size_t>(vIndex)],
+                grid.components[componentIndex],
+                value,
+                std::abs(value),
+            };
+        }
     });
     return out;
 }

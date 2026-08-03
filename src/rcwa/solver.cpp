@@ -4,27 +4,19 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 #include "rcwa/fourier.hpp"
+#include "rcwa/engine.hpp"
 #include "rcwa/layer.hpp"
 
 namespace rcwa {
 
 namespace {
-
-Real clampThermalDeficit(Real value) {
-    if (value < Real{0.0} && value > Real{-1e-10}) {
-        return Real{0.0};
-    }
-    if (value > Real{1.0} && value < Real{1.0 + 1e-10}) {
-        return Real{1.0};
-    }
-    return value;
-}
 
 void assignFourierOptions(UniformLayer&, const FourierConvergenceOptions&) {}
 
@@ -93,104 +85,46 @@ std::vector<Result> runPreparedWavelengthBatch(
     return out;
 }
 
-SParameterResult makeSParameterResult(
-    const SolverState& state,
-    PreparedStack stack,
-    Real thetaDeg,
-    Real phiDeg) {
-    SMatrix smatrix = computeStackSmatrix(stack.media, state.stackingAlgorithm);
-    SParameterResult result;
-    result.S11 = std::move(smatrix.S11);
-    result.S12 = std::move(smatrix.S12);
-    result.S21 = std::move(smatrix.S21);
-    result.S22 = std::move(smatrix.S22);
-    result.orders = stack.basis.orders;
-    result.centerIdx = stack.centerIdx;
-    result.wavelengthUm = state.wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = stack.totalHarmonics;
-    return result;
-}
-
 Real absorptivity(const SpectrumResult& result) {
     return Real{1.0} - result.rTotal - result.tTotal;
 }
 
-} // namespace
-
-DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
-    const TopDirectionalThermalChannels& channel,
-    const PreparedStack& stack,
-    Real wavelengthUm,
-    Real thetaDeg,
-    Real phiDeg) {
-    const std::size_t N = static_cast<std::size_t>(stack.totalHarmonics);
-    const std::size_t te0 = static_cast<std::size_t>(stack.centerIdx);
-    const std::size_t tm0 = N + te0;
-    if (tm0 >= channel.absorptivity.size() ||
-        channel.absorptivity.size() != channel.emissivity.size() ||
-        channel.emissivity.size() != channel.incidentScattering.size() ||
-        channel.emissivity.size() != channel.outgoingScattering.size() ||
-        channel.teTmAbsorptivityCoherence.size() != N ||
-        channel.teTmEmissivityCoherence.size() != N) {
-        throw std::logic_error(
-            "directional thermal-channel result does not match the retained harmonic basis");
+std::vector<SpectrumResult> solveCurrentSpectra(
+    const SolverState& state,
+    const std::vector<Polarization>& polarizations) {
+    if (polarizations.empty()) {
+        return {};
     }
 
-    const auto circularProjection = [](Real te,
-                                       Real tm,
-                                       Complex teTm,
-                                       bool lcp) {
-        const Real helicityTerm = std::imag(teTm);
-        return clampThermalDeficit(
-            Real{0.5} * (te + tm) + (lcp ? -helicityTerm : helicityTerm));
-    };
-    const Real lcpAbsorptivity = circularProjection(
-        channel.absorptivity[te0],
-        channel.absorptivity[tm0],
-        channel.teTmAbsorptivityCoherence[te0],
-        true);
-    const Real rcpAbsorptivity = circularProjection(
-        channel.absorptivity[te0],
-        channel.absorptivity[tm0],
-        channel.teTmAbsorptivityCoherence[te0],
-        false);
-    const Real lcpEmissivity = circularProjection(
-        channel.emissivity[te0],
-        channel.emissivity[tm0],
-        channel.teTmEmissivityCoherence[te0],
-        true);
-    const Real rcpEmissivity = circularProjection(
-        channel.emissivity[te0],
-        channel.emissivity[tm0],
-        channel.teTmEmissivityCoherence[te0],
-        false);
+    const StackEngine engine(state);
+    auto diffraction = engine.uniformScalarSpectra(polarizations);
+    std::optional<PreparedStack> stack;
+    if (!diffraction) {
+        stack = engine.prepare();
+        diffraction = engine.efficiencies(*stack, polarizations);
+    }
 
-    return {
-        channel.absorptivity[te0],
-        channel.absorptivity[tm0],
-        channel.emissivity[te0],
-        channel.emissivity[tm0],
-        channel.incidentScattering[te0],
-        channel.incidentScattering[tm0],
-        channel.outgoingScattering[te0],
-        channel.outgoingScattering[tm0],
-        lcpAbsorptivity,
-        rcpAbsorptivity,
-        lcpEmissivity,
-        rcpEmissivity,
-        Real{1.0} - lcpAbsorptivity,
-        Real{1.0} - rcpAbsorptivity,
-        Real{1.0} - lcpEmissivity,
-        Real{1.0} - rcpEmissivity,
-        stack.centerIdx,
-        wavelengthUm,
-        thetaDeg,
-        phiDeg,
-        stack.totalHarmonics,
-    };
+    std::vector<SpectrumResult> results;
+    results.reserve(diffraction->size());
+    for (auto& item : *diffraction) {
+        results.push_back(stack
+            ? makeSpectrumResult(
+                *stack,
+                std::move(item),
+                state.wavelengthUm,
+                state.thetaDeg,
+                state.phiDeg)
+            : makeSpectrumResult(
+                engine.builder().geometry(),
+                std::move(item),
+                state.wavelengthUm,
+                state.thetaDeg,
+                state.phiDeg));
+    }
+    return results;
 }
+
+} // namespace
 
 void RcwaSolver::setWavelength(Real lambdaUm) {
     mState.wavelengthUm = lambdaUm;
@@ -318,55 +252,32 @@ SpectrumResult RcwaSolver::solve() const {
 }
 
 SpectrumResult RcwaSolver::solveSpectrumOnly() const {
-    const SolverState& s = mState;
-    PreparedStack stack = prepareStackFromState(s);
-    auto results = computeStackEfficienciesForPolarizations(
-        stack.media,
-        stack.totalHarmonics,
-        stack.centerIdx,
-        {s.pol},
-        s.stackingAlgorithm);
-    return makeSpectrumResult(
-        stack,
-        std::move(results.front()),
-        s.wavelengthUm,
-        s.thetaDeg,
-        s.phiDeg);
+    auto results = solveCurrentSpectra(mState, {mState.pol});
+    return std::move(results.front());
 }
 
 std::vector<SpectrumResult> RcwaSolver::solveSpectrumOnlyForPolarizations(
     const std::vector<Polarization>& polarizations) const {
-    if (polarizations.empty()) {
-        return {};
-    }
-    const SolverState& s = mState;
-    PreparedStack stack = prepareStackFromState(s);
-    auto diffraction = computeStackEfficienciesForPolarizations(
-        stack.media,
-        stack.totalHarmonics,
-        stack.centerIdx,
-        polarizations,
-        s.stackingAlgorithm);
-
-    std::vector<SpectrumResult> results;
-    results.reserve(polarizations.size());
-    for (auto& d : diffraction) {
-        results.push_back(
-            makeSpectrumResult(stack, std::move(d), s.wavelengthUm, s.thetaDeg, s.phiDeg));
-    }
-    return results;
+    return solveCurrentSpectra(mState, polarizations);
 }
 
 SParameterResult RcwaSolver::solveSParameters() const {
     const SolverState& s = mState;
+    const StackEngine engine(s);
     return makeSParameterResult(
         s,
-        prepareStackFromState(s),
+        engine.prepare(),
         s.thetaDeg,
         s.phiDeg);
 }
 
 SParameterResult RcwaSolver::solveSParametersAnalyticContinuationAtGamma() const {
+    return solveSParametersAnalyticContinuation(Real{0}, Real{0});
+}
+
+SParameterResult RcwaSolver::solveSParametersAnalyticContinuation(
+    Real blochKxReduced,
+    Real blochKyReduced) const {
     const SolverState& s = mState;
     const StackBuilder builder = makeStackBuilder(s);
     return makeSParameterResult(
@@ -378,7 +289,9 @@ SParameterResult RcwaSolver::solveSParametersAnalyticContinuationAtGamma() const
             Real{0},
             Real{0},
             nullptr,
-            true),
+            true,
+            blochKxReduced,
+            blochKyReduced),
         Real{0},
         Real{0});
 }
@@ -411,7 +324,9 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
     Real lower = wavelengthMinUm;
     Real upper = wavelengthMaxUm;
     std::vector<Real> wavelengths;
-    std::vector<SpectrumResult> spectra;
+    std::vector<const SpectrumResult*> spectra;
+    std::map<Real, SpectrumResult> evaluated;
+    Real previousPeakWavelength{};
     std::size_t peakIndex{};
     for (int refinement = 0; refinement < refinements; ++refinement) {
         wavelengths.resize(static_cast<std::size_t>(gridPoints));
@@ -420,14 +335,41 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
             wavelengths[static_cast<std::size_t>(point)] =
                 lower + static_cast<Real>(point) * step;
         }
-        spectra = solveSpectrumBatchOnly(
-            wavelengths,
-            std::vector<Polarization>{polarization},
-            workers);
+        wavelengths.front() = lower;
+        wavelengths.back() = upper;
+        if (refinement > 0 && gridPoints % 2 == 1) {
+            wavelengths[static_cast<std::size_t>(gridPoints / 2)] =
+                previousPeakWavelength;
+        }
+
+        std::vector<Real> missingWavelengths;
+        missingWavelengths.reserve(wavelengths.size());
+        for (const Real wavelengthUm : wavelengths) {
+            if (evaluated.find(wavelengthUm) == evaluated.end()) {
+                missingWavelengths.push_back(wavelengthUm);
+            }
+        }
+        if (!missingWavelengths.empty()) {
+            auto missingSpectra = solveSpectrumBatchOnly(
+                missingWavelengths,
+                std::vector<Polarization>{polarization},
+                workers);
+            for (std::size_t index = 0; index < missingWavelengths.size(); ++index) {
+                evaluated.emplace(
+                    missingWavelengths[index],
+                    std::move(missingSpectra[index]));
+            }
+        }
+
+        spectra.clear();
+        spectra.reserve(wavelengths.size());
+        for (const Real wavelengthUm : wavelengths) {
+            spectra.push_back(&evaluated.at(wavelengthUm));
+        }
         peakIndex = 0;
         Real peakValue = -std::numeric_limits<Real>::infinity();
         for (std::size_t index = 0; index < spectra.size(); ++index) {
-            const Real value = absorptivity(spectra[index]);
+            const Real value = absorptivity(*spectra[index]);
             if (value > peakValue) {
                 peakValue = value;
                 peakIndex = index;
@@ -439,11 +381,12 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
         }
         lower = wavelengths[peakIndex - 1];
         upper = wavelengths[peakIndex + 1];
+        previousPeakWavelength = wavelengths[peakIndex];
     }
 
-    const Real yMinus = absorptivity(spectra[peakIndex - 1]);
-    const Real yZero = absorptivity(spectra[peakIndex]);
-    const Real yPlus = absorptivity(spectra[peakIndex + 1]);
+    const Real yMinus = absorptivity(*spectra[peakIndex - 1]);
+    const Real yZero = absorptivity(*spectra[peakIndex]);
+    const Real yPlus = absorptivity(*spectra[peakIndex + 1]);
     const Real denominator = yMinus - Real{2.0} * yZero + yPlus;
     Real offset{};
     if (denominator != Real{0.0}) {
@@ -452,6 +395,10 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
     }
     const Real step = wavelengths[1] - wavelengths[0];
     const Real peakWavelength = wavelengths[peakIndex] + offset * step;
+    const auto cachedPeak = evaluated.find(peakWavelength);
+    if (cachedPeak != evaluated.end()) {
+        return cachedPeak->second;
+    }
     RcwaSolver peakSolver = *this;
     peakSolver.setWavelength(peakWavelength);
     peakSolver.setPolarization(polarization);

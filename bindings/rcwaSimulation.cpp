@@ -40,6 +40,7 @@ namespace {
 using rcwa::Complex;
 using rcwa::DirectionalThermalChannelResult;
 using rcwa::FieldComponent;
+using rcwa::FieldGridResult;
 using rcwa::FieldPlane;
 using rcwa::FieldPlaneRequest;
 using rcwa::FieldPlaneResult;
@@ -1439,6 +1440,22 @@ public:
         return sparameterArray(result);
     }
 
+    py::array getSParametersAnalyticContinuation(
+        Real wavelengthUm,
+        py::object blochWavevector) const {
+        const auto [blochKxReduced, blochKyReduced] =
+            pairFromObject(std::move(blochWavevector), "BlochWavevector");
+        auto solver = makeSolver(wavelengthUm, mPolarization);
+        SParameterResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveSParametersAnalyticContinuation(
+                blochKxReduced,
+                blochKyReduced);
+        }
+        return sparameterArray(result);
+    }
+
     py::array getZeroOrderAmplitudes(py::object wavelengths,
                                      py::object theta,
                                      py::object phi,
@@ -1503,6 +1520,72 @@ public:
                             int workers) const {
         auto solver = makeSolver(wavelengthUm, parsePolarization(polarization));
         solver.setIncidence(thetaDeg, phiDeg);
+        const FieldPlaneRequest request = makeFieldPlaneRequest(
+            components,
+            plane,
+            uMinUm,
+            uMaxUm,
+            uPoints,
+            vMinUm,
+            vMaxUm,
+            vPoints,
+            fixedUm,
+            workers);
+        FieldPlaneResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveFieldPlane(request);
+        }
+        return fieldPlaneArray(polarization, result);
+    }
+
+    py::dict getFieldGrid(Real wavelengthUm,
+                          const std::string& polarization,
+                          Real thetaDeg,
+                          Real phiDeg,
+                          py::object components,
+                          const std::string& plane,
+                          Real uMinUm,
+                          Real uMaxUm,
+                          int uPoints,
+                          Real vMinUm,
+                          Real vMaxUm,
+                          int vPoints,
+                          Real fixedUm,
+                          int workers) const {
+        auto solver = makeSolver(wavelengthUm, parsePolarization(polarization));
+        solver.setIncidence(thetaDeg, phiDeg);
+        const FieldPlaneRequest request = makeFieldPlaneRequest(
+            components,
+            plane,
+            uMinUm,
+            uMaxUm,
+            uPoints,
+            vMinUm,
+            vMaxUm,
+            vPoints,
+            fixedUm,
+            workers);
+        FieldGridResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveFieldGrid(request);
+        }
+        return fieldGridDict(polarization, std::move(result));
+    }
+
+private:
+    static FieldPlaneRequest makeFieldPlaneRequest(
+        py::object components,
+        const std::string& plane,
+        Real uMinUm,
+        Real uMaxUm,
+        int uPoints,
+        Real vMinUm,
+        Real vMaxUm,
+        int vPoints,
+        Real fixedUm,
+        int workers) {
         FieldPlaneRequest request;
         request.plane = parseFieldPlane(plane);
         request.uMinUm = uMinUm;
@@ -1520,17 +1603,12 @@ public:
                 "field plane point"));
         request.components.clear();
         for (py::handle component : components) {
-            request.components.push_back(parseFieldComponent(component.cast<std::string>()));
+            request.components.push_back(
+                parseFieldComponent(component.cast<std::string>()));
         }
-        FieldPlaneResult result;
-        {
-            py::gil_scoped_release release;
-            result = solver.solveFieldPlane(request);
-        }
-        return fieldPlaneArray(polarization, result);
+        return request;
     }
 
-private:
     void requirePeriodicBasisConfiguration(const char* operation) const {
         if (mStructureType == StructureType::Multilayer) {
             throw std::invalid_argument(
@@ -2312,6 +2390,72 @@ private:
             writeUnaligned(row, 116, static_cast<double>(std::imag(sample.value)));
             writeUnaligned(row, 124, static_cast<double>(sample.magnitude));
         }
+        return out;
+    }
+
+    static py::dict fieldGridDict(const std::string& pol, FieldGridResult result) {
+        const auto componentCount = static_cast<py::ssize_t>(result.components.size());
+        const auto vPoints = static_cast<py::ssize_t>(result.vPoints);
+        const auto uPoints = static_cast<py::ssize_t>(result.uPoints);
+        auto values = std::make_unique<std::vector<Complex>>(std::move(result.values));
+        Complex* valueData = values->data();
+        py::capsule valueOwner(values.release(), [](void* pointer) {
+            delete static_cast<std::vector<Complex>*>(pointer);
+        });
+        py::array valueArray(
+            py::dtype::of<Complex>(),
+            std::vector<py::ssize_t>{componentCount, vPoints, uPoints},
+            std::vector<py::ssize_t>{
+                vPoints * uPoints * static_cast<py::ssize_t>(sizeof(Complex)),
+                uPoints * static_cast<py::ssize_t>(sizeof(Complex)),
+                static_cast<py::ssize_t>(sizeof(Complex))},
+            valueData,
+            valueOwner);
+
+        const auto realArray = [](const std::vector<Real>& values) {
+            py::array_t<Real> out(values.size());
+            std::copy(values.begin(), values.end(), out.mutable_data());
+            return out;
+        };
+        py::array_t<std::int32_t> layerIndex(result.layerIndexByV.size());
+        auto* layerIndexData = layerIndex.mutable_data();
+        for (std::size_t i = 0; i < result.layerIndexByV.size(); ++i) {
+            layerIndexData[i] = static_cast<std::int32_t>(result.layerIndexByV[i]);
+        }
+        py::tuple components(result.components.size());
+        for (std::size_t i = 0; i < result.components.size(); ++i) {
+            components[i] = py::str(rcwa::fieldComponentName(result.components[i]));
+        }
+
+        const char* uAxis = "x";
+        const char* vAxis = "y";
+        const char* fixedAxis = "z";
+        if (result.plane == FieldPlane::XZ) {
+            vAxis = "z";
+            fixedAxis = "y";
+        } else if (result.plane == FieldPlane::YZ) {
+            uAxis = "y";
+            vAxis = "z";
+            fixedAxis = "x";
+        }
+
+        py::dict out;
+        out[py::str("values")] = std::move(valueArray);
+        out[py::str("u_um")] = realArray(result.uUm);
+        out[py::str("v_um")] = realArray(result.vUm);
+        out[py::str("layer_index")] = std::move(layerIndex);
+        out[py::str("z_local_um")] = realArray(result.zLocalUmByV);
+        out[py::str("components")] = std::move(components);
+        out[py::str("u_axis")] = uAxis;
+        out[py::str("v_axis")] = vAxis;
+        out[py::str("fixed_axis")] = fixedAxis;
+        out[py::str("fixed_um")] = result.fixedUm;
+        out[py::str("plane")] = rcwa::fieldPlaneName(result.plane);
+        out[py::str("wavelength_um")] = result.wavelengthUm;
+        out[py::str("polarization")] = pol;
+        out[py::str("theta_deg")] = result.thetaDeg;
+        out[py::str("phi_deg")] = result.phiDeg;
+        out[py::str("harmonics")] = result.N;
         return out;
     }
 
@@ -3136,6 +3280,12 @@ void bindRcwaCpp(py::module_& m) {
              "Return the complete amplitude S matrix at Gamma without real-power "
              "normalization. This is intended for complex-frequency analytic "
              "continuation represented through complex-scaled epsilon and mu.")
+        .def("GetSParametersAnalyticContinuation",
+             &Simulation::getSParametersAnalyticContinuation,
+             py::arg("Wavelength"),
+             py::arg("BlochWavevector"),
+             "Return the complete unnormalized amplitude S matrix at a direct "
+             "Bloch wavevector (kx*a_x/(2*pi), ky*a_y/(2*pi)).")
         .def("GetZeroOrderAmplitudes",
              &Simulation::getZeroOrderAmplitudes,
              py::arg("Wavelengths"),
@@ -3151,6 +3301,22 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Polarizations") = py::none())
         .def("GetFieldPlane",
              &Simulation::getFieldPlane,
+             py::arg("Wavelength"),
+             py::arg("Polarization"),
+             py::arg("Theta"),
+             py::arg("Phi"),
+             py::arg("Components"),
+             py::arg("Plane"),
+             py::arg("u_min_um"),
+             py::arg("u_max_um"),
+             py::arg("u_points"),
+             py::arg("v_min_um"),
+             py::arg("v_max_um"),
+             py::arg("v_points"),
+             py::arg("fixed_um"),
+             py::arg("Workers") = 1)
+        .def("GetFieldGrid",
+             &Simulation::getFieldGrid,
              py::arg("Wavelength"),
              py::arg("Polarization"),
              py::arg("Theta"),

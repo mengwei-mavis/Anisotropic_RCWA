@@ -15,9 +15,92 @@
 #include <vector>
 
 #include "rcwa/layer.hpp"
+#include "rcwa/physics.hpp"
 #include "rcwa/solver.hpp"
 
 namespace {
+
+TEST_CASE("indexed scheduler caps concurrency and executes every job once") {
+    using namespace rcwa;
+
+    const int hardware = hardwareWorkerCount();
+    const std::size_t jobs = static_cast<std::size_t>(hardware) + 7;
+    REQUIRE(boundedWorkerCount(0, jobs) == hardware);
+    REQUIRE(boundedWorkerCount(hardware + 7, jobs) == hardware);
+    REQUIRE(boundedWorkerCount(-1, jobs) == 1);
+    REQUIRE(boundedWorkerCount(hardware, 1) == 1);
+
+    std::vector<std::atomic<int>> visits(jobs);
+    for (auto& visit : visits) {
+        visit.store(0, std::memory_order_relaxed);
+    }
+    runIndexedJobs(jobs, 0, [&](std::size_t index) {
+        visits[index].fetch_add(1, std::memory_order_relaxed);
+    });
+    for (const auto& visit : visits) {
+        REQUIRE(visit.load(std::memory_order_relaxed) == 1);
+    }
+}
+
+TEST_CASE("canonical isotropic wave formulas use the outgoing branch") {
+    using namespace rcwa;
+    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
+
+    REQUIRE(outgoingSqrt(Complex{4.0, 0.0}) == Complex{2.0, 0.0});
+    REQUIRE(std::abs(outgoingSqrt(Complex{4.0, -1e-15}) -
+                     Complex{2.0, 0.0}) < tolerance);
+    REQUIRE(std::imag(outgoingSqrt(Complex{-4.0, 0.0})) ==
+            Catch::Approx(2.0).margin(tolerance));
+
+    const auto properties = isotropicWaveProperties(
+        {2.25, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 0.0});
+    REQUIRE(std::abs(properties.q - Complex{1.5, 0.0}) < tolerance);
+    REQUIRE(std::abs(properties.teAdmittance - Complex{1.5, 0.0}) < tolerance);
+    REQUIRE(std::abs(properties.tmAdmittance - Complex{1.5, 0.0}) < tolerance);
+
+    const auto te = isotropicInterface(
+        {1.0, 0.0}, {1.0, 0.0}, {2.25, 0.0}, {1.0, 0.0},
+        {0.0, 0.0}, {0.0, 0.0}, Polarization::TE);
+    REQUIRE(te.reflectance == Catch::Approx(0.04));
+    REQUIRE(te.transmittance == Catch::Approx(0.96));
+
+    const auto tm = isotropicInterface(
+        {1.0, 0.0}, {1.0, 0.0}, {2.25, 0.0}, {1.0, 0.0},
+        {0.0, 0.0}, {0.0, 0.0}, Polarization::TM);
+    REQUIRE(tm.reflectance == Catch::Approx(te.reflectance));
+    REQUIRE(tm.transmittance == Catch::Approx(te.transmittance));
+
+    const auto film = isotropicFilmStack(
+        {1.0, 0.0}, {1.0, 0.0}, {2.3104, 0.0}, {1.0, 0.0},
+        {{{4.41, 0.0}, {1.0, 0.0}, 0.11}},
+        {0.0, 0.0}, {0.0, 0.0}, 0.633, Polarization::TE);
+    const Complex phase = std::exp(
+        Complex{0.0, 4.0 * pi * 2.1 * 0.11 / 0.633});
+    const Complex r01 = (Complex{1.0, 0.0} - Complex{2.1, 0.0}) /
+                        (Complex{1.0, 0.0} + Complex{2.1, 0.0});
+    const Complex r12 = (Complex{2.1, 0.0} - Complex{1.52, 0.0}) /
+                        (Complex{2.1, 0.0} + Complex{1.52, 0.0});
+    const Complex expectedReflection =
+        (r01 + r12 * phase) / (Complex{1.0, 0.0} + r01 * r12 * phase);
+    REQUIRE(film.reflectance == Catch::Approx(std::norm(expectedReflection)).margin(tolerance));
+
+    const auto lossyFilm = isotropicFilmStack(
+        {1.0, 0.0}, {1.0, 0.0}, {1.0, 0.0}, {1.0, 0.0},
+        {{{4.0, 0.6}, {1.0, 0.0}, 0.25}},
+        {0.0, 0.0}, {0.0, 0.0}, 1.0, Polarization::TE);
+    REQUIRE(lossyFilm.reflectance >= Real{0});
+    REQUIRE(lossyFilm.transmittance >= Real{0});
+    REQUIRE(lossyFilm.reflectance + lossyFilm.transmittance <=
+            Real{1} + tolerance);
+
+    const auto opaqueFilm = isotropicFilmStack(
+        {1.0, 0.0}, {1.0, 0.0}, {1.0, 0.0}, {1.0, 0.0},
+        {{{-100.0, 20.0}, {1.0, 0.0}, 100.0}},
+        {0.0, 0.0}, {0.0, 0.0}, 1.0, Polarization::TE);
+    REQUIRE(std::isfinite(opaqueFilm.reflectance));
+    REQUIRE(std::isfinite(opaqueFilm.transmittance));
+    REQUIRE(opaqueFilm.transmittance < tolerance);
+}
 
 double airyReflectance(double n0,
                         double n1,
@@ -1215,7 +1298,7 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     REQUIRE(zeroOrder.T(1, 1) == sParameters.S21(1, 1));
 
     const auto zeroOrderBatch = solver.solveZeroOrderAmplitudesBatchOnly(
-        std::vector<double>{0.9, 1.0},
+        std::vector<Real>{0.9, 1.0},
         2);
     REQUIRE(zeroOrderBatch.size() == 2);
     RcwaSolver zeroOrderPoint = solver;
@@ -1227,11 +1310,11 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     requireMatrixClose(zeroOrderBatch[1].T, zeroOrder.T, 1e-12);
 
     const auto batch = solver.solveSpectrumBatchOnly(
-        std::vector<double>{0.9, 1.0},
+        std::vector<Real>{0.9, 1.0},
         {Polarization::TE, Polarization::TM},
         2);
     const auto batchTotals = solver.solveSpectrumBatchTotalsOnly(
-        std::vector<double>{0.9, 1.0},
+        std::vector<Real>{0.9, 1.0},
         {Polarization::TE, Polarization::TM},
         2);
     REQUIRE(batch.size() == 4);
@@ -1258,15 +1341,15 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     }
 
     const auto angleBatch = solver.solveSpectrumBatchForAngles(
-        std::vector<double>{15.0, -15.0},
+        std::vector<Real>{15.0, -15.0},
         0.0,
-        std::vector<double>{0.9, 1.0},
+        std::vector<Real>{0.9, 1.0},
         {Polarization::TE, Polarization::TM},
         2);
     const auto angleTotals = solver.solveSpectrumBatchTotalsForAngles(
-        std::vector<double>{15.0, -15.0},
+        std::vector<Real>{15.0, -15.0},
         0.0,
-        std::vector<double>{0.9, 1.0},
+        std::vector<Real>{0.9, 1.0},
         {Polarization::TE, Polarization::TM},
         2);
     REQUIRE(angleBatch.size() == 8);
@@ -1397,7 +1480,7 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     xzPlaneRequest.vPoints = 1;
     xzPlaneRequest.fixedUm = 0.0;
     xzPlaneRequest.components = {FieldComponent::Ey};
-    xzPlaneRequest.workers = 2;
+    xzPlaneRequest.workers = 0;
 
     RcwaSolver phased;
     phased.setWavelength(1.0);
@@ -1408,7 +1491,19 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     phased.setPolarization(Polarization::TE);
     phased.addUniformLayer(Material::vacuum(), 0.5);
     const auto xzPlane = phased.solveFieldPlane(xzPlaneRequest);
+    const auto xzGrid = phased.solveFieldGrid(xzPlaneRequest);
     REQUIRE(xzPlane.samples.size() == 3);
+    REQUIRE(xzGrid.values.size() == 3);
+    REQUIRE(xzGrid.components == xzPlaneRequest.components);
+    REQUIRE(xzGrid.uUm.size() == 3);
+    REQUIRE(xzGrid.uUm[0] == Catch::Approx(0.0));
+    REQUIRE(xzGrid.uUm[1] == Catch::Approx(0.1));
+    REQUIRE(xzGrid.uUm[2] == Catch::Approx(0.2));
+    REQUIRE(xzGrid.vUm.size() == 1);
+    REQUIRE(xzGrid.vUm[0] == Catch::Approx(0.17));
+    REQUIRE(xzGrid.layerIndexByV == std::vector<int>{0});
+    REQUIRE(xzGrid.zLocalUmByV.size() == 1);
+    REQUIRE(xzGrid.zLocalUmByV[0] == Catch::Approx(0.17));
     REQUIRE(std::string(fieldPlaneName(xzPlane.plane)) == "xz");
     const Complex expectedXPhase =
         std::exp(Complex{0.0, 2.0 * pi * std::sin(23.0 * pi / 180.0) * 0.1});
@@ -1562,15 +1657,61 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
         FieldComponent::Hz,
     };
     const auto continuityFields = continuity.solveFieldPlane(continuityRequest);
+    const auto continuityGrid = continuity.solveFieldGrid(continuityRequest);
     REQUIRE(continuityFields.samples.size() == 12);
+    REQUIRE(continuityGrid.values.size() == 12);
+    REQUIRE(continuityGrid.layerIndexByV == std::vector<int>{0, 1});
     REQUIRE(continuityFields.samples[0].layerIndex == 0);
     REQUIRE(continuityFields.samples[6].layerIndex == 1);
     for (std::size_t component = 0; component < 6; ++component) {
+        REQUIRE(std::abs(continuityGrid.values[2 * component] -
+                         continuityFields.samples[component].value) < 1e-12);
+        REQUIRE(std::abs(continuityGrid.values[2 * component + 1] -
+                         continuityFields.samples[6 + component].value) < 1e-12);
         REQUIRE(std::abs(continuityFields.samples[component].value -
                          continuityFields.samples[6 + component].value) ==
                 Catch::Approx(0.0).margin(1e-7));
     }
 
+}
+
+TEST_CASE("direct Bloch S parameters match the equivalent real incidence") {
+    using namespace rcwa;
+
+    constexpr Real wavelengthUm = 0.8;
+    constexpr Real thetaDeg = 20.0;
+    constexpr Real phiDeg = 30.0;
+    RcwaSolver solver;
+    solver.setWavelength(wavelengthUm);
+    solver.setHarmonicOrders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addUniformLayer(Material::constant("slab", {4.0, 0.0}), 0.25);
+    solver.setIncidence(thetaDeg, phiDeg);
+
+    const SParameterResult angle = solver.solveSParameters();
+    const Real theta = degToRad(thetaDeg);
+    const Real phi = degToRad(phiDeg);
+    const Real blochKxReduced =
+        std::sin(theta) * std::cos(phi) / wavelengthUm;
+    const Real blochKyReduced =
+        std::sin(theta) * std::sin(phi) / wavelengthUm;
+    const SParameterResult bloch = solver.solveSParametersAnalyticContinuation(
+        blochKxReduced,
+        blochKyReduced);
+    requireMatrixClose(bloch.S11, angle.S11, 2e-11);
+    requireMatrixClose(bloch.S12, angle.S12, 2e-11);
+    requireMatrixClose(bloch.S21, angle.S21, 2e-11);
+    requireMatrixClose(bloch.S22, angle.S22, 2e-11);
+
+    const SParameterResult gamma =
+        solver.solveSParametersAnalyticContinuationAtGamma();
+    const SParameterResult directGamma =
+        solver.solveSParametersAnalyticContinuation(0.0, 0.0);
+    requireMatrixClose(directGamma.S11, gamma.S11, 0.0);
+    requireMatrixClose(directGamma.S12, gamma.S12, 0.0);
+    requireMatrixClose(directGamma.S21, gamma.S21, 0.0);
+    requireMatrixClose(directGamma.S22, gamma.S22, 0.0);
 }
 
 TEST_CASE("reconstructed fields satisfy Maxwell curls and material interface conditions") {
@@ -2793,7 +2934,7 @@ TEST_CASE("anisotropic spectra use the spectrum-only path consistently") {
     REQUIRE(both[1].tTotal == Catch::Approx(tm.tTotal).margin(1e-12));
 
     const auto batch = solver.solveSpectrumBatchOnly(
-        std::vector<double>{1.10, 1.15},
+        std::vector<Real>{1.10, 1.15},
         {Polarization::TE, Polarization::TM},
         2);
     REQUIRE(batch.size() == 4);
@@ -3078,7 +3219,7 @@ TEST_CASE("angle-polarization spectrum batches preserve requested pair rows") {
     solver.setSubstrate(Material::vacuum());
     solver.addUniformLayer(Material::anisotropic("pair batch tensor slab", eps), 0.37);
 
-    const std::vector<double> wavelengths{1.02, 1.08, 1.14};
+    const std::vector<Real> wavelengths{1.02, 1.08, 1.14};
     const std::vector<SpectrumAnglePolarization> requests{
         {-4.0, Polarization::LCP},
         {0.0, Polarization::LCP},
@@ -3646,9 +3787,9 @@ TEST_CASE("batch spectra with periodic layers reuse wavelength caches consistent
     solver.addPatternedLayer2d(layer);
 
     const auto batch = solver.solveSpectrumBatchForAngles(
-        std::vector<double>{12.0, -12.0},
+        std::vector<Real>{12.0, -12.0},
         0.0,
-        std::vector<double>{0.9, 1.0},
+        std::vector<Real>{0.9, 1.0},
         {Polarization::TE, Polarization::TM},
         2);
     REQUIRE(batch.size() == 8);
@@ -3722,6 +3863,90 @@ TEST_CASE("stack builder classifies static and dynamic periodic tensor caches on
     REQUIRE(wavelengthCache[2]);
 }
 
+TEST_CASE("stack builder reuses only exactly equal thickness-independent modal bases") {
+    using namespace rcwa;
+
+    constexpr Real wavelengthUm = 0.94;
+    const Real modalTolerance = sizeof(Real) == sizeof(float)
+        ? Real{2e-4f}
+        : Real{2e-12};
+    const Real powerTolerance = sizeof(Real) == sizeof(float)
+        ? Real{3e-4f}
+        : Real{3e-11};
+    const Material air = Material::vacuum();
+    const Material dielectric = Material::constant("modal cache dielectric", {3.1, 0.04});
+    PatternedLayer2D first;
+    first.background = air;
+    first.periodXUm = 1.0;
+    first.periodYUm = 0.9;
+    first.thicknessUm = 0.17;
+    first.regions.push_back(PatternRegion::rectangle(
+        dielectric, {0.03, -0.04}, 11.0, {0.21, 0.16}));
+
+    PatternedLayer2D repeated = first;
+    repeated.thicknessUm = 0.31;
+    PatternedLayer2D distinct = first;
+    distinct.thicknessUm = 0.13;
+    distinct.regions.front().halfwidthXUm += 0.01;
+
+    const std::vector<LayerSpec> layers{first, repeated, distinct};
+    const StackBuilder builder(
+        1, 1, 1, false, LatticeTruncation::Circular, layers);
+    const PeriodicTensorCache tensors = builder.makePeriodicTensorCache(wavelengthUm);
+    REQUIRE(tensors.size() == layers.size());
+    REQUIRE(tensors[0]);
+    REQUIRE(tensors[1]);
+    REQUIRE(tensors[2]);
+
+    const PreparedStack cached = builder.prepare(
+        wavelengthUm, 13.0, 7.0, air, air, &tensors);
+    REQUIRE(cached.finiteLayerModalBasisBuilds == 2);
+    REQUIRE(cached.finiteLayerModalBasisReuses == 1);
+    requireMatrixClose(cached.media[1].W, cached.media[2].W, 0.0);
+    REQUIRE(cached.media[1].gamma == cached.media[2].gamma);
+    REQUIRE(cached.media[1].phase != cached.media[2].phase);
+
+    LayerModes directRepeated = computeLayerModes(
+        layers[1],
+        cached.Kx,
+        cached.Ky,
+        cached.basis,
+        wavelengthUm,
+        tensors[1].get());
+    requireMatrixClose(cached.media[2].W, directRepeated.W, modalTolerance);
+    REQUIRE(cached.media[2].gamma.size() == directRepeated.gamma.size());
+    REQUIRE(cached.media[2].phase.size() == directRepeated.phase.size());
+    for (std::size_t i = 0; i < directRepeated.gamma.size(); ++i) {
+        REQUIRE(std::abs(cached.media[2].gamma[i] - directRepeated.gamma[i]) <
+                modalTolerance);
+        REQUIRE(std::abs(cached.media[2].phase[i] - directRepeated.phase[i]) <
+                modalTolerance);
+    }
+
+    PreparedStack independent = cached;
+    independent.media[2] = std::move(directRepeated);
+    const std::vector<Polarization> polarizations{
+        Polarization::TE,
+        Polarization::TM,
+        Polarization::LCP,
+        Polarization::RCP,
+    };
+    const auto cachedTotals = computeStackTotalsForPolarizations(
+        cached.media, cached.totalHarmonics, cached.centerIdx, polarizations);
+    const auto independentTotals = computeStackTotalsForPolarizations(
+        independent.media,
+        independent.totalHarmonics,
+        independent.centerIdx,
+        polarizations);
+    REQUIRE(cachedTotals.size() == independentTotals.size());
+    for (std::size_t i = 0; i < cachedTotals.size(); ++i) {
+        REQUIRE(cachedTotals[i].rTotal ==
+                Catch::Approx(independentTotals[i].rTotal).margin(powerTolerance));
+        REQUIRE(cachedTotals[i].tTotal ==
+                Catch::Approx(independentTotals[i].tTotal).margin(powerTolerance));
+    }
+}
+
 TEST_CASE("single-angle periodic spectrum batches reuse wavelength caches consistently") {
     using namespace rcwa;
 
@@ -3746,7 +3971,7 @@ TEST_CASE("single-angle periodic spectrum batches reuse wavelength caches consis
     solver.setPolarization(Polarization::TE);
     solver.addPatternedLayer2d(layer);
 
-    const std::vector<double> wavelengths{0.9, 1.0};
+    const std::vector<Real> wavelengths{0.9, 1.0};
     const auto batch = solver.solveSpectrumBatchOnly(
         wavelengths,
         {Polarization::TE, Polarization::TM},
@@ -4063,6 +4288,56 @@ TEST_CASE("lamellar grating uses the same Li factorization in 1D and 2D harmonic
     REQUIRE(r2.N == 9);
     REQUIRE(r2.rTotal == Catch::Approx(r1.rTotal).margin(1e-7));
     REQUIRE(r2.tTotal == Catch::Approx(r1.tTotal).margin(1e-7));
+}
+
+TEST_CASE("zero-order lamellar Li modes separate TM harmonic and TE arithmetic means") {
+    using namespace rcwa;
+
+    constexpr Real fill = Real{0.25};
+    const Complex epsRidge{9.0, 0.0};
+    const Complex epsGroove{1.0, 0.0};
+    const Complex arithmetic = fill * epsRidge + (Real{1} - fill) * epsGroove;
+    const Complex harmonic = Complex{1.0, 0.0} /
+        (fill / epsRidge + (Real{1} - fill) / epsGroove);
+    const Tensor3 ridge = Tensor3::isotropic(epsRidge);
+    const Tensor3 groove = Tensor3::isotropic(epsGroove);
+    const Tensor3 vacuum = Tensor3::isotropic({1.0, 0.0});
+    const HarmonicBasis basis = makeHarmonicBasisOrders(
+        0, 0, LatticeTruncation::Parallelogramic);
+
+    const TensorFourierMatrices xNormal = tensorFourierMatricesBinaryGrating(
+        fill, ridge, groove, vacuum, vacuum, basis);
+    REQUIRE(std::abs(xNormal.eps[0][0](0, 0) - arithmetic) <= 1e-13);
+    REQUIRE(std::abs(xNormal.liEpsQ[0][0](0, 0) - harmonic) <= 1e-13);
+    REQUIRE(std::abs(xNormal.liEpsQ[1][1](0, 0) - arithmetic) <= 1e-13);
+    REQUIRE(std::abs(xNormal.liEpsQ[2][2](0, 0) - arithmetic) <= 1e-13);
+
+    const Matrix Kx = makeKxMatrix(0.0, 1.0, basis);
+    const Matrix Ky = makeKyMatrix(0.0, 1.0, basis);
+    const LayerModes modes = computePeriodicModes(
+        xNormal, Kx, Ky, 0.2, 1.0, false);
+    REQUIRE(modes.gamma.size() == 4);
+
+    int tmCount = 0;
+    int teCount = 0;
+    for (std::size_t mode = 0; mode < 2; ++mode) {
+        const bool isTm = std::abs(modes.W(0, mode)) > std::abs(modes.W(1, mode));
+        if (isTm) {
+            ++tmCount;
+            REQUIRE(std::abs(modes.gamma[mode] - std::sqrt(harmonic)) <= 1e-12);
+        } else {
+            ++teCount;
+            REQUIRE(std::abs(modes.gamma[mode] - std::sqrt(arithmetic)) <= 1e-12);
+        }
+    }
+    REQUIRE(tmCount == 1);
+    REQUIRE(teCount == 1);
+
+    const TensorFourierMatrices yNormal = tensorFourierMatricesBinaryGratingY(
+        fill, ridge, groove, vacuum, vacuum, basis);
+    REQUIRE(std::abs(yNormal.liEpsQ[0][0](0, 0) - arithmetic) <= 1e-13);
+    REQUIRE(std::abs(yNormal.liEpsQ[1][1](0, 0) - harmonic) <= 1e-13);
+    REQUIRE(std::abs(yNormal.liEpsQ[2][2](0, 0) - arithmetic) <= 1e-13);
 }
 
 TEST_CASE("y-only sampled tensor layers use y-normal Li factorization") {
@@ -6101,7 +6376,7 @@ TEST_CASE("in-plane tensor patterned layers match full tensor mode route") {
     REQUIRE(reduced.W.rows() == full.W.rows());
     REQUIRE(reduced.gamma.size() == full.gamma.size());
     for (const Complex gamma : reduced.gamma) {
-        double nearest = std::numeric_limits<double>::infinity();
+        Real nearest = std::numeric_limits<Real>::infinity();
         for (const Complex reference : full.gamma) {
             nearest = std::min(nearest, std::abs(gamma - reference));
         }

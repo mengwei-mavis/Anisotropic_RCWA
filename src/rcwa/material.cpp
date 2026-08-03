@@ -1,4 +1,5 @@
 #include "rcwa/material.hpp"
+#include "rcwa/wavevector.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -295,7 +296,7 @@ Complex Material::refractiveIndex(Real wavelengthUm) const {
     const auto [eps, muv] = tensors(wavelengthUm);
     const Complex epsScalar = (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
     const Complex muScalar = (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
-    return std::sqrt(epsScalar * muScalar);
+    return outgoingSqrt(epsScalar * muScalar);
 }
 
 } // namespace rcwa

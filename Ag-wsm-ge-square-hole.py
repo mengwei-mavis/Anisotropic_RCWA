@@ -27,7 +27,7 @@ phi_deg = 0.0
 polarizations = ("TE", "TM")
 wavelengths_um = np.linspace(15.5, 18.3, 1501)
 plot_wavelength_limits_um = {
-    "TE": (15.5, 15.8),
+    "TE": (15.5, 18.3),
     "TM": (15.7, 18.3),
 }
 angles_deg = (+theta_deg, -theta_deg)
@@ -43,7 +43,7 @@ workers_per_angle = max(1, workers // len(angles_deg))
 
 wsm_parameters = {
     "node_separation_m_inv": 2.0e9,
-    "node_separation_direction": (0.0, -1.0, 0.0),
+    "node_separation_direction": (0.0, 1.0, 0.0),
     "fermi_velocity_m_s": 0.83e5,
     "cutoff_xi": 3.0,
     "background_epsilon": 6.2,

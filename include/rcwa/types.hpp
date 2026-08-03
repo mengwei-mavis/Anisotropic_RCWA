@@ -85,11 +85,25 @@ inline std::size_t checkedGridSize(int x, int y, const char* context) {
 }
 
 // Shared indexed work scheduler for spectra, fields, and binding utilities.
+// Zero requests automatic hardware-limited concurrency.
+inline int hardwareWorkerCount() noexcept {
+    const unsigned int available = std::thread::hardware_concurrency();
+    if (available == 0) {
+        return 1;
+    }
+    return static_cast<int>(std::min<unsigned int>(
+        available,
+        static_cast<unsigned int>(std::numeric_limits<int>::max())));
+}
+
 inline int boundedWorkerCount(int workers, std::size_t jobs) {
-    workers = std::max(workers, 1);
     if (jobs == 0) {
         return 1;
     }
+    const int hardwareLimit = hardwareWorkerCount();
+    workers = workers == 0
+        ? hardwareLimit
+        : std::clamp(workers, 1, hardwareLimit);
     if (jobs < static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return std::min(workers, static_cast<int>(jobs));
     }
@@ -156,15 +170,24 @@ void runIndexedJobs(std::size_t jobCount, int workers, JobFn&& jobFn) {
     };
 
     std::vector<std::thread> pool;
-    pool.reserve(static_cast<std::size_t>(workerCount));
-    for (int worker = 0; worker < workerCount; ++worker) {
-        pool.emplace_back([&] {
-            try {
-                work();
-            } catch (...) {
-                errors.captureCurrentException();
-            }
-        });
+    pool.reserve(static_cast<std::size_t>(workerCount - 1));
+    try {
+        for (int worker = 1; worker < workerCount; ++worker) {
+            pool.emplace_back([&] {
+                try {
+                    work();
+                } catch (...) {
+                    errors.captureCurrentException();
+                }
+            });
+        }
+    } catch (...) {
+        errors.captureCurrentException();
+    }
+    try {
+        work();
+    } catch (...) {
+        errors.captureCurrentException();
     }
     for (auto& worker : pool) {
         worker.join();
@@ -206,6 +229,31 @@ enum class LatticeTruncation {
     Circular,
     Parallelogramic,
 };
+
+struct PolarizationAmplitudes {
+    Complex te{};
+    Complex tm{};
+};
+
+// Normalized Jones amplitudes in the solver's TE/TM modal basis.  Keeping this
+// map in one place prevents the stack solver and the incident-field builder
+// from drifting apart on the LCP/RCP phase convention.
+[[nodiscard]] inline PolarizationAmplitudes polarizationAmplitudes(Polarization pol) {
+    const Complex unit{1.0 / std::sqrt(Real{2.0}), 0.0};
+    switch (pol) {
+    case Polarization::TE:
+        return {{1.0, 0.0}, {}};
+    case Polarization::TM:
+        return {{}, {1.0, 0.0}};
+    case Polarization::Both:
+        return {unit, unit};
+    case Polarization::LCP:
+        return {unit, iu * unit};
+    case Polarization::RCP:
+        return {unit, -iu * unit};
+    }
+    throw std::invalid_argument("unsupported polarization");
+}
 
 inline std::string toString(Polarization p) {
     switch (p) {
