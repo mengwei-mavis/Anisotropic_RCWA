@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <memory>
@@ -21,6 +22,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <pybind11/stl/filesystem.h>
 
 #include "rcwaBindingUtils.hpp"
 #include "rcwaSimulation.hpp"
@@ -367,6 +369,40 @@ public:
                           const std::string& model,
                           py::handle parameters) {
         assignMaterial(name, builtinMaterialModelFromObject(name, model, parameters));
+    }
+
+    void setMaterialNk(const std::string& name,
+                       const std::filesystem::path& path,
+                       std::string wavelengthUnit,
+                       std::string extrapolation) {
+        wavelengthUnit = lowercase(std::move(wavelengthUnit));
+        Real wavelengthScaleToUm{};
+        if (wavelengthUnit == "um" || wavelengthUnit == "micrometer" ||
+            wavelengthUnit == "micrometers" || wavelengthUnit == "micrometre" ||
+            wavelengthUnit == "micrometres") {
+            wavelengthScaleToUm = Real{1};
+        } else if (wavelengthUnit == "nm" || wavelengthUnit == "nanometer" ||
+                   wavelengthUnit == "nanometers" || wavelengthUnit == "nanometre" ||
+                   wavelengthUnit == "nanometres") {
+            wavelengthScaleToUm = Real{1e-3};
+        } else {
+            throw std::invalid_argument("WavelengthUnit must be 'um' or 'nm'");
+        }
+
+        extrapolation = lowercase(std::move(extrapolation));
+        rcwa::MaterialExtrapolation extrapolationMode;
+        if (extrapolation == "error") {
+            extrapolationMode = rcwa::MaterialExtrapolation::Error;
+        } else if (extrapolation == "clamp" || extrapolation == "hold") {
+            extrapolationMode = rcwa::MaterialExtrapolation::Clamp;
+        } else {
+            throw std::invalid_argument("Extrapolation must be 'error' or 'clamp'");
+        }
+
+        assignMaterial(
+            name,
+            rcwa::Material::fromNkFile(
+                name, path, wavelengthScaleToUm, extrapolationMode));
     }
 
     void setSuperstrate(const std::string& material) {
@@ -2960,6 +2996,12 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Name"),
              py::arg("Model"),
              py::arg("Parameters") = py::none())
+        .def("SetMaterialNK",
+             &Simulation::setMaterialNk,
+             py::arg("Name"),
+             py::arg("Path"),
+             py::arg("WavelengthUnit") = "um",
+             py::arg("Extrapolation") = "error")
         .def("SetSuperstrate", &Simulation::setSuperstrate, py::arg("Material"))
         .def("SetSubstrate", &Simulation::setSubstrate, py::arg("Material"))
         .def("AddLayer",

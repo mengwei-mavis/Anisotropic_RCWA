@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -682,6 +684,58 @@ TEST_CASE("built-in material models are available from the core library") {
 
     const Material bpAlias = builtinMaterialModel("BP alias", "BP");
     REQUIRE(bpAlias.isDispersive());
+}
+
+TEST_CASE("tabulated nk materials are parsed and interpolated in the core library") {
+    using namespace rcwa;
+
+    const Material tabulated = Material::tabulatedIndex(
+        "coating",
+        {1.0, 2.0},
+        {{1.5, 0.1}, {2.5, 0.3}});
+    const Complex expectedIndex{2.0, 0.2};
+    REQUIRE(std::abs(tabulated.refractiveIndex(1.5) - expectedIndex) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(tabulated.epsilon(1.5) - expectedIndex * expectedIndex) ==
+            Catch::Approx(0.0).margin(1e-12));
+    REQUIRE_THROWS_AS(tabulated.epsilon(0.9), std::invalid_argument);
+
+    const Material clamped = Material::tabulatedIndex(
+        "clamped coating",
+        {1.0, 2.0},
+        {{1.5, 0.1}, {2.5, 0.3}},
+        MaterialExtrapolation::Clamp);
+    REQUIRE(std::abs(clamped.refractiveIndex(0.9) - Complex{1.5, 0.1}) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "asyrcwa_nk_material_test.txt";
+    struct RemoveFile {
+        std::filesystem::path path;
+        ~RemoveFile() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+        }
+    } removeFile{path};
+
+    {
+        std::ofstream output(path);
+        REQUIRE(output.good());
+        output << "1000 1.5 0.1\n2000 2.5 0.3\n";
+    }
+    const Material fromFile = Material::fromNkFile(
+        "file coating", path, Real{1e-3});
+    REQUIRE(std::abs(fromFile.refractiveIndex(1.5) - expectedIndex) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    {
+        std::ofstream output(path);
+        REQUIRE(output.good());
+        output << "wavelength_um n k\n1.0 1.5 0.1\n";
+    }
+    REQUIRE_THROWS_AS(
+        Material::fromNkFile("header is invalid", path),
+        std::invalid_argument);
 }
 
 TEST_CASE("material models match independently evaluated SI reference values") {

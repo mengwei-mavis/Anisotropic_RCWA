@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -169,6 +171,133 @@ Material Material::constant(std::string name, Complex epsilon, Complex mu) {
 Material Material::fromIndex(std::string name, Complex nComplex) {
     validateComplexMaterialValue(nComplex, name, "refractive index");
     return constant(std::move(name), nComplex * nComplex, {1.0, 0.0});
+}
+
+Material Material::tabulatedIndex(
+    std::string name,
+    std::vector<Real> wavelengthsUm,
+    std::vector<Complex> refractiveIndices,
+    MaterialExtrapolation extrapolation) {
+    if (wavelengthsUm.size() < 2 ||
+        wavelengthsUm.size() != refractiveIndices.size()) {
+        throw std::invalid_argument(
+            "tabulated material '" + name +
+            "' requires equal wavelength/index arrays with at least two samples");
+    }
+
+    for (std::size_t index = 0; index < wavelengthsUm.size(); ++index) {
+        const Real wavelengthUm = wavelengthsUm[index];
+        const Complex refractiveIndex = refractiveIndices[index];
+        if (!std::isfinite(wavelengthUm) || wavelengthUm <= Real{0} ||
+            !isFinite(refractiveIndex) || std::real(refractiveIndex) < Real{0} ||
+            std::imag(refractiveIndex) < Real{0}) {
+            throw std::invalid_argument(
+                "tabulated material '" + name + "' sample " +
+                std::to_string(index + 1) +
+                " must have a positive wavelength and finite non-negative n/k values");
+        }
+        if (index > 0 && wavelengthUm <= wavelengthsUm[index - 1]) {
+            throw std::invalid_argument(
+                "tabulated material '" + name +
+                "' wavelengths must be strictly increasing");
+        }
+    }
+
+    const bool clamp = extrapolation == MaterialExtrapolation::Clamp;
+    const std::string materialName = name;
+    return Material::dispersive(
+        std::move(name),
+        [materialName,
+         wavelengthsUm = std::move(wavelengthsUm),
+         refractiveIndices = std::move(refractiveIndices),
+         clamp](Real wavelengthUm) {
+            if (wavelengthUm < wavelengthsUm.front() ||
+                wavelengthUm > wavelengthsUm.back()) {
+                if (!clamp) {
+                    std::ostringstream message;
+                    message << "material '" << materialName << "' wavelength "
+                            << wavelengthUm << " um is outside the nk data range ["
+                            << wavelengthsUm.front() << ", " << wavelengthsUm.back()
+                            << "] um";
+                    throw std::invalid_argument(message.str());
+                }
+                wavelengthUm = std::clamp(
+                    wavelengthUm, wavelengthsUm.front(), wavelengthsUm.back());
+            }
+
+            const auto upper = std::upper_bound(
+                wavelengthsUm.begin(), wavelengthsUm.end(), wavelengthUm);
+            const std::size_t upperIndex = static_cast<std::size_t>(
+                std::distance(wavelengthsUm.begin(), upper));
+            Complex refractiveIndex;
+            if (upperIndex == 0) {
+                refractiveIndex = refractiveIndices.front();
+            } else if (upperIndex >= wavelengthsUm.size()) {
+                refractiveIndex = refractiveIndices.back();
+            } else {
+                const std::size_t lowerIndex = upperIndex - 1;
+                const Real fraction =
+                    (wavelengthUm - wavelengthsUm[lowerIndex]) /
+                    (wavelengthsUm[upperIndex] - wavelengthsUm[lowerIndex]);
+                refractiveIndex =
+                    refractiveIndices[lowerIndex] +
+                    fraction * (refractiveIndices[upperIndex] -
+                                refractiveIndices[lowerIndex]);
+            }
+            return std::make_pair(
+                refractiveIndex * refractiveIndex, Complex{1.0, 0.0});
+        });
+}
+
+Material Material::fromNkFile(
+    std::string name,
+    const std::filesystem::path& path,
+    Real wavelengthScaleToUm,
+    MaterialExtrapolation extrapolation) {
+    if (!std::isfinite(wavelengthScaleToUm) || wavelengthScaleToUm <= Real{0}) {
+        throw std::invalid_argument("nk wavelength scale must be positive and finite");
+    }
+
+    std::ifstream input(path);
+    if (!input) {
+        throw std::runtime_error("cannot open nk material file: " + path.string());
+    }
+
+    std::vector<Real> wavelengthsUm;
+    std::vector<Complex> refractiveIndices;
+    std::string line;
+    std::size_t lineNumber = 0;
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        std::istringstream row(line);
+        Real wavelength{};
+        Real n{};
+        Real k{};
+        if (!(row >> wavelength >> n >> k)) {
+            throw std::invalid_argument(
+                "nk file '" + path.string() + "' line " +
+                std::to_string(lineNumber) +
+                " must contain exactly three numeric columns: wavelength, n, k");
+        }
+        row >> std::ws;
+        if (!row.eof()) {
+            throw std::invalid_argument(
+                "nk file '" + path.string() + "' line " +
+                std::to_string(lineNumber) +
+                " must contain exactly three numeric columns: wavelength, n, k");
+        }
+        wavelengthsUm.push_back(wavelength * wavelengthScaleToUm);
+        refractiveIndices.emplace_back(n, k);
+    }
+    if (input.bad()) {
+        throw std::runtime_error("failed while reading nk material file: " + path.string());
+    }
+
+    return tabulatedIndex(
+        std::move(name),
+        std::move(wavelengthsUm),
+        std::move(refractiveIndices),
+        extrapolation);
 }
 
 Material Material::dispersive(std::string name, DispersionFn fn) {

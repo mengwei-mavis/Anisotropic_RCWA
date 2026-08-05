@@ -27,6 +27,7 @@ _EXTENSION_GLOBS = ("rcwa_cpp*.pyd", "rcwa_cpp*.so", "rcwa_cpp*.dylib")
 _REQUIRED_SIMULATION_METHODS = (
     "AddPatternedLayer",
     "GetStructureType",
+    "SetMaterialNK",
     "SetStackingAlgorithm",
     "GetStackingAlgorithm",
     "GetSpectrum",

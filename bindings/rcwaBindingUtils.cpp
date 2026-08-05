@@ -659,78 +659,33 @@ rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
             "and contain at least two samples");
     }
 
-    std::vector<Real> lambdaValues(wavelengths.size());
-    std::vector<Complex> indexValues(wavelengths.size());
+    std::vector<Real> lambdaValues(static_cast<std::size_t>(wavelengths.size()));
+    std::vector<Complex> indexValues(static_cast<std::size_t>(wavelengths.size()));
     const auto lambdaView = wavelengths.unchecked<1>();
     const auto nView = realIndex.unchecked<1>();
     const auto kView = extinction.unchecked<1>();
     for (py::ssize_t i = 0; i < wavelengths.size(); ++i) {
-        const Real lambda = lambdaView(i);
-        const Real n = nView(i);
-        const Real k = kView(i);
-        if (!std::isfinite(lambda) || lambda <= Real{0.0} ||
-            !std::isfinite(n) || !std::isfinite(k) || n < Real{0.0} ||
-            k < Real{0.0}) {
-            throw std::invalid_argument(
-                "tabulated_index samples must have positive wavelengths and "
-                "finite non-negative n/k values");
-        }
-        if (i > 0 && lambda <= lambdaValues[static_cast<std::size_t>(i - 1)]) {
-            throw std::invalid_argument(
-                "tabulated_index wavelength_um must be strictly increasing");
-        }
-        lambdaValues[static_cast<std::size_t>(i)] = lambda;
-        indexValues[static_cast<std::size_t>(i)] = Complex{n, k};
+        lambdaValues[static_cast<std::size_t>(i)] = lambdaView(i);
+        indexValues[static_cast<std::size_t>(i)] = Complex{nView(i), kView(i)};
     }
 
     const std::string extrapolation = lowercase(
         getOr(dict, "extrapolation", std::string{"error"}));
-    const bool clamp = extrapolation == "clamp" || extrapolation == "hold";
-    if (!clamp && extrapolation != "error") {
+    rcwa::MaterialExtrapolation extrapolationMode;
+    if (extrapolation == "error") {
+        extrapolationMode = rcwa::MaterialExtrapolation::Error;
+    } else if (extrapolation == "clamp" || extrapolation == "hold") {
+        extrapolationMode = rcwa::MaterialExtrapolation::Clamp;
+    } else {
         throw std::invalid_argument(
             "tabulated_index extrapolation must be 'error' or 'clamp'");
     }
 
-    return rcwa::Material::dispersive(
+    return rcwa::Material::tabulatedIndex(
         name,
-        [lambdaValues = std::move(lambdaValues),
-         indexValues = std::move(indexValues),
-         clamp](Real wavelengthUm) {
-            if (wavelengthUm < lambdaValues.front()) {
-                if (!clamp) {
-                    throw std::invalid_argument(
-                        "tabulated material wavelength is below the supplied data range");
-                }
-                wavelengthUm = lambdaValues.front();
-            } else if (wavelengthUm > lambdaValues.back()) {
-                if (!clamp) {
-                    throw std::invalid_argument(
-                        "tabulated material wavelength is above the supplied data range");
-                }
-                wavelengthUm = lambdaValues.back();
-            }
-
-            const auto upper = std::upper_bound(
-                lambdaValues.begin(), lambdaValues.end(), wavelengthUm);
-            const std::size_t upperIndex = static_cast<std::size_t>(
-                std::distance(lambdaValues.begin(), upper));
-            if (upperIndex == 0) {
-                const Complex index = indexValues.front();
-                return std::make_pair(index * index, Complex{1.0, 0.0});
-            }
-            if (upperIndex >= lambdaValues.size()) {
-                const Complex index = indexValues.back();
-                return std::make_pair(index * index, Complex{1.0, 0.0});
-            }
-            const std::size_t lowerIndex = upperIndex - 1;
-            const Real fraction =
-                (wavelengthUm - lambdaValues[lowerIndex]) /
-                (lambdaValues[upperIndex] - lambdaValues[lowerIndex]);
-            const Complex index =
-                indexValues[lowerIndex] +
-                fraction * (indexValues[upperIndex] - indexValues[lowerIndex]);
-            return std::make_pair(index * index, Complex{1.0, 0.0});
-        });
+        std::move(lambdaValues),
+        std::move(indexValues),
+        extrapolationMode);
 }
 
 } // namespace

@@ -688,6 +688,22 @@ forming epsilon. Wavelengths are in microns. `n` and `k` must be finite and
 non-negative. The default `extrapolation="error"` rejects wavelengths outside
 the supplied table; `"clamp"` explicitly holds the nearest endpoint value.
 
+For an nk text file, register the material directly without loading or parsing
+it in Python:
+
+```python
+sim.SetMaterialNK("Au", "materials/Au_Johnson-Christy.txt")
+sim.SetMaterialNK("sample", "path/to/material_nk_nm.txt", WavelengthUnit="nm")
+```
+
+Every file line is exactly three whitespace-separated numeric columns,
+`wavelength n k`, starting on the first line. Headers and column names are not
+used. Wavelengths must be strictly increasing and contain at least two
+samples. `WavelengthUnit` is `"um"` by default and also accepts `"nm"`;
+`Extrapolation` is `"error"` by default and also accepts `"clamp"`. File
+parsing, validation, interpolation of `n + i*k`, and conversion to epsilon are
+all performed by the C++ backend.
+
 `SetMaterialModel(Name, Model, Parameters=None)` is the built-in material
 entry point. `Parameters` must be a dictionary whenever the selected built-in
 model has variable physical parameters. The old scalar `parameter` key and
@@ -1446,6 +1462,7 @@ NumPy array. `points` must be positive.
 | --- | --- |
 | `GetStructureType()` | 返回 `"Multilayer"`、`"Grating"`、`"Metasurface"` 或兼容接口的 `"General"`。 |
 | `SetMaterial(Name, Epsilon, Mu=None)` | 注册或替换材料。标量为各向同性值；NumPy `3x3` 复数组为张量；`Mu` 缺省时使用材料对象中的值或单位磁导率。 |
+| `SetMaterialNK(Name, Path, WavelengthUnit="um", Extrapolation="error")` | 直接注册三列 `wavelength n k` 文本文件；文件从第一行开始就是数值数据，不需要表头。读取、校验、插值和介电常数转换均由 C++ 后端完成。 |
 | `SetMaterialModel(Name, Model, Parameters=None)` | 以可选参数字典注册内置色散材料。未知模型、未知参数键和缺失必填物理参数会抛出 `ValueError`。 |
 | `SetSuperstrate(Material)` | 设置入射半空间；材料必须已注册。远场功率接口要求其各向同性、无损且折射率实部为正。 |
 | `SetSubstrate(Material)` | 设置透射半空间；材料必须已注册，可为有损或各向异性材料。 |
@@ -1712,7 +1729,7 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 | 类型 | 关键字段/职责 |
 | --- | --- |
 | `Tensor3` | 行主序 `3x3` 复张量；提供 `diagonal`、`isotropic` 和 `(r,c)` 访问。 |
-| `Material` | `constant`、`fromIndex`、`dispersive`、`anisotropic`、`anisotropicDispersive`、`air`、`vacuum` 工厂，以及 epsilon/mu/tensor/passivity 查询。 |
+| `Material` | `constant`、`fromIndex`、`tabulatedIndex`、`fromNkFile`、`dispersive`、`anisotropic`、`anisotropicDispersive`、`air`、`vacuum` 工厂，以及 epsilon/mu/tensor/passivity 查询。 |
 | `UniformLayer` | `material`, `thicknessUm`。 |
 | `GratingLayer` | ridge/groove 材料、fill、x/y 周期、偏移和厚度。 |
 | `AdaptiveTaperedGratingLayer` | 顶/底填充率、自适应误差和切片范围。 |
@@ -1739,6 +1756,8 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 | `Material()` | 构造名为 `unnamed` 的单位 epsilon/mu 材料。 |
 | `Material::constant(name, epsilon, mu={1,0})` | 常数各向同性材料。 |
 | `Material::fromIndex(name, nComplex)` | 由复折射率建立 `epsilon=n^2, mu=1` 的材料。 |
+| `Material::tabulatedIndex(name, wavelengthsUm, refractiveIndices, extrapolation=Error)` | 由严格递增的波长与复折射率样本建立线性插值材料。 |
+| `Material::fromNkFile(name, path, wavelengthScaleToUm=1, extrapolation=Error)` | 在 C++ 后端读取无表头三列 `wavelength n k` 文件并建立插值材料。 |
 | `Material::dispersive(name, DispersionFn)` | 回调按波长返回标量 `(epsilon, mu)`。 |
 | `Material::anisotropic(name, epsilon, mu=I)` | 常数 `Tensor3` 材料。 |
 | `Material::anisotropicDispersive(name, TensorDispersionFn)` | 回调按波长返回 `(epsilonTensor, muTensor)`。 |

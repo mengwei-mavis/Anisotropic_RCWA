@@ -2,11 +2,13 @@
 
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "rcwa/types.hpp"
 
@@ -81,6 +83,11 @@ inline bool tensorIsScalar(const Tensor3& tensor,
 using DispersionFn = std::function<std::pair<Complex, Complex>(Real wavelengthUm)>;
 using TensorDispersionFn = std::function<std::pair<Tensor3, Tensor3>(Real wavelengthUm)>;
 
+enum class MaterialExtrapolation {
+    Error,
+    Clamp,
+};
+
 class Material {
 public:
     Material() = default;
@@ -90,6 +97,18 @@ public:
                              Complex mu = {1.0, 0.0});
 
     static Material fromIndex(std::string name, Complex nComplex);
+
+    static Material tabulatedIndex(
+        std::string name,
+        std::vector<Real> wavelengthsUm,
+        std::vector<Complex> refractiveIndices,
+        MaterialExtrapolation extrapolation = MaterialExtrapolation::Error);
+
+    static Material fromNkFile(
+        std::string name,
+        const std::filesystem::path& path,
+        Real wavelengthScaleToUm = Real{1},
+        MaterialExtrapolation extrapolation = MaterialExtrapolation::Error);
 
     static Material dispersive(std::string name, DispersionFn fn);
 
