@@ -66,7 +66,6 @@ theta_deg = 0.0
 phi_deg = 0.0
 polarizations = ("TM", "TE")
 orders = (40, 0)
-lattice_truncation = "Parallelogramic"
 workers = 20
 
 wavelength_min_um = 8.0
@@ -85,7 +84,7 @@ paper_narrowband_q = 619.0
 data_path = project_root / "data" / "wu_2026_vo2_grating_fig2.csv"
 plot_path = project_root / "images" / "wu_2026_vo2_grating_fig2.png"
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -96,7 +95,6 @@ def build_simulation(state: str) -> object:
     simulation = asyrcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
     )
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialNK("BaF2", baf2_data_path)
@@ -114,13 +112,13 @@ def build_simulation(state: str) -> object:
 
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Ag")
-    simulation.AddGratingLayer(
+    simulation.AddLayer("VO2_grating", vo2_height_um, "Air")
+    simulation.SetRegionRectangle(
         "VO2_grating",
-        Thickness=vo2_height_um,
-        RidgeMaterial="VO2",
-        GrooveMaterial="Air",
-        FillFactor=grating_fill_factor,
-        Period=period_um,
+        "VO2",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * grating_fill_factor * period_um, 0.5 * period_um),
     )
     simulation.AddLayer("BaF2_spacer", baf2_height_um, "BaF2")
     simulation.SetExcitationPlanewave((theta_deg, phi_deg))

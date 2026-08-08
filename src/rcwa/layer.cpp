@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -36,35 +37,28 @@ inline constexpr Real mirrorEigenResidualTol =
     Real{1e-8};
 #endif
 
+std::uint64_t tensorFourierFingerprint(const TensorFourierMatrices& tensors,
+                                       std::size_t harmonicCount) noexcept {
+    detail::Fingerprint64 fingerprint(UINT64_C(0xcbf29ce484222325));
+    fingerprint.append(static_cast<std::uint64_t>(harmonicCount));
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            fingerprint.append(tensors.eps[row][column]);
+            fingerprint.append(tensors.mu[row][column]);
+            fingerprint.append(tensors.liEpsQ[row][column]);
+            fingerprint.append(tensors.liMuQ[row][column]);
+        }
+    }
+    fingerprint.append(tensors.liEpsQZzInverse);
+    fingerprint.append(tensors.liMuQZzInverse);
+    return fingerprint.nonzeroValue();
+}
+
 bool matrixIsZero(const Matrix& m, Real tol = matrixScalarCheckTol) {
     for (const auto& v : m.data()) {
         if (std::abs(v) > tol) {
             return false;
         }
-    }
-    return true;
-}
-
-bool matrixIsScalarIdentity(const Matrix& m,
-                               Complex* value,
-                               Real tol = matrixScalarCheckTol) {
-    if (m.rows() != m.cols()) {
-        return false;
-    }
-    const std::size_t n = m.rows();
-    const Complex v = n == 0 ? Complex{} : m.data().front();
-    const auto& data = m.data();
-    for (std::size_t r = 0; r < n; ++r) {
-        const std::size_t base = r * n;
-        for (std::size_t c = 0; c < n; ++c) {
-            const Complex expected = (r == c) ? v : Complex{};
-            if (std::abs(data[base + c] - expected) > tol) {
-                return false;
-            }
-        }
-    }
-    if (value != nullptr) {
-        *value = v;
     }
     return true;
 }
@@ -76,9 +70,12 @@ Complex scalarMuFromTensorBlocks(const TensorFourierMatrices& tensors,
     Complex muX{};
     Complex muY{};
     Complex muZ{};
-    if (!matrixIsScalarIdentity(tensors.mu[0][0], &muX) ||
-        !matrixIsScalarIdentity(tensors.mu[1][1], &muY) ||
-        !matrixIsScalarIdentity(tensors.mu[2][2], &muZ)) {
+    if (!detail::matrixIsScalarIdentity(
+            tensors.mu[0][0], matrixScalarCheckTol, &muX) ||
+        !detail::matrixIsScalarIdentity(
+            tensors.mu[1][1], matrixScalarCheckTol, &muY) ||
+        !detail::matrixIsScalarIdentity(
+            tensors.mu[2][2], matrixScalarCheckTol, &muZ)) {
         throw std::runtime_error(scalarError);
     }
     if (std::abs(muX - muY) > matrixScalarCheckTol ||
@@ -357,9 +354,12 @@ bool tensorMuBlocksAreCommonScalarIdentity(const TensorFourierMatrices& tensors,
     Complex muX{};
     Complex muY{};
     Complex muZ{};
-    if (!matrixIsScalarIdentity(tensors.mu[0][0], &muX) ||
-        !matrixIsScalarIdentity(tensors.mu[1][1], &muY) ||
-        !matrixIsScalarIdentity(tensors.mu[2][2], &muZ)) {
+    if (!detail::matrixIsScalarIdentity(
+            tensors.mu[0][0], matrixScalarCheckTol, &muX) ||
+        !detail::matrixIsScalarIdentity(
+            tensors.mu[1][1], matrixScalarCheckTol, &muY) ||
+        !detail::matrixIsScalarIdentity(
+            tensors.mu[2][2], matrixScalarCheckTol, &muZ)) {
         return false;
     }
     if (std::abs(muX - muY) > matrixScalarCheckTol ||
@@ -1690,22 +1690,6 @@ std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
     };
 }
 
-std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
-    const LayerModes& source,
-    const TensorFourierMatrices& tensors,
-    const Matrix& sourceKx,
-    const Matrix& sourceKy,
-    const Matrix& targetKx,
-    const Matrix& targetKy) {
-    return tryMakeXMirroredPeriodicModes(
-        source,
-        tensors,
-        DiagonalOperator::fromDense(sourceKx),
-        DiagonalOperator::fromDense(sourceKy),
-        DiagonalOperator::fromDense(targetKx),
-        DiagonalOperator::fromDense(targetKy));
-}
-
 void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
                                       std::size_t harmonicCount) {
     tensors.metadata.valid = true;
@@ -1723,6 +1707,19 @@ void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
     tensors.metadata.commonScalarMu = commonMu;
     tensors.metadata.diagonalEpsilonBlocks =
         diagonalEpsilonBlocksSupportReducedModes(tensors);
+    tensors.metadata.fingerprint = tensorFourierFingerprint(tensors, harmonicCount);
+}
+
+std::uint64_t modalFingerprintForUniformTensors(
+    const Tensor3& eps,
+    const Tensor3& mu) noexcept {
+    detail::Fingerprint64 fingerprint(UINT64_C(0x4d4f44414c554e49));
+    for (const Tensor3* tensor : {&eps, &mu}) {
+        for (const Complex value : tensor->v) {
+            fingerprint.append(value);
+        }
+    }
+    return fingerprint.nonzeroValue();
 }
 
 const std::vector<Complex>& propagationPhase(const LayerModes& modes) {
@@ -1879,22 +1876,6 @@ LayerModes computeUniformModes(
     return tensorBerremanModes(eps, mu, Kx, Ky, thicknessUm, wavelengthUm);
 }
 
-LayerModes computeUniformModes(
-    const Tensor3& eps,
-    const Tensor3& mu,
-    const Matrix& Kx,
-    const Matrix& Ky,
-    Real thicknessUm,
-    Real wavelengthUm) {
-    return computeUniformModes(
-        eps,
-        mu,
-        DiagonalOperator::fromDense(Kx),
-        DiagonalOperator::fromDense(Ky),
-        thicknessUm,
-        wavelengthUm);
-}
-
 static LayerModes computeIsotropicPeriodicModesImpl(
     const TensorFourierMatrices& tensors,
     const DiagonalOperator& Kx,
@@ -1955,22 +1936,6 @@ LayerModes computePeriodicModes(
     }
     return computeAnisotropicTensorPeriodicModesImpl(
         effective, Kx, Ky, thicknessUm, wavelengthUm);
-}
-
-LayerModes computePeriodicModes(
-    const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky,
-    Real thicknessUm,
-    Real wavelengthUm,
-    bool allowYMirrorSymmetrySplit) {
-    return computePeriodicModes(
-        tensors,
-        DiagonalOperator::fromDense(Kx),
-        DiagonalOperator::fromDense(Ky),
-        thicknessUm,
-        wavelengthUm,
-        allowYMirrorSymmetrySplit);
 }
 
 static LayerModes computeIsotropicPeriodicModesImpl(

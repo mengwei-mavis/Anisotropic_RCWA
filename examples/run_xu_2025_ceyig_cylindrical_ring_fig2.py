@@ -59,14 +59,8 @@ phi_deg = 0.0
 angles_deg = (+theta_deg, -theta_deg)
 polarizations = ("TE", "TM")
 orders = (6, 6)
-lattice_truncation = "Circular"
 workers = 10
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 
 wavelength_min_um = 1.640
 wavelength_max_um = 1.740
@@ -92,7 +86,7 @@ paper_emission_peaks_um = {
 plot_path = project_root / "images" / "xu_2025_ceyig_cylindrical_ring_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -103,14 +97,6 @@ def build_simulation() -> object:
     simulation = asyrcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
 
     simulation.SetMaterial("Air", 1.0 + 0.0j)

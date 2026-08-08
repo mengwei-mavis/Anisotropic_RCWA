@@ -353,7 +353,7 @@ DirectBerremanPower directBerremanStackPower(
 
 } // namespace
 
-TEST_CASE("diagonal operators use structured storage and exact dense semantics") {
+TEST_CASE("diagonal operators use structured storage and explicit materialization") {
     using namespace rcwa;
 
     const std::vector<Complex> values{
@@ -392,24 +392,6 @@ TEST_CASE("diagonal operators use structured storage and exact dense semantics")
         transposeShape * diagonal.toDense(),
         1e-14);
 
-    Matrix invalid = Matrix::diagonal(values);
-    invalid(0, 2) = {1e-30, 0.0};
-    REQUIRE(throwsContaining(
-        [&] { (void)DiagonalOperator::fromDense(invalid); },
-        "strictly diagonal"));
-
-    const Tensor3 vacuum = Tensor3::isotropic({1.0, 0.0});
-    REQUIRE(throwsContaining(
-        [&] {
-            (void)computeUniformModes(
-                vacuum,
-                vacuum,
-                invalid,
-                Matrix::diagonal(values),
-                0.0,
-                1.0);
-        },
-        "strictly diagonal"));
 }
 
 TEST_CASE("prepared stacks retain transverse wavevectors in linear storage") {
@@ -422,8 +404,8 @@ TEST_CASE("prepared stacks retain transverse wavevectors in linear storage") {
         2,
         1,
         LatticeTruncation::Parallelogramic);
-    const DiagonalOperator kx = makeKxOperator(0.13, 0.7, basis);
-    const DiagonalOperator ky = makeKyOperator(-0.08, 0.9, basis);
+    const auto [kx, ky] = makeTransverseWavevectorOperators(
+        0.13, -0.08, 0.7, 0.9, basis);
     REQUIRE(kx.size() == basis.size());
     REQUIRE(ky.size() == basis.size());
     REQUIRE(kx.values().capacity() >= kx.size());
@@ -2303,8 +2285,8 @@ TEST_CASE("uniform TMM selects forward modes by decay or energy flow") {
 
     const auto basis = makeHarmonicBasisOrders(
         0, 0, LatticeTruncation::Parallelogramic);
-    const Matrix Kx = makeKxMatrix(0.0, 1.0, basis);
-    const Matrix Ky = makeKyMatrix(0.0, 1.0, basis);
+    const auto [Kx, Ky] = makeTransverseWavevectorOperators(
+        0.0, 0.0, 1.0, 1.0, basis);
     const LayerModes negativeIndexModes = computeUniformModes(
         Tensor3::isotropic({-1.0, 0.0}),
         Tensor3::isotropic({-1.0, 0.0}),
@@ -2360,8 +2342,8 @@ TEST_CASE("uniform anisotropic modes match periodic tensor route") {
 
     const Real wavelengthUm = 0.74;
     const auto basis = makeHarmonicBasisOrders(1, 1, LatticeTruncation::Parallelogramic);
-    const DiagonalOperator Kx = makeKxOperator(0.18, wavelengthUm, basis);
-    const DiagonalOperator Ky = makeKyOperator(-0.07, wavelengthUm, basis);
+    const auto [Kx, Ky] = makeTransverseWavevectorOperators(
+        0.18, -0.07, wavelengthUm, wavelengthUm, basis);
 
     Tensor3 eps = Tensor3::diagonal({2.25, 0.01}, {2.56, 0.02}, {2.89, 0.015});
     eps(0, 1) = {0.04, 0.003};
@@ -2482,8 +2464,12 @@ TEST_CASE("reduced uniform Berreman modes preserve the full 4x4 eigensystem") {
     const Real wavelengthUm = 0.83;
     const auto basis = makeHarmonicBasisOrders(
         2, 1, LatticeTruncation::Parallelogramic);
-    const Matrix Kx = makeKxMatrix(0.16, wavelengthUm / 1.17, basis);
-    const Matrix Ky = makeKyMatrix(-0.09, wavelengthUm / 0.91, basis);
+    const auto [Kx, Ky] = makeTransverseWavevectorOperators(
+        0.16,
+        -0.09,
+        wavelengthUm / 1.17,
+        wavelengthUm / 0.91,
+        basis);
     Tensor3 eps = Tensor3::diagonal(
         {2.41, 0.03}, {2.78, 0.02}, {3.16, 0.015});
     eps(0, 1) = {0.06, 0.08};
@@ -2535,12 +2521,10 @@ TEST_CASE("y-mirror periodic eigenproblems split generically and fall back stric
     const Real periodYUm = 0.90;
     const auto basis =
         makeHarmonicBasisOrders(2, 2, LatticeTruncation::Circular);
-    const Matrix Kx = makeKxMatrix(
+    const auto [Kx, Ky] = makeTransverseWavevectorOperators(
         0.11,
-        wavelengthUm / periodXUm,
-        basis);
-    const Matrix Ky = makeKyMatrix(
         0.0,
+        wavelengthUm / periodXUm,
         wavelengthUm / periodYUm,
         basis);
 
@@ -2615,13 +2599,15 @@ TEST_CASE("y-mirror periodic eigenproblems split generically and fall back stric
                 Catch::Approx(fullTotals[i].tTotal).margin(2e-9));
     }
 
-    const Matrix offPlaneKy = makeKyMatrix(
+    const auto [offPlaneKx, offPlaneKy] = makeTransverseWavevectorOperators(
+        0.11,
         0.025,
+        wavelengthUm / periodXUm,
         wavelengthUm / periodYUm,
         basis);
     const LayerModes offPlane = computePeriodicModes(
         tensors,
-        Kx,
+        offPlaneKx,
         offPlaneKy,
         symmetricLayer.thicknessUm,
         wavelengthUm);
@@ -2655,12 +2641,18 @@ TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
     const Real periodYUm = 0.94;
     const auto basis = makeHarmonicBasisOrders(
         2, 2, LatticeTruncation::Circular);
-    const Matrix sourceKx = makeKxMatrix(
-        0.14, wavelengthUm / periodXUm, basis);
-    const Matrix targetKx = makeKxMatrix(
-        -0.14, wavelengthUm / periodXUm, basis);
-    const Matrix Ky = makeKyMatrix(
-        0.0, wavelengthUm / periodYUm, basis);
+    const auto [sourceKx, sourceKy] = makeTransverseWavevectorOperators(
+        0.14,
+        0.0,
+        wavelengthUm / periodXUm,
+        wavelengthUm / periodYUm,
+        basis);
+    const auto [targetKx, targetKy] = makeTransverseWavevectorOperators(
+        -0.14,
+        0.0,
+        wavelengthUm / periodXUm,
+        wavelengthUm / periodYUm,
+        basis);
 
     PatternedLayer2D centered;
     centered.background = Material::constant("mirror background", {4.3, 0.02});
@@ -2677,17 +2669,17 @@ TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
     const LayerModes source = computePeriodicModes(
         tensors,
         sourceKx,
-        Ky,
+        sourceKy,
         centered.thicknessUm,
         wavelengthUm);
     const LayerModes directTarget = computePeriodicModes(
         tensors,
         targetKx,
-        Ky,
+        targetKy,
         centered.thicknessUm,
         wavelengthUm);
     const auto mirroredTarget = tryMakeXMirroredPeriodicModes(
-        source, tensors, sourceKx, Ky, targetKx, Ky);
+        source, tensors, sourceKx, sourceKy, targetKx, targetKy);
     REQUIRE(mirroredTarget.has_value());
     requireComplexMultisetClose(
         mirroredTarget->gamma, directTarget.gamma, 3e-9);
@@ -2696,9 +2688,9 @@ TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
     const Tensor3 substrateEps = Tensor3::isotropic({2.31, 0.01});
     const Tensor3 mu = Tensor3::isotropic({1.0, 0.0});
     const LayerModes superstrate = computeUniformModes(
-        vacuum, mu, targetKx, Ky, 0.0, wavelengthUm);
+        vacuum, mu, targetKx, targetKy, 0.0, wavelengthUm);
     const LayerModes substrate = computeUniformModes(
-        substrateEps, mu, targetKx, Ky, 0.0, wavelengthUm);
+        substrateEps, mu, targetKx, targetKy, 0.0, wavelengthUm);
     const std::vector<Polarization> polarizations{
         Polarization::TE,
         Polarization::TM,
@@ -2737,7 +2729,7 @@ TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
     const TensorFourierMatrices shiftedTensors =
         tensorFourierMatricesPatternedLayer2d(shifted, basis, wavelengthUm);
     REQUIRE_FALSE(tryMakeXMirroredPeriodicModes(
-        source, shiftedTensors, sourceKx, Ky, targetKx, Ky));
+        source, shiftedTensors, sourceKx, sourceKy, targetKx, targetKy));
 }
 
 TEST_CASE("compact uniform modes preserve dense stack scattering results") {
@@ -4366,8 +4358,8 @@ TEST_CASE("zero-order lamellar Li modes separate TM harmonic and TE arithmetic m
     REQUIRE(std::abs(xNormal.liEpsQ[1][1](0, 0) - arithmetic) <= 1e-13);
     REQUIRE(std::abs(xNormal.liEpsQ[2][2](0, 0) - arithmetic) <= 1e-13);
 
-    const Matrix Kx = makeKxMatrix(0.0, 1.0, basis);
-    const Matrix Ky = makeKyMatrix(0.0, 1.0, basis);
+    const auto [Kx, Ky] = makeTransverseWavevectorOperators(
+        0.0, 0.0, 1.0, 1.0, basis);
     const LayerModes modes = computePeriodicModes(
         xNormal, Kx, Ky, 0.2, 1.0, false);
     REQUIRE(modes.gamma.size() == 4);
@@ -4735,14 +4727,12 @@ TEST_CASE("tensor permeability patterned layers solve instead of using scalar-mu
         0.0,
         {0.22, 0.18}));
     const auto basis = makeHarmonicBasisOrders(1, 1, LatticeTruncation::Parallelogramic);
-    REQUIRE(recommendedPatternSampleCount(patterned, basis, 0.92) ==
-            recommendedPatternSampleCount(basis));
-    const auto defaultSampled = samplePatternedLayer2d(patterned, basis, 0.92);
+    const auto defaultSampled = samplePatternedLayer2d(patterned, basis);
     REQUIRE(defaultSampled.sampleCountX == recommendedPatternSampleCount(basis));
     REQUIRE(defaultSampled.sampleCountY == recommendedPatternSampleCount(basis));
     patterned.sampleCountX = 33;
     patterned.sampleCountY = 35;
-    const auto userSampled = samplePatternedLayer2d(patterned, basis, 0.92);
+    const auto userSampled = samplePatternedLayer2d(patterned, basis);
     REQUIRE(userSampled.sampleCountX == 33);
     REQUIRE(userSampled.sampleCountY == 35);
     patterned.sampleCountX = 0;
@@ -5203,7 +5193,7 @@ TEST_CASE("finite ordered Li L2L1 differs from reversed L1L2 for a 2D tensor pat
         2e-11);
 }
 
-TEST_CASE("square inclusion solves with direct Li blocks for both polarizations") {
+TEST_CASE("square inclusion solves with RETICOLO ordered Li blocks for both polarizations") {
     using namespace rcwa;
 
     PatternedLayer2D square;
@@ -5237,7 +5227,7 @@ TEST_CASE("square inclusion solves with direct Li blocks for both polarizations"
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(5e-4));
 }
 
-TEST_CASE("concentric square ring solves with direct Li blocks for both polarizations") {
+TEST_CASE("concentric square ring solves with RETICOLO ordered Li blocks for both polarizations") {
     using namespace rcwa;
 
     PatternedLayer2D ring;
@@ -5275,7 +5265,7 @@ TEST_CASE("concentric square ring solves with direct Li blocks for both polariza
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(2e-3));
 }
 
-TEST_CASE("concentric square groove solves with direct Li blocks for both polarizations") {
+TEST_CASE("concentric square groove solves with RETICOLO ordered Li blocks for both polarizations") {
     using namespace rcwa;
 
     // This is the complementary material topology used by the Lao 2026
@@ -5316,11 +5306,11 @@ TEST_CASE("concentric square groove solves with direct Li blocks for both polari
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(1e-10));
 }
 
-TEST_CASE("Huang square-hole surrogate uses direct Li blocks for both polarizations") {
+TEST_CASE("Huang square-hole stack matches RETICOLO V9 li=1 regression points") {
     using namespace rcwa;
 
     PatternedLayer2D siliconHole;
-    siliconHole.background = Material::constant("Si", {12.1104, 0.0});
+    siliconHole.background = Material::constant("Si", {3.48 * 3.48, 0.0});
     siliconHole.periodXUm = 8.3;
     siliconHole.periodYUm = 8.3;
     siliconHole.thicknessUm = 2.3;
@@ -5330,38 +5320,72 @@ TEST_CASE("Huang square-hole surrogate uses direct Li blocks for both polarizati
         0.0,
         {1.2, 1.2}));
 
+    WsmModelParameters wsm;
+    wsm.nodeSeparationMInv = 2.0e9;
+    wsm.nodeSeparationDirection = {0.0, -1.0, 0.0};
+    wsm.fermiVelocityMS = 0.83e5;
+    wsm.cutoffXi = 3.0;
+    wsm.backgroundEpsilon = 6.2;
+    wsm.temperatureK = 300.0;
+    wsm.degeneracy = 2.0;
+    wsm.relaxationTimeS = 1000.0e-15;
+    wsm.fermiEnergyEv = 0.15;
+
+    DrudeModelParameters silver;
+    silver.epsInf = 3.4;
+    silver.plasmaFrequencyRadS = 1.39e16;
+    silver.dampingRateRadS = 2.7e13;
+
     RcwaSolver solver;
-    solver.setWavelength(16.6);
-    solver.setIncidence(5.0, 0.0);
-    solver.setHarmonicOrders(7, 7, LatticeTruncation::Circular);
+    solver.setHarmonicOrders(5, 5, LatticeTruncation::Parallelogramic);
     solver.setSuperstrate(Material::vacuum());
     solver.setSubstrate(Material::vacuum());
     solver.addPatternedLayer2d(siliconHole);
     solver.addUniformLayer(Material::constant("Ge", {16.0, 0.0}), 2.3);
-    solver.addUniformLayer(Material::constant(
-        "isotropic WSM surrogate",
-        {-36.77593234178138, 0.6013571189620134}), 2.0);
-    solver.addUniformLayer(Material::constant(
-        "Ag",
-        {-14197.872801962209, 3379.0806008422587}), 0.5);
+    solver.addUniformLayer(builtinMaterialModel("WSM", "WSM", wsm), 2.0);
+    solver.addUniformLayer(builtinMaterialModel("Ag", "Drude", silver), 0.5);
 
-    const auto results = solver.solveSpectrumOnlyForPolarizations(
-        {Polarization::TE, Polarization::TM});
-    REQUIRE(results.size() == 2);
-    REQUIRE(results[0].N == 149);
-    REQUIRE(results[1].N == 149);
-
-    REQUIRE(std::isfinite(results[0].rTotal));
-    REQUIRE(std::isfinite(results[1].rTotal));
-    REQUIRE(results[0].rTotal >= 0.0);
-    REQUIRE(results[0].rTotal <= 1.0);
-    REQUIRE(results[1].rTotal >= 0.0);
-    REQUIRE(results[1].rTotal <= 1.0);
-    REQUIRE(results[0].tTotal < 1e-20);
-    REQUIRE(results[1].tTotal < 1e-20);
+    struct ReticoloPoint {
+        Real wavelengthUm;
+        Polarization polarization;
+        Real expectedForwardAbsorptance;
+        Real expectedReverseAbsorptance;
+        Real expectedEta;
+    };
+    const std::array<ReticoloPoint, 4> points{{
+        {16.592, Polarization::TE,
+         0.0210180464794983, 0.992348282548286, 0.971330236068787},
+        {16.898, Polarization::TM,
+         0.0394706829690527, 0.995944471367708, 0.956473788398656},
+        {17.069, Polarization::TE,
+         0.0164632116174235, 0.928202045962887, 0.911738834345463},
+        {17.450, Polarization::TM,
+         0.979526271971859, 0.169727191896630, 0.809799080075229},
+    }};
+    for (const ReticoloPoint& point : points) {
+        solver.setWavelength(point.wavelengthUm);
+        solver.setPolarization(point.polarization);
+        solver.setIncidence(5.0, 0.0);
+        const SpectrumResult forward = solver.solveSpectrumOnly();
+        solver.setIncidence(-5.0, 0.0);
+        const SpectrumResult reverse = solver.solveSpectrumOnly();
+        const Real forwardAbsorptance =
+            Real{1.0} - forward.rTotal - forward.tTotal;
+        const Real reverseAbsorptance =
+            Real{1.0} - reverse.rTotal - reverse.tTotal;
+        const Real eta = std::abs(forwardAbsorptance - reverseAbsorptance);
+        INFO("wavelength_um=" << point.wavelengthUm);
+        REQUIRE(forward.N == 121);
+        REQUIRE(reverse.N == 121);
+        REQUIRE(forwardAbsorptance == Catch::Approx(
+            point.expectedForwardAbsorptance).margin(2e-7));
+        REQUIRE(reverseAbsorptance == Catch::Approx(
+            point.expectedReverseAbsorptance).margin(2e-7));
+        REQUIRE(eta == Catch::Approx(point.expectedEta).margin(2e-7));
+    }
 }
 
-TEST_CASE("Fang square-ring stack uses direct Li blocks for both polarizations") {
+TEST_CASE("Fang square-ring stack uses RETICOLO ordered Li blocks for both polarizations") {
     using namespace rcwa;
 
     const Material air = Material::vacuum();
@@ -5410,7 +5434,7 @@ TEST_CASE("Fang square-ring stack uses direct Li blocks for both polarizations")
     REQUIRE(results[1].tTotal < 1e-6);
 }
 
-TEST_CASE("circular inclusion solves with direct Li blocks for both polarizations") {
+TEST_CASE("circular inclusion solves with RETICOLO ordered Li blocks for both polarizations") {
     using namespace rcwa;
 
     PatternedLayer2D circle;
@@ -5438,22 +5462,57 @@ TEST_CASE("circular inclusion solves with direct Li blocks for both polarization
     REQUIRE(std::isfinite(results[0].tTotal));
     REQUIRE(std::isfinite(results[1].rTotal));
     REQUIRE(std::isfinite(results[1].tTotal));
-    // Independent S4 7fd00a2, default formulation, circular G selection,
-    // 401 retained orders.  This checks the complete 2D Fourier/mode/interface
-    // path rather than conservation alone.
+    // Pinned ordered y-to-x Li regression using RETICOLO's ten-rectangle,
+    // area-normalized circle geometry on the complete mode/interface path.
     REQUIRE(results[0].rTotal ==
-            Catch::Approx(0.046622408243839959).margin(2e-11));
+            Catch::Approx(0.04559546765498528).margin(3e-11));
     REQUIRE(results[0].tTotal ==
-            Catch::Approx(0.95337759175615855).margin(2e-11));
+            Catch::Approx(0.9544045323450995).margin(3e-11));
     REQUIRE(results[1].rTotal ==
-            Catch::Approx(0.047716009233405257).margin(2e-11));
+            Catch::Approx(0.05004494969415518).margin(3e-11));
     REQUIRE(results[1].tTotal ==
-            Catch::Approx(0.95228399076682102).margin(2e-11));
+            Catch::Approx(0.9499550503057733).margin(3e-11));
     REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(1e-3));
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(1e-3));
 }
 
-TEST_CASE("analytic circular-ring Li blocks are covariant under periodic translation") {
+TEST_CASE("circular inclusion matches independent RETICOLO V9 res0 defaults") {
+    using namespace rcwa;
+
+    PatternedLayer2D circle;
+    circle.background = Material::vacuum();
+    circle.periodXUm = 1.0;
+    circle.periodYUm = 1.0;
+    circle.thicknessUm = 0.5;
+    circle.regions.push_back(PatternRegion::circle(
+        Material::constant("epsilon 12 circle", {12.0, 0.0}),
+        {0.0, 0.0},
+        0.20,
+        10));
+
+    RcwaSolver solver;
+    solver.setWavelength(1.25);
+    solver.setIncidence(20.0, 0.0);
+    solver.setHarmonicOrders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    solver.addPatternedLayer2d(circle);
+    const auto results = solver.solveSpectrumOnlyForPolarizations(
+        {Polarization::TE, Polarization::TM});
+
+    // Exported independently from MATLAB R2024a + RETICOLO V9 using res0,
+    // res1.li=1, res1.angles=1 and texture selector k=10.
+    REQUIRE(results[0].rTotal ==
+            Catch::Approx(0.41355764220855507).margin(3e-12));
+    REQUIRE(results[0].tTotal ==
+            Catch::Approx(0.58644235779144549).margin(3e-12));
+    REQUIRE(results[1].rTotal ==
+            Catch::Approx(0.31970352001138425).margin(3e-12));
+    REQUIRE(results[1].tTotal ==
+            Catch::Approx(0.68029647998861398).margin(3e-12));
+}
+
+TEST_CASE("RETICOLO circular-ring Li blocks are covariant under periodic translation") {
     using namespace rcwa;
 
     constexpr int sampleCount = 129;
@@ -5537,14 +5596,13 @@ TEST_CASE("analytic lamellar grating matches the independent S4 proper FFF bench
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(2e-12));
 }
 
-TEST_CASE("genuinely 2D square pillar matches S4 on the CELERIS benchmark") {
+TEST_CASE("genuinely 2D square pillar uses the RETICOLO li=1 regression") {
     using namespace rcwa;
 
-    // CELERIS aac766c selftest [8b] uses this TiO2/fused-silica cell, but its
-    // separable directional inverse-rule path gives T0=0.96469 at M=6.  S4
-    // 7fd00a2 with the identical complete [-6,6]^2 G grid gives the values
-    // below.  This is a genuinely 2D interface, so the regression distinguishes
-    // the ordered 2D Li factorization from applying two independent 1D rules.
+    // CELERIS aac766c selftest [8b] uses this TiO2/fused-silica cell.  This is
+    // a genuinely 2D interface, so the pinned spectrum distinguishes
+    // RETICOLO li=1 from the former ordinary-convolution and independent-axis
+    // rules.
     PatternedLayer2D pillar;
     pillar.background = Material::vacuum();
     pillar.periodXUm = 0.35;
@@ -5570,13 +5628,13 @@ TEST_CASE("genuinely 2D square pillar matches S4 on the CELERIS benchmark") {
     REQUIRE(results.size() == 2);
     REQUIRE(results[0].N == 169);
     REQUIRE(results[0].rTotal ==
-            Catch::Approx(0.13118449726498552).margin(3e-11));
+            Catch::Approx(0.08182271223251396).margin(4e-11));
     REQUIRE(results[0].tTotal ==
-            Catch::Approx(0.86881550273502028).margin(3e-11));
+            Catch::Approx(0.9181772877675739).margin(4e-11));
     REQUIRE(results[1].rTotal ==
-            Catch::Approx(0.13118449726486656).margin(3e-11));
+            Catch::Approx(0.08207425904925131).margin(4e-11));
     REQUIRE(results[1].tTotal ==
-            Catch::Approx(0.86881550273515695).margin(3e-11));
+            Catch::Approx(0.9179257409507274).margin(4e-11));
     REQUIRE(results[0].conservation == Catch::Approx(1.0).margin(3e-11));
     REQUIRE(results[1].conservation == Catch::Approx(1.0).margin(3e-11));
 }
@@ -5671,6 +5729,73 @@ TEST_CASE("y-invariant 2D grid reduces to the S4 one-dimensional limit") {
     }
 }
 
+TEST_CASE("rectangular scalar Li matrices match RETICOLO V9 ret2li li=1") {
+    using namespace rcwa;
+
+    // Independent values exported from RETICOLO V9 retcouche.m/ret2li with
+    // res0.res1.li=1, nx=ny=3.  The eccentric non-square hole distinguishes
+    // y->x ordering from both direct convolution and automatic-axis ordering.
+    PatternedLayer2D layer;
+    layer.background = Material::constant("epsilon 12", {12.0, 0.0});
+    layer.periodXUm = 1.0;
+    layer.periodYUm = 1.0;
+    layer.thicknessUm = 0.5;
+    layer.regions.push_back(PatternRegion::rectangle(
+        Material::vacuum(),
+        {0.07, -0.11},
+        0.0,
+        {0.20, 0.30}));
+    const HarmonicBasis basis = makeHarmonicBasisOrders(
+        1, 1, LatticeTruncation::Parallelogramic);
+    const PrecomputedPeriodicLayer2D precomputed =
+        precomputePatternedLayer2d(layer, basis, 1.25);
+    const TensorFourierMatrices& tensors = precomputed.tensors;
+    const std::size_t center = static_cast<std::size_t>(basis.centerIndex());
+    constexpr std::size_t referenceColumn = 1;
+    const auto frobeniusNorm = [](const Matrix& matrix) {
+        Real sum{};
+        for (const Complex value : matrix.data()) {
+            sum += std::norm(value);
+        }
+        return std::sqrt(sum);
+    };
+
+    REQUIRE(tensors.metadata.sequentialLiFactorization2d);
+    REQUIRE_FALSE(tensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE(std::abs(
+        tensors.liEpsQ[0][0](center, center) -
+        Complex{8.6426077870962281, 0.0}) <= 2e-13);
+    REQUIRE(std::abs(
+        tensors.liEpsQ[0][0](center, referenceColumn) -
+        Complex{-1.3724925446302587, -1.135424578228988}) <= 2e-13);
+    REQUIRE(frobeniusNorm(tensors.liEpsQ[0][0]) ==
+        Catch::Approx(27.096772446513562).margin(2e-13));
+    REQUIRE(std::abs(
+        tensors.liEpsQ[1][1](center, center) -
+        Complex{8.3361480756572597, 0.0}) <= 2e-13);
+    REQUIRE(std::abs(
+        tensors.liEpsQ[1][1](center, referenceColumn) -
+        Complex{-0.44364464210578936, -0.36701476639511887}) <= 2e-13);
+    REQUIRE(frobeniusNorm(tensors.liEpsQ[1][1]) ==
+        Catch::Approx(26.799436746167416).margin(2e-13));
+    REQUIRE(std::abs(
+        tensors.liEpsQZzInverse(center, center) -
+        Complex{0.16365360707341964, 0.0}) <= 2e-13);
+    REQUIRE(std::abs(
+        tensors.liEpsQZzInverse(center, referenceColumn) -
+        Complex{0.037215494311020926, 0.030787334399005887}) <= 2e-13);
+    REQUIRE(frobeniusNorm(tensors.liEpsQZzInverse) ==
+        Catch::Approx(0.50621556258171696).margin(2e-13));
+    requireMatrixClose(
+        tensors.liEpsQ[2][2], tensors.eps[2][2], 2e-13);
+    requireMatrixClose(
+        tensors.liEpsQ[2][2] * tensors.liEpsQZzInverse,
+        Matrix::identity(basis.size()),
+        2e-13);
+    REQUIRE(maxAbs(tensors.liEpsQ[0][0] - tensors.eps[0][0]) > 1.0);
+    REQUIRE(maxAbs(tensors.liEpsQ[1][1] - tensors.eps[1][1]) > 1.0);
+}
+
 TEST_CASE("library patterned 2D layers parse simple regions") {
     using namespace rcwa;
 
@@ -5700,14 +5825,17 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
             Catch::Approx(expectedRectangleAverageEps).margin(1e-12));
     requireScalarIdentityMatrix(precomputed.tensors.mu[0][0], {1.0, 0.0}, 1e-12);
     requireScalarIdentityMatrix(precomputed.tensors.liMuQZzInverse, {1.0, 0.0}, 1e-12);
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            requireMatrixClose(
-                precomputed.tensors.liEpsQ[row][column],
-                precomputed.tensors.eps[row][column],
-                1e-12);
-        }
-    }
+    REQUIRE(precomputed.tensors.metadata.sequentialLiFactorization2d);
+    REQUIRE(maxAbs(
+        precomputed.tensors.liEpsQ[0][0] -
+        precomputed.tensors.eps[0][0]) > 1e-3);
+    REQUIRE(maxAbs(
+        precomputed.tensors.liEpsQ[1][1] -
+        precomputed.tensors.eps[1][1]) > 1e-3);
+    requireMatrixClose(
+        precomputed.tensors.liEpsQ[2][2],
+        precomputed.tensors.eps[2][2],
+        1e-12);
     requireMatrixClose(
         precomputed.tensors.liEpsQZzInverse,
         inverse(precomputed.tensors.eps[2][2]),
@@ -5729,6 +5857,14 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
     REQUIRE(std::real(precomputedAnisotropic.tensors.eps[0][1](zeroOrder, zeroOrder)) ==
             Catch::Approx(0.07 * rectangleFill).margin(1e-12));
     REQUIRE(precomputedAnisotropic.tensors.metadata.sequentialLiFactorization2d);
+    REQUIRE_FALSE(
+        precomputedAnisotropic.tensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE_FALSE(precomputedAnisotropic.tensors.metadata.requiresJointConvergence);
+    requireMatrixClose(
+        precomputedAnisotropic.tensors.eps[0][1],
+        Complex{0.07 / 1.25, 0.0} *
+            (precomputed.tensors.eps[0][0] - Matrix::identity(basis.size())),
+        1e-12);
     REQUIRE(maxAbs(
         precomputedAnisotropic.tensors.liEpsQ[0][0] -
         precomputedAnisotropic.tensors.eps[0][0]) > 1e-3);
@@ -5824,14 +5960,17 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
             Catch::Approx(expectedAverageEps).margin(1e-12));
     REQUIRE(std::imag(precomputedHole.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
             Catch::Approx(0.0).margin(1e-12));
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            requireMatrixClose(
-                precomputedHole.tensors.liEpsQ[row][column],
-                precomputedHole.tensors.eps[row][column],
-                1e-12);
-        }
-    }
+    REQUIRE(precomputedHole.tensors.metadata.sequentialLiFactorization2d);
+    REQUIRE(maxAbs(
+        precomputedHole.tensors.liEpsQ[0][0] -
+        precomputedHole.tensors.eps[0][0]) > 1e-3);
+    REQUIRE(maxAbs(
+        precomputedHole.tensors.liEpsQ[1][1] -
+        precomputedHole.tensors.eps[1][1]) > 1e-3);
+    requireMatrixClose(
+        precomputedHole.tensors.liEpsQ[2][2],
+        precomputedHole.tensors.eps[2][2],
+        1e-12);
     requireMatrixClose(
         precomputedHole.tensors.liEpsQZzInverse,
         inverse(precomputedHole.tensors.eps[2][2]),
@@ -5962,17 +6101,17 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
             Catch::Approx(expectedRingAverageEps).margin(1e-12));
     REQUIRE(std::imag(precomputedRing.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
             Catch::Approx(0.0).margin(1e-12));
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            requireMatrixClose(
-                precomputedRing.tensors.liEpsQ[row][column],
-                precomputedRing.tensors.eps[row][column],
-                1e-12);
-        }
-    }
+    REQUIRE(precomputedRing.tensors.metadata.sequentialLiFactorization2d);
+    REQUIRE(maxAbs(
+        precomputedRing.tensors.liEpsQ[0][0] -
+        precomputedRing.tensors.eps[0][0]) > 1e-3);
+    REQUIRE(maxAbs(
+        precomputedRing.tensors.liEpsQ[1][1] -
+        precomputedRing.tensors.eps[1][1]) > 1e-3);
     requireMatrixClose(
-        precomputedRing.tensors.liEpsQZzInverse,
-        inverse(precomputedRing.tensors.eps[2][2]),
+        precomputedRing.tensors.liEpsQ[2][2] *
+            precomputedRing.tensors.liEpsQZzInverse,
+        Matrix::identity(basis.size()),
         1e-12);
 
     PatternedLayer2D polygon = rectangle;
@@ -5990,7 +6129,7 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
     REQUIRE(sampled.cells.size() == 81);
 }
 
-TEST_CASE("polygon patterned layers use analytic Fourier coefficients when available") {
+TEST_CASE("arbitrary shapes use a common rectilinear geometry for direct and Li blocks") {
     using namespace rcwa;
 
     const Material air = Material::vacuum();
@@ -6050,7 +6189,7 @@ TEST_CASE("polygon patterned layers use analytic Fourier coefficients when avail
     const double triangleArea = 0.5 * 0.40 * 0.35;
     const double expectedTriangleAverageEps = 1.0 + (2.25 - 1.0) * triangleArea;
     REQUIRE(std::real(trianglePrecomputed.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
-            Catch::Approx(expectedTriangleAverageEps).margin(1e-3));
+            Catch::Approx(expectedTriangleAverageEps).margin(2e-3));
     REQUIRE(std::imag(trianglePrecomputed.tensors.eps[0][0](zeroOrder, zeroOrder)) ==
             Catch::Approx(0.0).margin(1e-12));
 
@@ -6173,7 +6312,7 @@ TEST_CASE("polygon patterned layers use analytic Fourier coefficients when avail
     REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-4));
 }
 
-TEST_CASE("analytic shape Fourier coefficients match independent midpoint integration") {
+TEST_CASE("rectilinear shape Fourier coefficients approach midpoint integration") {
     using namespace rcwa;
 
     constexpr Real periodX = 1.30;
@@ -6211,7 +6350,7 @@ TEST_CASE("analytic shape Fourier coefficients match independent midpoint integr
         }
         return sum / static_cast<Real>(samplesX * samplesY);
     };
-    const auto requireAnalyticCoefficient = [&](PatternRegion region) {
+    const auto requireRectilinearCoefficient = [&](PatternRegion region, Real tolerance) {
         PatternedLayer2D layer;
         layer.background = Material::vacuum();
         layer.periodXUm = periodX;
@@ -6226,23 +6365,23 @@ TEST_CASE("analytic shape Fourier coefficients match independent midpoint integr
             harmonicIndex(deltaM, deltaN),
             harmonicIndex(0, 0));
         const Complex expected = numericalIndicatorCoefficient(region);
-        REQUIRE(std::abs(actual - expected) < Real{1e-4});
+        REQUIRE(std::abs(actual - expected) < tolerance);
     };
 
     const Material contrastOne = Material::constant("epsilon 2", {2.0, 0.0});
-    requireAnalyticCoefficient(PatternRegion::circle(
-        contrastOne, {0.11, -0.08}, 0.21));
-    requireAnalyticCoefficient(PatternRegion::rectangle(
-        contrastOne, {-0.09, 0.07}, 23.0, {0.22, 0.13}));
-    requireAnalyticCoefficient(PatternRegion::polygon(
+    requireRectilinearCoefficient(PatternRegion::circle(
+        contrastOne, {0.11, -0.08}, 0.21), Real{2e-2});
+    requireRectilinearCoefficient(PatternRegion::rectangle(
+        contrastOne, {-0.09, 0.07}, 23.0, {0.22, 0.13}), Real{2e-2});
+    requireRectilinearCoefficient(PatternRegion::polygon(
         contrastOne,
         {0.05, -0.04},
         -17.0,
         {{-0.24, -0.18}, {0.22, -0.18}, {0.22, -0.04},
-         {0.02, -0.04}, {0.02, 0.20}, {-0.24, 0.20}}));
+         {0.02, -0.04}, {0.02, 0.20}, {-0.24, 0.20}}), Real{2e-2});
 }
 
-TEST_CASE("cross-cell shapes bypass analytic coefficients and use sampled fallback") {
+TEST_CASE("cross-cell RETICOLO rectangles wrap periodically") {
     using namespace rcwa;
 
     PatternedLayer2D preferred;
@@ -6265,15 +6404,30 @@ TEST_CASE("cross-cell shapes bypass analytic coefficients and use sampled fallba
         tensorFourierMatricesPatternedLayer2d(preferred, basis, 0.9);
     const TensorFourierMatrices sampledTensors =
         tensorFourierMatricesPatternedLayer2d(sampled, basis, 0.9);
+    REQUIRE_FALSE(preferredTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE_FALSE(preferredTensors.metadata.requiresJointConvergence);
+    REQUIRE(sampledTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE(sampledTensors.metadata.requiresJointConvergence);
+    const std::size_t zeroOrder = static_cast<std::size_t>(basis.centerIndex());
+    REQUIRE(std::real(preferredTensors.eps[0][0](zeroOrder, zeroOrder)) ==
+            Catch::Approx(1.0 + 2.0 * rcwa::pi * 0.18 * 0.18).margin(1e-12));
+    REQUIRE(maxAbs(preferredTensors.eps[0][0] - sampledTensors.eps[0][0]) >
+            Real{1e-6});
+
+    PatternedLayer2D periodShifted = preferred;
+    periodShifted.regions.front().center.x -= preferred.periodXUm;
+    periodShifted.regions.front().center.y += preferred.periodYUm;
+    const TensorFourierMatrices shiftedTensors =
+        tensorFourierMatricesPatternedLayer2d(periodShifted, basis, 0.9);
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
             requireMatrixClose(
                 preferredTensors.eps[row][column],
-                sampledTensors.eps[row][column],
+                shiftedTensors.eps[row][column],
                 1e-12);
             requireMatrixClose(
                 preferredTensors.liEpsQ[row][column],
-                sampledTensors.liEpsQ[row][column],
+                shiftedTensors.liEpsQ[row][column],
                 1e-12);
         }
     }
@@ -6364,7 +6518,7 @@ TEST_CASE("patterned 2D geometry cache matches sampled tensor construction") {
 
     PatternedLayer2D cached = direct;
     cached.geometryCache = std::make_shared<const PatternedLayer2DGeometryCache>(
-        precomputePatternedLayer2dGeometry(direct, basis, wavelengthUm));
+        precomputePatternedLayer2dGeometry(direct, basis));
     const TensorFourierMatrices actual =
         tensorFourierMatricesPatternedLayer2d(cached, basis, wavelengthUm);
 
@@ -6413,8 +6567,12 @@ TEST_CASE("in-plane tensor patterned layers match full tensor mode route") {
 
     const auto basis = makeHarmonicBasisOrders(2, 2, LatticeTruncation::Circular);
     const Real wavelengthUm = 0.92;
-    const Matrix Kx = makeKxMatrix(0.12, wavelengthUm / 1.25, basis);
-    const Matrix Ky = makeKyMatrix(0.05, wavelengthUm / 1.10, basis);
+    const auto [Kx, Ky] = makeTransverseWavevectorOperators(
+        0.12,
+        0.05,
+        wavelengthUm / 1.25,
+        wavelengthUm / 1.10,
+        basis);
 
     auto reducedTensors =
         tensorFourierMatricesPatternedLayer2d(makeLayer({0.0, 0.0}), basis, wavelengthUm);
@@ -6528,8 +6686,8 @@ TEST_CASE("tensor pattern metadata distinguishes strict Li applicability from co
         tensorFourierMatricesPatternedLayer2d(aligned, basis, 0.9);
     REQUIRE(alignedTensors.metadata.tensorFactorizationApplicability ==
             TensorFactorizationApplicability::CoordinateAligned);
-    REQUIRE(alignedTensors.metadata.factorizationUsesSampledGeometry);
-    REQUIRE(alignedTensors.metadata.requiresJointConvergence);
+    REQUIRE_FALSE(alignedTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE_FALSE(alignedTensors.metadata.requiresJointConvergence);
 
     PatternedLayer2D lamellar = aligned;
     lamellar.regions.front() = PatternRegion::rectangle(
@@ -6578,8 +6736,8 @@ TEST_CASE("tensor pattern metadata distinguishes strict Li applicability from co
         tensorFourierMatricesPatternedLayer2d(curved, basis, 0.9);
     REQUIRE(curvedTensors.metadata.tensorFactorizationApplicability ==
             TensorFactorizationApplicability::CurvedOrOblique);
-    REQUIRE(curvedTensors.metadata.factorizationUsesSampledGeometry);
-    REQUIRE(curvedTensors.metadata.requiresJointConvergence);
+    REQUIRE_FALSE(curvedTensors.metadata.factorizationUsesSampledGeometry);
+    REQUIRE_FALSE(curvedTensors.metadata.requiresJointConvergence);
 
     PatternedLayer2D scalarCircle = curved;
     scalarCircle.regions.front().material = Material::constant(
@@ -6595,8 +6753,8 @@ TEST_CASE("periodic modes handle scalar and tensor epsilon blocks") {
 
     const Real wavelengthUm = 0.9;
     const auto basis = makeHarmonicBasisOrders(1, 1, LatticeTruncation::Parallelogramic);
-    const Matrix Kx = makeKxMatrix(0.0, wavelengthUm, basis);
-    const Matrix Ky = makeKyMatrix(0.0, wavelengthUm, basis);
+    const auto [Kx, Ky] = makeTransverseWavevectorOperators(
+        0.0, 0.0, wavelengthUm, wavelengthUm, basis);
 
     std::vector<Tensor3> epsScalar(25, Tensor3::isotropic({1.0, 0.0}));
     std::vector<Tensor3> muSamples(25, Tensor3::isotropic({1.0, 0.0}));
@@ -6741,6 +6899,22 @@ TEST_CASE("Lanczos smoothing preserves DC and damps nonzero Fourier orders") {
     REQUIRE(first > Real{0.0});
     REQUIRE(first < Real{1.0});
     REQUIRE(std::abs(farther) < first);
+
+    Matrix convolution(basis.size(), basis.size(), Complex{1.0, 0.0});
+    applyLanczosSmoothing(convolution, basis, 1.0, 1.0, options);
+    const Real smoothingTolerance = sizeof(Real) == sizeof(float)
+        ? Real{2e-5f}
+        : Real{1e-14};
+    for (std::size_t row = 0; row < basis.size(); ++row) {
+        for (std::size_t column = 0; column < basis.size(); ++column) {
+            const int dm = basis.orders[row].m - basis.orders[column].m;
+            const int dn = basis.orders[row].n - basis.orders[column].n;
+            REQUIRE(std::real(convolution(row, column)) ==
+                    Catch::Approx(lanczosSmoothingFactor(
+                        basis, dm, dn, 1.0, 1.0, options)).margin(smoothingTolerance));
+            REQUIRE(std::imag(convolution(row, column)) == Catch::Approx(0.0));
+        }
+    }
 }
 
 TEST_CASE("all PolBasis formulations reduce to directional Li factorization in 1D") {

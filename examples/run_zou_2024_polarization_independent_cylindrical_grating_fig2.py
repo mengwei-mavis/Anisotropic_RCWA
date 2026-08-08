@@ -54,15 +54,9 @@ angles_deg = (+theta_deg, -theta_deg)
 # Circular truncation is used for the genuinely 2D cylindrical grating.
 # This is a retained-order setting; the paper's convergence order was not
 # specified in the article, so the value is kept explicit for reproducibility.
-orders = (9, 9)
-lattice_truncation = "Circular"
+orders = (5, 5)
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 11.55
@@ -95,7 +89,7 @@ plot_path = (
 )
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -106,14 +100,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
@@ -124,8 +110,8 @@ def build_simulation(rcwa: object) -> object:
     # used below it because the paper does not specify a separate substrate.
     sim.SetSubstrate("Air")
 
-    # A circular region in an Air-background layer gives the analytic Fourier
-    # coefficients of the silicon cylinders without material-grid sampling.
+    # The circle uses RETICOLO's area-normalized nested-rectangle geometry;
+    # direct and ordered-Li blocks therefore share exactly the same cells.
     sim.AddLayer("Si_cylinders", silicon_cylinder_height_um, "Air")
     sim.SetRegionCircle(
         "Si_cylinders",

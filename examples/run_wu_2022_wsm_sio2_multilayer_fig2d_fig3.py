@@ -101,7 +101,7 @@ from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 
 
 def build_simulation(rcwa: object) -> object:
-    simulation = rcwa.Multilayer()
+    simulation = rcwa.New()
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     simulation.SetMaterial(

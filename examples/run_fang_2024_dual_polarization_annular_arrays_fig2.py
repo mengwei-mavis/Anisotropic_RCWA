@@ -52,14 +52,8 @@ angles_deg = (+theta_deg, -theta_deg)
 # circular truncation resolves the square-ring interfaces while keeping the
 # example practical to rerun; a denser order can be used for Q-factor checks.
 orders = (6, 6)
-lattice_truncation = "Circular"
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 # The reported resonance wavelengths are 1684.90 nm (TE) and 1669.74 nm
@@ -91,7 +85,7 @@ plot_path = (
 )
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True  # Set to False to save the figure without displaying it.
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -102,14 +96,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")

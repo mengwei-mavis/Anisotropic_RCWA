@@ -35,12 +35,6 @@ phi_deg = 0.0
 paper_plotted_power_field = "T"
 reflection_orders = (3, 3)
 pole_orders = (2, 2)
-lattice_truncation = "Circular"
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers = 10
 
 # Fig. 1(a): Gamma-X reflectance map. A real incidence angle samples
@@ -105,7 +99,7 @@ paper_high_fabry_perot_frequency = 0.59
 plot_path = project_root / "images" / "song_2018_pcsel_fig1.png"
 figure_size = (8.0, 10.5)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -121,14 +115,6 @@ def build_simulation(
     simulation = asyrcwa.New(
         Lattice=(lattice_constant_um, lattice_constant_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     simulation.SetMaterial(
         "Air",

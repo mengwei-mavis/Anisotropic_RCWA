@@ -34,7 +34,6 @@ struct PrecomputedPeriodicLayer2D {
 
 struct PatternedLayer2DGeometryCache {
     std::vector<std::size_t> sampleMaterialIndices;
-    std::vector<std::vector<Complex>> materialIndicatorCoeffs;
     std::size_t materialSlotCount{};
     int sampleCountX{};
     int sampleCountY{};
@@ -57,9 +56,13 @@ struct PatternRegion {
     Real radiusUm{};
     Real halfwidthXUm{};
     Real halfwidthYUm{};
+    int reticoloRectangleCount{10};
     std::vector<Vec2> vertices;
 
-    [[nodiscard]] static PatternRegion circle(Material material, Vec2 center, Real radiusUm);
+    [[nodiscard]] static PatternRegion circle(Material material,
+                                              Vec2 center,
+                                              Real radiusUm,
+                                              int reticoloRectangles = 10);
     [[nodiscard]] static PatternRegion rectangle(Material material,
                                                  Vec2 center,
                                                  Real angleDeg,
@@ -77,13 +80,13 @@ struct PatternedLayer2D {
     Real periodYUm{1.0};
     Real thicknessUm{0.3};
 
-    // If left non-positive, a conservative sample grid is chosen from the
-    // retained harmonic basis. With prefer_analytic enabled, analytic Fourier
-    // indicators are tried first; sampling is only the fallback for arbitrary
-    // compositions that do not have a safe analytic route.
+    // If left non-positive, a conservative rectilinear cell grid is chosen
+    // from the retained harmonic basis. Default factorization uses exact cell
+    // integrals: aligned rectangles are exact, circles use RETICOLO's
+    // area-normalized nested rectangles, and arbitrary shapes use this grid.
     int sampleCountX{};
     int sampleCountY{};
-    bool preferAnalytic{true};
+    bool preferAnalytic{true}; // Prefer exact RETICOLO rectangle partitions.
     FourierConvergenceOptions fourierOptions{};
     std::shared_ptr<const PatternedLayer2DGeometryCache> geometryCache;
 };
@@ -104,9 +107,6 @@ using PatternedLayer2DGeometryCachePtr = std::shared_ptr<const PatternedLayer2DG
                                                  int verticesPerCap);
 [[nodiscard]] bool pointInsideRegion(const PatternRegion& region, Real xUm, Real yUm);
 [[nodiscard]] int recommendedPatternSampleCount(const HarmonicBasis& basis);
-[[nodiscard]] int recommendedPatternSampleCount(const PatternedLayer2D& layer,
-                                                   const HarmonicBasis& basis,
-                                                   Real wavelengthUm);
 [[nodiscard]] bool patternedLayerHasTensorBoundary(
     const PatternedLayer2D& layer,
     Real wavelengthUm);
@@ -116,17 +116,13 @@ patternedTensorFactorizationApplicability(
     Real wavelengthUm);
 [[nodiscard]] PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,
                                                         const HarmonicBasis& basis);
-[[nodiscard]] PeriodicLayer2D samplePatternedLayer2d(const PatternedLayer2D& layer,
-                                                        const HarmonicBasis& basis,
-                                                        Real wavelengthUm);
 [[nodiscard]] TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,
     Real wavelengthUm);
 [[nodiscard]] PatternedLayer2DGeometryCache precomputePatternedLayer2dGeometry(
     const PatternedLayer2D& layer,
-    const HarmonicBasis& basis,
-    Real wavelengthUm);
+    const HarmonicBasis& basis);
 [[nodiscard]] PrecomputedPeriodicLayer2D precomputePatternedLayer2d(
     const PatternedLayer2D& layer,
     const HarmonicBasis& basis,

@@ -77,14 +77,8 @@ angles_deg = (+theta_deg, -theta_deg)
 # Every patterned slice is a 1D lamellar grating. The backend therefore uses
 # analytic Fourier coefficients with directional Li inverse factorization.
 orders = (17, 0)
-lattice_truncation = "Parallelogramic"
 workers = 10
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 25.20
@@ -111,7 +105,7 @@ paper_reference_markers = {
 plot_path = project_root / "images" / "zou_2025_embedded_inas_grating_fig3.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -122,14 +116,6 @@ def build_simulation(rcwa: object) -> object:
     simulation = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
@@ -138,37 +124,34 @@ def build_simulation(rcwa: object) -> object:
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("SiO2")
 
-    simulation.AddGratingLayer(
+    simulation.AddLayer("InAs_strip_exposed", strip_exposed_height_um, "Air")
+    simulation.SetRegionRectangle(
         "InAs_strip_exposed",
-        Thickness=strip_exposed_height_um,
-        RidgeMaterial="InAs",
-        GrooveMaterial="Air",
-        FillFactor=strip_width_um / period_um,
-        Period=period_um,
-        RidgeOffset=0.0,
+        "InAs",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * strip_width_um, 0.5 * period_um),
     )
-    simulation.AddGratingLayer(
+    simulation.AddLayer("InAs_strip_embedded", strip_embedding_depth_um, "SiO2")
+    simulation.SetRegionRectangle(
         "InAs_strip_embedded",
-        Thickness=strip_embedding_depth_um,
-        RidgeMaterial="InAs",
-        GrooveMaterial="SiO2",
-        FillFactor=strip_width_um / period_um,
-        Period=period_um,
-        RidgeOffset=0.0,
+        "InAs",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * strip_width_um, 0.5 * period_um),
     )
     simulation.AddLayer(
         "SiO2_buffer",
         buffer_separation_height_um,
         "SiO2",
     )
-    simulation.AddGratingLayer(
+    simulation.AddLayer("InAs_grating", grating_ridge_height_um, "SiO2")
+    simulation.SetRegionRectangle(
         "InAs_grating",
-        Thickness=grating_ridge_height_um,
-        RidgeMaterial="InAs",
-        GrooveMaterial="SiO2",
-        FillFactor=grating_width_um / period_um,
-        Period=period_um,
-        RidgeOffset=0.0,
+        "InAs",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * grating_width_um, 0.5 * period_um),
     )
     simulation.AddLayer("InAs_base", inas_base_height_um, "InAs")
     simulation.AddLayer("Al_reflector", al_reflector_height_um, "Al")

@@ -57,14 +57,8 @@ angles_deg = (+theta_deg, -theta_deg)
 # retains 113 harmonics. A production (9, 9) audit retains 253 harmonics and
 # leaves a 0.3-0.9-nm residual shift relative to (8, 8).
 orders = (6, 6)
-lattice_truncation = "Circular"
-workers = 20
+workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 paper_wavelength_min_um = 1.650
@@ -91,7 +85,7 @@ plot_path = (
 )
 figure_size = (9.5, 7.2)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -107,14 +101,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")

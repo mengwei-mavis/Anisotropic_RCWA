@@ -169,6 +169,50 @@ std::vector<std::vector<Complex>> centeredFourierWeights(int sampleCount,
     return weights;
 }
 
+std::vector<std::vector<Complex>> piecewiseFourierWeights(
+    const std::vector<Real>& boundaries,
+    int coefficientCount) {
+    if (boundaries.size() < 2 || coefficientCount <= 0 || coefficientCount % 2 == 0) {
+        throw std::invalid_argument(
+            "piecewise Fourier transform requires boundaries and an odd coefficient count");
+    }
+    const Real tolerance = Real{256} * std::numeric_limits<Real>::epsilon();
+    if (!std::isfinite(boundaries.front()) || !std::isfinite(boundaries.back()) ||
+        std::abs(boundaries.front() + Real{0.5}) > tolerance ||
+        std::abs(boundaries.back() - Real{0.5}) > tolerance) {
+        throw std::invalid_argument(
+            "piecewise Fourier boundaries must span normalized coordinates [-0.5, 0.5]");
+    }
+    for (std::size_t i = 1; i < boundaries.size(); ++i) {
+        if (!std::isfinite(boundaries[i]) || !(boundaries[i] > boundaries[i - 1])) {
+            throw std::invalid_argument(
+                "piecewise Fourier boundaries must be finite and strictly increasing");
+        }
+    }
+
+    const int half = coefficientCount / 2;
+    const std::size_t cellCount = boundaries.size() - 1;
+    std::vector<std::vector<Complex>> weights(
+        static_cast<std::size_t>(coefficientCount),
+        std::vector<Complex>(cellCount));
+    for (int order = -half; order <= half; ++order) {
+        auto& row = weights[static_cast<std::size_t>(order + half)];
+        for (std::size_t cell = 0; cell < cellCount; ++cell) {
+            const Real start = boundaries[cell];
+            const Real end = boundaries[cell + 1];
+            const Real width = end - start;
+            const Real center = Real{0.5} * (start + end);
+            const Real integral = order == 0
+                ? width
+                : std::sin(pi * static_cast<Real>(order) * width) /
+                    (pi * static_cast<Real>(order));
+            row[cell] = integral * std::exp(
+                Complex{0.0, -twoPi * static_cast<Real>(order) * center});
+        }
+    }
+    return weights;
+}
+
 std::vector<std::size_t> rectangularProjectionIndices(
     int retainedCountX,
     int retainedCountY,
@@ -203,6 +247,196 @@ Matrix projectRectangularMatrix(const Matrix& rectangular,
 
 using FourierBlockCoefficients =
     std::array<std::array<std::vector<Matrix>, 3>, 3>;
+
+std::vector<Matrix> allocateMatrixCoefficients(int coefficientCount,
+                                               int blockSize) {
+    std::vector<Matrix> coefficients;
+    coefficients.reserve(static_cast<std::size_t>(coefficientCount));
+    for (int order = 0; order < coefficientCount; ++order) {
+        coefficients.emplace_back(
+            static_cast<std::size_t>(blockSize),
+            static_cast<std::size_t>(blockSize));
+    }
+    return coefficients;
+}
+
+void accumulateMatrixTransform(
+    std::vector<Matrix>& coefficients,
+    const Matrix& value,
+    const std::vector<std::vector<Complex>>& weights,
+    int cellIndex) {
+    if (coefficients.size() != weights.size()) {
+        throw std::invalid_argument(
+            "RETICOLO matrix transform coefficient envelope is inconsistent");
+    }
+    for (std::size_t order = 0; order < coefficients.size(); ++order) {
+        const Complex weight = weights[order][static_cast<std::size_t>(cellIndex)];
+        auto& coefficientData = coefficients[order].data();
+        const auto& valueData = value.data();
+        for (std::size_t index = 0; index < coefficientData.size(); ++index) {
+            coefficientData[index] += weight * valueData[index];
+        }
+    }
+}
+
+Matrix makeXOuterMatrix(std::vector<Matrix> coefficients,
+                        int retainedCountX,
+                        int retainedCountY) {
+    const std::size_t rectangularSize = checkedGridSize(
+        retainedCountX, retainedCountY, "RETICOLO x-outer harmonic");
+    const int coefficientHalfX = static_cast<int>(coefficients.size() / 2);
+    Matrix transformed(rectangularSize, rectangularSize);
+    for (int rowY = 0; rowY < retainedCountY; ++rowY) {
+        for (int rowX = 0; rowX < retainedCountX; ++rowX) {
+            const std::size_t row = static_cast<std::size_t>(rowY) *
+                static_cast<std::size_t>(retainedCountX) +
+                static_cast<std::size_t>(rowX);
+            for (int columnY = 0; columnY < retainedCountY; ++columnY) {
+                for (int columnX = 0; columnX < retainedCountX; ++columnX) {
+                    const std::size_t column =
+                        static_cast<std::size_t>(columnY) *
+                            static_cast<std::size_t>(retainedCountX) +
+                        static_cast<std::size_t>(columnX);
+                    transformed(row, column) = coefficients[
+                        static_cast<std::size_t>(
+                            rowX - columnX + coefficientHalfX)](
+                                static_cast<std::size_t>(rowY),
+                                static_cast<std::size_t>(columnY));
+                }
+            }
+        }
+    }
+    return transformed;
+}
+
+bool scalarCellValues(const std::vector<Tensor3>& cells,
+                      std::vector<Complex>* values) {
+    values->clear();
+    values->reserve(cells.size());
+    for (const Tensor3& tensor : cells) {
+        Complex value{};
+        if (!tensorIsScalar(tensor, &value)) {
+            values->clear();
+            return false;
+        }
+        if (!isFinite(value) || std::abs(value) == Real{0}) {
+            throw std::runtime_error(
+                "RETICOLO scalar Li factorization has a singular cell value");
+        }
+        values->push_back(value);
+    }
+    return true;
+}
+
+LiFactorization liFactorizeScalar2dReticolo(
+    const std::vector<Complex>& cells,
+    int cellCountX,
+    int cellCountY,
+    int retainedCountX,
+    int retainedCountY,
+    const HarmonicBasis& basis,
+    std::string_view tensorName,
+    const std::vector<std::vector<Complex>>& xWeights,
+    const std::vector<std::vector<Complex>>& yWeights) {
+    const int coefficientCountX = convolutionCount(
+        retainedCountX, "RETICOLO scalar x");
+    const int coefficientCountY = convolutionCount(
+        retainedCountY, "RETICOLO scalar y");
+    const int coefficientHalfY = coefficientCountY / 2;
+
+    // retcouche.m calls ret2li(..., li=1) for both epx and epy.  For epy,
+    // invert the local y Toeplitz matrix of 1/u, then assemble along x.  For
+    // epx, invert the local y Toeplitz matrix of u, assemble along x, and
+    // invert the complete matrix once more.
+    std::vector<Matrix> qxxInnerInverseCoefficients = allocateMatrixCoefficients(
+        coefficientCountX, retainedCountY);
+    std::vector<Matrix> qyyCoefficients = allocateMatrixCoefficients(
+        coefficientCountX, retainedCountY);
+    std::vector<Matrix> directCoefficients = allocateMatrixCoefficients(
+        coefficientCountX, retainedCountY);
+    for (int cellX = 0; cellX < cellCountX; ++cellX) {
+        std::vector<Complex> reciprocalY(
+            static_cast<std::size_t>(coefficientCountY));
+        std::vector<Complex> directY(
+            static_cast<std::size_t>(coefficientCountY));
+        for (int orderY = -coefficientHalfY;
+             orderY <= coefficientHalfY;
+             ++orderY) {
+            Complex reciprocalCoefficient{};
+            Complex directCoefficient{};
+            const auto& weights = yWeights[
+                static_cast<std::size_t>(orderY + coefficientHalfY)];
+            for (int cellY = 0; cellY < cellCountY; ++cellY) {
+                const Complex value = cells[static_cast<std::size_t>(
+                    cellY * cellCountX + cellX)];
+                reciprocalCoefficient +=
+                    weights[static_cast<std::size_t>(cellY)] / value;
+                directCoefficient +=
+                    weights[static_cast<std::size_t>(cellY)] * value;
+            }
+            const std::size_t coefficientIndex = static_cast<std::size_t>(
+                orderY + coefficientHalfY);
+            reciprocalY[coefficientIndex] = reciprocalCoefficient;
+            directY[coefficientIndex] = directCoefficient;
+        }
+        const Matrix localYReciprocalInverse = inverseBlock(
+            toeplitzConvMatrix(reciprocalY, retainedCountY),
+            tensorName,
+            "local y reciprocal block");
+        const Matrix localYDirect = toeplitzConvMatrix(
+            directY, retainedCountY);
+        const Matrix localYDirectInverse = inverseBlock(
+            localYDirect,
+            tensorName,
+            "local y direct block");
+        accumulateMatrixTransform(
+            qxxInnerInverseCoefficients,
+            localYDirectInverse,
+            xWeights,
+            cellX);
+        accumulateMatrixTransform(
+            qyyCoefficients,
+            localYReciprocalInverse,
+            xWeights,
+            cellX);
+        accumulateMatrixTransform(
+            directCoefficients,
+            localYDirect,
+            xWeights,
+            cellX);
+    }
+
+    const Matrix rectangularQxx = inverseBlock(
+        makeXOuterMatrix(
+            std::move(qxxInnerInverseCoefficients),
+            retainedCountX,
+            retainedCountY),
+        tensorName,
+        "assembled x-normal block");
+    const Matrix rectangularQyy = makeXOuterMatrix(
+        std::move(qyyCoefficients), retainedCountX, retainedCountY);
+    const Matrix rectangularDirect = makeXOuterMatrix(
+        std::move(directCoefficients), retainedCountX, retainedCountY);
+    const std::vector<std::size_t> projection = rectangularProjectionIndices(
+        retainedCountX, retainedCountY, basis);
+
+    const Matrix qxx = projectRectangularMatrix(rectangularQxx, projection);
+    const Matrix qyy = projectRectangularMatrix(rectangularQyy, projection);
+    const Matrix direct = projectRectangularMatrix(rectangularDirect, projection);
+    const Matrix zero(basis.size(), basis.size());
+    LiFactorization result;
+    for (auto& row : result.q) {
+        for (Matrix& block : row) {
+            block = zero;
+        }
+    }
+    result.q[0][0] = qxx;
+    result.q[1][1] = qyy;
+    result.q[2][2] = direct;
+    result.zzInverse = inverseBlock(
+        result.q[2][2], tensorName, "zz block");
+    return result;
+}
 
 FourierBlockCoefficients allocateBlockCoefficients(
     int coefficientCount,
@@ -239,34 +473,162 @@ void accumulatePartialTransform(FourierBlockCoefficients& coefficients,
     }
 }
 
-LiTensorBlocks makeBlockToeplitz(
+LiTensorBlocks makeXOuterBlockToeplitz(
     FourierBlockCoefficients coefficients,
     int retainedCountX,
     int retainedCountY) {
     const auto rectangularSize = checkedGridSize(
         retainedCountX, retainedCountY, "ordered Li rectangular harmonic");
-    const int coefficientHalfY = static_cast<int>(
+    const int coefficientHalfX = static_cast<int>(
         coefficients[0][0].size() / 2);
     LiTensorBlocks transformed;
     for (std::size_t tensorRow = 0; tensorRow < 3; ++tensorRow) {
         for (std::size_t tensorColumn = 0; tensorColumn < 3; ++tensorColumn) {
             Matrix convolution(rectangularSize, rectangularSize);
             for (int rowY = 0; rowY < retainedCountY; ++rowY) {
-                for (int columnY = 0; columnY < retainedCountY; ++columnY) {
-                    const int difference = rowY - columnY;
-                    convolution.setBlock(
-                        static_cast<std::size_t>(rowY) *
-                            static_cast<std::size_t>(retainedCountX),
-                        static_cast<std::size_t>(columnY) *
-                            static_cast<std::size_t>(retainedCountX),
-                        coefficients[tensorRow][tensorColumn][
-                            static_cast<std::size_t>(difference + coefficientHalfY)]);
+                for (int rowX = 0; rowX < retainedCountX; ++rowX) {
+                    const std::size_t row = static_cast<std::size_t>(rowY) *
+                        static_cast<std::size_t>(retainedCountX) +
+                        static_cast<std::size_t>(rowX);
+                    for (int columnY = 0; columnY < retainedCountY; ++columnY) {
+                        for (int columnX = 0; columnX < retainedCountX; ++columnX) {
+                            const std::size_t column =
+                                static_cast<std::size_t>(columnY) *
+                                    static_cast<std::size_t>(retainedCountX) +
+                                static_cast<std::size_t>(columnX);
+                            const int difference = rowX - columnX;
+                            convolution(row, column) =
+                                coefficients[tensorRow][tensorColumn][
+                                    static_cast<std::size_t>(
+                                        difference + coefficientHalfX)](
+                                            static_cast<std::size_t>(rowY),
+                                            static_cast<std::size_t>(columnY));
+                        }
+                    }
                 }
             }
             transformed[tensorRow][tensorColumn] = std::move(convolution);
         }
     }
     return transformed;
+}
+
+LiFactorization liFactorizeTensor2dReticoloImpl(
+    const std::vector<Tensor3>& cells,
+    int cellCountX,
+    int cellCountY,
+    const HarmonicBasis& basis,
+    std::string_view tensorName,
+    const std::vector<std::vector<Complex>>& xWeights,
+    const std::vector<std::vector<Complex>>& yWeights) {
+    const auto expected = checkedGridSize(
+        cellCountX, cellCountY, "RETICOLO Li cell");
+    if (cells.size() != expected) {
+        throw std::invalid_argument(
+            "RETICOLO Li cell array size must equal cell_count_x * cell_count_y");
+    }
+    if (basis.orders.empty()) {
+        throw std::invalid_argument("RETICOLO Li factorization requires a non-empty harmonic basis");
+    }
+
+    const int retainedCountX = oddCountForOrder(basis.orderX, "RETICOLO Li x");
+    const int retainedCountY = oddCountForOrder(basis.orderY, "RETICOLO Li y");
+    const int coefficientCountX = convolutionCount(retainedCountX, "RETICOLO Li x");
+    const int coefficientCountY = convolutionCount(retainedCountY, "RETICOLO Li y");
+    if (xWeights.size() != static_cast<std::size_t>(coefficientCountX) ||
+        yWeights.size() != static_cast<std::size_t>(coefficientCountY)) {
+        throw std::invalid_argument("RETICOLO Li Fourier weight envelope is inconsistent");
+    }
+
+    std::vector<Complex> scalarCells;
+    if (scalarCellValues(cells, &scalarCells)) {
+        return liFactorizeScalar2dReticolo(
+            scalarCells,
+            cellCountX,
+            cellCountY,
+            retainedCountX,
+            retainedCountY,
+            basis,
+            tensorName,
+            xWeights,
+            yWeights);
+    }
+
+    // Ordered full-tensor extension: form/invert the local y Toeplitz
+    // operators first, Fourier transform their matrix entries along x, then
+    // apply the outer x block transform.
+    const int coefficientHalfY = coefficientCountY / 2;
+    FourierBlockCoefficients xCoefficients = allocateBlockCoefficients(
+        coefficientCountX, retainedCountY);
+    std::vector<Tensor3> yTransformed(static_cast<std::size_t>(cellCountY));
+
+    for (int cellX = 0; cellX < cellCountX; ++cellX) {
+        for (int cellY = 0; cellY < cellCountY; ++cellY) {
+            const std::size_t cellIndex =
+                static_cast<std::size_t>(cellY) *
+                    static_cast<std::size_t>(cellCountX) +
+                static_cast<std::size_t>(cellX);
+            yTransformed[static_cast<std::size_t>(cellY)] =
+                pointwiseLiMinus(cells[cellIndex], 1, tensorName);
+        }
+
+        LiTensorBlocks afterYFourier;
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t column = 0; column < 3; ++column) {
+                std::vector<Complex> coefficients(
+                    static_cast<std::size_t>(coefficientCountY));
+                for (int order = -coefficientHalfY;
+                     order <= coefficientHalfY;
+                     ++order) {
+                    Complex coefficient{};
+                    const auto& weights = yWeights[
+                        static_cast<std::size_t>(order + coefficientHalfY)];
+                    if (weights.size() != static_cast<std::size_t>(cellCountY)) {
+                        throw std::invalid_argument(
+                            "RETICOLO Li y weights do not match the cell partition");
+                    }
+                    for (int cellY = 0; cellY < cellCountY; ++cellY) {
+                        coefficient +=
+                            yTransformed[static_cast<std::size_t>(cellY)](row, column) *
+                            weights[static_cast<std::size_t>(cellY)];
+                    }
+                    coefficients[static_cast<std::size_t>(order + coefficientHalfY)] =
+                        coefficient;
+                }
+                afterYFourier[row][column] =
+                    toeplitzConvMatrix(coefficients, retainedCountY);
+            }
+        }
+
+        const LiTensorBlocks afterY = liBlockTransform(
+            afterYFourier, 1, true, tensorName);
+        const LiTensorBlocks beforeX = liBlockTransform(
+            afterY, 0, false, tensorName);
+        if (xWeights.front().size() != static_cast<std::size_t>(cellCountX)) {
+            throw std::invalid_argument(
+                "RETICOLO Li x weights do not match the cell partition");
+        }
+        accumulatePartialTransform(
+            xCoefficients, beforeX, xWeights, cellX);
+    }
+
+    LiTensorBlocks afterXFourier = makeXOuterBlockToeplitz(
+        std::move(xCoefficients), retainedCountX, retainedCountY);
+    LiTensorBlocks rectangular = liBlockTransform(
+        afterXFourier, 0, true, tensorName);
+    const auto projection = rectangularProjectionIndices(
+        retainedCountX, retainedCountY, basis);
+
+    LiFactorization result;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            result.q[row][column] = projectRectangularMatrix(
+                rectangular[row][column], projection);
+        }
+    }
+    result.zzInverse = inverseBlock(
+        result.q[2][2], tensorName, "zz block");
+    return result;
 }
 
 } // namespace
@@ -362,92 +724,60 @@ LiFactorization liFactorizeTensorLamellar(
     return result;
 }
 
-LiFactorization liFactorizeTensor2dOrdered(
+LiFactorization liFactorizeTensor2dReticolo(
     const std::vector<Tensor3>& samples,
     int sampleCountX,
     int sampleCountY,
     const HarmonicBasis& basis,
     std::string_view tensorName) {
     const auto expected = checkedGridSize(
-        sampleCountX, sampleCountY, "ordered Li sample");
+        sampleCountX, sampleCountY, "RETICOLO Li sample");
     if (samples.size() != expected) {
         throw std::invalid_argument(
-            "ordered Li sample array size must equal sample_count_x * sample_count_y");
+            "RETICOLO Li sample array size must equal sample_count_x * sample_count_y");
     }
-    if (basis.orders.empty()) {
-        throw std::invalid_argument("ordered Li factorization requires a non-empty harmonic basis");
-    }
-
-    const int retainedCountX = oddCountForOrder(basis.orderX, "ordered Li x");
-    const int retainedCountY = oddCountForOrder(basis.orderY, "ordered Li y");
-    const int coefficientCountX = convolutionCount(retainedCountX, "ordered Li x");
-    const int coefficientCountY = convolutionCount(retainedCountY, "ordered Li y");
-    const int coefficientHalfX = coefficientCountX / 2;
+    const int retainedCountX = oddCountForOrder(basis.orderX, "RETICOLO Li x");
+    const int retainedCountY = oddCountForOrder(basis.orderY, "RETICOLO Li y");
+    const int coefficientCountX = convolutionCount(retainedCountX, "RETICOLO Li x");
+    const int coefficientCountY = convolutionCount(retainedCountY, "RETICOLO Li y");
     const auto xWeights = centeredFourierWeights(sampleCountX, coefficientCountX);
     const auto yWeights = centeredFourierWeights(sampleCountY, coefficientCountY);
-    FourierBlockCoefficients yCoefficients = allocateBlockCoefficients(
-        coefficientCountY, retainedCountX);
-    std::vector<Tensor3> xTransformed(static_cast<std::size_t>(sampleCountX));
+    return liFactorizeTensor2dReticoloImpl(
+        samples,
+        sampleCountX,
+        sampleCountY,
+        basis,
+        tensorName,
+        xWeights,
+        yWeights);
+}
 
-    for (int sampleY = 0; sampleY < sampleCountY; ++sampleY) {
-        for (int sampleX = 0; sampleX < sampleCountX; ++sampleX) {
-            const std::size_t sampleIndex =
-                static_cast<std::size_t>(sampleY) *
-                    static_cast<std::size_t>(sampleCountX) +
-                static_cast<std::size_t>(sampleX);
-            xTransformed[static_cast<std::size_t>(sampleX)] =
-                pointwiseLiMinus(samples[sampleIndex], 0, tensorName);
-        }
-
-        LiTensorBlocks afterXFourier;
-        for (std::size_t row = 0; row < 3; ++row) {
-            for (std::size_t column = 0; column < 3; ++column) {
-                std::vector<Complex> coefficients(
-                    static_cast<std::size_t>(coefficientCountX));
-                for (int order = -coefficientHalfX;
-                     order <= coefficientHalfX;
-                     ++order) {
-                    Complex coefficient{};
-                    const auto& weights = xWeights[
-                        static_cast<std::size_t>(order + coefficientHalfX)];
-                    for (int sampleX = 0; sampleX < sampleCountX; ++sampleX) {
-                        coefficient +=
-                            xTransformed[static_cast<std::size_t>(sampleX)](row, column) *
-                            weights[static_cast<std::size_t>(sampleX)];
-                    }
-                    coefficients[static_cast<std::size_t>(order + coefficientHalfX)] =
-                        coefficient;
-                }
-                afterXFourier[row][column] =
-                    toeplitzConvMatrix(coefficients, retainedCountX);
-            }
-        }
-
-        const LiTensorBlocks afterX = liBlockTransform(
-            afterXFourier, 0, true, tensorName);
-        const LiTensorBlocks beforeY = liBlockTransform(
-            afterX, 1, false, tensorName);
-        accumulatePartialTransform(
-            yCoefficients, beforeY, yWeights, sampleY);
+LiFactorization liFactorizeTensor2dReticoloCells(
+    const std::vector<Tensor3>& cells,
+    const std::vector<Real>& xBoundaries,
+    const std::vector<Real>& yBoundaries,
+    const HarmonicBasis& basis,
+    std::string_view tensorName) {
+    if (xBoundaries.size() < 2 || yBoundaries.size() < 2) {
+        throw std::invalid_argument(
+            "RETICOLO Li cell factorization requires x and y boundaries");
     }
-
-    LiTensorBlocks afterYFourier = makeBlockToeplitz(
-        std::move(yCoefficients), retainedCountX, retainedCountY);
-    LiTensorBlocks rectangular = liBlockTransform(
-        afterYFourier, 1, true, tensorName);
-    const auto projection = rectangularProjectionIndices(
-        retainedCountX, retainedCountY, basis);
-
-    LiFactorization result;
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            result.q[row][column] = projectRectangularMatrix(
-                rectangular[row][column], projection);
-        }
-    }
-    result.zzInverse = inverseBlock(
-        result.q[2][2], tensorName, "zz block");
-    return result;
+    const int cellCountX = static_cast<int>(xBoundaries.size() - 1);
+    const int cellCountY = static_cast<int>(yBoundaries.size() - 1);
+    const int retainedCountX = oddCountForOrder(basis.orderX, "RETICOLO Li x");
+    const int retainedCountY = oddCountForOrder(basis.orderY, "RETICOLO Li y");
+    const auto xWeights = piecewiseFourierWeights(
+        xBoundaries, convolutionCount(retainedCountX, "RETICOLO Li x"));
+    const auto yWeights = piecewiseFourierWeights(
+        yBoundaries, convolutionCount(retainedCountY, "RETICOLO Li y"));
+    return liFactorizeTensor2dReticoloImpl(
+        cells,
+        cellCountX,
+        cellCountY,
+        basis,
+        tensorName,
+        xWeights,
+        yWeights);
 }
 
 } // namespace rcwa::detail

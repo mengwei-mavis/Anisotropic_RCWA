@@ -69,7 +69,7 @@ paper_hbn_epsilon_parallel = complex(2.78, 0.001)
 plot_path = project_root / "images" / "wu_2024_hbn_tamm_fig3.png"
 figure_size = (11.0, 8.2)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -97,7 +97,7 @@ def set_common_materials(simulation: object) -> None:
 
 
 def build_pc_reflector() -> object:
-    simulation = asyrcwa.NewMultilayer()
+    simulation = asyrcwa.New()
     set_common_materials(simulation)
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Air")
@@ -106,7 +106,7 @@ def build_pc_reflector() -> object:
 
 
 def build_hbn_reflector() -> object:
-    simulation = asyrcwa.NewMultilayer()
+    simulation = asyrcwa.New()
     set_common_materials(simulation)
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("hBN")
@@ -114,7 +114,7 @@ def build_hbn_reflector() -> object:
 
 
 def build_complete_structure() -> object:
-    simulation = asyrcwa.NewMultilayer()
+    simulation = asyrcwa.New()
     set_common_materials(simulation)
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("hBN")
@@ -358,4 +358,3 @@ def main() -> tuple[dict[str, np.ndarray], np.ndarray]:
 
 if __name__ == "__main__":
     main()
-

@@ -20,7 +20,7 @@ JOSA A 12, 1077-1086 (1995) 中的增强透射矩阵递推。
 | C++ API | Direct use of `rcwa::RcwaSolver` from C++. |
 | C++ S-Parameter API | Complex scattering-amplitude matrices for retained channels. |
 | C++ Field API | Near-field plane requests and field result layout. |
-| Python API | S4-style `asyrcwa.New(...)` workflow. |
+| Python API | RETICOLO-aligned `asyrcwa.New(...)` workflow. |
 | Python Materials | Scalar, tensor, dispersive, and built-in material model inputs. |
 | Python Geometry Regions | Layer, grating, and `SetRegion...` geometry entry points. |
 | Python Spectrum API | `GetSpectrum`, `GetSpectrumForAngles`, and structured-array fields. |
@@ -159,13 +159,14 @@ periods are rejected.
 
 For `PatternedLayer2D`, later regions override earlier regions.
 
-Analytic Fourier blocks are tried first. Single circle, rectangle, and simple
-polygon regions, plus circle/rectangle/simple-polygon compositions where every
-overlap is either disjoint or fully nested, use analytic coefficients for both
-scalar and tensor materials. Same-material axis-aligned two-rectangle unions
-and the special lamellar full-height/full-width routes remain analytic.
-Partial overlaps that cannot be expressed safely, self-intersecting polygons,
-or unsupported cross-cell shapes fall back to sampled Fourier blocks.
+The `Default` backend builds ordinary material convolutions and ordered Li
+blocks from one common piecewise-constant geometry. Axis-aligned rectangles
+use exact discontinuity boundaries for scalar and tensor materials. Circles
+use RETICOLO V9's area-normalized nested rectangles; the rectangle count is
+explicitly controllable. Rotated rectangles and polygons use a rectilinear
+cell approximation whose cell integrals are exact. Regions crossing a unit-cell
+edge are split and wrapped periodically instead of being clipped. Later
+regions override earlier regions after this periodic construction.
 
 ### Batch Spectra
 
@@ -316,51 +317,29 @@ import numpy as np
 import asyrcwa
 ```
 
-Choose one of the three structure-specific top-level interfaces:
+Use the single top-level interface for uniform multilayers, gratings, and
+metasurfaces:
 
 ```python
-multilayer = asyrcwa.Multilayer()
-grating = asyrcwa.Grating(
-    Lattice=5.5,
-    Orders=(20, 0),
-    LatticeTruncation="Parallelogramic",
-)
-metasurface = asyrcwa.Metasurface(
+sim = asyrcwa.New(
     Lattice=(8.3, 8.3),
-    Harmonics=81,
-    LatticeTruncation="Circular",
+    Orders=(6, 6),
 )
 ```
 
-| Interface | Intended geometry | Structure construction |
-| --- | --- | --- |
-| `Multilayer()` | Laterally uniform isotropic or anisotropic stacks | `AddLayer` |
-| `Grating(...)` | 1D lamellar and adaptively sliced gratings | `AddLayer`, `AddGratingLayer`, `AddAdaptive...GratingLayer` |
-| `Metasurface(...)` | 2D periodic patterned layers and sliced 3D inclusions | `AddLayer`, `AddPatternedLayer`, `SetRegion...`, `AddCone`, `AddConicalFrustum` |
+Every finite layer is created by `AddLayer(Name, Thickness, Material)`. A layer
+with no regions is uniform and is sent to the TMM/Berreman backend. Calling one
+or more `SetRegion...` methods on that same layer makes it patterned and sends
+it to RCWA. There are no separate Multilayer, Grating, or Metasurface front-end
+classes, factories, or construction gates.
 
-All three return `Simulation` objects and expose exactly the same calculation
-methods: spectra, angle batches, diffraction orders, S parameters, directional
-thermal channels, and field planes use identical calls. `GetStructureType()`
-returns `"Multilayer"`, `"Grating"`, or `"Metasurface"` for diagnostics.
-Construction methods from another structure family are rejected early. Uniform
-`AddLayer` entries remain available in all three interfaces because gratings
-and metasurfaces commonly include homogeneous spacer and substrate-side films.
-
-`New(...)` remains as an unrestricted compatibility interface, and
-`NewMultilayer()`, `NewGrating(...)`, and `NewMetasurface(...)` are compatibility
-aliases. New code should use the three named top-level interfaces.
+`New()` without arguments creates a zeroth-order setup suitable for a uniform
+multilayer. Periodic structures pass `Lattice` and explicit `Orders` to the
+same factory.
 
 `Lattice` may be a scalar period or a two-value `(period_x_um, period_y_um)`
-sequence. Use `Harmonics=N` for count-based truncation or `Orders=(Nx, Ny)` for
-explicit order limits. `LatticeTruncation` accepts `"Circular"` or
-`"Parallelogramic"`; `"Parallelogram"` and `"Rectangular"` are accepted aliases
-for parallelogramic truncation. Circular truncation ranks orders by
-`(m / period_x_um)^2 + (n / period_y_um)^2`, preserving complete degenerate
-reciprocal-radius shells. With explicit orders, the retained physical disk is
-the largest one contained in both requested axis limits. Consequently, on a
-rectangular lattice `Orders=(Nx, Ny)` generally retains a different count than
-an index-space ellipse; choose `Nx / period_x_um` approximately equal to
-`Ny / period_y_um` when both limits should touch the same physical disk.
+sequence. `Orders=(Nx, Ny)` is the RETICOLO rectangular order range and is the
+only exposed harmonic selection mode.
 
 Configuration methods can be called after construction:
 
@@ -368,123 +347,20 @@ Configuration methods can be called after construction:
 | --- | --- |
 | `SetWavelength(Wavelength)` | Sets the active wavelength for single-state methods. |
 | `SetFrequency(Frequency)` | Sets the active wavelength to `1 / Frequency`. |
-| `SetLatticeTruncation(LatticeTruncation)` | Changes the periodic-interface truncation mode and clears patterned-layer caches. |
-| `SetHarmonics(Harmonics)` | Switches a grating, metasurface, or legacy simulation to count-based harmonic selection. |
-| `SetHarmonicOrders(OrderX, OrderY)` | Switches a grating, metasurface, or legacy simulation to explicit order limits. |
-| `SetStackingAlgorithm(Algorithm)` | Selects `"SMatrix"` (default) or `"EnhancedTMatrix"`. Aliases `"Redheffer"` and `"ETM"` are accepted. |
-| `GetStackingAlgorithm()` | Returns the canonical active name, `"SMatrix"` or `"EnhancedTMatrix"`. |
-| `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | Overrides the sampled Fourier grid for one patterned layer. |
-| `SetFourierFormulation(Formulation)` | Selects `Default`, `PolBasisVL`, `PolBasisNV`, `PolBasisJones`, or `Kottke`. |
-| `SetFourierOptions(Formulation, LanczosSmoothing, LanczosPower, LanczosWidth, Resolution)` | Sets the formulation and smoothing controls atomically. |
-| `GetFourierOptions()` | Returns the active formulation, basis, smoothing, and grid controls. |
-
-When a 2D pattern falls back to sampling, the default grid is conservative: at least
-`max(8 * order_x + 1, 8 * order_y + 1, 65)`. Tensor-material boundaries use
-the higher default `max(16 * max(order_x, order_y) + 1, 129)`. Explicit
-`SetLayerSampleGrid` values take precedence only for sampled fallback routes;
-analytic Fourier routes ignore the sample grid.
-
-The stacking algorithm is selected independently of Fourier factorization:
-
-```python
-sim.SetStackingAlgorithm("EnhancedTMatrix")
-assert sim.GetStackingAlgorithm() == "EnhancedTMatrix"
-```
-
-`EnhancedTMatrix` implements the full-solution recurrence in Eqs. (28)-(32)
-of Moharam et al. The diagonal decay matrices remain on linear-solve right-hand
-sides, so their exponentially growing inverses are never formed. The backend
-applies the recurrence in both directions when a complete two-port result is
-needed by `GetSParameters` or the directional thermal APIs. `GetFieldPlane`
-continues to use its simultaneous global boundary solve for internal layer
-amplitudes; it is independent of this far-field stacking selection.
-
-Fourier factorization is selected in the backend from the retained harmonic
-basis, layer geometry, and material tensors, never from incident polarization.
-The Python-facing setup still asks for
-`Harmonics=N` or `Orders=(Nx, Ny)`; non-magnetic scalar patterned layers keep a
-uniform `mu` factorization block internally instead of rebuilding redundant
-`mu` Fourier matrices.
-
-### S4-compatible convergence formulations
-
-The advanced Fourier formulations are opt-in; `Default` preserves the existing
-analytic Fourier/Li behavior. A compact setup is:
-
-```python
-sim.SetFourierOptions(
-    Formulation="PolBasisNV",
-    LanczosSmoothing=True,
-    LanczosPower=1,
-    LanczosWidth=1.0,
-    Resolution=8,
-)
-```
-
-The available formulations are:
-
-| Formulation | Backend behavior |
-| --- | --- |
-| `Default` | Analytic material convolution where possible; directional Li inverse rule for lamellar layers; ordered Li `L2*L1` for genuinely 2D sampled/tensor factorization. |
-| `PolBasisVL` | Smooth real tangent-vector field with global normalization and in-plane proper Fourier factorization. |
-| `PolBasisNV` | Pointwise unit normal/tangent field and projector factorization. |
-| `PolBasisJones` | Complex Jones-vector change of basis around the direct and inverse material rules. |
-| `Kottke` | Interface-normal, fill-fraction-aware subpixel tensor averaging before the FFT. |
-
-The convergence implementation was source-audited against S4 revision
-`7fd00a231610bff51f5c7de5f723e3956eab7453`. For orthogonal lattices,
-`PolBasisVL/NV/Jones` follows the periodic 1-form Dirichlet minimization and
-contour-intersection constraints of S4's `pattern_generate_flow_field_rect`,
-then uses the block constructions in `fmm_PolBasisVL.cpp`,
-`fmm_PolBasisNV.cpp`, or `fmm_PolBasisJones.cpp`. `Kottke` follows
-`FMMGetEpsilon_Kottke` and `Pattern_DiscretizeCell`: circle, rotated-rectangle,
-and simple-polygon pixels use geometric intersection areas before the
-Kottke-Farjadpour-Johnson tau-tensor average. Partially overlapping shapes,
-which S4's containment model does not accept, remain an explicit sampled
-fallback. The implementation is independently expressed for this proprietary codebase;
-no GPL S4 source text is incorporated.
-
-`PolBasis*` follows S4's scalar-material limitation and raises an explicit error
-for tensor patterned boundaries. `Kottke` supports scalar and tensor materials.
-As in S4's formulation selection, Kottke takes priority over polarization
-decomposition and does not additionally apply Lanczos smoothing. For a 1D
-lamellar geometry all three polarization bases reduce to the exact directional
-Li rule.
-
-The same controls are also available through S4-style individual methods:
-
-```python
-sim.UsePolarizationDecomposition(True)
-sim.UseNormalVectorBasis(True)       # or UseJonesVectorBasis(True)
-sim.UseLanczosSmoothing(True)
-sim.SetLanczosSmoothingWidth(1.0, Power=1)
-sim.UseSubpixelSmoothing(False)
-sim.SetResolution(8)
-```
-
-Changing any of these options invalidates patterned-layer Fourier caches.
-`GetLayerFourierMatrices(...)['metadata']` reports `fourier_formulation`,
-`lanczos_smoothing_applied`, `formulation_resolution`,
-`tensor_factorization_applicability`,
-`factorization_uses_sampled_geometry`, and `requires_joint_convergence`.
-`CoordinateAligned` means that the Cartesian-facet applicability condition of
-Li's anisotropic formulation is satisfied; it does not remove finite harmonic
-error. `CurvedOrOblique` is explicitly a convergence route rather than a
-finite-order strict equivalence claim. An explicitly
-precomputed C++ layer is immutable and therefore retains the options with which
-it was created. Geometry-aware formulations operate on `PatternedLayer2D` and
-analytic grating layers. A raw `PeriodicLayer2D` material-cell array has already
-discarded the boundary geometry needed by Kottke/PolBasis and therefore rejects
-advanced options explicitly instead of silently applying a different rule.
+| `SetHarmonicOrders(OrderX, OrderY)` | Switches the simulation to explicit order limits. |
+The Python frontend fixes the RETICOLO choices internally: rectangular
+`li=1` ordered factorization, no Lanczos smoothing, and the stable scattering
+matrix stack recurrence. Geometry-cell resolution is selected internally from
+the retained orders; users only increase `Orders` and the circle `Rectangles`
+count for convergence.
 
 ### Python Stack Setup
 
-For a stack containing only laterally uniform layers, use `Multilayer()`. It
-fixes the basis to the single zeroth-order channel and rejects later attempts to
-change harmonic orders or add periodic geometry:
+The construction rule is identical for every structure. A uniform multilayer
+uses `New()` and `AddLayer` only:
 
 ```python
-sim = asyrcwa.Multilayer()
+sim = asyrcwa.New()
 sim.SetMaterial("Air", 1.0 + 0.0j)
 sim.SetMaterial("Film", 2.25 + 0.01j)
 sim.SetSuperstrate("Air")
@@ -498,21 +374,17 @@ rows = sim.GetSpectrumForAngles(
 )
 ```
 
-`Multilayer()` uses the same calculation API as the two periodic interfaces, so
-constant anisotropic tensors, dispersive material models, directional thermal
-channels, and field-plane reconstruction remain available.
-
-For a 2D patterned layer, start from `Metasurface(...)`, declare the layer
-background with `AddPatternedLayer`, and then add regions:
+For a 2D patterned layer, pass the lattice and orders to the same `New()`
+factory. Add its background with `AddLayer`, then add regions:
 
 ```python
-sim = asyrcwa.Metasurface(Lattice=(8.3, 8.3), Orders=(6, 6))
+sim = asyrcwa.New(Lattice=(8.3, 8.3), Orders=(6, 6))
 sim.SetMaterial("Air", 1.0 + 0.0j)
 sim.SetMaterial("Si", 3.48**2 + 0.0j)
 
 sim.SetSuperstrate("Air")
 sim.SetSubstrate("Air")
-sim.AddPatternedLayer("Si_nanopore", 2.3, "Si")
+sim.AddLayer("Si_nanopore", 2.3, "Si")
 sim.SetRegionRectangle(
     "Si_nanopore",
     "Air",
@@ -535,121 +407,31 @@ sim.SetExcitationPlanewave(
 )
 ```
 
-Start from `Grating(...)` and use `AddGratingLayer` for a 1D binary lamellar
-grating. This maps directly to
-the C++ `GratingLayer` path instead of the general sampled 2D patterned-layer
-path:
+A 1D binary lamellar grating uses exactly the same construction. Add the groove
+material as the layer background and describe the ridge with an axis-aligned
+rectangle spanning the y period:
 
 ```python
-sim = asyrcwa.Grating(
+sim = asyrcwa.New(
     Lattice=5.5,
     Orders=(20, 0),
-    LatticeTruncation="Parallelogramic",
-)
-sim.AddGratingLayer(
+    )
+sim.SetMaterial("Air", 1.0 + 0.0j)
+sim.SetMaterial("Si", 3.48**2 + 0.0j)
+sim.AddLayer("Si_grating", 0.65, "Air")
+sim.SetRegionRectangle(
     "Si_grating",
-    Thickness=0.65,
-    RidgeMaterial="Si",
-    GrooveMaterial="Air",
-    FillFactor=3.355 / 5.5,
-    Period=5.5,
-    RidgeOffset=0.0,
-)
-```
-
-`FillFactor=0` and `FillFactor=1` are simplified internally to uniform layers.
-If `Period` or `PeriodY` is omitted, the simulation lattice period is used.
-`RidgeOffset` is the x-position of the ridge center relative to the unit-cell
-center, in microns. A nonzero value follows the modified-RCWA deformable-layer
-model by applying the translation phase directly to the grating Fourier
-coefficients, so displacement sweeps do not need a sampled geometry rebuild.
-After a layer has been added, `SetGratingLayerOffset("Si_grating", offset_um)`
-updates that center displacement.
-
-Use `AddAdaptiveTaperedGratingLayer` for a 1D grating whose ridge fill factor
-changes linearly through the layer thickness, such as a sidewall-sloped or
-trapezoidal lamellar grating. This is a practical VarRCWA-inspired path: the
-continuous taper is expanded into midpoint `GratingLayer` slices, and the slice
-count is selected from the requested maximum fill-factor change per slice. It
-does not yet implement the full high-order perturbative varRCWA scattering
-operator.
-
-```python
-sim.AddAdaptiveTaperedGratingLayer(
-    "Si_trapezoid",
-    Thickness=0.65,
-    RidgeMaterial="Si",
-    GrooveMaterial="Air",
-    TopFillFactor=0.42,
-    BottomFillFactor=0.62,
-    Period=0.7,
-    FillStepTolerance=0.02,
-    MinSlices=4,
-    MaxSlices=128,
-    RidgeOffset=0.0,
-)
-```
-
-`TopFillFactor` is sampled at the incident side of the layer, and
-`BottomFillFactor` is sampled at the substrate side. The generated internal
-layers are named `name_0`, `name_1`, and so on in top-to-bottom order.
-
-Use `AddAdaptiveProfiledGratingLayer` when the sidewall or process profile is
-not linear. `FillProfile` is a top-to-bottom sequence of
-`(z_fraction, fill_factor)` pairs. The profile must start at `z_fraction=0`,
-end at `z_fraction=1`, and be strictly increasing in between. Each interval is
-treated as linear, and intervals with larger fill-factor changes receive more
-slices before `MaxSlices` clamps the total.
-
-```python
-sim.AddAdaptiveProfiledGratingLayer(
-    "etched_profile",
-    Thickness=0.65,
-    RidgeMaterial="Si",
-    GrooveMaterial="Air",
-    FillProfile=[
-        (0.0, 0.40),
-        (0.18, 0.47),
-        (0.55, 0.61),
-        (1.0, 0.58),
-    ],
-    Period=0.7,
-    FillStepTolerance=0.015,
-    MinSlices=6,
-    MaxSlices=160,
-    RidgeOffset=0.0,
-)
-```
-
-`SetLayer(Name, Thickness, Material)` is currently an alias for `AddLayer`.
-`AddConicalFrustum` and `AddCone` are convenience stack builders: they expand a
-conical solid into many thin circular patterned layers. Each slice uses the
-analytic circle Fourier route, while the continuous z taper is represented by
-the requested number of slices.
-
-```python
-sim.AddConicalFrustum(
-    "Si_post",
-    Thickness=1.0,
-    Background="Air",
-    Material="Si",
+    "Si",
     Center=(0.0, 0.0),
-    BottomRadius=0.35,
-    TopRadius=0.15,
-    Slices=48,
-)
-
-sim.AddCone(
-    "Si_cone",
-    Thickness=1.0,
-    Background="Air",
-    Material="Si",
-    Center=(0.0, 0.0),
-    BaseRadius=0.35,
-    Slices=48,
-    ApexOnTop=True,
+    Angle=0.0,
+    Halfwidths=(0.5 * 3.355, 0.5 * 5.5),
 )
 ```
+
+The rectangle center is the former ridge offset. Tapered or profiled structures
+are expressed explicitly as multiple `AddLayer` slices, each followed by its
+own `SetRegionRectangle` or `SetRegionCircle`. This keeps one visible stack
+construction model instead of hidden structure-specific builders.
 
 ### Python Materials
 
@@ -987,7 +769,7 @@ the region. Later regions override earlier regions where they overlap.
 
 | Method | Main parameters |
 | --- | --- |
-| `SetRegionCircle` | `Center`, `Radius` |
+| `SetRegionCircle` | `Center`, `Radius`, `Rectangles=10` |
 | `SetRegionRectangle` | `Center`, `Angle`, `Halfwidths` |
 | `SetRegionPolygon` | `Center`, `Angle`, `Vertices` |
 | `SetRegionEllipse` | `Center`, `Angle`, `Radii`, `Vertices=96` |
@@ -1002,46 +784,25 @@ the region. Later regions override earlier regions where they overlap.
 Angles are in degrees. Polygon vertices are local coordinates before rotation
 and translation by `Center`.
 
-Stack-builder methods:
+`SetRegionCircle(..., Rectangles=N)` follows the RETICOLO V9 `res0` default:
+`N >= 2` equal-angle nested rectangles approximate the circle and are
+normalized so their union has exactly the circle area. Increasing `N` is the
+circle-geometry convergence control and does not change the retained basis.
 
-| Method | Main parameters |
-| --- | --- |
-| `AddAdaptiveTaperedGratingLayer` | `Thickness`, `RidgeMaterial`, `GrooveMaterial`, `TopFillFactor`, `BottomFillFactor`, `Period=None`, `PeriodY=None`, `FillStepTolerance=0.02`, `MinSlices=1`, `MaxSlices=256`, `RidgeOffset=0.0` |
-| `AddAdaptiveProfiledGratingLayer` | `Thickness`, `RidgeMaterial`, `GrooveMaterial`, `FillProfile`, `Period=None`, `PeriodY=None`, `FillStepTolerance=0.02`, `MinSlices=1`, `MaxSlices=256`, `RidgeOffset=0.0` |
-| `AddConicalFrustum` | `Thickness`, `Background`, `Material`, `Center`, `BottomRadius`, `TopRadius`, `Slices=32` |
-| `AddCone` | `Thickness`, `Background`, `Material`, `Center`, `BaseRadius`, `Slices=32`, `ApexOnTop=True` |
-
-`AddAdaptiveTaperedGratingLayer("name", ...)` creates 1D grating slices named
-`name_0`, `name_1`, and so on. `FillStepTolerance` controls the largest
-top-to-bottom fill-factor change represented by each slice before clamping to
-`MinSlices` and `MaxSlices`.
-
-`AddAdaptiveProfiledGratingLayer("name", ...)` uses the same slice naming and
-adaptive controls, but distributes slices per profile interval. It is the
-preferred entry point for SEM-derived profiles, rounded etch profiles, or any
-nonlinear taper that is still describable as a 1D binary grating at each
-`z_fraction`.
-
-`AddConicalFrustum("name", ...)` creates layers named `name_0`, `name_1`, and
-so on in top-to-bottom stack order. `TopRadius` is used at the incident side
-and `BottomRadius` at the substrate side. The radius of each slice is sampled
-at the slice mid-plane, so increasing `Slices` improves the z-direction taper
-resolution.
+Tapered and profiled structures are built explicitly as ordinary layers. For
+each z slice call `AddLayer`, then attach its rectangle, circle, or polygon with
+the corresponding `SetRegion...` method.
 
 Full-height or full-width scalar lamellar rectangles use analytic 1D Li
 factorization. A single full-height or full-width tensor rectangle also
 delegates to the corresponding x-normal or y-normal analytic tensor lamellar
-Li route. Simple circle/rectangle/polygon combinations use analytic
-Fourier indicators first, including tensor materials when the region logic is
-disjoint or nested. Genuinely 2D sampled materials use ordered Li `L2*L1`.
-For analytic tensor geometry, ordinary material convolutions retain the exact
-indicator coefficients while the composite functions between the two partial
-Fourier transforms are evaluated from the geometry sample cache. Unsupported
-compositions sample the complete material geometry with FFTW. Use
-`SetLayerSampleGrid` to control sampled composite-function accuracy.
-For tensor circles, rotated rectangles, and oblique polygon facets, increase
-the layer sample grid and harmonic orders together and verify convergence of
-both R/T/A and the requested field components.
+Li route. Genuinely 2D axis-aligned rectangle tensors use exact cell Fourier
+integrals and RETICOLO `li=1` y-then-x factorization. Circles use the same path
+after RETICOLO's area-normalized nested-rectangle construction. Rotated
+rectangles and oblique polygons use one uniform rectangle-cell geometry for
+both ordinary convolution and Li factorization; no analytic-direct/sampled-Li
+mixture remains. For these arbitrary shapes, increase the layer cell grid and
+harmonic orders together and verify convergence of R/T/A and requested fields.
 
 ### Python Spectrum API
 
@@ -1431,36 +1192,32 @@ Field structured-array fields:
 `asyrcwa.wavelength_grid(start_um, stop_um, points)` returns an evenly spaced
 NumPy array. `points` must be positive.
 
+`asyrcwa.MaterialModelTensorsBatch(Model, Wavelengths_um, Parameters=None)`
+evaluates one built-in material instance for a one-dimensional wavelength
+array. It returns `epsilon` and `mu` arrays with shape `(wavelengths, 3, 3)`
+and avoids rebuilding the model for every sample.
+
 ## 完整 Python 签名索引
 
 本节逐项列出 `asyrcwa` 当前导出的应用接口。签名来自实际编译后的 pybind11
 模块；大写参数名与绑定保持一致。`Simulation` 没有公开构造器，必须通过下列工厂
-函数创建。除特别说明外，修改材料、几何、谐波基或 Fourier 选项会使相关层缓存
-失效；求解方法不改变结构定义。
+函数创建。修改材料、几何或谐波阶数会使相关层缓存失效；RETICOLO Fourier
+策略由后端固定，不作为 Python 输入参数。
 
 ### 顶层构造与函数
 
 | 签名 | 返回值与用途 |
 | --- | --- |
-| `Multilayer()` | 创建仅含零阶通道的均匀多层结构，返回 `Simulation`。 |
-| `Grating(Lattice, Harmonics=1, Orders=None, LatticeTruncation="Circular")` | 创建一维光栅接口；周期可为标量或二元序列。 |
-| `Metasurface(Lattice, Harmonics=1, Orders=None, LatticeTruncation="Circular")` | 创建二维周期图案接口。 |
-| `New(Lattice, Harmonics=1, Orders=None, LatticeTruncation="Circular")` | 不限制结构族的兼容工厂；新代码优先使用前三个专用工厂。 |
-| `NewMultilayer()` | `Multilayer()` 的兼容别名。 |
-| `NewGrating(Lattice, Harmonics=1, Orders=None, LatticeTruncation="Circular")` | `Grating(...)` 的兼容别名。 |
-| `NewMetasurface(Lattice, Harmonics=1, Orders=None, LatticeTruncation="Circular")` | `Metasurface(...)` 的兼容别名。 |
+| `New(Lattice=1.0, Orders=None)` | 唯一仿真工厂；均匀多层、光栅和二维超表面均返回同一个 `Simulation`。`Orders` 使用 RETICOLO 矩形阶数范围。 |
 | `MaterialModelTensors(Model, Wavelength_um, Parameters=None)` | 计算内置色散模型，返回 `{"epsilon": complex[3,3], "mu": complex[3,3]}`。 |
 | `wavelength_grid(start_um, stop_um, points)` | 返回包含两端点的等间距 `float64` 一维数组。 |
 
-`Harmonics` 与 `Orders` 二选一。传入 `Orders` 时应写成 `(OrderX, OrderY)`；
-`Circular` 会按物理倒格矢半径保留完整简并壳层，`Parallelogramic` 保留矩形索引
-范围。`LatticeTruncation` 还接受 `Parallelogram` 和 `Rectangular` 别名。
+`Orders` 传入时应写成 `(OrderX, OrderY)`；后端固定使用 RETICOLO 的矩形索引范围。
 
 ### 状态、材料与激励
 
 | `Simulation` 方法 | 说明 |
 | --- | --- |
-| `GetStructureType()` | 返回 `"Multilayer"`、`"Grating"`、`"Metasurface"` 或兼容接口的 `"General"`。 |
 | `SetMaterial(Name, Epsilon, Mu=None)` | 注册或替换材料。标量为各向同性值；NumPy `3x3` 复数组为张量；`Mu` 缺省时使用材料对象中的值或单位磁导率。 |
 | `SetMaterialNK(Name, Path, WavelengthUnit="um", Extrapolation="error")` | 直接注册三列 `wavelength n k` 文本文件；文件从第一行开始就是数值数据，不需要表头。读取、校验、插值和介电常数转换均由 C++ 后端完成。 |
 | `SetMaterialModel(Name, Model, Parameters=None)` | 以可选参数字典注册内置色散材料。未知模型、未知参数键和缺失必填物理参数会抛出 `ValueError`。 |
@@ -1469,10 +1226,6 @@ NumPy array. `points` must be positive.
 | `SetWavelength(Wavelength)` | 设置单状态接口使用的正波长，单位 um。 |
 | `SetFrequency(Frequency)` | 设置归一化频率并令 `wavelength_um = 1 / Frequency`；不是 Hz 接口。 |
 | `SetExcitationPlanewave(Angles, sAmplitude=1+0j, pAmplitude=0j, Order=0)` | 设置 `(theta_deg, phi_deg)` 和 TE(s)/TM(p) 振幅；目前仅支持 `Order=0`。任意非零 s、p 会按 TE、TM、Both 或标准 LCP/RCP 对识别。 |
-| `SetStackingAlgorithm(Algorithm)` | 选择 `SMatrix`/`Redheffer` 或 `EnhancedTMatrix`/`ETM`。 |
-| `GetStackingAlgorithm()` | 返回规范名 `"SMatrix"` 或 `"EnhancedTMatrix"`。 |
-| `SetLatticeTruncation(LatticeTruncation)` | 更改周期结构截断方式并清空图案层缓存；`Multilayer` 不允许调用。 |
-| `SetHarmonics(Harmonics)` | 切换到目标谐波数模式并清空图案层缓存；值必须为正整数。 |
 | `SetHarmonicOrders(OrderX, OrderY)` | 切换到显式非负阶数模式并清空图案层缓存。 |
 
 `SetMaterial` 的常用输入如下：
@@ -1487,23 +1240,15 @@ sim.SetMaterial("magneto", epsilon_3x3, mu_3x3)
 材料名是结构中的引用键。重新注册同名材料后，依赖它的预计算图案层会按色散性和
 依赖关系失效；已经添加的层不需要重新添加。
 
-### 层与三维离散结构
+### 统一层与图案结构
 
 | `Simulation` 方法 | 说明 |
 | --- | --- |
-| `AddLayer(Name, Thickness, Material)` | 在现有有限层之后追加均匀层；厚度为正，单位 um。 |
-| `SetLayer(Name, Thickness, Material)` | `AddLayer` 的兼容别名，实际语义仍是“追加”，不会按名称替换已有层。 |
-| `AddPatternedLayer(Name, Thickness, Background)` | 追加二维图案层；仅 `Metasurface`/`General` 可用，随后用 `SetRegion...` 添加区域。 |
-| `AddGratingLayer(Name, Thickness, RidgeMaterial, GrooveMaterial, FillFactor, Period=None, PeriodY=None, RidgeOffset=0.0)` | 追加一维二元层状光栅；`FillFactor` 在 `[0,1]`，`RidgeOffset` 为 x 向周期偏移。 |
-| `AddAdaptiveTaperedGratingLayer(Name, Thickness, RidgeMaterial, GrooveMaterial, TopFillFactor, BottomFillFactor, Period=None, PeriodY=None, FillStepTolerance=0.02, MinSlices=1, MaxSlices=256, RidgeOffset=0.0)` | 将线性填充率锥度自适应展开为 `Name_0...` 层。 |
-| `AddAdaptiveProfiledGratingLayer(Name, Thickness, RidgeMaterial, GrooveMaterial, FillProfile, Period=None, PeriodY=None, FillStepTolerance=0.02, MinSlices=1, MaxSlices=256, RidgeOffset=0.0)` | 按 `[(z_fraction, fill_factor), ...]` 分段线性轮廓展开为自适应切片。 |
-| `SetLayerSampleGrid(Layer, SampleCountX, SampleCountY)` | 为一个图案层指定正整数采样网格，仅影响必须采样的 Fourier 路径。 |
-| `SetGratingLayerOffset(Layer, RidgeOffset)` | 修改指定光栅或该自适应光栅的全部生成切片偏移。 |
-| `AddConicalFrustum(Name, Thickness, Background, Material, Center, BottomRadius, TopRadius, Slices=32)` | 用圆形中点切片离散圆台；层按入射侧到衬底侧排列。 |
-| `AddCone(Name, Thickness, Background, Material, Center, BaseRadius, Slices=32, ApexOnTop=True)` | 圆锥便捷接口；`ApexOnTop` 决定尖端方向。 |
+| `AddLayer(Name, Thickness, Material)` | 追加有限层并指定背景材料；没有区域时自动走均匀层 TMM。 |
 
-层名称必须唯一到足以供诊断和区域接口定位；区域只能添加到已存在的图案层。
-同一结构内所有周期层必须使用一致的晶格周期。
+所有层都先用 `AddLayer` 创建。随后对某层调用任意 `SetRegion...`，该层就自动成为
+RCWA 图案层；不调用区域方法则保持 TMM 均匀层。光栅用跨越一个 y 周期的矩形区域
+表示。锥形或轮廓结构显式拆成多个 `AddLayer + SetRegion...` 切片。
 
 ### 二维区域
 
@@ -1512,7 +1257,7 @@ sim.SetMaterial("magneto", epsilon_3x3, mu_3x3)
 
 | `Simulation` 方法 | 说明 |
 | --- | --- |
-| `SetRegionCircle(Layer, Material, Center, Radius)` | 添加圆，`Radius > 0`。 |
+| `SetRegionCircle(Layer, Material, Center, Radius, Rectangles=10)` | 添加圆，`Radius > 0`；`Rectangles` 为 RETICOLO V9 默认等角嵌套矩形数，范围 `[2,4096]`。 |
 | `SetRegionRectangle(Layer, Material, Center, Angle, Halfwidths)` | 添加旋转矩形，`Halfwidths=(hx, hy)`。 |
 | `SetRegionPolygon(Layer, Material, Center, Angle, Vertices)` | 添加简单多边形；顶点至少 3 个，不应自相交。 |
 | `SetRegionEllipse(Layer, Material, Center, Angle, Radii, Vertices=96)` | 以正多边形近似椭圆，`Radii=(rx, ry)`。 |
@@ -1524,26 +1269,10 @@ sim.SetMaterial("magneto", epsilon_3x3, mu_3x3)
 | `SetRegionCapsule(Layer, Material, Center, Angle, Length, Radius, VerticesPerCap=32)` | 添加胶囊形多边形近似。 |
 | `SetRegionStripe(Layer, Material, Center, Angle, Width)` | 添加跨越周期单胞的条带。 |
 
-### Fourier 收敛与兼容别名
+### Fourier 收敛
 
-推荐用 `SetFourierOptions(...)` 一次性设置全部收敛选项。其余 `Use...` 和
-`SetResolution` 接口用于兼容 S4 风格调用，可能组合出与单一规范
-`Formulation` 不完全相同的低层选项状态。
-
-| `Simulation` 方法 | 说明 |
-| --- | --- |
-| `SetFourierFormulation(Formulation)` | 选择 `Default`、`PolBasisVL`、`PolBasisNV`、`PolBasisJones` 或 `Kottke`；接受 `Li`、`VL`、`NV`、`Jones`、`Subpixel` 等别名。 |
-| `SetFourierOptions(Formulation="Default", LanczosSmoothing=False, LanczosPower=1, LanczosWidth=1.0, Resolution=8)` | 原子设置 formulation、Lanczos 与离散分辨率。 |
-| `GetFourierOptions()` | 返回 `formulation`、`polarization_decomposition`、`polarization_basis`、`subpixel_smoothing`、`lanczos_smoothing`、`lanczos_power`、`lanczos_width`、`resolution`。 |
-| `UsePolarizationDecomposition(Use=True)` | 开关偏振基分解。 |
-| `UseJonesVectorBasis(Use=True)` | 选择/取消 Jones 偏振基；取消时回退 `VectorField`。 |
-| `UseNormalVectorBasis(Use=True)` | 选择/取消法向量偏振基；取消时回退 `VectorField`。 |
-| `UseSubpixelSmoothing(Use=True)` | 开关 Kottke 风格亚像素平滑。 |
-| `UseLanczosSmoothing(Use=True)` | 开关 Fourier 系数 Lanczos 平滑。 |
-| `SetLanczosSmoothing(Width, Power=1)` | 设置 Lanczos 宽度与正整数幂，但不会自动开启平滑。 |
-| `SetLanczosSmoothingWidth(Width, Power=1)` | `SetLanczosSmoothing` 的完全别名。 |
-| `SetDiscretizationResolution(Resolution)` | 设置正整数图案离散倍率。 |
-| `SetResolution(Resolution)` | `SetDiscretizationResolution` 的完全别名。 |
+Python 前端固定 RETICOLO `li=1` ordered-Li、无 Lanczos 平滑和内部几何网格策略；
+用户只需联合增加 `Orders` 与圆形 `Rectangles` 数检查收敛。
 
 ### 诊断、Fourier 块与缓存
 
@@ -1815,19 +1544,21 @@ Current material and patterning support:
   periodic tensor eigenproblem when the scalar-mu fast path is not valid.
 - Scalar 1D lamellar layers use Li inverse-rule blocks only in the interface
   normal direction.
-- `PatternedLayer2D` uses analytic Fourier blocks first, including for simple
-  scalar and anisotropic tensor patterns. Genuinely 2D tensor and sampled routes
-  build factorized blocks with ordered `L2*L1`; circular bases are projected only
-  after the ordered transform is complete. The inverse of the factorized `Qzz`
-  block is used for longitudinal-field elimination.
+- `PatternedLayer2D` constructs direct and factorized blocks from the same
+  piecewise-constant cell partition. Axis-aligned tensor rectangles are exact;
+  circles use area-normalized RETICOLO rectangles; arbitrary shapes converge
+  with the configured rectilinear grid. Ordered y-then-x factorization is
+  completed before a circular harmonic basis is projected. The inverse of the
+  factorized `Qzz` block is used for longitudinal-field elimination.
 - Full-height/full-width lamellar gratings retain the directional Li inverse
   rule and uniform multilayers retain their compact analytic propagation path.
 - TE, TM, LCP, and RCP spectra at one wavelength/angle share the same prepared
-  Li-factorized modal stack. High-contrast discontinuities should still be
-  checked by increasing `SetLayerSampleGrid` and harmonic order together.
+  Li-factorized modal stack. High-contrast arbitrary shapes should still be
+  checked by increasing the internal rectilinear cell resolution and harmonic
+  order together.
 - Sampled 2D layers require enough samples to cover the retained
   order-difference range.
-- Curved or oblique anisotropic interfaces are supported as sampled convergence
+- Curved or oblique anisotropic interfaces are supported as rectilinear convergence
   paths, not as unconditional finite-order strict equivalents. Their metadata
   reports `CurvedOrOblique` and `requires_joint_convergence=true`.
 - `PrecomputedPeriodicLayer2D` inputs must provide complete factorized epsilon

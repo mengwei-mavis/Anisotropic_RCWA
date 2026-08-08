@@ -67,15 +67,9 @@ polarizations = ("LCP", "RCP")
 
 # CST rather than RCWA was used in the paper, so no Fourier order was stated.
 # Circular (7,7) retains 149 harmonics and gives a practical full-spectrum run.
-orders = (7, 7)
-lattice_truncation = "Circular"
+orders = (5, 5)
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 
 frequency_min_ghz = 11.0
 frequency_max_ghz = 15.0
@@ -95,8 +89,8 @@ paper_cd_at_peaks = ((12.04, 0.778), (14.22, 0.690))
 # Exact simple-polygon union of L1, L2, and L3.  Fig. 1 fixes L1/L2 through
 # e, f, a, b and places the upper long edge of the +30-degree L3 bar through
 # the lower-left L2 corner.  c, d, and w close L3 to 5.743 mm; the printed
-# L3=5.7 mm is rounded.  A single concave polygon keeps analytic Fourier
-# coefficients instead of using a sampled overlap fallback.
+# L3=5.7 mm is rounded. A single concave polygon is converted to one common
+# rectilinear cell geometry for both direct and ordered-Li blocks.
 resonator_vertices_um = (
     (-4_150.000000, +4_750.000000),
     (+1_250.000000, +4_750.000000),
@@ -119,7 +113,7 @@ plot_path = (
 )
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -133,14 +127,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterial("FR4", fr4_epsilon)

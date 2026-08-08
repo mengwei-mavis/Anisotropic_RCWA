@@ -75,13 +75,7 @@ al_parameters = {
 # The paper uses COMSOL and does not report its spatial/Fourier resolution.
 # This centered 1D setting retains 81 analytic lamellar harmonics.
 orders = (40, 0)
-lattice_truncation = "Parallelogramic"
 workers = 14
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 frequency_min_thz = 18.90
@@ -102,7 +96,7 @@ paper_peak_level = 0.98
 plot_path = project_root / "images" / "tang_2023_sic_inas_fig3.png"
 figure_size = (8.0, 5.2)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -125,14 +119,6 @@ def build_simulation(rcwa: object, magnetic_field_t: float) -> object:
     sim = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("SiC", "PhononPolariton", sic_parameters)
@@ -141,13 +127,13 @@ def build_simulation(rcwa: object, magnetic_field_t: float) -> object:
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Al")
 
-    sim.AddGratingLayer(
+    sim.AddLayer("SiC_grating", grating_height_um, "Air")
+    sim.SetRegionRectangle(
         "SiC_grating",
-        Thickness=grating_height_um,
-        RidgeMaterial="SiC",
-        GrooveMaterial="Air",
-        FillFactor=ridge_width_um / period_um,
-        Period=period_um,
+        "SiC",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
     for index in range(bilayer_count):
         sim.AddLayer(f"SiC_film_{index + 1}", sic_film_height_um, "SiC")

@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "rcwa/material.hpp"
@@ -148,7 +150,7 @@ struct TensorFourierMatrices {
     // this one Maxwell operator; incident polarization never selects a second
     // material factorization. Uniform media use uniform blocks, x/y-lamellar
     // gratings use the matching normal, and coordinate-aligned sampled 2D
-    // media use the ordered L2*L1 factorization on a complete rectangular
+    // media use RETICOLO li=1 y-then-x factorization on a complete rectangular
     // harmonic envelope before projection. Normal-vector and subpixel methods
     // for curved or oblique interfaces are separate convergence formulations.
     std::array<std::array<Matrix, 3>, 3> liEpsQ{};
@@ -172,6 +174,9 @@ struct TensorFourierMatrices {
         FourierFormulation formulation{FourierFormulation::Default};
         bool lanczosSmoothingApplied{false};
         int formulationResolution{};
+        // Exact-content fingerprint for modal cache keys. It is generated
+        // when tensor metadata is annotated and excludes layer thickness.
+        std::uint64_t fingerprint{};
     };
     Metadata metadata{};
 };
@@ -261,45 +266,48 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
     const HarmonicBasis& basis
 );
 
-TensorFourierMatrices tensorFourierMatricesFromIndexedSamples2d(
-    const std::vector<Tensor3>& epsByMaterial,
-    const std::vector<Tensor3>& muByMaterial,
-    const std::vector<std::size_t>& sampleMaterialIndices,
-    const std::vector<std::vector<Complex>>& materialIndicatorCoeffs,
-    int sampleCountX,
-    int sampleCountY,
-    int coeffCountX,
-    int coeffCountY,
-    const HarmonicBasis& basis
-);
-
-Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, int N);
-Matrix makeKyMatrix(Real ky0Normalized, int N);
-
-DiagonalOperator makeKxOperator(Real kx0Normalized, Real gxNormalized, int N);
-DiagonalOperator makeKyOperator(Real ky0Normalized, int N);
-
-Matrix makeKxMatrix2d(Real kx0Normalized, Real gxNormalized, int Nx, int Ny);
-Matrix makeKyMatrix2d(Real ky0Normalized, Real gyNormalized, int Nx, int Ny);
-DiagonalOperator makeKxOperator2d(
+[[nodiscard]] std::pair<DiagonalOperator, DiagonalOperator>
+makeTransverseWavevectorOperators(
     Real kx0Normalized,
-    Real gxNormalized,
-    int Nx,
-    int Ny);
-DiagonalOperator makeKyOperator2d(
     Real ky0Normalized,
-    Real gyNormalized,
-    int Nx,
-    int Ny);
-Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, const HarmonicBasis& basis);
-Matrix makeKyMatrix(Real ky0Normalized, Real gyNormalized, const HarmonicBasis& basis);
-DiagonalOperator makeKxOperator(
-    Real kx0Normalized,
     Real gxNormalized,
-    const HarmonicBasis& basis);
-DiagonalOperator makeKyOperator(
-    Real ky0Normalized,
     Real gyNormalized,
     const HarmonicBasis& basis);
+
+namespace detail {
+
+inline void assignIsotropicTensorBlocks(
+    std::array<std::array<Matrix, 3>, 3>& blocks,
+    const Matrix& scalar) {
+    const Matrix zero(scalar.rows(), scalar.cols());
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            blocks[row][column] = row == column ? scalar : zero;
+        }
+    }
+}
+
+inline bool matrixIsScalarIdentity(const Matrix& matrix,
+                                   Real tolerance,
+                                   Complex* value = nullptr) {
+    if (matrix.empty() || matrix.rows() != matrix.cols()) {
+        return false;
+    }
+    const Complex diagonal = matrix(0, 0);
+    for (std::size_t row = 0; row < matrix.rows(); ++row) {
+        for (std::size_t column = 0; column < matrix.cols(); ++column) {
+            const Complex expected = row == column ? diagonal : Complex{};
+            if (std::abs(matrix(row, column) - expected) > tolerance) {
+                return false;
+            }
+        }
+    }
+    if (value != nullptr) {
+        *value = diagonal;
+    }
+    return true;
+}
+
+} // namespace detail
 
 } // namespace rcwa

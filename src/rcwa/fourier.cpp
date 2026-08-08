@@ -469,82 +469,29 @@ bool complexDependencyClose(Complex a, Complex b) {
     return std::abs(a - b) <= Real{1e-12} * scale;
 }
 
-bool scalarSamplesDependOnlyOnX(const std::vector<Complex>& samples,
-                                     int sampleCountX,
-                                     int sampleCountY) {
-    for (int y = 1; y < sampleCountY; ++y) {
+enum class SampleDependenceAxis { X, Y };
+
+template <typename Sample, typename Equal>
+bool samplesDependOnlyAlong(const std::vector<Sample>& samples,
+                            int sampleCountX,
+                            int sampleCountY,
+                            SampleDependenceAxis axis,
+                            Equal&& equal) {
+    for (int y = 0; y < sampleCountY; ++y) {
         for (int x = 0; x < sampleCountX; ++x) {
-            const auto idx = static_cast<std::size_t>(y) *
+            const std::size_t index = static_cast<std::size_t>(y) *
                 static_cast<std::size_t>(sampleCountX) +
                 static_cast<std::size_t>(x);
-            if (!complexDependencyClose(samples[idx], samples[static_cast<std::size_t>(x)])) {
+            const std::size_t reference = axis == SampleDependenceAxis::X
+                ? static_cast<std::size_t>(x)
+                : static_cast<std::size_t>(y) *
+                    static_cast<std::size_t>(sampleCountX);
+            if (!equal(samples[index], samples[reference])) {
                 return false;
             }
         }
     }
     return true;
-}
-
-bool scalarSamplesDependOnlyOnY(const std::vector<Complex>& samples,
-                                     int sampleCountX,
-                                     int sampleCountY) {
-    for (int y = 0; y < sampleCountY; ++y) {
-        const auto row0 = static_cast<std::size_t>(y) *
-            static_cast<std::size_t>(sampleCountX);
-        for (int x = 1; x < sampleCountX; ++x) {
-            if (!complexDependencyClose(samples[row0 + static_cast<std::size_t>(x)],
-                                          samples[row0])) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-bool tensorSamplesDependOnlyOnX(const std::vector<Tensor3>& samples,
-                                     int sampleCountX,
-                                     int sampleCountY) {
-    for (int y = 1; y < sampleCountY; ++y) {
-        for (int x = 0; x < sampleCountX; ++x) {
-            const auto idx = static_cast<std::size_t>(y) *
-                static_cast<std::size_t>(sampleCountX) +
-                static_cast<std::size_t>(x);
-            if (samples[idx].v != samples[static_cast<std::size_t>(x)].v) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-bool tensorSamplesDependOnlyOnY(const std::vector<Tensor3>& samples,
-                                     int sampleCountX,
-                                     int sampleCountY) {
-    for (int y = 0; y < sampleCountY; ++y) {
-        const auto row0 = static_cast<std::size_t>(y) *
-            static_cast<std::size_t>(sampleCountX);
-        for (int x = 1; x < sampleCountX; ++x) {
-            if (samples[row0 + static_cast<std::size_t>(x)].v != samples[row0].v) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-void fillIsotropicTensorBlocks(std::array<std::array<Matrix, 3>, 3>& blocks,
-                                  const Matrix& scalar,
-                                  std::size_t n) {
-    const Matrix zero(n, n);
-    blocks[0][0] = scalar;
-    blocks[0][1] = zero;
-    blocks[0][2] = zero;
-    blocks[1][0] = zero;
-    blocks[1][1] = scalar;
-    blocks[1][2] = zero;
-    blocks[2][0] = zero;
-    blocks[2][1] = zero;
-    blocks[2][2] = scalar;
 }
 
 std::vector<Complex> reciprocalSamples(const std::vector<Complex>& samples,
@@ -556,92 +503,6 @@ std::vector<Complex> reciprocalSamples(const std::vector<Complex>& samples,
             throw std::runtime_error(std::string(context) + " contains a singular scalar value");
         }
         out.push_back(Complex{1.0, 0.0} / value);
-    }
-    return out;
-}
-
-class IndexedSampleCoeffBuilder {
-public:
-    IndexedSampleCoeffBuilder(const std::vector<std::size_t>& sampleMaterialIndices,
-                              const std::vector<std::vector<Complex>>& materialIndicatorCoeffs)
-        : mSampleMaterialIndices(sampleMaterialIndices),
-          mMaterialIndicatorCoeffs(materialIndicatorCoeffs) {
-        if (mMaterialIndicatorCoeffs.empty()) {
-            throw std::invalid_argument("indexed 2D samples require material indicator coefficients");
-        }
-        mCoeffCount = mMaterialIndicatorCoeffs.front().size();
-        for (const auto& coeffs : mMaterialIndicatorCoeffs) {
-            if (coeffs.size() != mCoeffCount) {
-                throw std::invalid_argument(
-                    "indexed 2D material indicators must share one coefficient grid");
-            }
-        }
-        for (const std::size_t slot : mSampleMaterialIndices) {
-            if (slot >= mMaterialIndicatorCoeffs.size()) {
-                throw std::invalid_argument("indexed 2D sample material index is out of range");
-            }
-        }
-    }
-
-    [[nodiscard]] std::vector<Complex> operator()(const std::vector<Complex>& samples) const {
-        const auto values = slotValues(samples);
-        std::vector<Complex> coeffs(mCoeffCount);
-        for (std::size_t slot = 0; slot < mMaterialIndicatorCoeffs.size(); ++slot) {
-            if (values.seen[slot] == 0 || values.values[slot] == Complex{}) {
-                continue;
-            }
-            const auto& indicator = mMaterialIndicatorCoeffs[slot];
-            const Complex value = values.values[slot];
-            for (std::size_t i = 0; i < mCoeffCount; ++i) {
-                coeffs[i] += value * indicator[i];
-            }
-        }
-        return coeffs;
-    }
-
-private:
-    struct SlotValues {
-        std::vector<Complex> values;
-        std::vector<unsigned char> seen;
-    };
-
-    [[nodiscard]] SlotValues slotValues(const std::vector<Complex>& samples) const {
-        if (samples.size() != mSampleMaterialIndices.size()) {
-            throw std::invalid_argument("indexed 2D coefficient samples have wrong size");
-        }
-        SlotValues out{
-            std::vector<Complex>(mMaterialIndicatorCoeffs.size()),
-            std::vector<unsigned char>(mMaterialIndicatorCoeffs.size(), 0)};
-        for (std::size_t i = 0; i < samples.size(); ++i) {
-            const std::size_t slot = mSampleMaterialIndices[i];
-            if (out.seen[slot] == 0) {
-                out.values[slot] = samples[i];
-                out.seen[slot] = 1;
-            } else if (!complexDependencyClose(out.values[slot], samples[i])) {
-                throw std::invalid_argument(
-                    "indexed 2D sample values must be constant inside each material slot");
-            }
-        }
-        return out;
-    }
-
-    const std::vector<std::size_t>& mSampleMaterialIndices;
-    const std::vector<std::vector<Complex>>& mMaterialIndicatorCoeffs;
-    std::size_t mCoeffCount{};
-};
-
-std::vector<Tensor3> expandIndexedTensors(const std::vector<Tensor3>& tensorsByMaterial,
-                                            const std::vector<std::size_t>& indices) {
-    if (tensorsByMaterial.empty()) {
-        throw std::invalid_argument("indexed 2D tensor material table must not be empty");
-    }
-    std::vector<Tensor3> out;
-    out.reserve(indices.size());
-    for (const std::size_t slot : indices) {
-        if (slot >= tensorsByMaterial.size()) {
-            throw std::invalid_argument("indexed 2D tensor sample index is out of range");
-        }
-        out.push_back(tensorsByMaterial[slot]);
     }
     return out;
 }
@@ -674,18 +535,29 @@ void fillSampledMaterialFactorization(
     std::vector<Complex> scalarSamples;
     if (allScalarTensors(samples, &scalarSamples)) {
         const Matrix materialConv = convFromSamples(scalarSamples);
-        fillIsotropicTensorBlocks(direct, materialConv, retainedSize);
-        const bool dependsOnlyOnX =
-            scalarSamplesDependOnlyOnX(scalarSamples, sampleCountX, sampleCountY);
-        const bool dependsOnlyOnY =
-            scalarSamplesDependOnlyOnY(scalarSamples, sampleCountX, sampleCountY);
+        detail::assignIsotropicTensorBlocks(direct, materialConv);
+        const auto scalarEqual = [](Complex left, Complex right) {
+            return complexDependencyClose(left, right);
+        };
+        const bool dependsOnlyOnX = samplesDependOnlyAlong(
+            scalarSamples,
+            sampleCountX,
+            sampleCountY,
+            SampleDependenceAxis::X,
+            scalarEqual);
+        const bool dependsOnlyOnY = samplesDependOnlyAlong(
+            scalarSamples,
+            sampleCountX,
+            sampleCountY,
+            SampleDependenceAxis::Y,
+            scalarEqual);
         const bool xOnly = factorizeX && dependsOnlyOnX && !dependsOnlyOnY;
         const bool yOnly = factorizeY && dependsOnlyOnY && !dependsOnlyOnX;
         if (!xOnly && !yOnly && factorizeX && factorizeY) {
             storeLiFactorization(
                 q,
                 zzInverse,
-                detail::liFactorizeTensor2dOrdered(
+                detail::liFactorizeTensor2dReticolo(
                     samples,
                     sampleCountX,
                     sampleCountY,
@@ -725,10 +597,21 @@ void fillSampledMaterialFactorization(
     detail::LiConvolutionBuilder tensorConv = [&](const detail::LiTensorFunction& fn) {
         return convFromSamples(tensorFunctionSamples(samples, fn));
     };
-    const bool dependsOnlyOnX =
-        tensorSamplesDependOnlyOnX(samples, sampleCountX, sampleCountY);
-    const bool dependsOnlyOnY =
-        tensorSamplesDependOnlyOnY(samples, sampleCountX, sampleCountY);
+    const auto tensorEqual = [](const Tensor3& left, const Tensor3& right) {
+        return left.v == right.v;
+    };
+    const bool dependsOnlyOnX = samplesDependOnlyAlong(
+        samples,
+        sampleCountX,
+        sampleCountY,
+        SampleDependenceAxis::X,
+        tensorEqual);
+    const bool dependsOnlyOnY = samplesDependOnlyAlong(
+        samples,
+        sampleCountX,
+        sampleCountY,
+        SampleDependenceAxis::Y,
+        tensorEqual);
     const bool xOnly = factorizeX && dependsOnlyOnX && !dependsOnlyOnY;
     const bool yOnly = factorizeY && dependsOnlyOnY && !dependsOnlyOnX;
     if (xOnly || yOnly) {
@@ -745,7 +628,7 @@ void fillSampledMaterialFactorization(
         storeLiFactorization(
             q,
             zzInverse,
-            detail::liFactorizeTensor2dOrdered(
+            detail::liFactorizeTensor2dReticolo(
                 samples,
                 sampleCountX,
                 sampleCountY,
@@ -1326,6 +1209,54 @@ FourierFormulation effectiveFourierFormulation(
     return FourierFormulation::Default;
 }
 
+namespace {
+
+struct LanczosScale {
+    Real bx{};
+    Real by{};
+    Real denominator{};
+};
+
+LanczosScale makeLanczosScale(const HarmonicBasis& basis,
+                              Real periodXUm,
+                              Real periodYUm,
+                              Real lanczosWidth) {
+    if (!(periodXUm > Real{0.0}) || !(periodYUm > Real{0.0}) ||
+        !std::isfinite(periodXUm) || !std::isfinite(periodYUm)) {
+        throw std::invalid_argument("Lanczos smoothing periods must be positive and finite");
+    }
+    const Real bx = Real{1.0} / periodXUm;
+    const Real by = Real{1.0} / periodYUm;
+    Real maximumRadius{};
+    for (const HarmonicIndex order : basis.orders) {
+        maximumRadius = std::max(
+            maximumRadius,
+            std::hypot(static_cast<Real>(order.m) * bx,
+                       static_cast<Real>(order.n) * by));
+    }
+    const Real primitive = std::min(bx, by);
+    const Real smoothingOrder =
+        (maximumRadius + primitive) * lanczosWidth;
+    return {bx, by, Real{2.0} * smoothingOrder + primitive};
+}
+
+Real lanczosFactorFromRadius(Real radius,
+                             Real denominator,
+                             int lanczosPower) {
+    const Real argument = twoPi * radius / denominator;
+    Real jinc = Real{1.0};
+    if (std::abs(argument) >= Real{1e-6}) {
+        jinc = Real{2.0} * std::cyl_bessel_j(Real{1.0}, argument) / argument;
+    } else {
+        const Real argument2 = argument * argument;
+        jinc = Real{1.0} - argument2 / Real{8.0} +
+            argument2 * argument2 / Real{192.0};
+    }
+    return std::pow(jinc, lanczosPower);
+}
+
+} // namespace
+
 void validateFourierConvergenceOptions(const FourierConvergenceOptions& options) {
     if (options.resolution < 2 || options.resolution > 4096) {
         throw std::invalid_argument("Fourier formulation resolution must be in [2, 4096]");
@@ -1350,38 +1281,18 @@ Real lanczosSmoothingFactor(const HarmonicBasis& basis,
         (deltaOrderX == 0 && deltaOrderY == 0)) {
         return Real{1.0};
     }
-    if (!(periodXUm > Real{0.0}) || !(periodYUm > Real{0.0}) ||
-        !std::isfinite(periodXUm) || !std::isfinite(periodYUm)) {
-        throw std::invalid_argument("Lanczos smoothing periods must be positive and finite");
-    }
-
-    const Real bx = Real{1.0} / periodXUm;
-    const Real by = Real{1.0} / periodYUm;
-    Real maximumRadius{};
-    for (const HarmonicIndex order : basis.orders) {
-        maximumRadius = std::max(
-            maximumRadius,
-            std::hypot(static_cast<Real>(order.m) * bx,
-                       static_cast<Real>(order.n) * by));
-    }
-    const Real primitive = std::min(bx, by);
-    const Real smoothingOrder =
-        (maximumRadius + primitive) * options.lanczosWidth;
-    const Real denominator = Real{2.0} * smoothingOrder + primitive;
+    const LanczosScale scale = makeLanczosScale(
+        basis,
+        periodXUm,
+        periodYUm,
+        options.lanczosWidth);
     const Real radius = std::hypot(
-        static_cast<Real>(deltaOrderX) * bx,
-        static_cast<Real>(deltaOrderY) * by);
-    const Real x = radius / denominator;
-    const Real argument = twoPi * x;
-    Real jinc = Real{1.0};
-    if (std::abs(argument) >= Real{1e-6}) {
-        jinc = Real{2.0} * std::cyl_bessel_j(Real{1.0}, argument) / argument;
-    } else {
-        const Real argument2 = argument * argument;
-        jinc = Real{1.0} - argument2 / Real{8.0} +
-            argument2 * argument2 / Real{192.0};
-    }
-    return std::pow(jinc, options.lanczosPower);
+        static_cast<Real>(deltaOrderX) * scale.bx,
+        static_cast<Real>(deltaOrderY) * scale.by);
+    return lanczosFactorFromRadius(
+        radius,
+        scale.denominator,
+        options.lanczosPower);
 }
 
 void applyLanczosSmoothing(Matrix& convolution,
@@ -1397,12 +1308,45 @@ void applyLanczosSmoothing(Matrix& convolution,
         throw std::invalid_argument(
             "Lanczos smoothing convolution size must match the harmonic basis");
     }
+    validateFourierConvergenceOptions(options);
+    const LanczosScale scale = makeLanczosScale(
+        basis,
+        periodXUm,
+        periodYUm,
+        options.lanczosWidth);
+
+    const int maximumDeltaX = 2 * basis.orderX;
+    const int maximumDeltaY = 2 * basis.orderY;
+    const std::size_t deltaCountX = static_cast<std::size_t>(
+        2 * maximumDeltaX + 1);
+    const std::size_t deltaCountY = static_cast<std::size_t>(
+        2 * maximumDeltaY + 1);
+    std::vector<Real> factors(checkedProduct(
+        deltaCountX,
+        deltaCountY,
+        "Lanczos smoothing kernel"));
+    for (int dn = -maximumDeltaY; dn <= maximumDeltaY; ++dn) {
+        for (int dm = -maximumDeltaX; dm <= maximumDeltaX; ++dm) {
+            const Real radius = std::hypot(
+                static_cast<Real>(dm) * scale.bx,
+                static_cast<Real>(dn) * scale.by);
+            const std::size_t factorIndex =
+                static_cast<std::size_t>(dn + maximumDeltaY) * deltaCountX +
+                static_cast<std::size_t>(dm + maximumDeltaX);
+            factors[factorIndex] = lanczosFactorFromRadius(
+                radius,
+                scale.denominator,
+                options.lanczosPower);
+        }
+    }
     for (std::size_t row = 0; row < basis.size(); ++row) {
         for (std::size_t col = 0; col < basis.size(); ++col) {
             const int dm = basis.orders[row].m - basis.orders[col].m;
             const int dn = basis.orders[row].n - basis.orders[col].n;
-            convolution(row, col) *= lanczosSmoothingFactor(
-                basis, dm, dn, periodXUm, periodYUm, options);
+            const std::size_t factorIndex =
+                static_cast<std::size_t>(dn + maximumDeltaY) * deltaCountX +
+                static_cast<std::size_t>(dm + maximumDeltaX);
+            convolution(row, col) *= factors[factorIndex];
         }
     }
 }
@@ -2177,147 +2121,27 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
         });
 }
 
-TensorFourierMatrices tensorFourierMatricesFromIndexedSamples2d(
-    const std::vector<Tensor3>& epsByMaterial,
-    const std::vector<Tensor3>& muByMaterial,
-    const std::vector<std::size_t>& sampleMaterialIndices,
-    const std::vector<std::vector<Complex>>& materialIndicatorCoeffs,
-    int sampleCountX,
-    int sampleCountY,
-    int coeffCountX,
-    int coeffCountY,
-    const HarmonicBasis& basis) {
-    const auto expected = checkedGridSize(sampleCountX, sampleCountY, "indexed 2D tensor");
-    if (sampleMaterialIndices.size() != expected) {
-        throw std::invalid_argument(
-            "indexed 2D material index size must equal sample_count_x * sample_count_y");
-    }
-    if (epsByMaterial.size() != materialIndicatorCoeffs.size() ||
-        muByMaterial.size() != materialIndicatorCoeffs.size()) {
-        throw std::invalid_argument(
-            "indexed 2D material tensor tables must match the indicator slot count");
-    }
-    const auto coeffTotal = checkedGridSize(coeffCountX, coeffCountY, "indexed 2D Fourier");
-    for (const auto& coeffs : materialIndicatorCoeffs) {
-        if (coeffs.size() != coeffTotal) {
-            throw std::invalid_argument(
-                "indexed 2D material indicators must match the coefficient grid");
-        }
-    }
-
-    IndexedSampleCoeffBuilder coeffBuilder(
-        sampleMaterialIndices,
-        materialIndicatorCoeffs);
-    return tensorFourierMatricesFromSamples2dImpl(
-        expandIndexedTensors(epsByMaterial, sampleMaterialIndices),
-        expandIndexedTensors(muByMaterial, sampleMaterialIndices),
-        sampleCountX,
-        sampleCountY,
-        basis.size(),
-        basis,
-        basis.orderX > 0,
-        basis.orderY > 0,
-        [&](const std::vector<Complex>& samples) {
-            return convMatrix2d(
-                coeffBuilder(samples),
-                coeffCountX,
-                coeffCountY,
-                basis);
-        });
-}
-
-DiagonalOperator makeKxOperator(Real kx0Normalized, Real gxNormalized, int N) {
-    const int M = halfOrder(N);
-    std::vector<Complex> d(static_cast<std::size_t>(N));
-    for (int i = 0; i < N; ++i) {
-        const int m = i - M;
-        d[static_cast<std::size_t>(i)] = Complex{kx0Normalized + m * gxNormalized, 0.0};
-    }
-    return DiagonalOperator(std::move(d));
-}
-
-DiagonalOperator makeKyOperator(Real ky0Normalized, int N) {
-    halfOrder(N);
-    std::vector<Complex> d(static_cast<std::size_t>(N), Complex{ky0Normalized, 0.0});
-    return DiagonalOperator(std::move(d));
-}
-
-DiagonalOperator makeKxOperator2d(
+std::pair<DiagonalOperator, DiagonalOperator>
+makeTransverseWavevectorOperators(
     Real kx0Normalized,
-    Real gxNormalized,
-    int Nx,
-    int Ny) {
-    const auto indices = harmonicIndices2d(Nx, Ny);
-    std::vector<Complex> d(indices.size());
-    for (std::size_t i = 0; i < indices.size(); ++i) {
-        d[i] = Complex{kx0Normalized + indices[i].m * gxNormalized, 0.0};
-    }
-    return DiagonalOperator(std::move(d));
-}
-
-DiagonalOperator makeKyOperator2d(
     Real ky0Normalized,
-    Real gyNormalized,
-    int Nx,
-    int Ny) {
-    const auto indices = harmonicIndices2d(Nx, Ny);
-    std::vector<Complex> d(indices.size());
-    for (std::size_t i = 0; i < indices.size(); ++i) {
-        d[i] = Complex{ky0Normalized + indices[i].n * gyNormalized, 0.0};
-    }
-    return DiagonalOperator(std::move(d));
-}
-
-DiagonalOperator makeKxOperator(
-    Real kx0Normalized,
     Real gxNormalized,
+    Real gyNormalized,
     const HarmonicBasis& basis) {
-    std::vector<Complex> d(basis.orders.size());
+    std::vector<Complex> kx(basis.orders.size());
+    std::vector<Complex> ky(basis.orders.size());
     for (std::size_t i = 0; i < basis.orders.size(); ++i) {
-        d[i] = Complex{kx0Normalized + basis.orders[i].m * gxNormalized, 0.0};
+        kx[i] = Complex{
+            kx0Normalized + basis.orders[i].m * gxNormalized,
+            0.0};
+        ky[i] = Complex{
+            ky0Normalized + basis.orders[i].n * gyNormalized,
+            0.0};
     }
-    return DiagonalOperator(std::move(d));
-}
-
-DiagonalOperator makeKyOperator(
-    Real ky0Normalized,
-    Real gyNormalized,
-    const HarmonicBasis& basis) {
-    std::vector<Complex> d(basis.orders.size());
-    for (std::size_t i = 0; i < basis.orders.size(); ++i) {
-        d[i] = Complex{ky0Normalized + basis.orders[i].n * gyNormalized, 0.0};
-    }
-    return DiagonalOperator(std::move(d));
-}
-
-Matrix makeKxMatrix(Real kx0Normalized, Real gxNormalized, int N) {
-    return makeKxOperator(kx0Normalized, gxNormalized, N).toDense();
-}
-
-Matrix makeKyMatrix(Real ky0Normalized, int N) {
-    return makeKyOperator(ky0Normalized, N).toDense();
-}
-
-Matrix makeKxMatrix2d(Real kx0Normalized, Real gxNormalized, int Nx, int Ny) {
-    return makeKxOperator2d(kx0Normalized, gxNormalized, Nx, Ny).toDense();
-}
-
-Matrix makeKyMatrix2d(Real ky0Normalized, Real gyNormalized, int Nx, int Ny) {
-    return makeKyOperator2d(ky0Normalized, gyNormalized, Nx, Ny).toDense();
-}
-
-Matrix makeKxMatrix(
-    Real kx0Normalized,
-    Real gxNormalized,
-    const HarmonicBasis& basis) {
-    return makeKxOperator(kx0Normalized, gxNormalized, basis).toDense();
-}
-
-Matrix makeKyMatrix(
-    Real ky0Normalized,
-    Real gyNormalized,
-    const HarmonicBasis& basis) {
-    return makeKyOperator(ky0Normalized, gyNormalized, basis).toDense();
+    return {
+        DiagonalOperator(std::move(kx)),
+        DiagonalOperator(std::move(ky)),
+    };
 }
 
 } // namespace rcwa

@@ -1,8 +1,8 @@
 """Reproduce Fang et al., ICHMT 148 (2023) 107031, Fig. 2(a,b).
 
-The circular-hole layer uses analytic circle Fourier coefficients, and the
-directional absorptivity, emissivity, and nonreciprocity are computed by the
-local RCWA backend.
+The circular-hole layer uses RETICOLO's area-normalized rectangle geometry,
+and the directional absorptivity, emissivity, and nonreciprocity are computed
+by the local RCWA backend.
 """
 
 from __future__ import annotations
@@ -51,14 +51,8 @@ angles_deg = (+theta_deg, -theta_deg)
 # resolves the genuinely 2D circular-hole interface; a (7, 7)/(9, 9)/(11, 11)
 # check moves each peak by less than 1 nm between the final two settings.
 orders = (5, 5)
-lattice_truncation = "Circular"
-workers = 20
+workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 15.10
@@ -108,14 +102,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
@@ -124,8 +110,8 @@ def build_simulation(rcwa: object) -> object:
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Si")
 
-    # The exact circle indicator feeds the analytic 2D Fourier route; the
-    # patterned permittivity is not sampled on a real-space grid.
+    # RETICOLO's nested rectangles feed both direct and ordered-Li blocks;
+    # the two operators do not mix different circle geometries.
     sim.AddLayer("Si_circular_nanopores", si_nanopore_height_um, "Si")
     sim.SetRegionCircle(
         "Si_circular_nanopores",

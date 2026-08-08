@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 
 #include "rcwa/scalar_stack.hpp"
@@ -128,14 +129,16 @@ public:
                              const std::vector<Real>& wavelengthsUm,
                              std::size_t groupedAxisSize,
                              std::size_t jobCount,
-                             bool hasDispersiveMaterials)
+                             bool hasDispersiveMaterials,
+                             bool hasAnglePairs)
         : mBuilder(builder),
           mWavelengthsUm(wavelengthsUm),
           mGroupedAxisSize(groupedAxisSize),
           mJobCount(jobCount),
           mHasPeriodicLayers(builder.hasPeriodicLayers()),
           mHasDynamicPeriodicLayers(builder.hasDynamicPeriodicLayers()),
-          mHasDispersiveMaterials(hasDispersiveMaterials) {}
+          mHasDispersiveMaterials(hasDispersiveMaterials),
+          mHasAnglePairs(hasAnglePairs) {}
 
     [[nodiscard]] PeriodicTensorCache makeStaticCache() const {
         if (!mHasPeriodicLayers || mWavelengthsUm.empty()) {
@@ -146,7 +149,8 @@ public:
 
     [[nodiscard]] bool shouldGroupByWavelength() const {
         return mGroupedAxisSize > 1 &&
-               (mHasDynamicPeriodicLayers || mHasDispersiveMaterials);
+               (mHasDynamicPeriodicLayers || mHasDispersiveMaterials ||
+                (mHasPeriodicLayers && mHasAnglePairs));
     }
 
     [[nodiscard]] bool shouldPrefetchCaches(int workers) const {
@@ -177,6 +181,7 @@ private:
     bool mHasPeriodicLayers{};
     bool mHasDynamicPeriodicLayers{};
     bool mHasDispersiveMaterials{};
+    bool mHasAnglePairs{};
 };
 
 [[nodiscard]] const PeriodicTensorCache* cachePtrOrNull(
@@ -210,17 +215,10 @@ void runCachedJobs(const Plan& plan,
                         staticCache);
                 });
 
-                const std::size_t tileJobCount = checkedProduct(
-                    groupedAxisSize,
-                    tileCount,
-                    "spectrum cache tile job");
-                runIndexedJobs(tileJobCount, workers, [&](std::size_t tileJobIndex) {
-                    const std::size_t groupedIndex = tileJobIndex / tileCount;
-                    const std::size_t tileIndex = tileJobIndex % tileCount;
-                    const std::size_t wavelengthIndex = tileBegin + tileIndex;
-                    const std::size_t jobIndex =
-                        groupedIndex * plan.wavelengthCount() + wavelengthIndex;
-                    plan.solveFlat(jobIndex, cachePtrOrNull(caches[tileIndex]));
+                runIndexedJobs(tileCount, workers, [&](std::size_t tileIndex) {
+                    plan.solveWavelengthGroup(
+                        tileBegin + tileIndex,
+                        cachePtrOrNull(caches[tileIndex]));
                 });
             }
             return;
@@ -254,7 +252,8 @@ template <typename Plan>
         plan.wavelengths(),
         plan.groupedAxisSize(),
         plan.jobCount(),
-        plan.hasDispersiveMaterials());
+        plan.hasDispersiveMaterials(),
+        plan.hasAnglePairs());
     const PeriodicTensorCache staticCache = scheduler.makeStaticCache();
     runCachedJobs(plan, workers, scheduler, cachePtrOrNull(staticCache));
     return out;
@@ -270,8 +269,170 @@ template <typename Items, typename Predicate>
     return items.size();
 }
 
+struct AngleSolveGroup {
+    std::size_t primaryIndex{};
+    std::optional<std::size_t> mirrorIndex;
+};
+
+[[nodiscard]] std::vector<AngleSolveGroup> makeAngleSolveGroups(
+    const std::vector<Real>& angles) {
+    std::vector<AngleSolveGroup> groups;
+    groups.reserve(angles.size());
+    std::unordered_map<Real, std::vector<std::size_t>> unmatchedGroups;
+    unmatchedGroups.reserve(angles.size());
+    for (std::size_t index = 0; index < angles.size(); ++index) {
+        const Real angle = angles[index];
+        if (angle != Real{0.0}) {
+            auto mirrorIt = unmatchedGroups.find(-angle);
+            if (mirrorIt != unmatchedGroups.end() && !mirrorIt->second.empty()) {
+                groups[mirrorIt->second.back()].mirrorIndex = index;
+                mirrorIt->second.pop_back();
+                continue;
+            }
+        }
+        groups.push_back({index, std::nullopt});
+        if (angle != Real{0.0}) {
+            unmatchedGroups[angle].push_back(groups.size() - 1);
+        }
+    }
+    return groups;
+}
+
+[[nodiscard]] bool hasAnglePairs(
+    const std::vector<AngleSolveGroup>& groups) noexcept {
+    for (const AngleSolveGroup& group : groups) {
+        if (group.mirrorIndex) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <typename ThetaAt, typename TryScalar, typename ConsumePrepared>
+void executeAngleSolveGroup(
+    const AngleSolveGroup& group,
+    Real wavelengthUm,
+    Real phiDeg,
+    const SolverState& state,
+    const StackBuilder& builder,
+    const PeriodicTensorCache* periodicCache,
+    ThetaAt&& thetaAt,
+    TryScalar&& tryScalar,
+    ConsumePrepared&& consumePrepared) {
+    const auto prepare = [&](std::size_t index, const PreparedStack* mirrorSource) {
+        return builder.prepare(
+            wavelengthUm,
+            thetaAt(index),
+            phiDeg,
+            state.superstrate,
+            state.substrate,
+            periodicCache,
+            false,
+            mirrorSource);
+    };
+    const auto solveWithoutMirror = [&](std::size_t index) {
+        if (tryScalar(index)) {
+            return;
+        }
+        PreparedStack stack = prepare(index, nullptr);
+        consumePrepared(index, stack);
+    };
+
+    if (tryScalar(group.primaryIndex)) {
+        if (group.mirrorIndex) {
+            solveWithoutMirror(*group.mirrorIndex);
+        }
+        return;
+    }
+
+    PreparedStack primary = prepare(group.primaryIndex, nullptr);
+    consumePrepared(group.primaryIndex, primary);
+    if (group.mirrorIndex && !tryScalar(*group.mirrorIndex)) {
+        PreparedStack mirrored = prepare(*group.mirrorIndex, &primary);
+        consumePrepared(*group.mirrorIndex, mirrored);
+    }
+}
+
+class AngleGridPlanBase {
+public:
+    AngleGridPlanBase(const SolverState& state,
+                      const StackBuilder& builder,
+                      const std::vector<Real>& thetaDegs,
+                      Real phiDeg,
+                      const std::vector<Real>& wavelengthsUm,
+                      const char* jobLabel)
+        : mState(state),
+          mBuilder(builder),
+          mThetaDegs(thetaDegs),
+          mPhiDeg(phiDeg),
+          mWavelengthsUm(wavelengthsUm),
+          mAngleSolveGroups(makeAngleSolveGroups(thetaDegs)),
+          mJobLabel(jobLabel) {}
+
+    virtual ~AngleGridPlanBase() = default;
+
+    [[nodiscard]] bool empty() const {
+        return mThetaDegs.empty() || mWavelengthsUm.empty();
+    }
+
+    [[nodiscard]] const StackBuilder& builder() const { return mBuilder; }
+    [[nodiscard]] const std::vector<Real>& wavelengths() const {
+        return mWavelengthsUm;
+    }
+    [[nodiscard]] std::size_t wavelengthCount() const {
+        return mWavelengthsUm.size();
+    }
+    [[nodiscard]] std::size_t groupedAxisSize() const {
+        return mThetaDegs.size();
+    }
+    [[nodiscard]] std::size_t jobCount() const {
+        return checkedProduct(mThetaDegs.size(), mWavelengthsUm.size(), mJobLabel);
+    }
+    [[nodiscard]] bool hasDispersiveMaterials() const {
+        return mBuilder.hasDispersiveMaterials() ||
+               mState.superstrate.isDispersive() ||
+               mState.substrate.isDispersive();
+    }
+    [[nodiscard]] bool hasAnglePairs() const noexcept {
+        return rcwa::hasAnglePairs(mAngleSolveGroups);
+    }
+
+    void solveFlat(std::size_t jobIndex,
+                   const PeriodicTensorCache* periodicCache) const {
+        executeGroup(
+            AngleSolveGroup{
+                jobIndex / mWavelengthsUm.size(),
+                std::nullopt},
+            jobIndex % mWavelengthsUm.size(),
+            periodicCache);
+    }
+
+    void solveWavelengthGroup(
+        std::size_t wavelengthIndex,
+        const PeriodicTensorCache* periodicCache) const {
+        for (const AngleSolveGroup& solveGroup : mAngleSolveGroups) {
+            executeGroup(solveGroup, wavelengthIndex, periodicCache);
+        }
+    }
+
+protected:
+    virtual void executeGroup(const AngleSolveGroup& group,
+                              std::size_t wavelengthIndex,
+                              const PeriodicTensorCache* periodicCache) const = 0;
+
+    const SolverState& mState;
+    const StackBuilder& mBuilder;
+    const std::vector<Real>& mThetaDegs;
+    Real mPhiDeg{};
+    const std::vector<Real>& mWavelengthsUm;
+    std::vector<AngleSolveGroup> mAngleSolveGroups;
+
+private:
+    const char* mJobLabel{};
+};
+
 template <bool TotalsOnly>
-class AngleSweepPlan {
+class AngleSweepPlan final : public AngleGridPlanBase {
 public:
     using Traits = SpectrumBatchTraits<TotalsOnly>;
     using Result = typename Traits::Result;
@@ -282,73 +443,54 @@ public:
                    Real phiDeg,
                    const std::vector<Real>& wavelengthsUm,
                    std::vector<Polarization> polarizations)
-        : mState(state),
-          mBuilder(builder),
-          mThetaDegs(thetaDegs),
-          mPhiDeg(phiDeg),
-          mWavelengthsUm(wavelengthsUm),
+        : AngleGridPlanBase(
+              state,
+              builder,
+              thetaDegs,
+              phiDeg,
+              wavelengthsUm,
+              "spectrum job"),
           mPolarizations(std::move(polarizations)) {}
 
-    [[nodiscard]] bool empty() const {
-        return mThetaDegs.empty() || mWavelengthsUm.empty();
-    }
-
-    [[nodiscard]] const StackBuilder& builder() const { return mBuilder; }
-    [[nodiscard]] const std::vector<Real>& wavelengths() const { return mWavelengthsUm; }
-    [[nodiscard]] std::size_t wavelengthCount() const { return mWavelengthsUm.size(); }
-    [[nodiscard]] std::size_t groupedAxisSize() const { return mThetaDegs.size(); }
-    [[nodiscard]] std::size_t jobCount() const {
-        return checkedProduct(mThetaDegs.size(), mWavelengthsUm.size(), "spectrum job");
-    }
     [[nodiscard]] std::size_t outputCount() const {
         return checkedProduct(jobCount(), mPolarizations.size(), "spectrum result");
-    }
-    [[nodiscard]] bool hasDispersiveMaterials() const {
-        return mBuilder.hasDispersiveMaterials() ||
-               mState.superstrate.isDispersive() ||
-               mState.substrate.isDispersive();
     }
 
     void bindOutput(std::vector<Result>& out) const {
         mOut = &out;
     }
 
-    void solveFlat(std::size_t jobIndex, const PeriodicTensorCache* periodicCache) const {
-        const std::size_t angleIndex = jobIndex / mWavelengthsUm.size();
-        const std::size_t wavelengthIndex = jobIndex % mWavelengthsUm.size();
-        solveOne(angleIndex, wavelengthIndex, jobIndex, periodicCache);
-    }
-
-    void solveWavelengthGroup(std::size_t wavelengthIndex,
-                                const PeriodicTensorCache* periodicCache) const {
-        std::optional<PreparedStack> previousStack;
-        for (std::size_t angleIndex = 0; angleIndex < mThetaDegs.size(); ++angleIndex) {
-            const std::size_t jobIndex = angleIndex * mWavelengthsUm.size() + wavelengthIndex;
-            const Real thetaDeg = mThetaDegs[angleIndex];
-            const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
-            if (solveScalar(wavelengthUm, thetaDeg, jobIndex)) {
-                previousStack.reset();
-                continue;
-            }
-            PreparedStack stack = mBuilder.prepare(
-                wavelengthUm,
-                thetaDeg,
-                mPhiDeg,
-                mState.superstrate,
-                mState.substrate,
-                periodicCache,
-                false,
-                previousStack ? &*previousStack : nullptr);
-            solvePrepared(
-                stack,
-                wavelengthUm,
-                thetaDeg,
-                jobIndex);
-            previousStack = std::move(stack);
-        }
-    }
-
 private:
+    void executeGroup(const AngleSolveGroup& group,
+                      std::size_t wavelengthIndex,
+                      const PeriodicTensorCache* periodicCache) const override {
+        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
+        const auto jobIndex = [&](std::size_t angleIndex) {
+            return angleIndex * mWavelengthsUm.size() + wavelengthIndex;
+        };
+        executeAngleSolveGroup(
+            group,
+            wavelengthUm,
+            mPhiDeg,
+            mState,
+            mBuilder,
+            periodicCache,
+            [&](std::size_t angleIndex) { return mThetaDegs[angleIndex]; },
+            [&](std::size_t angleIndex) {
+                return solveScalar(
+                    wavelengthUm,
+                    mThetaDegs[angleIndex],
+                    jobIndex(angleIndex));
+            },
+            [&](std::size_t angleIndex, const PreparedStack& stack) {
+                solvePrepared(
+                    stack,
+                    wavelengthUm,
+                    mThetaDegs[angleIndex],
+                    jobIndex(angleIndex));
+            });
+    }
+
     void solvePrepared(const PreparedStack& stack,
                        Real wavelengthUm,
                        Real thetaDeg,
@@ -399,35 +541,11 @@ private:
         return true;
     }
 
-    void solveOne(std::size_t angleIndex,
-                   std::size_t wavelengthIndex,
-                   std::size_t jobIndex,
-                   const PeriodicTensorCache* periodicCache) const {
-        const Real thetaDeg = mThetaDegs[angleIndex];
-        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
-        if (solveScalar(wavelengthUm, thetaDeg, jobIndex)) {
-            return;
-        }
-        PreparedStack stack = mBuilder.prepare(
-            wavelengthUm,
-            thetaDeg,
-            mPhiDeg,
-            mState.superstrate,
-            mState.substrate,
-            periodicCache);
-        solvePrepared(stack, wavelengthUm, thetaDeg, jobIndex);
-    }
-
-    const SolverState& mState;
-    const StackBuilder& mBuilder;
-    const std::vector<Real>& mThetaDegs;
-    Real mPhiDeg{};
-    const std::vector<Real>& mWavelengthsUm;
     std::vector<Polarization> mPolarizations;
     mutable std::vector<Result>* mOut{};
 };
 
-class AngleSweepThermalPlan {
+class AngleSweepThermalPlan final : public AngleGridPlanBase {
 public:
     AngleSweepThermalPlan(const SolverState& state,
                           const StackBuilder& builder,
@@ -435,63 +553,43 @@ public:
                           Real phiDeg,
                           const std::vector<Real>& wavelengthsUm,
                           std::vector<Polarization> polarizations)
-        : mState(state),
-          mBuilder(builder),
-          mThetaDegs(thetaDegs),
-          mPhiDeg(phiDeg),
-          mWavelengthsUm(wavelengthsUm),
+        : AngleGridPlanBase(
+              state,
+              builder,
+              thetaDegs,
+              phiDeg,
+              wavelengthsUm,
+              "combined spectrum/thermal job"),
           mPolarizations(std::move(polarizations)) {}
-
-    [[nodiscard]] const StackBuilder& builder() const { return mBuilder; }
-    [[nodiscard]] const std::vector<Real>& wavelengths() const { return mWavelengthsUm; }
-    [[nodiscard]] std::size_t wavelengthCount() const { return mWavelengthsUm.size(); }
-    [[nodiscard]] std::size_t groupedAxisSize() const { return mThetaDegs.size(); }
-    [[nodiscard]] std::size_t jobCount() const {
-        return checkedProduct(
-            mThetaDegs.size(),
-            mWavelengthsUm.size(),
-            "combined spectrum/thermal job");
-    }
-    [[nodiscard]] bool hasDispersiveMaterials() const {
-        return mBuilder.hasDispersiveMaterials() ||
-               mState.superstrate.isDispersive() ||
-               mState.substrate.isDispersive();
-    }
 
     void bindOutput(SpectrumThermalBatchResult& out) const { mOut = &out; }
 
-    void solveFlat(std::size_t jobIndex,
-                   const PeriodicTensorCache* periodicCache) const {
-        solveOne(
-            jobIndex / mWavelengthsUm.size(),
-            jobIndex % mWavelengthsUm.size(),
-            jobIndex,
-            periodicCache);
-    }
-
-    void solveWavelengthGroup(std::size_t wavelengthIndex,
-                              const PeriodicTensorCache* periodicCache) const {
-        std::optional<PreparedStack> previousStack;
-        for (std::size_t angleIndex = 0; angleIndex < mThetaDegs.size(); ++angleIndex) {
-            const std::size_t jobIndex =
-                angleIndex * mWavelengthsUm.size() + wavelengthIndex;
-            const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
-            const Real thetaDeg = mThetaDegs[angleIndex];
-            PreparedStack stack = mBuilder.prepare(
-                wavelengthUm,
-                thetaDeg,
-                mPhiDeg,
-                mState.superstrate,
-                mState.substrate,
-                periodicCache,
-                false,
-                previousStack ? &*previousStack : nullptr);
-            solvePrepared(stack, wavelengthUm, thetaDeg, jobIndex);
-            previousStack = std::move(stack);
-        }
-    }
-
 private:
+    void executeGroup(const AngleSolveGroup& group,
+                      std::size_t wavelengthIndex,
+                      const PeriodicTensorCache* periodicCache) const override {
+        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
+        const auto jobIndex = [&](std::size_t angleIndex) {
+            return angleIndex * mWavelengthsUm.size() + wavelengthIndex;
+        };
+        executeAngleSolveGroup(
+            group,
+            wavelengthUm,
+            mPhiDeg,
+            mState,
+            mBuilder,
+            periodicCache,
+            [&](std::size_t angleIndex) { return mThetaDegs[angleIndex]; },
+            [](std::size_t) { return false; },
+            [&](std::size_t angleIndex, const PreparedStack& stack) {
+                solvePrepared(
+                    stack,
+                    wavelengthUm,
+                    mThetaDegs[angleIndex],
+                    jobIndex(angleIndex));
+            });
+    }
+
     void solvePrepared(const PreparedStack& stack,
                        Real wavelengthUm,
                        Real thetaDeg,
@@ -519,27 +617,6 @@ private:
             mPhiDeg);
     }
 
-    void solveOne(std::size_t angleIndex,
-                  std::size_t wavelengthIndex,
-                  std::size_t jobIndex,
-                  const PeriodicTensorCache* periodicCache) const {
-        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
-        const Real thetaDeg = mThetaDegs[angleIndex];
-        PreparedStack stack = mBuilder.prepare(
-            wavelengthUm,
-            thetaDeg,
-            mPhiDeg,
-            mState.superstrate,
-            mState.substrate,
-            periodicCache);
-        solvePrepared(stack, wavelengthUm, thetaDeg, jobIndex);
-    }
-
-    const SolverState& mState;
-    const StackBuilder& mBuilder;
-    const std::vector<Real>& mThetaDegs;
-    Real mPhiDeg{};
-    const std::vector<Real>& mWavelengthsUm;
     std::vector<Polarization> mPolarizations;
     mutable SpectrumThermalBatchResult* mOut{};
 };
@@ -565,6 +642,7 @@ public:
           mBuilder(builder),
           mRequestCount(requests.size()),
           mGroups(makeGroups(requests)),
+          mAngleSolveGroups(makeAngleSolveGroups(groupAngles(mGroups))),
           mPhiDeg(phiDeg),
           mWavelengthsUm(wavelengthsUm) {}
 
@@ -591,52 +669,68 @@ public:
                mState.substrate.isDispersive();
     }
 
+    [[nodiscard]] bool hasAnglePairs() const noexcept {
+        return rcwa::hasAnglePairs(mAngleSolveGroups);
+    }
+
     void bindOutput(std::vector<Result>& out) const {
         mOut = &out;
     }
 
     void solveFlat(std::size_t jobIndex, const PeriodicTensorCache* periodicCache) const {
-        solveOne(
-            jobIndex / mWavelengthsUm.size(),
+        executeGroup(
+            AngleSolveGroup{
+                jobIndex / mWavelengthsUm.size(),
+                std::nullopt},
             jobIndex % mWavelengthsUm.size(),
             periodicCache);
     }
 
     void solveWavelengthGroup(std::size_t wavelengthIndex,
                                 const PeriodicTensorCache* periodicCache) const {
-        std::optional<PreparedStack> previousStack;
-        for (std::size_t groupIndex = 0; groupIndex < mGroups.size(); ++groupIndex) {
-            const AngleGroup& group = mGroups[groupIndex];
-            const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
-            if (solveScalar(groupIndex, wavelengthIndex)) {
-                previousStack.reset();
-                continue;
-            }
-            PreparedStack stack = mBuilder.prepare(
-                wavelengthUm,
-                group.thetaDeg,
-                mPhiDeg,
-                mState.superstrate,
-                mState.substrate,
-                periodicCache,
-                false,
-                previousStack ? &*previousStack : nullptr);
-            solvePrepared(groupIndex, wavelengthIndex, stack);
-            previousStack = std::move(stack);
+        for (const AngleSolveGroup& solveGroup : mAngleSolveGroups) {
+            executeGroup(solveGroup, wavelengthIndex, periodicCache);
         }
     }
 
 private:
+    void executeGroup(const AngleSolveGroup& group,
+                      std::size_t wavelengthIndex,
+                      const PeriodicTensorCache* periodicCache) const {
+        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
+        executeAngleSolveGroup(
+            group,
+            wavelengthUm,
+            mPhiDeg,
+            mState,
+            mBuilder,
+            periodicCache,
+            [&](std::size_t groupIndex) { return mGroups[groupIndex].thetaDeg; },
+            [&](std::size_t groupIndex) {
+                return solveScalar(groupIndex, wavelengthIndex);
+            },
+            [&](std::size_t groupIndex, const PreparedStack& stack) {
+                solvePrepared(groupIndex, wavelengthIndex, stack);
+            });
+    }
+
     [[nodiscard]] static std::vector<AngleGroup> makeGroups(
         const std::vector<SpectrumAnglePolarization>& requests) {
         std::vector<AngleGroup> groups;
         groups.reserve(requests.size());
+        // Angle requests are commonly generated from dense sweeps.  Keep the
+        // insertion order (which defines the public result ordering) while
+        // using an index for O(1) angle lookup instead of rescanning every
+        // previously seen group for each request.
+        std::unordered_map<Real, std::size_t> groupByTheta;
+        groupByTheta.reserve(requests.size());
         for (std::size_t requestIndex = 0; requestIndex < requests.size(); ++requestIndex) {
             const auto& request = requests[requestIndex];
-            const std::size_t groupIndex = findIndex(
-                groups,
-                [&](const AngleGroup& group) { return group.thetaDeg == request.thetaDeg; });
-            if (groupIndex == groups.size()) {
+            const auto [groupIt, inserted] = groupByTheta.emplace(
+                request.thetaDeg,
+                groups.size());
+            const std::size_t groupIndex = groupIt->second;
+            if (inserted) {
                 groups.push_back(AngleGroup{request.thetaDeg, {}, {}});
             }
 
@@ -651,6 +745,16 @@ private:
             group.requestIndicesByPol[polIndex].push_back(requestIndex);
         }
         return groups;
+    }
+
+    [[nodiscard]] static std::vector<Real> groupAngles(
+        const std::vector<AngleGroup>& groups) {
+        std::vector<Real> angles;
+        angles.reserve(groups.size());
+        for (const AngleGroup& group : groups) {
+            angles.push_back(group.thetaDeg);
+        }
+        return angles;
     }
 
     void solvePrepared(std::size_t groupIndex,
@@ -707,28 +811,11 @@ private:
         return true;
     }
 
-    void solveOne(std::size_t groupIndex,
-                  std::size_t wavelengthIndex,
-                  const PeriodicTensorCache* periodicCache) const {
-        const AngleGroup& group = mGroups[groupIndex];
-        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
-        if (solveScalar(groupIndex, wavelengthIndex)) {
-            return;
-        }
-        PreparedStack stack = mBuilder.prepare(
-            wavelengthUm,
-            group.thetaDeg,
-            mPhiDeg,
-            mState.superstrate,
-            mState.substrate,
-            periodicCache);
-        solvePrepared(groupIndex, wavelengthIndex, stack);
-    }
-
     const SolverState& mState;
     const StackBuilder& mBuilder;
     std::size_t mRequestCount{};
     std::vector<AngleGroup> mGroups;
+    std::vector<AngleSolveGroup> mAngleSolveGroups;
     Real mPhiDeg{};
     const std::vector<Real>& mWavelengthsUm;
     mutable std::vector<Result>* mOut{};
@@ -823,7 +910,8 @@ SpectrumThermalBatchResult runThermalSweep(
         plan.wavelengths(),
         plan.groupedAxisSize(),
         plan.jobCount(),
-        plan.hasDispersiveMaterials());
+        plan.hasDispersiveMaterials(),
+        plan.hasAnglePairs());
     const PeriodicTensorCache staticCache = scheduler.makeStaticCache();
     runCachedJobs(plan, workers, scheduler, cachePtrOrNull(staticCache));
     return out;

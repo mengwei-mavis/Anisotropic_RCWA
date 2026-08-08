@@ -58,13 +58,7 @@ al_parameters = {
 # The paper uses a numerical full-wave solver and does not report its Fourier
 # order. This centered 1D basis retains 81 analytic lamellar harmonics.
 orders = (40, 0)
-lattice_truncation = "Parallelogramic"
 workers = 14
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 15.50
@@ -87,7 +81,7 @@ paper_markers = {
 plot_path = project_root / "images" / "wu_2023_double_layer_grating_fig2.png"
 figure_size = (7.4, 5.0)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -101,14 +95,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
@@ -117,21 +103,21 @@ def build_simulation(rcwa: object) -> object:
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
-    sim.AddGratingLayer(
+    sim.AddLayer("Al_cap_grating", al_cap_height_um, "Air")
+    sim.SetRegionRectangle(
         "Al_cap_grating",
-        Thickness=al_cap_height_um,
-        RidgeMaterial="Al",
-        GrooveMaterial="Air",
-        FillFactor=ridge_fill_factor,
-        Period=period_um,
+        "Al",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * ridge_fill_factor * period_um, 0.5 * period_um),
     )
-    sim.AddGratingLayer(
+    sim.AddLayer("InAs_grating", inas_grating_height_um, "Air")
+    sim.SetRegionRectangle(
         "InAs_grating",
-        Thickness=inas_grating_height_um,
-        RidgeMaterial="InAs",
-        GrooveMaterial="Air",
-        FillFactor=ridge_fill_factor,
-        Period=period_um,
+        "InAs",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * ridge_fill_factor * period_um, 0.5 * period_um),
     )
     sim.AddLayer("InAs_base", inas_base_height_um, "InAs")
     sim.AddLayer("Al_mirror", al_mirror_height_um, "Al")

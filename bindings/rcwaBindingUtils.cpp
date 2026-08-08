@@ -897,17 +897,6 @@ const char* polarizationName(rcwa::Polarization pol) {
     return "Unknown";
 }
 
-rcwa::LatticeTruncation parseTruncation(std::string_view text) {
-    const std::string value = lowercase(std::string{text});
-    if (value == "circular" || value == "circle") {
-        return rcwa::LatticeTruncation::Circular;
-    }
-    if (value == "parallelogramic" || value == "parallelogram" || value == "rectangular") {
-        return rcwa::LatticeTruncation::Parallelogramic;
-    }
-    throw std::invalid_argument("LatticeTruncation must be Circular or Parallelogramic");
-}
-
 rcwa::FieldComponent parseFieldComponent(std::string_view text) {
     if (text == "Ex") return rcwa::FieldComponent::Ex;
     if (text == "Ey") return rcwa::FieldComponent::Ey;

@@ -26,8 +26,6 @@ grating_thickness_um = 0.46
 
 # The original num_ord=10 retains diffraction orders -10..+10.
 orders = (10, 0)
-lattice_truncation = "Parallelogramic"
-fourier_formulation = "Default"
 workers = 0
 
 wavelength_min_um = 0.50
@@ -45,7 +43,7 @@ polarization = "TE"
 
 plot_path = project_root / "images" / "emlab_1d_grating_spectrum.png"
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -53,30 +51,21 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation() -> object:
-    simulation = asyrcwa.Grating(
+    simulation = asyrcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
     )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=False,
-        LanczosPower=1,
-        LanczosWidth=1.0,
-        Resolution=8,
-    )
-    simulation.SetStackingAlgorithm("SMatrix")
     simulation.SetMaterial("Air", air_refractive_index**2 + 0.0j)
     simulation.SetMaterial("Silicon", ridge_refractive_index**2 + 0.0j)
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Air")
-    simulation.AddGratingLayer(
+    simulation.AddLayer("silicon_grating", grating_thickness_um, "Air")
+    simulation.SetRegionRectangle(
         "silicon_grating",
-        Thickness=grating_thickness_um,
-        RidgeMaterial="Silicon",
-        GrooveMaterial="Air",
-        FillFactor=fill_factor,
-        Period=period_um,
+        "Silicon",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * fill_factor * period_um, 0.5 * period_um),
     )
     simulation.SetExcitationPlanewave(
         (theta_deg, phi_deg),

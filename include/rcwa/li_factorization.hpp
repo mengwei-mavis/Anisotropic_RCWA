@@ -44,10 +44,23 @@ struct LiFactorization {
     const LiConvolutionBuilder& convolution,
     std::string_view tensorName);
 
-[[nodiscard]] LiFactorization liFactorizeTensor2dOrdered(
+// RETICOLO V9 res0 default (li=1): apply the local rule along y first,
+// Fourier transform/assemble along x second, then project the rectangular
+// harmonic envelope onto the requested basis.
+[[nodiscard]] LiFactorization liFactorizeTensor2dReticolo(
     const std::vector<Tensor3>& samples,
     int sampleCountX,
     int sampleCountY,
+    const HarmonicBasis& basis,
+    std::string_view tensorName);
+
+// Exact piecewise-constant counterpart of the sampled route. Boundaries are
+// normalized cell coordinates, must span [-0.5, 0.5], and describe x-fast
+// samples with (xBoundaryCount-1)*(yBoundaryCount-1) entries.
+[[nodiscard]] LiFactorization liFactorizeTensor2dReticoloCells(
+    const std::vector<Tensor3>& cells,
+    const std::vector<Real>& xBoundaries,
+    const std::vector<Real>& yBoundaries,
     const HarmonicBasis& basis,
     std::string_view tensorName);
 

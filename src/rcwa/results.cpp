@@ -21,10 +21,6 @@ Real clampThermalDeficit(Real value) {
 
 } // namespace
 
-std::vector<Complex> diagonalEntries(const Matrix& matrix) {
-    return DiagonalOperator::fromDense(matrix).values();
-}
-
 SParameterResult makeSParameterResult(const SolverState& state,
                                       PreparedStack stack,
                                       Real thetaDeg,

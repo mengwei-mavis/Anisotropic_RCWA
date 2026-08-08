@@ -19,7 +19,7 @@ RCWA 将周期介质及电磁场展开到 Fourier 谐波空间，并把 Maxwell 
 - Li Fourier 分解：界面法向分量使用逆规则，切向分量使用直接规则；
 - 一维 TE/TM 正确分块，以及二维坐标对齐结构的有序 `L_y L_x` 分解；
 - 稳定散射矩阵级联，避免厚层、金属和倏逝模导致的传递矩阵数值失稳；
-- 圆形与平行四边形谐波截断、Lanczos、PolBasis 和 Kottke 等收敛选项；
+- RETICOLO 矩形谐波阶数、`li=1` 有序 Li 分解和稳定散射矩阵级联；
 - 反射、透射、吸收、衍射级次、S 参数、零级复振幅、方向热辐射通道和场平面输出；
 - C++ 静态库与 Python `asyrcwa` 接口。
 
@@ -124,23 +124,22 @@ ctest --test-dir build-cpp --output-on-failure
 import numpy as np
 import asyrcwa
 
-simulation = asyrcwa.NewGrating(
+simulation = asyrcwa.New(
     Lattice=1.0,
     Orders=(3, 0),
-    LatticeTruncation="Parallelogramic",
 )
 
 simulation.SetMaterial("Air", 1.0 + 0.0j)
 simulation.SetMaterial("Si", 12.0 + 0.0j)
 simulation.SetSuperstrate("Air")
 simulation.SetSubstrate("Air")
-simulation.AddGratingLayer(
+simulation.AddLayer("grating", 0.35, "Air")
+simulation.SetRegionRectangle(
     "grating",
-    Thickness=0.35,
-    RidgeMaterial="Si",
-    GrooveMaterial="Air",
-    FillFactor=0.5,
-    Period=1.0,
+    "Si",
+    Center=(0.0, 0.0),
+    Angle=0.0,
+    Halfwidths=(0.25, 0.5),
 )
 simulation.SetExcitationPlanewave((0.0, 0.0))
 

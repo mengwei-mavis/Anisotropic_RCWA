@@ -56,13 +56,7 @@ angles_deg = (+theta_deg, -theta_deg)
 # The paper does not report its retained Fourier order. This practical 1D
 # setting keeps 81 harmonics and preserves the analytic Li inverse-rule route.
 orders = (40, 0)
-lattice_truncation = "Parallelogramic"
 workers = 14
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 11.0
@@ -83,7 +77,7 @@ paper_markers = {"TE": (paper_peak_um,)}
 plot_path = project_root / "images" / "wu_2024_te_si_grating_wsm_ag_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -97,14 +91,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", silicon_epsilon + 0.0j)
@@ -114,13 +100,13 @@ def build_simulation(rcwa: object) -> object:
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
-    sim.AddGratingLayer(
+    sim.AddLayer("Si_grating", grating_height_um, "Air")
+    sim.SetRegionRectangle(
         "Si_grating",
-        Thickness=grating_height_um,
-        RidgeMaterial="Si",
-        GrooveMaterial="Air",
-        FillFactor=ridge_width_um / period_um,
-        Period=period_um,
+        "Si",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
     sim.AddLayer("WSM", wsm_height_um, "WSM")
     sim.AddLayer("Ag", ag_height_um, "Ag")

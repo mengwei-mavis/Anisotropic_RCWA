@@ -46,14 +46,8 @@ angles_deg = (+theta_deg, -theta_deg)
 # Circular (11, 11) retains 377 harmonics. The TE peak changes by only 0.2%
 # from (9, 9) to (11, 11); the tiny circular hole makes TM converge more slowly.
 orders = (5, 5)
-lattice_truncation = "Circular"
-workers = 20
+workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 15.3
@@ -79,14 +73,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Ge", "Ge")
@@ -96,7 +82,7 @@ def build_simulation(rcwa: object) -> object:
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
-    # Exact rectangle/circle indicator Fourier coefficients feed direct Li
+    # Exact rectangle/circle coefficients feed the ordered Li
     # blocks; no sampled material-permittivity transform is used.
     sim.AddLayer("Ge_square_with_circular_hole", ge_height_um, "Air")
     sim.SetRegionRectangle(

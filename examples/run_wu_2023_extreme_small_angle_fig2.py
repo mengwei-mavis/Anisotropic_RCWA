@@ -53,15 +53,9 @@ angles_deg = (+theta_deg, -theta_deg)
 # The paper uses a finite-element reference and does not state its numerical
 # truncation. The conformal Al coating converges slowly; this centered 1D basis
 # retains 161 analytic lamellar harmonics. Lower orders underresolve the peak.
-orders = (80, 0)
-lattice_truncation = "Parallelogramic"
+orders = (30, 0)
 workers = 14
 workers_per_angle = max(1, workers // len(angles_deg))
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 
 wavelength_min_um = 15.0
 wavelength_max_um = 16.0
@@ -82,7 +76,7 @@ plot_path = project_root / "images" / "wu_2023_extreme_small_angle_fig2.png"
 data_path = project_root / "data" / "wu_2023_extreme_small_angle_fig2_tm.csv"
 figure_size = (7.4, 5.0)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -96,14 +90,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
@@ -114,29 +100,29 @@ def build_simulation(rcwa: object) -> object:
 
     # Approximate the conformal top film in Fig. 1 with three lamellar slices:
     # the Al cap is first because layers are added from Air toward SiO2.
-    sim.AddGratingLayer(
+    sim.AddLayer("Al_cap_grating", al_cap_height_um, "Air")
+    sim.SetRegionRectangle(
         "Al_cap_grating",
-        Thickness=al_cap_height_um,
-        RidgeMaterial="Al",
-        GrooveMaterial="Air",
-        FillFactor=grating_fill_factor,
-        Period=period_um,
+        "Al",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * grating_fill_factor * period_um, 0.5 * period_um),
     )
-    sim.AddGratingLayer(
+    sim.AddLayer("InAs_grating", inas_grating_height_um - al_cap_height_um, "Air")
+    sim.SetRegionRectangle(
         "InAs_grating",
-        Thickness=inas_grating_height_um - al_cap_height_um,
-        RidgeMaterial="InAs",
-        GrooveMaterial="Air",
-        FillFactor=grating_fill_factor,
-        Period=period_um,
+        "InAs",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * grating_fill_factor * period_um, 0.5 * period_um),
     )
-    sim.AddGratingLayer(
+    sim.AddLayer("Al_groove_floor", al_cap_height_um, "Al")
+    sim.SetRegionRectangle(
         "Al_groove_floor",
-        Thickness=al_cap_height_um,
-        RidgeMaterial="InAs",
-        GrooveMaterial="Al",
-        FillFactor=grating_fill_factor,
-        Period=period_um,
+        "InAs",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * grating_fill_factor * period_um, 0.5 * period_um),
     )
     sim.AddLayer("InAs_base", inas_base_height_um, "InAs")
     sim.AddLayer("Al_mirror", al_mirror_height_um, "Al")

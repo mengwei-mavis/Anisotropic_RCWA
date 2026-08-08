@@ -51,14 +51,8 @@ polarizations = ("TE", "TM")
 # rejects the paper-like but nonconverged (3, 3) TM peak; (7, 7) is the
 # practical converged spectrum, while (9, 9) is about twice as expensive.
 orders = (5, 5)
-lattice_truncation = "Circular"
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_point_count = 401
@@ -88,14 +82,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
@@ -106,8 +92,8 @@ def build_simulation(rcwa: object) -> object:
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
-    # Exact circle-indicator Fourier coefficients feed direct Li blocks;
-    # material permittivity is never sampled or FFT'd.
+    # RETICOLO's area-normalized nested rectangles feed both the material
+    # convolution and ordered Li blocks; no point-sample DFT is mixed in.
     sim.AddLayer("Si_circular_holes", si_height_um, "Si")
     sim.SetRegionCircle(
         "Si_circular_holes",

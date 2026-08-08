@@ -2,7 +2,7 @@
 
 The paper's structure is a laterally uniform magneto-optical multilayer,
 ``(AB)^11 D C D (AB)^11``.  This example therefore uses the dedicated
-``asyrcwa.NewMultilayer()`` interface rather than introducing an artificial
+``asyrcwa.New()`` interface rather than introducing an artificial
 periodic lattice and retaining zero-order Fourier harmonics.
 
 Figures 2 and 3 are reproduced with the paper's TM, +/-45 degree incidence
@@ -95,7 +95,7 @@ field_z_point_count = 1601
 combined_plot_path = project_root / "images" / "ma_2016_one_way_absorber_combined.png"
 combined_figure_size = (14.0, 16.0)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -103,7 +103,7 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(gamma_rad_s: float, metal_thickness_um: float) -> object:
-    simulation = asyrcwa.NewMultilayer()
+    simulation = asyrcwa.New()
 
     magnetic_tensor = np.asarray(
         [

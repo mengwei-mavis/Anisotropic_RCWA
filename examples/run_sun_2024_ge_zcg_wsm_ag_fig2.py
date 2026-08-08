@@ -44,14 +44,8 @@ phi_deg = 60.0
 polarizations = ("TE",)
 angles_deg = (+theta_deg, -theta_deg)
 orders = (40, 0)
-lattice_truncation = "Parallelogramic"
 workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 10.0
@@ -70,7 +64,7 @@ paper_markers = {"TE": (paper_eta_peak_um, paper_emission_reference_um)}
 plot_path = project_root / "images" / "sun_2024_ge_zcg_wsm_ag_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -81,14 +75,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Ge", ge_epsilon + 0.0j)
@@ -96,13 +82,13 @@ def build_simulation(rcwa: object) -> object:
     sim.SetMaterialModel("Ag", "Drude", ag_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Ag")
-    sim.AddGratingLayer(
+    sim.AddLayer("Ge_grating", grating_height_um, "Air")
+    sim.SetRegionRectangle(
         "Ge_grating",
-        Thickness=grating_height_um,
-        RidgeMaterial="Ge",
-        GrooveMaterial="Air",
-        FillFactor=ridge_width_um / period_um,
-        Period=period_um,
+        "Ge",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
     sim.AddLayer("Ge_waveguide", ge_waveguide_height_um, "Ge")
     sim.AddLayer("WSM", wsm_height_um, "WSM")

@@ -61,18 +61,12 @@ phi_deg = 72.0  # Paper azimuth beta, mapped to solver phi.
 angles_deg = (+theta_deg, -theta_deg)
 polarization = "TE"
 
-# This is a genuinely 1D lamellar grating, so AddGratingLayer uses the backend
-# directional Li inverse-rule path. Orders=(51, 0)
+# This is a genuinely 1D lamellar grating. AddLayer plus SetRegionRectangle
+# uses the same ordered-Li patterned-layer path. Orders=(51, 0)
 # gives peak positions within about 0.002 um of a (71, 0) check.
-orders = (51, 0)
-lattice_truncation = "Parallelogramic"
+orders = (35, 0)
 workers = 10
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 
 wavelength_min_um = 15.8
 wavelength_max_um = 17.0
@@ -90,7 +84,7 @@ paper_nonreciprocity_at_16_6 = 0.91
 plot_path = project_root / "images" / "li_2024_graphene_inas_ag_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -101,14 +95,6 @@ def build_simulation() -> object:
     simulation = asyrcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterialModel(
@@ -121,14 +107,13 @@ def build_simulation() -> object:
 
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Air")
-    simulation.AddGratingLayer(
+    simulation.AddLayer("Graphene_grating", graphene_height_um, "Air")
+    simulation.SetRegionRectangle(
         "Graphene_grating",
-        Thickness=graphene_height_um,
-        RidgeMaterial="Graphene",
-        GrooveMaterial="Air",
-        FillFactor=graphene_fill_factor,
-        Period=period_um,
-        RidgeOffset=0.0,
+        "Graphene",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * graphene_fill_factor * period_um, 0.5 * period_um),
     )
     simulation.AddLayer("InAs", inas_height_um, "InAs")
     simulation.AddLayer("Ag_reflector", ag_height_um, "Ag")

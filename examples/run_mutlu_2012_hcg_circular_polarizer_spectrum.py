@@ -35,14 +35,8 @@ polarizations = ("TE", "TM")
 # only x orders are retained. Against a (50, 0) audit, (35, 0) keeps the
 # full-band complex-transmission error below 1e-5 and the Ceff error below 3e-6.
 orders = (35, 0)
-lattice_truncation = "Parallelogramic"
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 
 wavelength_min_um = 1.0
 wavelength_max_um = 3.5
@@ -70,7 +64,7 @@ plot_path = (
 )
 figure_size = (12.0, 8.0)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -89,27 +83,18 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Si", "Si")
     sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     sim.SetSuperstrate("SiO2")
     sim.SetSubstrate("SiO2")
-    sim.AddGratingLayer(
+    sim.AddLayer("Si_SiO2_HCG", grating_height_um, "SiO2")
+    sim.SetRegionRectangle(
         "Si_SiO2_HCG",
-        Thickness=grating_height_um,
-        RidgeMaterial="Si",
-        GrooveMaterial="SiO2",
-        FillFactor=ridge_fill_factor,
-        Period=period_um,
-        RidgeOffset=0.0,
+        "Si",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * ridge_fill_factor * period_um, 0.5 * period_um),
     )
     return sim
 

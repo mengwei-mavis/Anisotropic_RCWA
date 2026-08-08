@@ -3,6 +3,6 @@
 #include <pybind11/pybind11.h>
 
 PYBIND11_MODULE(rcwa_cpp, m) {
-    m.doc() = "S4-style Python bindings for the RCWA C++ backend";
+    m.doc() = "RETICOLO-aligned Python bindings for the RCWA C++ backend";
     bindRcwaCpp(m);
 }

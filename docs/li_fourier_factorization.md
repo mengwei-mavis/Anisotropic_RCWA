@@ -109,14 +109,14 @@ Then the one-dimensional tensor operator is
 
 For coordinate-aligned discontinuities in x and y, the two partial Fourier
 factorizations do not commute at finite order. This solver deliberately uses
-Li's x-first ordering
+RETICOLO V9's default `res1.li=1` y-first, then x ordering
 
-    Q = L_y L_x(eps)
-      = l_y^+ F_y l_y^- l_x^+ F_x l_x^- (eps).
+    Q = L_x L_y(eps)
+      = l_x^+ F_x l_x^- l_y^+ F_y l_y^- (eps).
 
-The x transform and its block inversion are completed while y is still a
-sample coordinate. Only then is the y transform performed. A single 2D
-convolution followed by one inversion is not equivalent.
+The y transform and its block inversion are completed for every x cell. Only
+then are those matrix entries Fourier transformed and assembled along x. A
+single 2D convolution followed by one inversion is not equivalent.
 
 For scalar eps this reduces to
 
@@ -185,9 +185,13 @@ The implementation has one Li algorithm module:
   contract and its uniform, direct, lamellar, and ordered-2D entry points.
 * `src/rcwa/li_factorization.cpp` is the only file that implements the
   pointwise `l^-` transform, block `l^+/-` transforms, Schur complements, and
-  ordered `L_y L_x` partial Fourier sequence.
+  ordered `L_x L_y` (y first, then x) partial Fourier sequence.
 * `src/rcwa/fourier.cpp` only validates inputs, constructs Fourier convolution
   matrices, detects uniform/1D/2D dependence, and routes them to that module.
-* `src/rcwa/pattern.cpp` retains the separately selected S4-compatible
-  normal-vector and subpixel extensions; its coordinate-aligned lamellar path
-  calls the same Li module.
+* `src/rcwa/pattern.cpp` builds direct and ordered-Li blocks from one common
+  piecewise-constant cell partition. Axis-aligned rectangles use their exact
+  boundaries; circles use RETICOLO's area-normalized nested rectangles;
+  arbitrary shapes use a convergent rectilinear approximation. The Python
+  frontend exposes only this RETICOLO-aligned route; alternative convergence
+  formulations remain C++ algorithm-test infrastructure and are not user
+  selectable through `asyrcwa`.

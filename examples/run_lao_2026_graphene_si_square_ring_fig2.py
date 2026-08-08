@@ -41,14 +41,8 @@ phi_deg = 0.0
 polarizations = ("TE",)
 angles_deg = (+theta_deg, -theta_deg)
 orders = (5, 5)
-lattice_truncation = "Circular"
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 13.0
@@ -94,14 +88,6 @@ def build_simulation(rcwa: object, case: dict[str, object]) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", si_refractive_index**2 + 0.0j)
@@ -112,7 +98,7 @@ def build_simulation(rcwa: object, case: dict[str, object]) -> object:
     sim.SetSubstrate("Air")
     sim.AddLayer("Graphene", graphene_height_um, "Graphene")
     sim.AddLayer("Si_square_ring_groove", si_height_um, "Si")
-    # Exact nested-square indicator coefficients feed direct Li blocks.
+    # Exact nested-square cells feed RETICOLO's ordered Li factorization.
     sim.SetRegionRectangle(
         "Si_square_ring_groove",
         "Air",

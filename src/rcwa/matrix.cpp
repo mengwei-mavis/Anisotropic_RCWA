@@ -176,28 +176,6 @@ void Matrix::resizeForOverwrite(std::size_t rows, std::size_t cols) {
 DiagonalOperator::DiagonalOperator(std::vector<Complex> values)
     : mValues(std::move(values)) {}
 
-DiagonalOperator DiagonalOperator::fromDense(const Matrix& matrix) {
-    if (matrix.rows() != matrix.cols()) {
-        std::ostringstream message;
-        message << "diagonal operator requires a square matrix, got "
-                << matrix.rows() << "x" << matrix.cols();
-        throw std::invalid_argument(message.str());
-    }
-    std::vector<Complex> values(matrix.rows());
-    for (std::size_t row = 0; row < matrix.rows(); ++row) {
-        values[row] = matrix(row, row);
-        for (std::size_t column = 0; column < matrix.cols(); ++column) {
-            if (row != column && matrix(row, column) != Complex{}) {
-                std::ostringstream message;
-                message << "diagonal operator compatibility input must be strictly diagonal; "
-                        << "entry (" << row << ", " << column << ") is nonzero";
-                throw std::invalid_argument(message.str());
-            }
-        }
-    }
-    return DiagonalOperator(std::move(values));
-}
-
 Matrix DiagonalOperator::toDense() const {
     return Matrix::diagonal(mValues);
 }

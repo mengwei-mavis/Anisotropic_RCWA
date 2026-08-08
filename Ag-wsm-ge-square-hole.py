@@ -16,8 +16,8 @@ from asyrcwa.spectrum import plot_fr_axes, solve_fr
 # Air is the incident superstrate at z < 0. Finite layers start at z = 0
 # and are stacked in AddLayer order toward +z.
 period_um = 8.36
-ge_hole_width_um = 3.31
-ge_hole_layer_height_um = 3.33
+ge_hole_width_um = 3.21
+ge_hole_layer_height_um = 3.31
 moo3_height_um = 0.2
 wsm_height_um = 0.48
 ag_height_um = 0.5
@@ -25,20 +25,14 @@ ag_height_um = 0.5
 theta_deg = 8
 phi_deg = 0.0
 polarizations = ("TE", "TM")
-wavelengths_um = np.linspace(15.5, 18.3, 1501)
+wavelengths_um = np.linspace(15.4, 18.3, 1501)
 plot_wavelength_limits_um = {
-    "TE": (15.5, 18.3),
+    "TE": (15.4, 16.3),
     "TM": (15.7, 18.3),
 }
 angles_deg = (+theta_deg, -theta_deg)
-orders = (7, 7)
-lattice_truncation = "Circular"
+orders = (5, 5)
 workers = 14
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wsm_parameters = {
@@ -86,14 +80,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Ge", 4.0**2 + 0.0j)

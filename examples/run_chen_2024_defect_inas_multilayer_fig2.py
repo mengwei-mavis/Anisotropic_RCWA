@@ -55,7 +55,7 @@ paper_reference_wavelengths_um = {
 plot_path = project_root / "images" / "chen_2024_defect_inas_multilayer_fig2.png"
 figure_size = (10.5, 4.4)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -68,7 +68,7 @@ def add_pair(simulation: object, index: int) -> None:
 
 
 def build_simulation(with_defect: bool, magnetic_field_t: float) -> object:
-    simulation = asyrcwa.NewMultilayer()
+    simulation = asyrcwa.New()
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     simulation.SetMaterialModel(

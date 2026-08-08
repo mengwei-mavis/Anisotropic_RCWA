@@ -59,12 +59,6 @@ theta_deg = 0.0
 phi_deg = 0.0
 input_polarization = "TM"  # solver TM is x-polarized at normal incidence
 orders = (3, 3)
-lattice_truncation = "Circular"
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers = 10
 
 wavelength_min_um = 4.0
@@ -99,7 +93,7 @@ paper_transmission_average = {
 plot_path = project_root / "images" / "yan_2023_big_au_fig3.png"
 figure_size = (12.0, 8.2)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -171,19 +165,11 @@ def build_simulation(
     structure: str,
 ) -> object:
     if structure == "bare":
-        simulation = asyrcwa.NewMultilayer()
+        simulation = asyrcwa.New()
     else:
         simulation = asyrcwa.New(
             Lattice=(period_um, period_um),
             Orders=orders,
-            LatticeTruncation=lattice_truncation,
-        )
-        simulation.SetFourierOptions(
-            Formulation=fourier_formulation,
-            LanczosSmoothing=lanczos_smoothing,
-            LanczosPower=lanczos_power,
-            LanczosWidth=lanczos_width,
-            Resolution=fourier_resolution,
         )
 
     big_tensor = bismuth_iron_garnet_epsilon_tensor(
@@ -366,4 +352,3 @@ def main() -> dict[str, dict[str, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
-

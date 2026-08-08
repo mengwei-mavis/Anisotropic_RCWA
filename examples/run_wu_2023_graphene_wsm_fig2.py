@@ -46,14 +46,8 @@ phi_deg = 0.0
 polarizations = ("TM",)
 angles_deg = (+theta_deg, -theta_deg)
 orders = (9, 0)
-lattice_truncation = "Parallelogramic"
 workers = 10
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 7.0
@@ -70,7 +64,7 @@ paper_markers = {"TM": (paper_peak_um,)}
 plot_path = project_root / "images" / "wu_2023_graphene_wsm_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -81,14 +75,6 @@ def build_simulation(rcwa: object) -> object:
     sim = rcwa.New(
         Lattice=period_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Grating", grating_index**2 + 0.0j)
@@ -98,13 +84,13 @@ def build_simulation(rcwa: object) -> object:
     sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Substrate")
-    sim.AddGratingLayer(
+    sim.AddLayer("Grating", grating_height_um, "Air")
+    sim.SetRegionRectangle(
         "Grating",
-        Thickness=grating_height_um,
-        RidgeMaterial="Grating",
-        GrooveMaterial="Air",
-        FillFactor=duty_cycle,
-        Period=period_um,
+        "Grating",
+        Center=(0.0, 0.0),
+        Angle=0.0,
+        Halfwidths=(0.5 * duty_cycle * period_um, 0.5 * period_um),
     )
     sim.AddLayer("Dielectric", dielectric_height_um, "Dielectric")
     sim.AddLayer("Graphene", graphene_height_um, "Graphene")

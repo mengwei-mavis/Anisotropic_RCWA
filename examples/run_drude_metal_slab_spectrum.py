@@ -39,7 +39,7 @@ workers = 14
 
 plot_path = project_root / "images" / "drude_metal_slab_spectrum.png"
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -56,7 +56,7 @@ def drude_permittivity(wavelength_um: np.ndarray) -> np.ndarray:
 
 
 def build_simulation() -> object:
-    simulation = asyrcwa.NewMultilayer()
+    simulation = asyrcwa.New()
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialModel(
         "DrudeMetal",

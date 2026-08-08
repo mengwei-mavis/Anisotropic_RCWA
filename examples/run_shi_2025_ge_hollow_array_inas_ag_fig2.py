@@ -49,15 +49,9 @@ angles_deg = (+theta_deg, -theta_deg)
 # increasing the order to (10,10) produces almost no further change.  The
 # paper's pair denotes the retained x/y order limits, so use the full
 # parallelogramic (2*8+1)^2 basis rather than circular truncation.
-orders = (8, 8)
-lattice_truncation = "Parallelogramic"
+orders = (6, 6)
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 17.20
@@ -91,7 +85,7 @@ paper_markers = {
 plot_path = project_root / "images" / "shi_2025_ge_hollow_array_inas_ag_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -99,17 +93,9 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.Metasurface(
+    sim = rcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Ge", "Ge")
@@ -119,9 +105,9 @@ def build_simulation(rcwa: object) -> object:
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
 
-    # The rectangle-with-inner-circle geometry has exact analytic material
-    # Fourier coefficients; the direct-Li backend does not sample epsilon.
-    sim.AddPatternedLayer(
+    # Every layer starts with AddLayer. SetRegion... makes this layer patterned;
+    # its RETICOLO rectangles then use exact rectangular Fourier integrals.
+    sim.AddLayer(
         "Ge_square_with_circular_hole",
         ge_hollow_array_height_um,
         "Air",

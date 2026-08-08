@@ -57,14 +57,7 @@ solver_magnetic_field_sign = +1.0
 # The paper does not report its retained Fourier order. Circular (6, 6)
 # retains 113 reciprocal vectors and resolves the four disconnected sectors
 # while keeping the 0.2-nm wavelength grid practical.
-orders = (6, 6)
-lattice_truncation = "Circular"
-stacking_algorithm = "SMatrix"
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
+orders = (5, 5)
 sector_arc_vertex_count = 64
 workers = 20
 
@@ -131,16 +124,7 @@ def build_simulation(magnetic_field_t: float) -> object:
     simulation = asyrcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
     )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
-    )
-    simulation.SetStackingAlgorithm(stacking_algorithm)
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialModel("Si", "Si")
     simulation.SetMaterialModel(

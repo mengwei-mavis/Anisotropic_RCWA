@@ -25,11 +25,9 @@ _DLL_DIRECTORY_HANDLES: list[object] = []
 _DLL_DIRECTORY_PATHS: set[str] = set()
 _EXTENSION_GLOBS = ("rcwa_cpp*.pyd", "rcwa_cpp*.so", "rcwa_cpp*.dylib")
 _REQUIRED_SIMULATION_METHODS = (
-    "AddPatternedLayer",
-    "GetStructureType",
+    "AddLayer",
+    "SetRegionRectangle",
     "SetMaterialNK",
-    "SetStackingAlgorithm",
-    "GetStackingAlgorithm",
     "GetSpectrum",
     "GetDiffractionOrders",
     "GetSpectrumForAngles",
@@ -46,13 +44,9 @@ _REQUIRED_SIMULATION_METHODS = (
     "GetFieldGrid",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
-    "Grating",
     "MaterialModelTensors",
-    "Metasurface",
-    "Multilayer",
-    "NewGrating",
-    "NewMetasurface",
-    "NewMultilayer",
+    "MaterialModelTensorsBatch",
+    "New",
 )
 _API_SOURCE_ROOTS = (
     ROOT / "bindings",
@@ -102,9 +96,14 @@ def build_directory() -> Path:
     if configured:
         return absolute_path(Path(configured))
 
-    candidates = [candidate for candidate in candidate_build_directories() if has_extension(candidate / "python")]
+    candidates = [
+        candidate
+        for candidate in candidate_build_directories()
+        if has_extension(candidate / "python")
+    ]
+    source_mtime = api_source_mtime() if candidates else 0.0
     for candidate in candidates:
-        if extension_is_current(candidate / "python"):
+        if extension_is_current(candidate / "python", source_mtime):
             return candidate
     if candidates:
         return max(candidates, key=lambda path: newest_extension_mtime(path / "python") or 0.0)
@@ -129,9 +128,10 @@ def has_extension(module_dir: Path) -> bool:
     return any(any(module_dir.glob(pattern)) for pattern in _EXTENSION_GLOBS)
 
 
-def extension_is_current(module_dir: Path) -> bool:
+def extension_is_current(module_dir: Path, source_mtime: float | None = None) -> bool:
     extension_mtime = newest_extension_mtime(module_dir)
-    source_mtime = api_source_mtime()
+    if source_mtime is None:
+        source_mtime = api_source_mtime()
     return extension_mtime is not None and extension_mtime >= source_mtime
 
 
@@ -202,8 +202,17 @@ def command_environment() -> dict[str, str]:
     env = os.environ.copy()
     runtime_dirs = runtime_library_dirs()
     if runtime_dirs:
-        env["PATH"] = os.pathsep.join([str(path) for path in runtime_dirs] + [env.get("PATH", "")])
-    blas_threads = int(env.get("RCWA_BLAS_THREADS", "1"))
+        existing_path = env.get("PATH", "")
+        env["PATH"] = os.pathsep.join(
+            [str(path) for path in runtime_dirs]
+            + ([existing_path] if existing_path else [])
+        )
+    try:
+        blas_threads = int(env.get("RCWA_BLAS_THREADS", "1"))
+    except (TypeError, ValueError):
+        # A malformed optional tuning variable should not prevent importing
+        # the package.  Keep the deterministic single-thread default.
+        blas_threads = 1
     if blas_threads > 0:
         env["MKL_NUM_THREADS"] = str(blas_threads)
         env["OMP_NUM_THREADS"] = str(blas_threads)

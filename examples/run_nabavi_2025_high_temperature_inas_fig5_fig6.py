@@ -73,7 +73,7 @@ spectral_point_count = 401
 
 combined_plot_path = project_root / "images" / "nabavi_2025_inas_fig5_fig6.png"
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -125,7 +125,7 @@ def temperature_parameters(doping_cm3: float, temperature_k: float) -> dict[str,
 
 
 def build_simulation(doping_cm3: float, temperature_k: float) -> object:
-    simulation = asyrcwa.NewMultilayer()
+    simulation = asyrcwa.New()
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialModel(
         "InAs",

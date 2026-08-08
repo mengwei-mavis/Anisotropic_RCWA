@@ -42,14 +42,8 @@ angles_deg = (+theta_deg, -theta_deg)
 # multilayer problem, not a Fourier-order approximation.
 orders = (0, 0)
 lattice_um = (1.0, 1.0)
-lattice_truncation = "Parallelogramic"
 workers = 14
 workers_per_angle = max(1, workers // len(angles_deg))
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 
 wavelength_min_um = 3.75
 wavelength_max_um = 5.00
@@ -138,7 +132,7 @@ plot_filename = plot_filenames[wsm_parameter_mode]
 plot_path = project_root / "images" / plot_filename
 figure_size = (12.0, 8.0)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -172,14 +166,6 @@ def build_simulation(rcwa: object, side: str) -> object:
     simulation = rcwa.New(
         Lattice=lattice_um,
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterial("H", high_index**2 + 0.0j)

@@ -70,15 +70,28 @@ void writeNumpyText(char* row, std::size_t offset, std::string_view text, std::s
     }
 }
 
-std::string normalizedFourierOptionName(std::string value) {
-    std::string out;
-    out.reserve(value.size());
-    for (const char ch : value) {
-        if (ch >= 'A' && ch <= 'Z') {
-            out.push_back(static_cast<char>(ch - 'A' + 'a'));
-        } else if (ch != '_' && ch != '-' && ch != ' ') {
-            out.push_back(ch);
+std::vector<Real> realVectorFromObject(
+    py::handle values,
+    const char* label,
+    bool requirePositiveValues = false) {
+    py::array_t<Real, py::array::c_style | py::array::forcecast> arr(
+        py::reinterpret_borrow<py::object>(values));
+    const py::buffer_info buffer = arr.request();
+    if (buffer.ndim != 1) {
+        throw std::invalid_argument(
+            std::string(label) + " must be a one-dimensional real array");
+    }
+    std::vector<Real> out(static_cast<std::size_t>(buffer.shape[0]));
+    const auto view = arr.unchecked<1>();
+    for (py::ssize_t index = 0; index < arr.size(); ++index) {
+        const Real value = view(index);
+        if (!std::isfinite(value) ||
+            (requirePositiveValues && !(value > Real{0.0}))) {
+            throw std::invalid_argument(
+                std::string(label) + " must contain only finite" +
+                (requirePositiveValues ? " positive" : "") + " values");
         }
+        out[static_cast<std::size_t>(index)] = value;
     }
     return out;
 }
@@ -114,41 +127,6 @@ const char* tensorFactorizationApplicabilityName(
     return "Unknown";
 }
 
-const char* polarizationBasisName(rcwa::PolarizationBasis basis) {
-    switch (basis) {
-    case rcwa::PolarizationBasis::VectorField:
-        return "VectorField";
-    case rcwa::PolarizationBasis::Normal:
-        return "Normal";
-    case rcwa::PolarizationBasis::Jones:
-        return "Jones";
-    }
-    return "VectorField";
-}
-
-rcwa::StackingAlgorithm parseStackingAlgorithm(std::string value) {
-    const std::string name = normalizedFourierOptionName(std::move(value));
-    if (name == "smatrix" || name == "scatteringmatrix" || name == "redheffer") {
-        return rcwa::StackingAlgorithm::ScatteringMatrix;
-    }
-    if (name == "enhancedtmatrix" || name == "enhancedtransmittancematrix" ||
-        name == "etm") {
-        return rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix;
-    }
-    throw std::invalid_argument(
-        "stacking algorithm must be SMatrix or EnhancedTMatrix");
-}
-
-const char* stackingAlgorithmName(rcwa::StackingAlgorithm algorithm) {
-    switch (algorithm) {
-    case rcwa::StackingAlgorithm::ScatteringMatrix:
-        return "SMatrix";
-    case rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix:
-        return "EnhancedTMatrix";
-    }
-    return "SMatrix";
-}
-
 struct Region {
     enum class Shape {
         Circle,
@@ -164,27 +142,15 @@ struct Region {
     Real radius{};
     Real halfwidthX{};
     Real halfwidthY{};
+    int reticoloRectangleCount{10};
     std::vector<rcwa::Vec2> vertices;
 };
 
 struct Layer {
-    enum class Kind {
-        Patterned,
-        Grating,
-    };
-
-    Kind kind{Kind::Patterned};
     std::string name;
     Real thicknessUm{};
     std::string background;
     std::vector<Region> regions;
-    std::string ridgeMaterial;
-    Real fillFactor{1.0};
-    Real gratingPeriodUm{1.0};
-    Real gratingPeriodYUm{1.0};
-    Real gratingRidgeOffsetUm{0.0};
-    int sampleCountX{};
-    int sampleCountY{};
     mutable std::shared_ptr<const rcwa::PrecomputedPeriodicLayer2D> cachedPrecomputed;
     mutable std::shared_ptr<const rcwa::PatternedLayer2DGeometryCache> cachedGeometry;
     mutable std::set<std::string> cachedMaterialDependencies;
@@ -195,40 +161,11 @@ struct Layer {
     Layer(std::string layerName, Real thickness, std::string material)
         : name(std::move(layerName)), thicknessUm(thickness), background(std::move(material)) {}
 
-    static Layer grating(std::string layerName,
-                         Real thickness,
-                         std::string ridge,
-                         std::string groove,
-                         Real fill,
-                         Real period,
-                         Real periodY,
-                         Real ridgeOffset) {
-        Layer layer;
-        layer.kind = Kind::Grating;
-        layer.name = std::move(layerName);
-        layer.thicknessUm = thickness;
-        layer.background = std::move(groove);
-        layer.ridgeMaterial = std::move(ridge);
-        layer.fillFactor = fill;
-        layer.gratingPeriodUm = period;
-        layer.gratingPeriodYUm = periodY;
-        layer.gratingRidgeOffsetUm = ridgeOffset;
-        return layer;
-    }
-
     Layer(const Layer& other)
-        : kind(other.kind),
-          name(other.name),
+        : name(other.name),
           thicknessUm(other.thicknessUm),
           background(other.background),
           regions(other.regions),
-          ridgeMaterial(other.ridgeMaterial),
-          fillFactor(other.fillFactor),
-          gratingPeriodUm(other.gratingPeriodUm),
-          gratingPeriodYUm(other.gratingPeriodYUm),
-          gratingRidgeOffsetUm(other.gratingRidgeOffsetUm),
-          sampleCountX(other.sampleCountX),
-          sampleCountY(other.sampleCountY),
           cachedPrecomputed(other.cachedPrecomputed),
           cachedGeometry(other.cachedGeometry),
           cachedMaterialDependencies(other.cachedMaterialDependencies) {}
@@ -238,18 +175,10 @@ struct Layer {
             return *this;
         }
         std::scoped_lock lock(cacheMutex, other.cacheMutex);
-        kind = other.kind;
         name = other.name;
         thicknessUm = other.thicknessUm;
         background = other.background;
         regions = other.regions;
-        ridgeMaterial = other.ridgeMaterial;
-        fillFactor = other.fillFactor;
-        gratingPeriodUm = other.gratingPeriodUm;
-        gratingPeriodYUm = other.gratingPeriodYUm;
-        gratingRidgeOffsetUm = other.gratingRidgeOffsetUm;
-        sampleCountX = other.sampleCountX;
-        sampleCountY = other.sampleCountY;
         cachedPrecomputed = other.cachedPrecomputed;
         cachedGeometry = other.cachedGeometry;
         cachedMaterialDependencies = other.cachedMaterialDependencies;
@@ -257,18 +186,10 @@ struct Layer {
     }
 
     Layer(Layer&& other) noexcept
-        : kind(other.kind),
-          name(std::move(other.name)),
+        : name(std::move(other.name)),
           thicknessUm(other.thicknessUm),
           background(std::move(other.background)),
           regions(std::move(other.regions)),
-          ridgeMaterial(std::move(other.ridgeMaterial)),
-          fillFactor(other.fillFactor),
-          gratingPeriodUm(other.gratingPeriodUm),
-          gratingPeriodYUm(other.gratingPeriodYUm),
-          gratingRidgeOffsetUm(other.gratingRidgeOffsetUm),
-          sampleCountX(other.sampleCountX),
-          sampleCountY(other.sampleCountY),
           cachedPrecomputed(std::move(other.cachedPrecomputed)),
           cachedGeometry(std::move(other.cachedGeometry)),
           cachedMaterialDependencies(std::move(other.cachedMaterialDependencies)) {}
@@ -278,18 +199,10 @@ struct Layer {
             return *this;
         }
         std::scoped_lock lock(cacheMutex, other.cacheMutex);
-        kind = other.kind;
         name = std::move(other.name);
         thicknessUm = other.thicknessUm;
         background = std::move(other.background);
         regions = std::move(other.regions);
-        ridgeMaterial = std::move(other.ridgeMaterial);
-        fillFactor = other.fillFactor;
-        gratingPeriodUm = other.gratingPeriodUm;
-        gratingPeriodYUm = other.gratingPeriodYUm;
-        gratingRidgeOffsetUm = other.gratingRidgeOffsetUm;
-        sampleCountX = other.sampleCountX;
-        sampleCountY = other.sampleCountY;
         cachedPrecomputed = std::move(other.cachedPrecomputed);
         cachedGeometry = std::move(other.cachedGeometry);
         cachedMaterialDependencies = std::move(other.cachedMaterialDependencies);
@@ -297,49 +210,11 @@ struct Layer {
     }
 };
 
-int checkedSliceCount(int count) {
-    if (count < 1 || count > 4096) {
-        throw std::invalid_argument("conical frustum slices must be in [1, 4096]");
-    }
-    return count;
-}
-
-enum class StructureType {
-    General,
-    Multilayer,
-    Grating,
-    Metasurface,
-};
-
-const char* structureTypeName(StructureType type) {
-    switch (type) {
-    case StructureType::General:
-        return "General";
-    case StructureType::Multilayer:
-        return "Multilayer";
-    case StructureType::Grating:
-        return "Grating";
-    case StructureType::Metasurface:
-        return "Metasurface";
-    }
-    return "General";
-}
-
 class Simulation {
 public:
-    Simulation(py::object lattice,
-               py::object harmonics,
-               py::object orders,
-               std::string truncation,
-               StructureType structureType = StructureType::General)
-        : mTruncation(parseTruncation(truncation)) {
+    Simulation(py::object lattice, py::object orders) {
         setLattice(lattice);
-        configureHarmonics(std::move(harmonics), std::move(orders));
-        mStructureType = structureType;
-    }
-
-    std::string getStructureType() const {
-        return structureTypeName(mStructureType);
+        configureOrders(std::move(orders));
     }
 
     void setMaterial(const std::string& name, py::handle epsilon, py::object mu) {
@@ -420,269 +295,15 @@ public:
         mLayers.emplace_back(name, thicknessUm, material);
     }
 
-    void addPatternedLayer(const std::string& name,
-                           Real thicknessUm,
-                           const std::string& background) {
-        requireMetasurfaceBuild("AddPatternedLayer");
-        addLayer(name, thicknessUm, background);
-    }
-
-    void addGratingLayer(const std::string& name,
-                         Real thicknessUm,
-                         const std::string& ridgeMaterial,
-                         const std::string& grooveMaterial,
-                         Real fillFactor,
-                         py::object period,
-                         py::object periodY,
-                         Real ridgeOffsetUm) {
-        requireGratingBuild("AddGratingLayer");
-        requireMaterial(ridgeMaterial);
-        requireMaterial(grooveMaterial);
-        rcwa::requirePositive(thicknessUm, "grating layer thickness");
-        if (fillFactor < Real{0.0} || fillFactor > Real{1.0} ||
-            !std::isfinite(fillFactor)) {
-            throw std::invalid_argument("grating fill factor must be finite and in [0, 1]");
-        }
-        if (!std::isfinite(ridgeOffsetUm)) {
-            throw std::invalid_argument("grating ridge offset must be finite");
-        }
-        const Real periodXUm = period.is_none() ? mPeriodXUm : period.cast<Real>();
-        const Real periodYUm = periodY.is_none() ? mPeriodYUm : periodY.cast<Real>();
-        rcwa::requirePositive(periodXUm, "grating period");
-        rcwa::requirePositive(periodYUm, "grating period_y");
-        mLayers.push_back(Layer::grating(
-            name,
-            thicknessUm,
-            ridgeMaterial,
-            grooveMaterial,
-            fillFactor,
-            periodXUm,
-            periodYUm,
-            ridgeOffsetUm));
-    }
-
-    void addAdaptiveTaperedGratingLayer(const std::string& name,
-                                        Real thicknessUm,
-                                        const std::string& ridgeMaterial,
-                                        const std::string& grooveMaterial,
-                                        Real topFillFactor,
-                                        Real bottomFillFactor,
-                                        py::object period,
-                                        py::object periodY,
-                                        Real fillStepTolerance,
-                                        int minSlices,
-                                        int maxSlices,
-                                        Real ridgeOffsetUm) {
-        requireGratingBuild("AddAdaptiveTaperedGratingLayer");
-        requireMaterial(ridgeMaterial);
-        requireMaterial(grooveMaterial);
-        rcwa::requirePositive(thicknessUm, "adaptive tapered grating thickness");
-        if (!std::isfinite(ridgeOffsetUm)) {
-            throw std::invalid_argument("adaptive tapered grating ridge offset must be finite");
-        }
-        const Real periodXUm = period.is_none() ? mPeriodXUm : period.cast<Real>();
-        const Real periodYUm = periodY.is_none() ? mPeriodYUm : periodY.cast<Real>();
-        rcwa::requirePositive(periodXUm, "adaptive tapered grating period");
-        rcwa::requirePositive(periodYUm, "adaptive tapered grating period_y");
-
-        rcwa::AdaptiveTaperedGratingLayer tapered;
-        tapered.materialRidge = requireMaterial(ridgeMaterial);
-        tapered.materialGroove = requireMaterial(grooveMaterial);
-        tapered.topFillFactor = topFillFactor;
-        tapered.bottomFillFactor = bottomFillFactor;
-        tapered.periodUm = periodXUm;
-        tapered.periodYUm = periodYUm;
-        tapered.ridgeOffsetUm = ridgeOffsetUm;
-        tapered.thicknessUm = thicknessUm;
-        tapered.fillStepTolerance = fillStepTolerance;
-        tapered.minSlices = minSlices;
-        tapered.maxSlices = maxSlices;
-
-        const auto slices = rcwa::expandAdaptiveTaperedGratingLayer(tapered);
-        for (std::size_t i = 0; i < slices.size(); ++i) {
-            const auto& slice = slices[i];
-            mLayers.push_back(Layer::grating(
-                name + "_" + std::to_string(i),
-                slice.thicknessUm,
-                ridgeMaterial,
-                grooveMaterial,
-                slice.fillFactor,
-                slice.periodUm,
-                slice.periodYUm,
-                slice.ridgeOffsetUm));
-        }
-    }
-
-    void addAdaptiveProfiledGratingLayer(const std::string& name,
-                                         Real thicknessUm,
-                                         const std::string& ridgeMaterial,
-                                         const std::string& grooveMaterial,
-                                         py::object fillProfile,
-                                         py::object period,
-                                         py::object periodY,
-                                         Real fillStepTolerance,
-                                         int minSlices,
-                                         int maxSlices,
-                                         Real ridgeOffsetUm) {
-        requireGratingBuild("AddAdaptiveProfiledGratingLayer");
-        requireMaterial(ridgeMaterial);
-        requireMaterial(grooveMaterial);
-        rcwa::requirePositive(thicknessUm, "adaptive profiled grating thickness");
-        if (!std::isfinite(ridgeOffsetUm)) {
-            throw std::invalid_argument("adaptive profiled grating ridge offset must be finite");
-        }
-        const Real periodXUm = period.is_none() ? mPeriodXUm : period.cast<Real>();
-        const Real periodYUm = periodY.is_none() ? mPeriodYUm : periodY.cast<Real>();
-        rcwa::requirePositive(periodXUm, "adaptive profiled grating period");
-        rcwa::requirePositive(periodYUm, "adaptive profiled grating period_y");
-
-        rcwa::AdaptiveProfiledGratingLayer profiled;
-        profiled.materialRidge = requireMaterial(ridgeMaterial);
-        profiled.materialGroove = requireMaterial(grooveMaterial);
-        profiled.fillProfile = fillProfileFromObject(std::move(fillProfile));
-        profiled.periodUm = periodXUm;
-        profiled.periodYUm = periodYUm;
-        profiled.ridgeOffsetUm = ridgeOffsetUm;
-        profiled.thicknessUm = thicknessUm;
-        profiled.fillStepTolerance = fillStepTolerance;
-        profiled.minSlices = minSlices;
-        profiled.maxSlices = maxSlices;
-
-        const auto slices = rcwa::expandAdaptiveProfiledGratingLayer(profiled);
-        for (std::size_t i = 0; i < slices.size(); ++i) {
-            const auto& slice = slices[i];
-            mLayers.push_back(Layer::grating(
-                name + "_" + std::to_string(i),
-                slice.thicknessUm,
-                ridgeMaterial,
-                grooveMaterial,
-                slice.fillFactor,
-                slice.periodUm,
-                slice.periodYUm,
-                slice.ridgeOffsetUm));
-        }
-    }
-
-    void setLayer(const std::string& name, Real thicknessUm, const std::string& material) {
-        addLayer(name, thicknessUm, material);
-    }
-
-    void setLayerSampleGrid(const std::string& layer, int sampleCountX, int sampleCountY) {
-        requireMetasurfaceBuild("SetLayerSampleGrid");
-        if (sampleCountX <= 0 || sampleCountY <= 0) {
-            throw std::invalid_argument("layer sample counts must be positive");
-        }
-        auto& target = layerByName(layer);
-        target.sampleCountX = sampleCountX;
-        target.sampleCountY = sampleCountY;
-        target.cachedPrecomputed.reset();
-        target.cachedGeometry.reset();
-        target.cachedMaterialDependencies.clear();
-    }
-
-    void setGratingLayerOffset(const std::string& layer, Real ridgeOffsetUm) {
-        requireGratingBuild("SetGratingLayerOffset");
-        if (!std::isfinite(ridgeOffsetUm)) {
-            throw std::invalid_argument("grating ridge offset must be finite");
-        }
-        bool updated = false;
-        bool matchedNonGrating = false;
-        for (auto& target : mLayers) {
-            if (target.name == layer || generatedSliceNameMatches(target.name, layer)) {
-                if (target.kind != Layer::Kind::Grating) {
-                    matchedNonGrating = true;
-                    continue;
-                }
-                target.gratingRidgeOffsetUm = ridgeOffsetUm;
-                updated = true;
-                if (target.name == layer) {
-                    break;
-                }
-            }
-        }
-        if (!updated) {
-            if (matchedNonGrating) {
-                throw std::invalid_argument("SetGratingLayerOffset requires grating layer slices");
-            }
-            throw std::invalid_argument("unknown layer: " + layer);
-        }
-    }
-
-    void addConicalFrustum(const std::string& name,
-                           Real thicknessUm,
-                           const std::string& background,
-                           const std::string& material,
-                           py::object center,
-                           Real bottomRadius,
-                           Real topRadius,
-                           int slices = 32) {
-        requireMetasurfaceBuild("AddConicalFrustum");
-        requireMaterial(background);
-        requireMaterial(material);
-        rcwa::requirePositive(thicknessUm, "conical frustum thickness");
-        if (!(bottomRadius >= Real{0.0}) || !std::isfinite(bottomRadius)) {
-            throw std::invalid_argument(
-                "conical frustum bottom_radius must be finite and non-negative");
-        }
-        if (!(topRadius >= Real{0.0}) || !std::isfinite(topRadius)) {
-            throw std::invalid_argument(
-                "conical frustum top_radius must be finite and non-negative");
-        }
-        const int layerCount = checkedSliceCount(slices);
-        if (bottomRadius == Real{0.0} && topRadius == Real{0.0}) {
-            throw std::invalid_argument("conical frustum requires at least one positive radius");
-        }
-
-        const auto c = pairFromObject(center, "Center");
-        const Real sliceThickness = thicknessUm / static_cast<Real>(layerCount);
-        for (int i = 0; i < layerCount; ++i) {
-            const Real zFraction =
-                (static_cast<Real>(i) + Real{0.5}) / static_cast<Real>(layerCount);
-            const Real radius =
-                topRadius + (bottomRadius - topRadius) * zFraction;
-            const std::string layerName = name + "_" + std::to_string(i);
-            Layer layer(layerName, sliceThickness, background);
-            if (radius > Real{0.0}) {
-                Region region;
-                region.shape = Region::Shape::Circle;
-                region.material = material;
-                region.x = c.first;
-                region.y = c.second;
-                region.radius = radius;
-                layer.regions.push_back(std::move(region));
-            }
-            mLayers.push_back(std::move(layer));
-        }
-    }
-
-    void addCone(const std::string& name,
-                 Real thicknessUm,
-                 const std::string& background,
-                 const std::string& material,
-                 py::object center,
-                 Real baseRadius,
-                 int slices = 32,
-                 bool apexOnTop = true) {
-        rcwa::requirePositive(baseRadius, "cone base_radius");
-        const Real bottomRadius = apexOnTop ? baseRadius : Real{0.0};
-        const Real topRadius = apexOnTop ? Real{0.0} : baseRadius;
-        addConicalFrustum(
-            name,
-            thicknessUm,
-            background,
-            material,
-            std::move(center),
-            bottomRadius,
-            topRadius,
-            slices);
-    }
-
     void setRegionCircle(const std::string& layer,
                          const std::string& material,
                          py::object center,
-                         Real radius) {
-        requireMetasurfaceBuild("SetRegionCircle");
+                         Real radius,
+                         int rectangles = 10) {
         requireMaterial(material);
+        if (rectangles < 2 || rectangles > 4096) {
+            throw std::invalid_argument("Rectangles must be in [2, 4096]");
+        }
         auto& target = layerByName(layer);
         const auto c = pairFromObject(center, "Center");
         Region region;
@@ -691,6 +312,7 @@ public:
         region.x = c.first;
         region.y = c.second;
         region.radius = radius;
+        region.reticoloRectangleCount = rectangles;
         target.regions.push_back(std::move(region));
         target.cachedPrecomputed.reset();
         target.cachedGeometry.reset();
@@ -702,7 +324,6 @@ public:
                             py::object center,
                             Real angle,
                             py::object halfwidths) {
-        requireMetasurfaceBuild("SetRegionRectangle");
         requireMaterial(material);
         auto& target = layerByName(layer);
         const auto c = pairFromObject(center, "Center");
@@ -726,7 +347,6 @@ public:
                           py::object center,
                           Real angle,
                           py::object vertices) {
-        requireMetasurfaceBuild("SetRegionPolygon");
         requireMaterial(material);
         auto& target = layerByName(layer);
         const auto c = pairFromObject(center, "Center");
@@ -749,7 +369,6 @@ public:
     void addPolygonRegion(const std::string& layer,
                             const std::string& material,
                             const std::vector<rcwa::Vec2>& vertices) {
-        requireMetasurfaceBuild("patterned region construction");
         requireMaterial(material);
         if (vertices.size() < 3) {
             throw std::invalid_argument("polygon region must contain at least three vertices");
@@ -947,141 +566,13 @@ public:
         mWavelengthUm = wavelengthUm;
     }
 
-    void setStackingAlgorithm(const std::string& algorithm) {
-        mStackingAlgorithm = parseStackingAlgorithm(algorithm);
-    }
-
-    std::string getStackingAlgorithm() const {
-        return stackingAlgorithmName(mStackingAlgorithm);
-    }
-
-    void setLatticeTruncation(const std::string& truncation) {
-        requirePeriodicBasisConfiguration("SetLatticeTruncation");
-        mTruncation = parseTruncation(truncation);
-        clearCachedLayers();
-    }
-
-    void setHarmonics(int harmonicCount) {
-        requirePeriodicBasisConfiguration("SetHarmonics");
-        mHarmonicCount = harmonicCount;
-        mHarmonicCountMode = true;
-        mOrderX = 0;
-        mOrderY = 0;
-        clearCachedLayers();
-    }
-
     void setHarmonicOrders(int orderX, int orderY) {
-        requirePeriodicBasisConfiguration("SetHarmonicOrders");
-        mHarmonicCount = 0;
-        mHarmonicCountMode = false;
+        if (orderX < 0 || orderY < 0) {
+            throw std::invalid_argument("harmonic orders must be non-negative");
+        }
         mOrderX = orderX;
         mOrderY = orderY;
         clearCachedLayers();
-    }
-
-    void setFourierFormulation(const std::string& formulation) {
-        const std::string name = normalizedFourierOptionName(formulation);
-        if (name == "default" || name == "closedform" || name == "li") {
-            mFourierOptions.subpixelSmoothing = false;
-            mFourierOptions.polarizationDecomposition = false;
-        } else if (name == "polbasisvl" || name == "vl" || name == "vectorfield") {
-            mFourierOptions.subpixelSmoothing = false;
-            mFourierOptions.polarizationDecomposition = true;
-            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::VectorField;
-        } else if (name == "polbasisnv" || name == "nv" || name == "normal") {
-            mFourierOptions.subpixelSmoothing = false;
-            mFourierOptions.polarizationDecomposition = true;
-            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Normal;
-        } else if (name == "polbasisjones" || name == "jones") {
-            mFourierOptions.subpixelSmoothing = false;
-            mFourierOptions.polarizationDecomposition = true;
-            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Jones;
-        } else if (name == "kottke" || name == "subpixel") {
-            mFourierOptions.subpixelSmoothing = true;
-            mFourierOptions.polarizationDecomposition = false;
-        } else {
-            throw std::invalid_argument(
-                "Fourier formulation must be Default, PolBasisVL, PolBasisNV, "
-                "PolBasisJones, or Kottke");
-        }
-        rcwa::validateFourierConvergenceOptions(mFourierOptions);
-        clearCachedLayers();
-    }
-
-    void setFourierOptions(const std::string& formulation,
-                           bool lanczosSmoothing,
-                           int lanczosPower,
-                           Real lanczosWidth,
-                           int resolution) {
-        setFourierFormulation(formulation);
-        mFourierOptions.lanczosSmoothing = lanczosSmoothing;
-        mFourierOptions.lanczosPower = lanczosPower;
-        mFourierOptions.lanczosWidth = lanczosWidth;
-        mFourierOptions.resolution = resolution;
-        rcwa::validateFourierConvergenceOptions(mFourierOptions);
-        clearCachedLayers();
-    }
-
-    void usePolarizationDecomposition(bool use = true) {
-        mFourierOptions.polarizationDecomposition = use;
-        clearCachedLayers();
-    }
-
-    void useJonesVectorBasis(bool use = true) {
-        if (use) {
-            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Jones;
-        } else if (mFourierOptions.polarizationBasis == rcwa::PolarizationBasis::Jones) {
-            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::VectorField;
-        }
-        clearCachedLayers();
-    }
-
-    void useNormalVectorBasis(bool use = true) {
-        if (use) {
-            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::Normal;
-        } else if (mFourierOptions.polarizationBasis == rcwa::PolarizationBasis::Normal) {
-            mFourierOptions.polarizationBasis = rcwa::PolarizationBasis::VectorField;
-        }
-        clearCachedLayers();
-    }
-
-    void useSubpixelSmoothing(bool use = true) {
-        mFourierOptions.subpixelSmoothing = use;
-        clearCachedLayers();
-    }
-
-    void useLanczosSmoothing(bool use = true) {
-        mFourierOptions.lanczosSmoothing = use;
-        clearCachedLayers();
-    }
-
-    void setLanczosSmoothing(Real width, int power = 1) {
-        mFourierOptions.lanczosWidth = width;
-        mFourierOptions.lanczosPower = power;
-        rcwa::validateFourierConvergenceOptions(mFourierOptions);
-        clearCachedLayers();
-    }
-
-    void setDiscretizationResolution(int resolution) {
-        mFourierOptions.resolution = resolution;
-        rcwa::validateFourierConvergenceOptions(mFourierOptions);
-        clearCachedLayers();
-    }
-
-    py::dict getFourierOptions() const {
-        py::dict out;
-        out[py::str("formulation")] = fourierFormulationName(
-            rcwa::effectiveFourierFormulation(mFourierOptions));
-        out[py::str("polarization_decomposition")] =
-            mFourierOptions.polarizationDecomposition;
-        out[py::str("polarization_basis")] =
-            polarizationBasisName(mFourierOptions.polarizationBasis);
-        out[py::str("subpixel_smoothing")] = mFourierOptions.subpixelSmoothing;
-        out[py::str("lanczos_smoothing")] = mFourierOptions.lanczosSmoothing;
-        out[py::str("lanczos_power")] = mFourierOptions.lanczosPower;
-        out[py::str("lanczos_width")] = mFourierOptions.lanczosWidth;
-        out[py::str("resolution")] = mFourierOptions.resolution;
-        return out;
     }
 
     py::array getPowerFlux(py::object layerName, Real zOffset) const {
@@ -1104,7 +595,7 @@ public:
         const Real thetaDeg = optionalReal(theta, mThetaDeg);
         const Real phiDeg = optionalReal(phi, mPhiDeg);
         const auto basis = harmonicBasis();
-        const auto [Kx, Ky] = wavevectorMatrices(wavelengthUm, thetaDeg, phiDeg, basis);
+        const auto [Kx, Ky] = wavevectorOperators(wavelengthUm, thetaDeg, phiDeg, basis);
 
         py::dict out;
         out[py::str("wavelength_um")] = wavelengthUm;
@@ -1114,10 +605,10 @@ public:
         out[py::str("period_y_um")] = mPeriodYUm;
         out[py::str("harmonics")] = static_cast<int>(basis.size());
         out[py::str("orders")] = harmonicBasisArray(basis);
-        out[py::str("Kx")] = matrixToArray(Kx);
-        out[py::str("Ky")] = matrixToArray(Ky);
-        out[py::str("kx_diag")] = complexVectorToArray(rcwa::diagonalEntries(Kx));
-        out[py::str("ky_diag")] = complexVectorToArray(rcwa::diagonalEntries(Ky));
+        out[py::str("Kx")] = matrixToArray(Kx.toDense());
+        out[py::str("Ky")] = matrixToArray(Ky.toDense());
+        out[py::str("kx_diag")] = complexVectorToArray(Kx.values());
+        out[py::str("ky_diag")] = complexVectorToArray(Ky.values());
         return out;
     }
 
@@ -1150,7 +641,7 @@ public:
         const Real thetaDeg = optionalReal(theta, mThetaDeg);
         const Real phiDeg = optionalReal(phi, mPhiDeg);
         const auto basis = harmonicBasis();
-        const auto [Kx, Ky] = wavevectorMatrices(wavelengthUm, thetaDeg, phiDeg, basis);
+        const auto [Kx, Ky] = wavevectorOperators(wavelengthUm, thetaDeg, phiDeg, basis);
         const Layer& target = layerByName(layer);
         rcwa::LayerModes modes = layerModes(target, wavelengthUm, Kx, Ky, basis);
 
@@ -1645,32 +1136,6 @@ private:
         return request;
     }
 
-    void requirePeriodicBasisConfiguration(const char* operation) const {
-        if (mStructureType == StructureType::Multilayer) {
-            throw std::invalid_argument(
-                std::string(operation) +
-                " is unavailable on Multilayer(); its basis is fixed to the zeroth order");
-        }
-    }
-
-    void requireGratingBuild(const char* operation) const {
-        if (mStructureType != StructureType::General &&
-            mStructureType != StructureType::Grating) {
-            throw std::invalid_argument(
-                std::string(operation) +
-                " is only available on Grating() or legacy New() simulations");
-        }
-    }
-
-    void requireMetasurfaceBuild(const char* operation) const {
-        if (mStructureType != StructureType::General &&
-            mStructureType != StructureType::Metasurface) {
-            throw std::invalid_argument(
-                std::string(operation) +
-                " is only available on Metasurface() or legacy New() simulations");
-        }
-    }
-
     void setLattice(py::object lattice) {
         if (py::isinstance<py::float_>(lattice) || py::isinstance<py::int_>(lattice)) {
             mPeriodXUm = lattice.cast<Real>();
@@ -1682,30 +1147,27 @@ private:
         mPeriodYUm = pair.second;
     }
 
-    void configureHarmonics(py::object harmonics, py::object orders) {
-        if (!orders.is_none()) {
-            const auto pair = pairFromObject(std::move(orders), "Orders");
-            setHarmonicOrders(
-                exactNonnegativeInteger(pair.first, "Orders[0]"),
-                exactNonnegativeInteger(pair.second, "Orders[1]"));
+    void configureOrders(py::object orders) {
+        if (orders.is_none()) {
+            setHarmonicOrders(0, 0);
             return;
         }
-        if (harmonics.is_none()) {
-            setHarmonics(1);
-            return;
-        }
-        setHarmonics(harmonics.cast<int>());
+        const auto pair = pairFromObject(std::move(orders), "Orders");
+        setHarmonicOrders(
+            exactNonnegativeInteger(pair.first, "Orders[0]"),
+            exactNonnegativeInteger(pair.second, "Orders[1]"));
     }
 
     rcwa::HarmonicBasis harmonicBasis() const {
-        return mHarmonicCountMode
-            ? rcwa::makeHarmonicBasisCount(
-                mHarmonicCount, mTruncation, mPeriodXUm, mPeriodYUm)
-            : rcwa::makeHarmonicBasisOrders(
-                mOrderX, mOrderY, mTruncation, mPeriodXUm, mPeriodYUm);
+        return rcwa::makeHarmonicBasisOrders(
+            mOrderX,
+            mOrderY,
+            LatticeTruncation::Parallelogramic,
+            mPeriodXUm,
+            mPeriodYUm);
     }
 
-    std::pair<rcwa::Matrix, rcwa::Matrix> wavevectorMatrices(
+    std::pair<rcwa::DiagonalOperator, rcwa::DiagonalOperator> wavevectorOperators(
         Real wavelengthUm,
         Real thetaDeg,
         Real phiDeg,
@@ -1718,10 +1180,12 @@ private:
         const Complex nInc = requireMaterial(mSuperstrateName).refractiveIndex(wavelengthUm);
         const Real kx0 = std::real(nInc) * std::sin(theta) * std::cos(phi);
         const Real ky0 = std::real(nInc) * std::sin(theta) * std::sin(phi);
-        return {
-            rcwa::makeKxMatrix(kx0, wavelengthUm / mPeriodXUm, basis),
-            rcwa::makeKyMatrix(ky0, wavelengthUm / mPeriodYUm, basis),
-        };
+        return rcwa::makeTransverseWavevectorOperators(
+            kx0,
+            ky0,
+            wavelengthUm / mPeriodXUm,
+            wavelengthUm / mPeriodYUm,
+            basis);
     }
 
     static Real optionalReal(py::object value, Real fallback) {
@@ -1757,34 +1221,8 @@ private:
         return {seq[0].cast<Real>(), seq[1].cast<Real>()};
     }
 
-    static std::vector<rcwa::FillFactorProfilePoint> fillProfileFromObject(py::object obj) {
-        py::sequence seq = py::reinterpret_borrow<py::sequence>(obj);
-        std::vector<rcwa::FillFactorProfilePoint> out;
-        out.reserve(static_cast<std::size_t>(seq.size()));
-        for (py::handle item : seq) {
-            const auto point = pairFromObject(
-                py::reinterpret_borrow<py::object>(item),
-                "FillProfile point");
-            out.push_back(rcwa::FillFactorProfilePoint{point.first, point.second});
-        }
-        return out;
-    }
-
     static std::vector<Real> vectorFromArray(py::handle values) {
-        py::array_t<Real, py::array::c_style | py::array::forcecast> arr(
-            py::reinterpret_borrow<py::object>(values));
-        const py::buffer_info buffer = arr.request();
-        if (buffer.ndim != 1) {
-            throw std::invalid_argument("expected a one-dimensional real array");
-        }
-        std::vector<Real> out(static_cast<std::size_t>(buffer.shape[0]));
-        if (!out.empty()) {
-            std::memcpy(
-                out.data(),
-                buffer.ptr,
-                out.size() * sizeof(Real));
-        }
-        return out;
+        return realVectorFromObject(values, "real input array");
     }
 
     static std::vector<Polarization> polarizationsFromObject(py::handle obj,
@@ -2530,21 +1968,6 @@ private:
         throw std::invalid_argument("unknown layer: " + name);
     }
 
-    static bool generatedSliceNameMatches(const std::string& name,
-                                             const std::string& base) {
-        if (name.size() <= base.size() + 1 ||
-            name.compare(0, base.size(), base) != 0 ||
-            name[base.size()] != '_') {
-            return false;
-        }
-        for (std::size_t i = base.size() + 1; i < name.size(); ++i) {
-            if (name[i] < '0' || name[i] > '9') {
-                return false;
-            }
-        }
-        return true;
-    }
-
     void clearCachedLayers() {
         for (auto& layer : mLayers) {
             layer.cachedPrecomputed.reset();
@@ -2558,10 +1981,6 @@ private:
     }
 
     bool layerDependsOnDispersiveMaterial(const Layer& layer) const {
-        if (layer.kind == Layer::Kind::Grating) {
-            return materialIsDispersive(layer.background) ||
-                   materialIsDispersive(layer.ridgeMaterial);
-        }
         if (materialIsDispersive(layer.background)) {
             return true;
         }
@@ -2597,11 +2016,6 @@ private:
                 layer.cachedMaterialDependencies.clear();
                 continue;
             }
-            if (layer.ridgeMaterial == material) {
-                layer.cachedPrecomputed.reset();
-                layer.cachedMaterialDependencies.clear();
-                continue;
-            }
             for (const auto& region : layer.regions) {
                 if (region.material == material) {
                     layer.cachedPrecomputed.reset();
@@ -2612,12 +2026,10 @@ private:
         }
     }
 
-    rcwa::LayerSpec layerSpecForAnalysis(const Layer& layer,
-                                            Real wavelengthUm,
-                                            bool useCachedPatternGeometry) const {
-        if (layer.kind == Layer::Kind::Grating) {
-            return gratingLayer(layer);
-        }
+    rcwa::LayerSpec layerSpecForAnalysis(
+        const Layer& layer,
+        Real wavelengthUm,
+        bool useCachedPatternGeometry) const {
         if (layer.regions.empty()) {
             return rcwa::UniformLayer{requireMaterial(layer.background), layer.thicknessUm};
         }
@@ -2627,7 +2039,7 @@ private:
     rcwa::TensorFourierMatrices layerFourierMatrices(const Layer& layer,
                                                        Real wavelengthUm) const {
         const auto basis = harmonicBasis();
-        if (layer.kind == Layer::Kind::Patterned && !layer.regions.empty()) {
+        if (!layer.regions.empty()) {
             return rcwa::tensorMatricesForLayer(
                 layerSpecForAnalysis(layer, wavelengthUm, true),
                 basis,
@@ -2641,8 +2053,8 @@ private:
 
     rcwa::LayerModes layerModes(const Layer& layer,
                                  Real wavelengthUm,
-                                 const rcwa::Matrix& Kx,
-                                 const rcwa::Matrix& Ky,
+                                 const rcwa::DiagonalOperator& Kx,
+                                 const rcwa::DiagonalOperator& Ky,
                                  const rcwa::HarmonicBasis& basis) const {
         return rcwa::computeLayerModes(
             layerSpecForAnalysis(layer, wavelengthUm, true),
@@ -2653,13 +2065,13 @@ private:
     }
 
     void warmLayerCache(const Layer& layer, Real wavelengthUm) const {
-        if (layer.kind == Layer::Kind::Grating || layer.regions.empty()) {
+        if (layer.regions.empty()) {
             return;
         }
         const rcwa::PatternedLayer2D patterned = patternedLayer(layer, false, wavelengthUm);
         if (rcwa::patternedLayerHasTensorBoundary(patterned, wavelengthUm) ||
             patterned.regions.size() > 1) {
-            (void)patternedGeometryCache(layer, patterned, wavelengthUm);
+            (void)patternedGeometryCache(layer, patterned);
         }
         (void)precomputeLayer(layer, wavelengthUm);
     }
@@ -2668,17 +2080,17 @@ private:
         std::lock_guard<std::mutex> lock(layer.cacheMutex);
         py::dict out;
         out[py::str("layer")] = layer.name;
-        out[py::str("kind")] = layer.kind == Layer::Kind::Grating ? "Grating" : "Patterned";
+        out[py::str("kind")] = layer.regions.empty() ? "Uniform" : "Patterned";
         out[py::str("region_count")] = static_cast<int>(layer.regions.size());
         out[py::str("has_precomputed_tensor_cache")] =
             static_cast<bool>(layer.cachedPrecomputed);
         out[py::str("has_geometry_cache")] = static_cast<bool>(layer.cachedGeometry);
         out[py::str("sample_count_x")] = layer.cachedGeometry
             ? layer.cachedGeometry->sampleCountX
-            : layer.sampleCountX;
+            : 0;
         out[py::str("sample_count_y")] = layer.cachedGeometry
             ? layer.cachedGeometry->sampleCountY
-            : layer.sampleCountY;
+            : 0;
         out[py::str("material_slot_count")] = layer.cachedGeometry
             ? static_cast<int>(layer.cachedGeometry->materialSlotCount)
             : 0;
@@ -2707,7 +2119,8 @@ private:
             return rcwa::PatternRegion::circle(
                 requireMaterial(region.material),
                 {region.x, region.y},
-                region.radius);
+                region.radius,
+                region.reticoloRectangleCount);
         case Region::Shape::Rectangle:
             return rcwa::PatternRegion::rectangle(
                 requireMaterial(region.material),
@@ -2726,50 +2139,32 @@ private:
         throw std::invalid_argument("unsupported pattern region shape");
     }
 
-    rcwa::GratingLayer gratingLayer(const Layer& layer) const {
-        rcwa::GratingLayer out;
-        out.materialRidge = requireMaterial(layer.ridgeMaterial);
-        out.materialGroove = requireMaterial(layer.background);
-        out.fillFactor = layer.fillFactor;
-        out.periodUm = layer.gratingPeriodUm;
-        out.periodYUm = layer.gratingPeriodYUm;
-        out.ridgeOffsetUm = layer.gratingRidgeOffsetUm;
-        out.thicknessUm = layer.thicknessUm;
-        out.fourierOptions = mFourierOptions;
-        return out;
-    }
-
     std::shared_ptr<const rcwa::PatternedLayer2DGeometryCache> patternedGeometryCache(
         const Layer& layer,
-        const rcwa::PatternedLayer2D& patterned,
-        Real wavelengthUm) const {
+        const rcwa::PatternedLayer2D& patterned) const {
         std::lock_guard<std::mutex> lock(layer.cacheMutex);
         if (!layer.cachedGeometry) {
             layer.cachedGeometry =
                 std::make_shared<const rcwa::PatternedLayer2DGeometryCache>(
                     rcwa::precomputePatternedLayer2dGeometry(
                         patterned,
-                        harmonicBasis(),
-                        wavelengthUm));
+                        harmonicBasis()));
         }
         return layer.cachedGeometry;
     }
 
-    rcwa::PatternedLayer2D patternedLayer(const Layer& layer,
-                                           bool attachGeometryCache = false,
-                                           Real wavelengthUm = Real{1.0}) const {
+    rcwa::PatternedLayer2D patternedLayer(
+        const Layer& layer,
+        bool attachGeometryCache = false,
+        Real wavelengthUm = Real{1.0}) const {
         rcwa::PatternedLayer2D out;
         out.background = requireMaterial(layer.background);
         out.periodXUm = mPeriodXUm;
         out.periodYUm = mPeriodYUm;
         out.thicknessUm = layer.thicknessUm;
-        const int defaultSampleCount = (layer.sampleCountX > 0 && layer.sampleCountY > 0)
-            ? 0
-            : rcwa::recommendedPatternSampleCount(harmonicBasis());
-        out.sampleCountX = layer.sampleCountX > 0 ? layer.sampleCountX :
-            defaultSampleCount;
-        out.sampleCountY = layer.sampleCountY > 0 ? layer.sampleCountY :
-            defaultSampleCount;
+        const int defaultSampleCount = rcwa::recommendedPatternSampleCount(harmonicBasis());
+        out.sampleCountX = defaultSampleCount;
+        out.sampleCountY = defaultSampleCount;
         out.preferAnalytic = true;
         out.fourierOptions = mFourierOptions;
         out.regions.reserve(layer.regions.size());
@@ -2779,7 +2174,7 @@ private:
         if (attachGeometryCache &&
             (out.regions.size() > 1 ||
              rcwa::patternedLayerHasTensorBoundary(out, wavelengthUm))) {
-            out.geometryCache = patternedGeometryCache(layer, out, wavelengthUm);
+            out.geometryCache = patternedGeometryCache(layer, out);
         }
         return out;
     }
@@ -2793,7 +2188,7 @@ private:
             if (!layer.cachedPrecomputed) {
                 layer.cachedPrecomputed = std::make_shared<const rcwa::PrecomputedPeriodicLayer2D>(
                     rcwa::precomputePatternedLayer2d(
-                        patternedLayer(layer),
+                        patternedLayer(layer, false, wavelengthUm),
                         harmonicBasis(),
                         wavelengthUm));
                 layer.cachedMaterialDependencies.clear();
@@ -2807,7 +2202,7 @@ private:
 
         return std::make_shared<const rcwa::PrecomputedPeriodicLayer2D>(
             rcwa::precomputePatternedLayer2d(
-                patternedLayer(layer),
+                patternedLayer(layer, false, wavelengthUm),
                 harmonicBasis(),
                 wavelengthUm));
     }
@@ -2827,28 +2222,17 @@ private:
         rcwa::RcwaSolver solver;
         solver.setWavelength(wavelengthUm);
         solver.setIncidence(mThetaDeg, mPhiDeg);
-        if (mHarmonicCountMode) {
-            solver.setHarmonicCount(mHarmonicCount, mTruncation);
-        } else {
-            solver.setHarmonicOrders(mOrderX, mOrderY, mTruncation);
-        }
+        solver.setHarmonicOrders(
+            mOrderX,
+            mOrderY,
+            LatticeTruncation::Parallelogramic);
         solver.setPolarization(pol);
         solver.setStackingAlgorithm(mStackingAlgorithm);
         solver.setFourierConvergenceOptions(mFourierOptions);
         solver.setSuperstrate(requireMaterial(mSuperstrateName));
         solver.setSubstrate(requireMaterial(mSubstrateName));
         for (const auto& layer : mLayers) {
-            if (layer.kind == Layer::Kind::Grating) {
-                if (layer.fillFactor <= Real{0.0}) {
-                    solver.addUniformLayer(requireMaterial(layer.background), layer.thicknessUm);
-                } else if (layer.fillFactor >= Real{1.0} ||
-                           layer.ridgeMaterial == layer.background) {
-                    solver.addUniformLayer(
-                        requireMaterial(layer.ridgeMaterial), layer.thicknessUm);
-                } else {
-                    solver.addGratingLayer(gratingLayer(layer));
-                }
-            } else if (layer.regions.empty()) {
+            if (layer.regions.empty()) {
                 solver.addUniformLayer(requireMaterial(layer.background), layer.thicknessUm);
             } else if (deferDispersivePatternedLayers &&
                        layerDependsOnDispersiveMaterial(layer)) {
@@ -2867,18 +2251,14 @@ private:
 
     Real mPeriodXUm{1.0};
     Real mPeriodYUm{1.0};
-    int mHarmonicCount{1};
     int mOrderX{0};
     int mOrderY{0};
-    bool mHarmonicCountMode{true};
-    LatticeTruncation mTruncation{LatticeTruncation::Circular};
     Real mWavelengthUm{1.0};
     Real mThetaDeg{0.0};
     Real mPhiDeg{0.0};
     Polarization mPolarization{Polarization::TE};
     rcwa::StackingAlgorithm mStackingAlgorithm{
         rcwa::StackingAlgorithm::ScatteringMatrix};
-    StructureType mStructureType{StructureType::General};
     rcwa::FourierConvergenceOptions mFourierOptions{};
     std::map<std::string, rcwa::Material> mMaterials{
         {"Air", rcwa::Material::air()},
@@ -2892,6 +2272,9 @@ private:
 py::array wavelengthGrid(Real startUm, Real stopUm, int points) {
     if (points <= 0) {
         throw std::invalid_argument("points must be positive");
+    }
+    if (!std::isfinite(startUm) || !std::isfinite(stopUm)) {
+        throw std::invalid_argument("wavelength grid bounds must be finite");
     }
     py::array_t<Real> out(static_cast<py::ssize_t>(points));
     auto view = out.mutable_unchecked<1>();
@@ -2925,62 +2308,73 @@ py::dict materialModelTensors(const std::string& model,
                               py::object parameters) {
     const rcwa::Material material =
         builtinMaterialModelFromObject("material", model, parameters);
+    const auto [epsilon, mu] = material.tensors(wavelengthUm);
     py::dict out;
-    out[py::str("epsilon")] = tensorToArray(material.epsilonTensor(wavelengthUm));
-    out[py::str("mu")] = tensorToArray(material.muTensor(wavelengthUm));
+    out[py::str("epsilon")] = tensorToArray(epsilon);
+    out[py::str("mu")] = tensorToArray(mu);
     return out;
 }
 
-Simulation newSimulation(py::object lattice,
-               py::object harmonics,
-               py::object orders,
-               const std::string& truncation) {
-    return Simulation(
-        std::move(lattice),
-        std::move(harmonics),
-        std::move(orders),
-        truncation,
-        StructureType::General);
+py::dict materialModelTensorsBatch(const std::string& model,
+                                   py::object wavelengths,
+                                   py::object parameters) {
+    const auto wavelengthValues = realVectorFromObject(
+        wavelengths,
+        "wavelengths_um",
+        true);
+    const rcwa::Material material =
+        builtinMaterialModelFromObject("material", model, parameters);
+    py::array_t<std::complex<double>> epsilon({
+        static_cast<py::ssize_t>(wavelengthValues.size()),
+        py::ssize_t{3},
+        py::ssize_t{3}});
+    py::array_t<std::complex<double>> mu({
+        static_cast<py::ssize_t>(wavelengthValues.size()),
+        py::ssize_t{3},
+        py::ssize_t{3}});
+    auto epsilonView = epsilon.mutable_unchecked<3>();
+    auto muView = mu.mutable_unchecked<3>();
+    {
+        py::gil_scoped_release release;
+        for (std::size_t index = 0; index < wavelengthValues.size(); ++index) {
+            const auto [epsTensor, muTensor] =
+                material.tensors(wavelengthValues[index]);
+            for (std::size_t row = 0; row < 3; ++row) {
+                for (std::size_t column = 0; column < 3; ++column) {
+                    const Complex epsValue = epsTensor(row, column);
+                    const Complex muValue = muTensor(row, column);
+                    epsilonView(
+                        static_cast<py::ssize_t>(index),
+                        static_cast<py::ssize_t>(row),
+                        static_cast<py::ssize_t>(column)) =
+                        std::complex<double>{
+                            static_cast<double>(std::real(epsValue)),
+                            static_cast<double>(std::imag(epsValue))};
+                    muView(
+                        static_cast<py::ssize_t>(index),
+                        static_cast<py::ssize_t>(row),
+                        static_cast<py::ssize_t>(column)) =
+                        std::complex<double>{
+                            static_cast<double>(std::real(muValue)),
+                            static_cast<double>(std::imag(muValue))};
+                }
+            }
+        }
+    }
+    py::dict out;
+    out[py::str("epsilon")] = std::move(epsilon);
+    out[py::str("mu")] = std::move(mu);
+    return out;
 }
 
-Simulation newGratingSimulation(py::object lattice,
-                                py::object harmonics,
-                                py::object orders,
-                                const std::string& truncation) {
-    return Simulation(
-        std::move(lattice),
-        std::move(harmonics),
-        std::move(orders),
-        truncation,
-        StructureType::Grating);
-}
-
-Simulation newMetasurfaceSimulation(py::object lattice,
-                                    py::object harmonics,
-                                    py::object orders,
-                                    const std::string& truncation) {
-    return Simulation(
-        std::move(lattice),
-        std::move(harmonics),
-        std::move(orders),
-        truncation,
-        StructureType::Metasurface);
-}
-
-Simulation newMultilayerSimulation() {
-    return Simulation(
-        py::float_(1.0),
-        py::int_(1),
-        py::make_tuple(0, 0),
-        "Parallelogramic",
-        StructureType::Multilayer);
+Simulation newSimulation(py::object lattice, py::object orders) {
+    return Simulation(std::move(lattice), std::move(orders));
 }
 
 } // namespace
 
 void bindRcwaCpp(py::module_& m) {
     py::class_<Simulation>(m, "Simulation")
-        .def("GetStructureType", &Simulation::getStructureType)
         .def("SetMaterial",
              &Simulation::setMaterial,
              py::arg("Name"),
@@ -3009,88 +2403,13 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Name"),
              py::arg("Thickness"),
              py::arg("Material"))
-        .def("AddPatternedLayer",
-             &Simulation::addPatternedLayer,
-             py::arg("Name"),
-             py::arg("Thickness"),
-             py::arg("Background"))
-        .def("AddGratingLayer",
-             &Simulation::addGratingLayer,
-             py::arg("Name"),
-             py::arg("Thickness"),
-             py::arg("RidgeMaterial"),
-             py::arg("GrooveMaterial"),
-             py::arg("FillFactor"),
-             py::arg("Period") = py::none(),
-             py::arg("PeriodY") = py::none(),
-             py::arg("RidgeOffset") = Real{0.0})
-        .def("AddAdaptiveTaperedGratingLayer",
-             &Simulation::addAdaptiveTaperedGratingLayer,
-             py::arg("Name"),
-             py::arg("Thickness"),
-             py::arg("RidgeMaterial"),
-             py::arg("GrooveMaterial"),
-             py::arg("TopFillFactor"),
-             py::arg("BottomFillFactor"),
-             py::arg("Period") = py::none(),
-             py::arg("PeriodY") = py::none(),
-             py::arg("FillStepTolerance") = Real{0.02},
-             py::arg("MinSlices") = 1,
-             py::arg("MaxSlices") = 256,
-             py::arg("RidgeOffset") = Real{0.0})
-        .def("AddAdaptiveProfiledGratingLayer",
-             &Simulation::addAdaptiveProfiledGratingLayer,
-             py::arg("Name"),
-             py::arg("Thickness"),
-             py::arg("RidgeMaterial"),
-             py::arg("GrooveMaterial"),
-             py::arg("FillProfile"),
-             py::arg("Period") = py::none(),
-             py::arg("PeriodY") = py::none(),
-             py::arg("FillStepTolerance") = Real{0.02},
-             py::arg("MinSlices") = 1,
-             py::arg("MaxSlices") = 256,
-             py::arg("RidgeOffset") = Real{0.0})
-        .def("SetLayer",
-             &Simulation::setLayer,
-             py::arg("Name"),
-             py::arg("Thickness"),
-             py::arg("Material"))
-        .def("SetLayerSampleGrid",
-             &Simulation::setLayerSampleGrid,
-             py::arg("Layer"),
-             py::arg("SampleCountX"),
-             py::arg("SampleCountY"))
-        .def("SetGratingLayerOffset",
-             &Simulation::setGratingLayerOffset,
-             py::arg("Layer"),
-             py::arg("RidgeOffset"))
-        .def("AddConicalFrustum",
-             &Simulation::addConicalFrustum,
-             py::arg("Name"),
-             py::arg("Thickness"),
-             py::arg("Background"),
-             py::arg("Material"),
-             py::arg("Center"),
-             py::arg("BottomRadius"),
-             py::arg("TopRadius"),
-             py::arg("Slices") = 32)
-        .def("AddCone",
-             &Simulation::addCone,
-             py::arg("Name"),
-             py::arg("Thickness"),
-             py::arg("Background"),
-             py::arg("Material"),
-             py::arg("Center"),
-             py::arg("BaseRadius"),
-             py::arg("Slices") = 32,
-             py::arg("ApexOnTop") = true)
         .def("SetRegionCircle",
              &Simulation::setRegionCircle,
              py::arg("Layer"),
              py::arg("Material"),
              py::arg("Center"),
-             py::arg("Radius"))
+             py::arg("Radius"),
+             py::arg("Rectangles") = 10)
         .def("SetRegionRectangle",
              &Simulation::setRegionRectangle,
              py::arg("Layer"),
@@ -3177,58 +2496,10 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Order") = 0)
         .def("SetFrequency", &Simulation::setFrequency, py::arg("Frequency"))
         .def("SetWavelength", &Simulation::setWavelength, py::arg("Wavelength"))
-        .def("SetStackingAlgorithm",
-             &Simulation::setStackingAlgorithm,
-             py::arg("Algorithm"))
-        .def("GetStackingAlgorithm", &Simulation::getStackingAlgorithm)
-        .def("SetLatticeTruncation",
-             &Simulation::setLatticeTruncation,
-             py::arg("LatticeTruncation"))
-        .def("SetHarmonics", &Simulation::setHarmonics, py::arg("Harmonics"))
         .def("SetHarmonicOrders",
              &Simulation::setHarmonicOrders,
              py::arg("OrderX"),
              py::arg("OrderY"))
-        .def("SetFourierFormulation",
-             &Simulation::setFourierFormulation,
-             py::arg("Formulation"))
-        .def("SetFourierOptions",
-             &Simulation::setFourierOptions,
-             py::arg("Formulation") = "Default",
-             py::arg("LanczosSmoothing") = false,
-             py::arg("LanczosPower") = 1,
-             py::arg("LanczosWidth") = Real{1.0},
-             py::arg("Resolution") = 8)
-        .def("UsePolarizationDecomposition",
-             &Simulation::usePolarizationDecomposition,
-             py::arg("Use") = true)
-        .def("UseJonesVectorBasis",
-             &Simulation::useJonesVectorBasis,
-             py::arg("Use") = true)
-        .def("UseNormalVectorBasis",
-             &Simulation::useNormalVectorBasis,
-             py::arg("Use") = true)
-        .def("UseSubpixelSmoothing",
-             &Simulation::useSubpixelSmoothing,
-             py::arg("Use") = true)
-        .def("UseLanczosSmoothing",
-             &Simulation::useLanczosSmoothing,
-             py::arg("Use") = true)
-        .def("SetLanczosSmoothing",
-             &Simulation::setLanczosSmoothing,
-             py::arg("Width"),
-             py::arg("Power") = 1)
-        .def("SetLanczosSmoothingWidth",
-             &Simulation::setLanczosSmoothing,
-             py::arg("Width"),
-             py::arg("Power") = 1)
-        .def("SetDiscretizationResolution",
-             &Simulation::setDiscretizationResolution,
-             py::arg("Resolution"))
-        .def("SetResolution",
-             &Simulation::setDiscretizationResolution,
-             py::arg("Resolution"))
-        .def("GetFourierOptions", &Simulation::getFourierOptions)
         .def("GetPowerFlux",
              &Simulation::getPowerFlux,
              py::arg("Layer") = py::none(),
@@ -3377,62 +2648,12 @@ void bindRcwaCpp(py::module_& m) {
     m.def(
         "New",
         &newSimulation,
-        py::arg("Lattice"),
-        py::arg("Harmonics") = py::int_(1),
+        py::arg("Lattice") = py::float_(1.0),
         py::arg("Orders") = py::none(),
-        py::arg("LatticeTruncation") = "Circular",
-        "Create an S4-style RCWA simulation. Use Harmonics=100 or Orders=(8, 8); "
-        "circular truncation is the default.");
-
-    m.def(
-        "Multilayer",
-        &newMultilayerSimulation,
-        "Create the dedicated uniform multilayer interface. All calculation "
-        "methods are shared with Grating() and Metasurface().");
-
-    m.def(
-        "Grating",
-        &newGratingSimulation,
-        py::arg("Lattice"),
-        py::arg("Harmonics") = py::int_(1),
-        py::arg("Orders") = py::none(),
-        py::arg("LatticeTruncation") = "Circular",
-        "Create the dedicated 1D lamellar-grating interface. Build periodic "
-        "layers with AddGratingLayer or its adaptive variants.");
-
-    m.def(
-        "Metasurface",
-        &newMetasurfaceSimulation,
-        py::arg("Lattice"),
-        py::arg("Harmonics") = py::int_(1),
-        py::arg("Orders") = py::none(),
-        py::arg("LatticeTruncation") = "Circular",
-        "Create the dedicated patterned metasurface interface. Build patterned "
-        "layers with AddPatternedLayer and SetRegion... methods.");
-
-    m.def(
-        "NewMultilayer",
-        &newMultilayerSimulation,
-        "Create a uniform multilayer simulation with the single zeroth-order "
-        "Berreman/TMM channel. No lattice or Fourier-order parameters are required.");
-
-    m.def(
-        "NewGrating",
-        &newGratingSimulation,
-        py::arg("Lattice"),
-        py::arg("Harmonics") = py::int_(1),
-        py::arg("Orders") = py::none(),
-        py::arg("LatticeTruncation") = "Circular",
-        "Compatibility alias for Grating().");
-
-    m.def(
-        "NewMetasurface",
-        &newMetasurfaceSimulation,
-        py::arg("Lattice"),
-        py::arg("Harmonics") = py::int_(1),
-        py::arg("Orders") = py::none(),
-        py::arg("LatticeTruncation") = "Circular",
-        "Compatibility alias for Metasurface().");
+        "Create the single simulation interface. Add every finite layer with "
+        "AddLayer; a layer remains uniform when it has no regions and becomes "
+        "patterned when SetRegion... is called. Orders=(Nx, Ny) always uses "
+        "the RETICOLO rectangular harmonic basis and ordered-Li formulation.");
 
     m.def(
         "MaterialModelTensors",
@@ -3441,6 +2662,14 @@ void bindRcwaCpp(py::module_& m) {
         py::arg("Wavelength_um"),
         py::arg("Parameters") = py::none(),
         "Evaluate a built-in material model at one wavelength and return epsilon/mu tensors.");
+
+    m.def(
+        "MaterialModelTensorsBatch",
+        &materialModelTensorsBatch,
+        py::arg("Model"),
+        py::arg("Wavelengths_um"),
+        py::arg("Parameters") = py::none(),
+        "Evaluate a built-in material model for a wavelength array in one native call.");
 
     m.def("wavelength_grid", &wavelengthGrid, py::arg("start_um"), py::arg("stop_um"), py::arg("points"));
 }

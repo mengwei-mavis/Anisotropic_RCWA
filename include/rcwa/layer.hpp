@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -76,29 +77,12 @@ struct LayerModes {
     const DiagonalOperator& sourceKy,
     const DiagonalOperator& targetKx,
     const DiagonalOperator& targetKy);
-[[nodiscard]] std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
-    const LayerModes& source,
-    const TensorFourierMatrices& tensors,
-    const Matrix& sourceKx,
-    const Matrix& sourceKy,
-    const Matrix& targetKx,
-    const Matrix& targetKy);
 
 LayerModes computeUniformModes(
     const Tensor3& eps,
     const Tensor3& mu,
     const DiagonalOperator& Kx,
     const DiagonalOperator& Ky,
-    Real thicknessUm,
-    Real wavelengthUm
-);
-// Legacy dense compatibility boundary. Kx and Ky are accepted only when they
-// are exactly diagonal, then delegated to the structured implementation.
-LayerModes computeUniformModes(
-    const Tensor3& eps,
-    const Tensor3& mu,
-    const Matrix& Kx,
-    const Matrix& Ky,
     Real thicknessUm,
     Real wavelengthUm
 );
@@ -122,16 +106,12 @@ LayerModes computePeriodicModes(
     Real wavelengthUm,
     bool allowYMirrorSymmetrySplit = true
 );
-LayerModes computePeriodicModes(
-    const TensorFourierMatrices& tensors,
-    const Matrix& Kx,
-    const Matrix& Ky,
-    Real thicknessUm,
-    Real wavelengthUm,
-    bool allowYMirrorSymmetrySplit = true
-);
 
 void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
                                       std::size_t harmonicCount);
+
+[[nodiscard]] std::uint64_t modalFingerprintForUniformTensors(
+    const Tensor3& eps,
+    const Tensor3& mu) noexcept;
 
 } // namespace rcwa

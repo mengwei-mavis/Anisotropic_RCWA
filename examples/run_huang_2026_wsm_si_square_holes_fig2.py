@@ -1,7 +1,4 @@
-"""Reproduce Huang et al., IJHMT 267 (2026) 128958, Fig. 2(c,d).
-
-The square-hole layer uses the backend's analytic direct-Li 2D route.
-"""
+"""Reproduce Huang et al., IJHMT 267 (2026) 128958, Fig. 2(c,d)."""
 
 from __future__ import annotations
 
@@ -17,8 +14,8 @@ from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
 
 
 # Huang et al., Fig. 1, Fig. 2, and Section 3.1.
-period_um = 8.27
-square_hole_width_um = 2.41
+period_um = 8.30
+square_hole_width_um = 2.40
 si_square_hole_height_um = 2.30
 ge_height_um = 2.30
 wsm_height_um = 2.00
@@ -49,18 +46,9 @@ theta_deg = 5.0
 phi_deg = 0.0
 polarizations = ("TE", "TM")
 angles_deg = (+theta_deg, -theta_deg)
-# The paper reports convergence at 100 requested Fourier harmonics. Circular
-# reciprocal-space selection retains the inversion-complete set of 97 vectors.
-harmonic_count = 120
-lattice_truncation = "Circular"
-stacking_algorithm = "SMatrix" 
+# RETICOLO V9 uses nx=ny=11 here: orders -5...5 on both axes, 121 modes.
+harmonic_orders = (6, 6)
 workers = 14
-# The analytic direct-Li route matches the pinned S4 default scalar benchmark.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wavelength_min_um = 16.4
@@ -113,26 +101,15 @@ def build_simulation(rcwa: object) -> object:
 
     sim = rcwa.New(
         Lattice=(period_um, period_um),
-        Harmonics=harmonic_count,
-        LatticeTruncation=lattice_truncation,
+        Orders=harmonic_orders,
     )
-    sim.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
-    )
-    sim.SetStackingAlgorithm(stacking_algorithm)
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("Ge", "Ge")
+    sim.SetMaterial("Air", 1.0 + 0.0j)
+    sim.SetMaterial("Si", si_refractive_index**2 + 0.0j)
+    sim.SetMaterial("Ge", ge_refractive_index**2 + 0.0j)
     sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
     sim.SetMaterialModel("Ag", "Drude", ag_parameters)
     sim.SetSuperstrate("Air")
-    # The paper specifies a finite, optically opaque Ag layer but no backing
-    # material below it, so the lower half-space is modeled as Air.
-    sim.SetSubstrate("Si")
+    sim.SetSubstrate("Air")
 
     sim.AddLayer("Si_square_holes", si_square_hole_height_um, "Si")
     sim.SetRegionRectangle(
@@ -215,7 +192,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
         "Si square-hole array / Ge / WSM / Ag, "
-        f"{fourier_formulation}, {stacking_algorithm}, Harmonics={harmonic_count}"
+        f"RETICOLO li=1, Orders={harmonic_orders}"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(plot_path, dpi=figure_dpi)

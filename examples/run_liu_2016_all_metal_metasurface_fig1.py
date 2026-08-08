@@ -35,12 +35,9 @@ polarization = "TM"
 theta_deg = 0.0
 phi_deg = 0.0
 
-# Metallic 2D patterns need proper Fourier factorization. PolBasisVL recovers
-# the surface-lattice feature in the paper band at practical truncation.
+# Metallic 2D patterns use the RETICOLO ordered-Li factorization on the common
+# rectilinear cell geometry.
 orders = (6, 6)
-lattice_truncation = "Circular"
-fourier_formulation = "PolBasisVL"
-fourier_resolution = 8
 workers = 20
 
 wavelength_min_um = 1.000
@@ -58,7 +55,7 @@ paper_reflectance = (0.11, 0.21)
 data_path = project_root / "data" / "liu_2016_all_metal_metasurface_fig1_tm.csv"
 plot_path = project_root / "images" / "liu_2016_all_metal_metasurface_fig1.png"
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -70,14 +67,6 @@ def build_simulation() -> object:
     simulation = asyrcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=False,
-        LanczosPower=1,
-        LanczosWidth=1.0,
-        Resolution=fourier_resolution,
     )
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialNK("Au", gold_data_path)
@@ -131,7 +120,7 @@ def local_reflection_minima(rows: np.ndarray) -> np.ndarray:
 
 def print_comparison(rows: np.ndarray) -> None:
     print(
-        f"harmonics={int(rows['harmonics'][0])}, formulation={fourier_formulation}, "
+        f"harmonics={int(rows['harmonics'][0])}, RETICOLO li=1, "
         f"max T={float(np.max(rows['T'])):.3e}"
     )
     for wavelength_um, paper_r in zip(paper_resonances_um, paper_reflectance):

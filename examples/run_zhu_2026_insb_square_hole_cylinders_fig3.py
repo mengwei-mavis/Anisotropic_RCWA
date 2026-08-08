@@ -60,14 +60,8 @@ polarization = "TM"
 # gives eta_peak1=0.2778 here and 0.2848 at (7, 7), bracketing the paper's
 # 0.282 while the (5, 5) spectrum is roughly an order of magnitude faster.
 orders = (5, 5)
-lattice_truncation = "Circular"
 workers = 10
 # Fourier convergence controls. "Default" preserves the original example result.
-fourier_formulation = "Default"
-lanczos_smoothing = False
-lanczos_power = 1
-lanczos_width = 1.0
-fourier_resolution = 8
 
 wavelength_min_um = 5.0
 wavelength_max_um = 5.5
@@ -96,14 +90,6 @@ def build_simulation(insb_parameters: dict[str, float]) -> object:
     simulation = asyrcwa.New(
         Lattice=(period_um, period_um),
         Orders=orders,
-        LatticeTruncation=lattice_truncation,
-    )
-    simulation.SetFourierOptions(
-        Formulation=fourier_formulation,
-        LanczosSmoothing=lanczos_smoothing,
-        LanczosPower=lanczos_power,
-        LanczosWidth=lanczos_width,
-        Resolution=fourier_resolution,
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterialModel("InSb", "InSbLorentzDrude", insb_parameters)
@@ -111,7 +97,7 @@ def build_simulation(insb_parameters: dict[str, float]) -> object:
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Air")
 
-    # This genuinely two-dimensional patterned layer uses direct Li blocks.
+    # This genuinely two-dimensional patterned layer uses ordered Li blocks.
     simulation.AddLayer("square_hole_cylinders", cylinder_height_um, "Air")
     simulation.SetRegionCircle(
         "square_hole_cylinders",

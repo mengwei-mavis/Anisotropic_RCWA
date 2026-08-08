@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <iosfwd>
 #include <optional>
 #include <vector>
@@ -53,6 +55,47 @@ private:
     std::vector<Complex> mData{};
 };
 
+namespace detail {
+
+class Fingerprint64 {
+public:
+    explicit Fingerprint64(std::uint64_t seed) noexcept : mState(seed) {}
+
+    void append(std::uint64_t value) noexcept {
+        mState ^= value + UINT64_C(0x9e3779b97f4a7c15) +
+            (mState << 6) + (mState >> 2);
+    }
+
+    void append(Real value) noexcept {
+        std::uint64_t bits{};
+        std::memcpy(&bits, &value, sizeof(value));
+        append(bits);
+    }
+
+    void append(Complex value) noexcept {
+        append(std::real(value));
+        append(std::imag(value));
+    }
+
+    void append(const Matrix& matrix) noexcept {
+        append(static_cast<std::uint64_t>(matrix.rows()));
+        append(static_cast<std::uint64_t>(matrix.cols()));
+        for (const Complex value : matrix.data()) {
+            append(value);
+        }
+    }
+
+    [[nodiscard]] std::uint64_t value() const noexcept { return mState; }
+    [[nodiscard]] std::uint64_t nonzeroValue() const noexcept {
+        return mState == 0 ? UINT64_C(1) : mState;
+    }
+
+private:
+    std::uint64_t mState{};
+};
+
+} // namespace detail
+
 // Exact O(N) storage for diagonal Fourier-space operators such as Kx, Ky,
 // and modal propagation factors.  RCWA convolution, modal, and scattering
 // matrices remain dense; materializing this operator is therefore explicit.
@@ -60,11 +103,6 @@ class DiagonalOperator {
 public:
     DiagonalOperator() = default;
     explicit DiagonalOperator(std::vector<Complex> values);
-
-    // Compatibility boundary for legacy dense APIs.  No tolerance is used:
-    // a matrix presented as an exact diagonal operator must have identically
-    // zero off-diagonal entries.
-    [[nodiscard]] static DiagonalOperator fromDense(const Matrix& matrix);
 
     [[nodiscard]] std::size_t size() const noexcept { return mValues.size(); }
     [[nodiscard]] std::size_t rows() const noexcept { return size(); }

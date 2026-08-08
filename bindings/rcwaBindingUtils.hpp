@@ -33,7 +33,6 @@ bool materialsIdenticalAtReferenceWavelength(const rcwa::Material& a,
 
 rcwa::Polarization parsePolarization(std::string_view text);
 const char* polarizationName(rcwa::Polarization pol);
-rcwa::LatticeTruncation parseTruncation(std::string_view text);
 rcwa::FieldComponent parseFieldComponent(std::string_view text);
 rcwa::FieldPlane parseFieldPlane(std::string_view text);
 

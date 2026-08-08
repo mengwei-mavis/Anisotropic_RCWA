@@ -18,30 +18,14 @@ namespace rcwa {
 
 namespace {
 
-void assignFourierOptions(UniformLayer&, const FourierConvergenceOptions&) {}
-
-void assignFourierOptions(GratingLayer& layer,
-                          const FourierConvergenceOptions& options) {
-    layer.fourierOptions = options;
-}
-
-void assignFourierOptions(PeriodicLayer2D& layer,
-                          const FourierConvergenceOptions& options) {
-    layer.fourierOptions = options;
-}
-
-void assignFourierOptions(PatternedLayer2D& layer,
-                          const FourierConvergenceOptions& options) {
-    layer.fourierOptions = options;
-}
-
-void assignFourierOptions(PrecomputedPeriodicLayer2DPtr&,
-                          const FourierConvergenceOptions&) {}
-
 void assignFourierOptions(LayerSpec& layer,
                            const FourierConvergenceOptions& options) {
     std::visit(
-        [&](auto& concrete) { assignFourierOptions(concrete, options); },
+        [&](auto& concrete) {
+            if constexpr (requires { concrete.fourierOptions; }) {
+                concrete.fourierOptions = options;
+            }
+        },
         layer);
 }
 
