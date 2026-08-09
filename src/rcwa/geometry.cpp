@@ -1275,6 +1275,33 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
     out.media.reserve(mLayers.size() + 2);
     out.media.push_back(modesForMaterial(
         superstrate, out.Kx, out.Ky, mGeometry.totalHarmonics, 0.0, wavelengthUm));
+    std::optional<std::vector<std::size_t>> xMirrorMap;
+    const bool canReuseMirroredModes =
+        xMirrorSource != nullptr &&
+        xMirrorSource->media.size() == mLayers.size() + 2;
+    if (canReuseMirroredModes) {
+        xMirrorMap = transverseSymmetryHarmonicMap(
+            xMirrorSource->Kx,
+            xMirrorSource->Ky,
+            out.Kx,
+            out.Ky,
+            Real{-1},
+            Real{1});
+    }
+    std::optional<std::vector<std::size_t>> inPlaneInversionMap;
+    bool inPlaneInversionMapAttempted = false;
+    constexpr TransverseSymmetryTransform xMirrorTransform{
+        Real{-1},
+        Real{1},
+        std::array<Real, 4>{Real{-1}, Real{1}, Real{1}, Real{-1}},
+        std::array<Real, 3>{Real{-1}, Real{1}, Real{1}},
+    };
+    constexpr TransverseSymmetryTransform inPlaneInversionTransform{
+        Real{-1},
+        Real{-1},
+        std::array<Real, 4>{Real{-1}, Real{-1}, Real{-1}, Real{-1}},
+        std::array<Real, 3>{Real{-1}, Real{-1}, Real{1}},
+    };
     std::unordered_map<std::uint64_t, std::size_t> modalBasisCache;
     modalBasisCache.reserve(mLayers.size());
     for (std::size_t layerIndex = 0; layerIndex < mLayers.size(); ++layerIndex) {
@@ -1302,15 +1329,64 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
         }
 
         std::optional<LayerModes> mirrored;
-        if (cachedTensors != nullptr && xMirrorSource != nullptr &&
-            xMirrorSource->media.size() == mLayers.size() + 2) {
-            mirrored = tryMakeXMirroredPeriodicModes(
-                xMirrorSource->media[layerIndex + 1],
-                *cachedTensors,
-                xMirrorSource->Kx,
-                xMirrorSource->Ky,
-                out.Kx,
-                out.Ky);
+        if (canReuseMirroredModes) {
+            std::optional<UniformTensorPair> uniformMirrorInput;
+            bool uniformMirrorInputChecked = false;
+            const auto tryMirrorWithMap =
+                [&](const TransverseSymmetryTransform& transform,
+                    const std::vector<std::size_t>& harmonicMap)
+                    -> std::optional<LayerModes> {
+                    if (cachedTensors != nullptr) {
+                        return tryMakeTransverseSymmetryPeriodicModes(
+                            xMirrorSource->media[layerIndex + 1],
+                            *cachedTensors,
+                            xMirrorSource->Kx,
+                            xMirrorSource->Ky,
+                            out.Kx,
+                            out.Ky,
+                            transform,
+                            &harmonicMap);
+                    }
+                    if (!uniformMirrorInputChecked) {
+                        uniformMirrorInputChecked = true;
+                        uniformMirrorInput = exactUniformTensors(
+                            spec,
+                            wavelengthUm);
+                    }
+                    if (!uniformMirrorInput) {
+                        return std::nullopt;
+                    }
+                    return tryMakeTransverseSymmetryUniformModes(
+                        xMirrorSource->media[layerIndex + 1],
+                        uniformMirrorInput->first,
+                        uniformMirrorInput->second,
+                        xMirrorSource->Kx,
+                        xMirrorSource->Ky,
+                        out.Kx,
+                        out.Ky,
+                        transform,
+                        &harmonicMap);
+                };
+            if (xMirrorMap) {
+                mirrored = tryMirrorWithMap(xMirrorTransform, *xMirrorMap);
+            }
+            if (!mirrored) {
+                if (!inPlaneInversionMapAttempted) {
+                    inPlaneInversionMapAttempted = true;
+                    inPlaneInversionMap = transverseSymmetryHarmonicMap(
+                        xMirrorSource->Kx,
+                        xMirrorSource->Ky,
+                        out.Kx,
+                        out.Ky,
+                        Real{-1},
+                        Real{-1});
+                }
+            }
+            if (!mirrored && inPlaneInversionMap) {
+                mirrored = tryMirrorWithMap(
+                    inPlaneInversionTransform,
+                    *inPlaneInversionMap);
+            }
         }
         LayerModes modes = mirrored
             ? std::move(*mirrored)

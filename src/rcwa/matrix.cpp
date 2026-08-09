@@ -815,12 +815,16 @@ bool allFinite(const Matrix& m) {
     return true;
 }
 
+Real lapackComplexOneAbs(Complex value) noexcept {
+    return std::abs(std::real(value)) + std::abs(std::imag(value));
+}
+
 Real matrixOneNorm(const Matrix& matrix) {
     Real norm = 0.0;
     for (std::size_t col = 0; col < matrix.cols(); ++col) {
         Real sum = 0.0;
         for (std::size_t row = 0; row < matrix.rows(); ++row) {
-            sum += std::abs(matrix(row, col));
+            sum += lapackComplexOneAbs(matrix(row, col));
         }
         norm = std::max(norm, sum);
     }

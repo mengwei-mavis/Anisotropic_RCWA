@@ -2633,7 +2633,7 @@ TEST_CASE("y-mirror periodic eigenproblems split generically and fall back stric
     REQUIRE_FALSE(nonMirrorFourier.usedYMirrorSymmetrySplit);
 }
 
-TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
+TEST_CASE("spatially transformed layer modes reproduce opposite-angle solves") {
     using namespace rcwa;
 
     const Real wavelengthUm = 0.79;
@@ -2697,6 +2697,77 @@ TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
         Polarization::LCP,
         Polarization::RCP,
     };
+    const TransverseSymmetryTransform xMirrorTransform{
+        Real{-1},
+        Real{1},
+        std::array<Real, 4>{Real{-1}, Real{1}, Real{1}, Real{-1}},
+        std::array<Real, 3>{Real{-1}, Real{1}, Real{1}},
+    };
+    Tensor3 uniformEps =
+        Tensor3::diagonal({2.24, 0.03}, {2.61, 0.02}, {2.89, 0.01});
+    uniformEps(1, 2) = {0.035, -0.008};
+    uniformEps(2, 1) = {-0.025, 0.006};
+    const Tensor3 uniformMu = Tensor3::isotropic({1.0, 0.0});
+    const LayerModes uniformSource = computeUniformModes(
+        uniformEps,
+        uniformMu,
+        sourceKx,
+        sourceKy,
+        0.23,
+        wavelengthUm);
+    const LayerModes directUniformTarget = computeUniformModes(
+        uniformEps,
+        uniformMu,
+        targetKx,
+        targetKy,
+        0.23,
+        wavelengthUm);
+    const auto mirroredUniformTarget = tryMakeTransverseSymmetryUniformModes(
+        uniformSource,
+        uniformEps,
+        uniformMu,
+        sourceKx,
+        sourceKy,
+        targetKx,
+        targetKy,
+        xMirrorTransform);
+    REQUIRE(mirroredUniformTarget.has_value());
+    requireComplexMultisetClose(
+        mirroredUniformTarget->gamma, directUniformTarget.gamma, 3e-9);
+
+    const auto mirroredUniformTotals = computeStackTotalsForPolarizations(
+        {superstrate, *mirroredUniformTarget, substrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    const auto directUniformTotals = computeStackTotalsForPolarizations(
+        {superstrate, directUniformTarget, substrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    REQUIRE(mirroredUniformTotals.size() == directUniformTotals.size());
+    for (std::size_t i = 0; i < directUniformTotals.size(); ++i) {
+        REQUIRE(mirroredUniformTotals[i].R0 ==
+                Catch::Approx(directUniformTotals[i].R0).margin(3e-9));
+        REQUIRE(mirroredUniformTotals[i].T0 ==
+                Catch::Approx(directUniformTotals[i].T0).margin(3e-9));
+        REQUIRE(mirroredUniformTotals[i].rTotal ==
+                Catch::Approx(directUniformTotals[i].rTotal).margin(3e-9));
+        REQUIRE(mirroredUniformTotals[i].tTotal ==
+                Catch::Approx(directUniformTotals[i].tTotal).margin(3e-9));
+    }
+    Tensor3 xOddEps = uniformEps;
+    xOddEps(0, 1) = {0.04, 0.0};
+    REQUIRE_FALSE(tryMakeTransverseSymmetryUniformModes(
+        uniformSource,
+        xOddEps,
+        uniformMu,
+        sourceKx,
+        sourceKy,
+        targetKx,
+        targetKy,
+        xMirrorTransform));
+
     const auto mirroredTotals = computeStackTotalsForPolarizations(
         {superstrate, *mirroredTarget, substrate},
         static_cast<int>(basis.size()),
@@ -2730,6 +2801,81 @@ TEST_CASE("x-mirrored periodic modes reproduce the opposite-angle solve") {
         tensorFourierMatricesPatternedLayer2d(shifted, basis, wavelengthUm);
     REQUIRE_FALSE(tryMakeXMirroredPeriodicModes(
         source, shiftedTensors, sourceKx, sourceKy, targetKx, targetKy));
+
+    const auto [conicalSourceKx, conicalSourceKy] =
+        makeTransverseWavevectorOperators(
+            0.14,
+            0.09,
+            wavelengthUm / periodXUm,
+            wavelengthUm / periodYUm,
+            basis);
+    const auto [invertedTargetKx, invertedTargetKy] =
+        makeTransverseWavevectorOperators(
+            -0.14,
+            -0.09,
+            wavelengthUm / periodXUm,
+            wavelengthUm / periodYUm,
+            basis);
+    const LayerModes conicalSource = computePeriodicModes(
+        tensors,
+        conicalSourceKx,
+        conicalSourceKy,
+        centered.thicknessUm,
+        wavelengthUm);
+    const LayerModes directInvertedTarget = computePeriodicModes(
+        tensors,
+        invertedTargetKx,
+        invertedTargetKy,
+        centered.thicknessUm,
+        wavelengthUm);
+    const auto invertedTarget = tryMakeInPlaneInvertedPeriodicModes(
+        conicalSource,
+        tensors,
+        conicalSourceKx,
+        conicalSourceKy,
+        invertedTargetKx,
+        invertedTargetKy);
+    REQUIRE(invertedTarget.has_value());
+    requireComplexMultisetClose(
+        invertedTarget->gamma, directInvertedTarget.gamma, 3e-9);
+
+    const LayerModes invertedSuperstrate = computeUniformModes(
+        vacuum, mu, invertedTargetKx, invertedTargetKy, 0.0, wavelengthUm);
+    const LayerModes invertedSubstrate = computeUniformModes(
+        substrateEps,
+        mu,
+        invertedTargetKx,
+        invertedTargetKy,
+        0.0,
+        wavelengthUm);
+    const auto invertedTotals = computeStackTotalsForPolarizations(
+        {invertedSuperstrate, *invertedTarget, invertedSubstrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    const auto directInvertedTotals = computeStackTotalsForPolarizations(
+        {invertedSuperstrate, directInvertedTarget, invertedSubstrate},
+        static_cast<int>(basis.size()),
+        basis.centerIndex(),
+        polarizations);
+    REQUIRE(invertedTotals.size() == directInvertedTotals.size());
+    for (std::size_t i = 0; i < directInvertedTotals.size(); ++i) {
+        REQUIRE(invertedTotals[i].R0 ==
+                Catch::Approx(directInvertedTotals[i].R0).margin(3e-9));
+        REQUIRE(invertedTotals[i].T0 ==
+                Catch::Approx(directInvertedTotals[i].T0).margin(3e-9));
+        REQUIRE(invertedTotals[i].rTotal ==
+                Catch::Approx(directInvertedTotals[i].rTotal).margin(3e-9));
+        REQUIRE(invertedTotals[i].tTotal ==
+                Catch::Approx(directInvertedTotals[i].tTotal).margin(3e-9));
+    }
+    REQUIRE_FALSE(tryMakeInPlaneInvertedPeriodicModes(
+        conicalSource,
+        shiftedTensors,
+        conicalSourceKx,
+        conicalSourceKy,
+        invertedTargetKx,
+        invertedTargetKy));
 }
 
 TEST_CASE("compact uniform modes preserve dense stack scattering results") {

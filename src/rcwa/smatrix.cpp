@@ -232,6 +232,98 @@ std::optional<Matrix> applyCompactUniformInverse(const LayerModes& modes,
     return out;
 }
 
+struct CompactTransformedHalves {
+    Matrix down;
+    Matrix up;
+};
+
+std::optional<CompactTransformedHalves> transformModeBlockByCompactInverse(
+    const LayerModes& compact,
+    const LayerModes& modes,
+    bool downBlock) {
+    if (!hasCompactUniformModes(compact)) {
+        return std::nullopt;
+    }
+    for (const auto& block : compact.uniformBlocks) {
+        if (!block.inverseReliable) {
+            return std::nullopt;
+        }
+    }
+
+    const std::size_t N = layerHarmonicCount(compact);
+    const std::size_t stateSize = 4 * N;
+    const std::size_t modeCount = 2 * N;
+    if (layerStateSize(modes) != stateSize) {
+        return std::nullopt;
+    }
+
+    CompactTransformedHalves out{
+        Matrix(modeCount, modeCount),
+        Matrix(modeCount, modeCount),
+    };
+    const std::size_t sourceOffset = downBlock ? 0 : modeCount;
+    auto& downData = out.down.data();
+    auto& upData = out.up.data();
+
+    if (!hasCompactUniformModes(modes)) {
+        const auto& source = modes.W.data();
+        const std::size_t sourceCols = modes.W.cols();
+        for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+            const auto& inverse = compact.uniformBlocks[harmonic].inverse;
+            for (std::size_t c = 0; c < modeCount; ++c) {
+                std::array<Complex, 4> sourceColumn{};
+                for (std::size_t component = 0; component < 4; ++component) {
+                    sourceColumn[component] =
+                        source[(component * N + harmonic) * sourceCols +
+                               sourceOffset + c];
+                }
+                for (std::size_t localMode = 0; localMode < 4; ++localMode) {
+                    Complex value{};
+                    for (std::size_t component = 0; component < 4; ++component) {
+                        value += inverse[localMode * 4 + component] *
+                            sourceColumn[component];
+                    }
+                    const std::size_t localRow = localMode % 2;
+                    const std::size_t row = localRow * N + harmonic;
+                    if (localMode < 2) {
+                        downData[row * modeCount + c] = value;
+                    } else {
+                        upData[row * modeCount + c] = value;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+        const auto& inverse = compact.uniformBlocks[harmonic].inverse;
+        for (std::size_t c = 0; c < modeCount; ++c) {
+            const std::size_t sourceColumn = sourceOffset + c;
+            if (sourceColumn % N != harmonic) {
+                continue;
+            }
+            const std::size_t localColumn = sourceColumn / N;
+            const auto& block = modes.uniformBlocks[harmonic].values;
+            for (std::size_t localMode = 0; localMode < 4; ++localMode) {
+                Complex value{};
+                for (std::size_t component = 0; component < 4; ++component) {
+                    value += inverse[localMode * 4 + component] *
+                        block[component * 4 + localColumn];
+                }
+                const std::size_t localRow = localMode % 2;
+                const std::size_t row = localRow * N + harmonic;
+                if (localMode < 2) {
+                    downData[row * modeCount + c] = value;
+                } else {
+                    upData[row * modeCount + c] = value;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 Matrix stackUnknownBlocks(const Matrix& first, const Matrix& second) {
     if (first.rows() != second.rows() || first.cols() != second.cols()) {
         throw std::invalid_argument("coupled interface solution blocks must match");
@@ -285,24 +377,27 @@ std::optional<Matrix> solveInterfaceWithLeftCompact(
     const LayerModes& right,
     bool includeRightIncidence) {
     const std::size_t n = layerStateSize(left) / 2;
-    if (feedback.rows() != n || feedback.cols() != n ||
+    const bool zeroFeedback = feedback.empty();
+    if ((!zeroFeedback && (feedback.rows() != n || feedback.cols() != n)) ||
         transmission.rows() != n || layerStateSize(right) != 2 * n) {
         throw std::invalid_argument("left-compact interface blocks have incompatible shapes");
     }
+    const bool useFeedback = !zeroFeedback;
 
-    const auto transformedRightDown = applyCompactUniformInverse(
-        left,
-        modeBlockMatrix(right, true));
-    if (!transformedRightDown) {
+    const auto rightDown =
+        transformModeBlockByCompactInverse(left, right, true);
+    if (!rightDown) {
         return std::nullopt;
     }
-    const Matrix downCoupling = transformedRightDown->block(0, 0, n, n);
-    const Matrix upCoupling = transformedRightDown->block(n, 0, n, n);
+    const Matrix& downCoupling = rightDown->down;
+    const Matrix& upCoupling = rightDown->up;
     Matrix schur = downCoupling;
     for (Complex& value : schur.data()) {
         value = -value;
     }
-    multiplyAccumulate(schur, feedback, upCoupling);
+    if (useFeedback) {
+        multiplyAccumulate(schur, feedback, upCoupling);
+    }
 
     const std::size_t incidentColumns = transmission.cols();
     const std::size_t totalColumns =
@@ -314,23 +409,22 @@ std::optional<Matrix> solveInterfaceWithLeftCompact(
         }
     }
 
-    Matrix transformedRightUp;
-    Matrix rightUpDown;
     Matrix rightUpUp;
     if (includeRightIncidence) {
-        auto transformed = applyCompactUniformInverse(
-            left,
-            modeBlockMatrix(right, false));
+        auto transformed =
+            transformModeBlockByCompactInverse(left, right, false);
         if (!transformed) {
             return std::nullopt;
         }
-        transformedRightUp = std::move(*transformed);
-        rightUpDown = transformedRightUp.block(0, 0, n, n);
-        rightUpUp = transformedRightUp.block(n, 0, n, n);
-        Matrix rightIncident = rightUpDown;
-        multiplyAccumulate(
-            rightIncident, feedback, rightUpUp, {-1.0, 0.0});
-        reducedRhs.setBlock(0, incidentColumns, rightIncident);
+        rightUpUp = std::move(transformed->up);
+        if (useFeedback) {
+            Matrix rightIncident = std::move(transformed->down);
+            multiplyAccumulate(
+                rightIncident, feedback, rightUpUp, {-1.0, 0.0});
+            reducedRhs.setBlock(0, incidentColumns, rightIncident);
+        } else {
+            reducedRhs.setBlock(0, incidentColumns, transformed->down);
+        }
     }
 
     auto second = trySolveLinearWellConditioned(
@@ -840,7 +934,7 @@ SMatrix denseInterfaceSmatrix(const LayerModes& left, const LayerModes& right) {
     if (hasCompactUniformModes(left)) {
         auto reduced = solveInterfaceWithLeftCompact(
             left,
-            Matrix::zeros(modeCount, modeCount),
+            Matrix{},
             Matrix::identity(modeCount),
             right,
             true);
@@ -928,21 +1022,6 @@ struct PartialSMatrix {
     return lookup;
 }
 
-void setProjectedEntry(Matrix& target,
-                         std::size_t fullRow,
-                         std::size_t col,
-                         Complex value,
-                         const std::vector<std::size_t>& lookup) {
-    if (lookup.empty()) {
-        target(fullRow, col) = value;
-        return;
-    }
-    const std::size_t row = lookup[fullRow];
-    if (row != std::numeric_limits<std::size_t>::max()) {
-        target(row, col) = value;
-    }
-}
-
 struct LocalScatteringBlocks {
     std::size_t harmonicCount{};
     std::vector<Block2> S11;
@@ -984,8 +1063,25 @@ void setLocalBlockDiagonal(Matrix& target,
     const std::size_t N = blocks.size();
     const std::size_t n = 2 * N;
     const std::vector<std::size_t> lookup = makeRowLookup(n, outputRows);
-    const std::size_t rowCount = usesProjectedOutputs(outputRows) ? outputRows.size() : n;
-    Matrix out(rowCount, channels.size());
+    if (lookup.empty()) {
+        Matrix out(n, channels.size());
+        for (std::size_t c = 0; c < channels.size(); ++c) {
+            const std::size_t source = channels[c];
+            if (source >= n) {
+                throw std::invalid_argument(
+                    "selected incident channel is outside segment size");
+            }
+            const std::size_t h = source < N ? source : source - N;
+            const std::size_t localCol = source < N ? 0 : 1;
+            const std::size_t te = h;
+            const std::size_t tm = N + h;
+            out(te, c) = blocks[h][localCol];
+            out(tm, c) = blocks[h][2 + localCol];
+        }
+        return out;
+    }
+
+    Matrix out(outputRows.size(), channels.size());
     for (std::size_t c = 0; c < channels.size(); ++c) {
         const std::size_t source = channels[c];
         if (source >= n) {
@@ -995,8 +1091,14 @@ void setLocalBlockDiagonal(Matrix& target,
         const std::size_t localCol = source < N ? 0 : 1;
         const std::size_t te = h;
         const std::size_t tm = N + h;
-        setProjectedEntry(out, te, c, blocks[h][localCol], lookup);
-        setProjectedEntry(out, tm, c, blocks[h][2 + localCol], lookup);
+        const std::size_t teRow = lookup[te];
+        if (teRow != std::numeric_limits<std::size_t>::max()) {
+            out(teRow, c) = blocks[h][localCol];
+        }
+        const std::size_t tmRow = lookup[tm];
+        if (tmRow != std::numeric_limits<std::size_t>::max()) {
+            out(tmRow, c) = blocks[h][2 + localCol];
+        }
     }
     return out;
 }
@@ -1349,6 +1451,64 @@ PartialSMatrix partialFromDenseInterface(
         throw std::invalid_argument("interface media must have matching modal dimensions");
     }
     const std::size_t modeCount = stateSize / 2;
+    if (!terminalOutput && !outputRows.empty() && hasCompactUniformModes(left)) {
+        const auto rightDown =
+            transformModeBlockByCompactInverse(left, right, true);
+        const auto rightUp =
+            transformModeBlockByCompactInverse(left, right, false);
+        if (rightDown && rightUp) {
+            Matrix schur = rightDown->down;
+            for (Complex& value : schur.data()) {
+                value = -value;
+            }
+
+            Matrix reducedRhs(modeCount, channels.size() + modeCount);
+            for (std::size_t c = 0; c < channels.size(); ++c) {
+                const std::size_t source = channels[c];
+                if (source >= modeCount) {
+                    throw std::invalid_argument(
+                        "selected incident channel is outside interface size");
+                }
+                reducedRhs(source, c) = Complex{-1.0, 0.0};
+            }
+            reducedRhs.setBlock(0, channels.size(), rightUp->down);
+
+            if (auto second = trySolveLinearWellConditioned(
+                    schur,
+                    reducedRhs,
+                    schurMinimumReciprocalCondition)) {
+                Matrix projectedFirst =
+                    selectMatrixRows(rightDown->up, outputRows) * *second;
+                const std::size_t sourceCols = rightUp->up.cols();
+                auto& firstData = projectedFirst.data();
+                const auto& upData = rightUp->up.data();
+                const std::size_t firstCols = projectedFirst.cols();
+                for (std::size_t r = 0; r < outputRows.size(); ++r) {
+                    const std::size_t sourceRow = outputRows[r];
+                    if (sourceRow >= modeCount) {
+                        throw std::invalid_argument(
+                            "selected output row is outside interface size");
+                    }
+                    for (std::size_t c = 0; c < modeCount; ++c) {
+                        firstData[r * firstCols + channels.size() + c] +=
+                            upData[sourceRow * sourceCols + c];
+                    }
+                }
+
+                PartialSMatrix out;
+                out.R = projectedFirst.block(
+                    0, 0, outputRows.size(), channels.size());
+                out.T = second->block(
+                    0, 0, modeCount, channels.size());
+                out.S12 = projectedFirst.block(
+                    0, channels.size(), outputRows.size(), modeCount);
+                out.S22 = second->block(
+                    0, channels.size(), modeCount, modeCount);
+                out.outputRows = outputRows;
+                return out;
+            }
+        }
+    }
     const std::size_t rightIncidentCount = terminalOutput
         ? bottomChannels.size()
         : modeCount;
@@ -1367,7 +1527,8 @@ PartialSMatrix partialFromDenseInterface(
     }
 
     Matrix X;
-    if (hasCompactUniformModes(left) && bottomChannels.empty()) {
+    if (hasCompactUniformModes(left) &&
+        (!terminalOutput || bottomChannels.empty())) {
         Matrix selected(modeCount, channels.size());
         for (std::size_t c = 0; c < channels.size(); ++c) {
             if (channels[c] >= modeCount) {
@@ -1377,7 +1538,7 @@ PartialSMatrix partialFromDenseInterface(
         }
         auto reduced = solveInterfaceWithLeftCompact(
             left,
-            Matrix::zeros(modeCount, modeCount),
+            Matrix{},
             selected,
             right,
             !terminalOutput);
@@ -1617,27 +1778,18 @@ bool cascadeTerminalUniformTailThroughDenseInterface(
     // b.  This is algebraically the same Redheffer cascade as first forming a
     // dense interface S matrix and then attaching the tail, but it requires
     // only one modeCount factorization instead of two.
-    Matrix materializedLeft;
-    const Matrix* leftModes = &interfaceLeft.W;
-    if (leftModes->empty()) {
-        materializedLeft = materializeModeMatrix(interfaceLeft);
-        leftModes = &materializedLeft;
-    }
-    const auto transformedLeft = applyCompactUniformInverse(
-        interfaceRight,
-        *leftModes);
-    if (!transformedLeft) {
+    const auto transformedLeftDown =
+        transformModeBlockByCompactInverse(interfaceRight, interfaceLeft, true);
+    const auto transformedLeftUp =
+        transformModeBlockByCompactInverse(interfaceRight, interfaceLeft, false);
+    if (!transformedLeftDown || !transformedLeftUp) {
         return false;
     }
 
-    const Matrix Xdown = transformedLeft->block(
-        0, 0, modeCount, modeCount);
-    const Matrix Xup = transformedLeft->block(
-        modeCount, 0, modeCount, modeCount);
-    const Matrix Ydown = transformedLeft->block(
-        0, modeCount, modeCount, modeCount);
-    const Matrix Yup = transformedLeft->block(
-        modeCount, modeCount, modeCount, modeCount);
+    const Matrix& Xdown = transformedLeftDown->down;
+    const Matrix& Xup = transformedLeftDown->up;
+    const Matrix& Ydown = transformedLeftUp->down;
+    const Matrix& Yup = transformedLeftUp->up;
 
     const Matrix downLoaded = addProduct(Ydown, Xdown, partial.S22);
     const Matrix upLoaded = addProduct(Yup, Xup, partial.S22);

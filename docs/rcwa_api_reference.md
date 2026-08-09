@@ -1370,7 +1370,7 @@ Python 前端固定 RETICOLO `li=1` ordered-Li、无 Lanczos 平滑和内部几�
 | 签名 | 说明 |
 | --- | --- |
 | `measure_peak(wavelengths_um, values, *, window_um=None)` | 二次插值峰位并线性插值半高宽；返回 `PeakMetrics`。 |
-| `solve_forward_reverse_spectrum(*, rcwa, build_simulation, wavelengths_um, polarizations, angles_deg, phi_deg, workers_per_angle=1)` | 一次构建结构并联合求解正反角光谱与精确热通道。别名为 `solve_fr`。 |
+| `solve_forward_reverse_spectrum(*, rcwa, build_simulation, wavelengths_um, polarizations, angles_deg, phi_deg, workers_per_angle=0)` | 一次构建结构并联合求解正反角光谱与精确热通道；`0` 表示按硬件自动并发。别名为 `solve_fr`。 |
 | `combine_forward_reverse_spectrum(raw, forward_channels, reverse_channels, *, forward_angle_deg, reverse_angle_deg)` | 校验并合并已有结构化数组。 |
 | `summarize_forward_reverse_spectrum(spectrum, polarizations, *, include_peak_values=False)` | 打印每种偏振最大 `|A-e|`；别名为 `summarize_fr`。 |
 | `plot_forward_reverse_axes(axes, spectrum, polarizations, *, markers=None)` | 在已有 Matplotlib axes 上绘制 A、e 和 eta；别名为 `plot_fr_axes`。 |

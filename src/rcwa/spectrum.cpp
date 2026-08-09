@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
@@ -159,6 +160,10 @@ public:
                boundedWorkerCount(workers, mWavelengthsUm.size());
     }
 
+    [[nodiscard]] bool hasDynamicPeriodicLayers() const noexcept {
+        return mHasDynamicPeriodicLayers;
+    }
+
     [[nodiscard]] PeriodicTensorCache makeCacheForWavelength(
         std::size_t wavelengthIndex,
         const PeriodicTensorCache* staticCache) const {
@@ -195,13 +200,14 @@ void runCachedJobs(const Plan& plan,
                      const WavelengthCacheScheduler& scheduler,
                      const PeriodicTensorCache* staticCache) {
     if (scheduler.shouldGroupByWavelength()) {
+        const std::size_t solveGroupCount = plan.wavelengthSolveGroupCount();
         if (scheduler.shouldPrefetchCaches(workers)) {
-            const std::size_t groupedAxisSize = plan.groupedAxisSize();
             const std::size_t workerCount = static_cast<std::size_t>(
                 boundedWorkerCount(workers, plan.jobCount()));
             const std::size_t cacheTileSize = std::min(
                 plan.wavelengthCount(),
-                std::size_t{1} + (workerCount - 1) / groupedAxisSize);
+                std::size_t{1} +
+                    (workerCount - 1) / std::max<std::size_t>(solveGroupCount, 1));
             for (std::size_t tileBegin = 0;
                  tileBegin < plan.wavelengthCount();
                  tileBegin += cacheTileSize) {
@@ -215,12 +221,36 @@ void runCachedJobs(const Plan& plan,
                         staticCache);
                 });
 
-                runIndexedJobs(tileCount, workers, [&](std::size_t tileIndex) {
-                    plan.solveWavelengthGroup(
-                        tileBegin + tileIndex,
-                        cachePtrOrNull(caches[tileIndex]));
-                });
+                runIndexedJobs(
+                    checkedProduct(
+                        tileCount,
+                        solveGroupCount,
+                        "cached wavelength-group solve"),
+                    workers,
+                    [&](std::size_t taskIndex) {
+                        const std::size_t tileIndex = taskIndex / solveGroupCount;
+                        plan.solveWavelengthGroupItem(
+                            tileBegin + tileIndex,
+                            taskIndex % solveGroupCount,
+                            cachePtrOrNull(caches[tileIndex]));
+                    });
             }
+            return;
+        }
+
+        if (!scheduler.hasDynamicPeriodicLayers()) {
+            runIndexedJobs(
+                checkedProduct(
+                    plan.wavelengthCount(),
+                    solveGroupCount,
+                    "wavelength-group solve"),
+                workers,
+                [&](std::size_t taskIndex) {
+                    plan.solveWavelengthGroupItem(
+                        taskIndex / solveGroupCount,
+                        taskIndex % solveGroupCount,
+                        staticCache);
+                });
             return;
         }
 
@@ -385,6 +415,9 @@ public:
     [[nodiscard]] std::size_t groupedAxisSize() const {
         return mThetaDegs.size();
     }
+    [[nodiscard]] std::size_t wavelengthSolveGroupCount() const {
+        return mAngleSolveGroups.size();
+    }
     [[nodiscard]] std::size_t jobCount() const {
         return checkedProduct(mThetaDegs.size(), mWavelengthsUm.size(), mJobLabel);
     }
@@ -413,6 +446,19 @@ public:
         for (const AngleSolveGroup& solveGroup : mAngleSolveGroups) {
             executeGroup(solveGroup, wavelengthIndex, periodicCache);
         }
+    }
+
+    void solveWavelengthGroupItem(
+        std::size_t wavelengthIndex,
+        std::size_t solveGroupIndex,
+        const PeriodicTensorCache* periodicCache) const {
+        if (solveGroupIndex >= mAngleSolveGroups.size()) {
+            throw std::out_of_range("wavelength solve group index is outside the angle plan");
+        }
+        executeGroup(
+            mAngleSolveGroups[solveGroupIndex],
+            wavelengthIndex,
+            periodicCache);
     }
 
 protected:
@@ -654,6 +700,9 @@ public:
     [[nodiscard]] const std::vector<Real>& wavelengths() const { return mWavelengthsUm; }
     [[nodiscard]] std::size_t wavelengthCount() const { return mWavelengthsUm.size(); }
     [[nodiscard]] std::size_t groupedAxisSize() const { return mGroups.size(); }
+    [[nodiscard]] std::size_t wavelengthSolveGroupCount() const {
+        return mAngleSolveGroups.size();
+    }
     [[nodiscard]] std::size_t jobCount() const {
         return checkedProduct(mGroups.size(), mWavelengthsUm.size(), "spectrum pair job");
     }
@@ -691,6 +740,19 @@ public:
         for (const AngleSolveGroup& solveGroup : mAngleSolveGroups) {
             executeGroup(solveGroup, wavelengthIndex, periodicCache);
         }
+    }
+
+    void solveWavelengthGroupItem(
+        std::size_t wavelengthIndex,
+        std::size_t solveGroupIndex,
+        const PeriodicTensorCache* periodicCache) const {
+        if (solveGroupIndex >= mAngleSolveGroups.size()) {
+            throw std::out_of_range("wavelength solve group index is outside the angle/polarization plan");
+        }
+        executeGroup(
+            mAngleSolveGroups[solveGroupIndex],
+            wavelengthIndex,
+            periodicCache);
     }
 
 private:
@@ -885,10 +947,10 @@ SpectrumThermalBatchResult runThermalSweep(
         ? std::vector<Polarization>{state.pol}
         : polarizations;
     const StackBuilder builder = makeStackBuilder(state);
-    for (const Real wavelengthUm : wavelengthsUm) {
+    runIndexedJobs(wavelengthsUm.size(), workers, [&](std::size_t index) {
         builder.validateThermalPassivity(
-            wavelengthUm, state.superstrate, state.substrate);
-    }
+            wavelengthsUm[index], state.superstrate, state.substrate);
+    });
     const std::size_t polarizationCount = pols.size();
     AngleSweepThermalPlan plan(
         state,

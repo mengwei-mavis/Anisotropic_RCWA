@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ._runtime import (
+from .runtime import (
     apply_runtime_environment,
     build_directory,
     load_rcwa_cpp,

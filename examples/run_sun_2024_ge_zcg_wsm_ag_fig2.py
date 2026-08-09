@@ -44,9 +44,9 @@ phi_deg = 60.0
 polarizations = ("TE",)
 angles_deg = (+theta_deg, -theta_deg)
 orders = (40, 0)
-workers = 14
+workers = 0  # Automatic hardware-limited concurrency.
 # Fourier convergence controls. "Default" preserves the original example result.
-workers_per_angle = max(1, workers // len(angles_deg))
+workers_per_angle = 0 if workers == 0 else max(1, workers // len(angles_deg))
 
 wavelength_min_um = 10.0
 wavelength_max_um = 12.0

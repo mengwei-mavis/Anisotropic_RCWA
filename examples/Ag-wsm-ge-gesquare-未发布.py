@@ -36,7 +36,7 @@ phi_deg = 0.0
 polarizations = ("TE", "TM")
 angles_deg = (+theta_deg, -theta_deg)
 wavelengths_um = np.linspace(15, 16, 1001)
-orders = (5, 5)
+orders = (7, 7)
 workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
 workers_per_angle = max(1, workers // len(angles_deg))

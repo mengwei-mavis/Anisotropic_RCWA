@@ -156,7 +156,7 @@ def solve_forward_reverse_spectrum(
     polarizations: Sequence[str],
     angles_deg: Sequence[float],
     phi_deg: float,
-    workers_per_angle: int = 1,
+    workers_per_angle: int = 0,
 ) -> np.ndarray:
     """Solve an ordered forward/reverse angle pair and return one paired table.
 
@@ -164,6 +164,13 @@ def solve_forward_reverse_spectrum(
     in the ``-theta`` Bloch sector.  Consequently
     ``emissivity_same_channel`` is the exact row deficiency from the reverse
     solve, not an assumed ``1-R(-theta)`` surrogate.
+
+    ``T`` contains transmission into radiative exterior channels and ``A``
+    contains total thermodynamic absorptivity.  Power entering a lossy
+    exterior half-space is therefore included in ``A`` rather than ``T``.
+
+    ``workers_per_angle=0`` uses the backend's hardware-limited automatic
+    concurrency.  A positive value sets an explicit per-angle worker count.
     """
     wavelength_values = np.asarray(wavelengths_um, dtype=float)
     if wavelength_values.ndim != 1 or len(wavelength_values) == 0:
@@ -200,10 +207,10 @@ def solve_forward_reverse_spectrum(
     if not np.isfinite(phi_value_deg):
         raise ValueError("phi_deg must be finite")
     if isinstance(workers_per_angle, (bool, np.bool_)) or int(workers_per_angle) != workers_per_angle:
-        raise ValueError("workers_per_angle must be a positive integer")
+        raise ValueError("workers_per_angle must be a nonnegative integer")
     workers_per_angle_value = int(workers_per_angle)
-    if workers_per_angle_value < 1:
-        raise ValueError("workers_per_angle must be a positive integer")
+    if workers_per_angle_value < 0:
+        raise ValueError("workers_per_angle must be a nonnegative integer")
 
     sim = build_simulation(rcwa)
     if not hasattr(sim, "GetSpectrumAndDirectionalThermalChannelsForAngles"):
@@ -211,7 +218,11 @@ def solve_forward_reverse_spectrum(
             "rcwa backend must expose the combined exact spectrum/thermal API"
         )
 
-    workers = workers_per_angle_value * len(angles_deg)
+    workers = (
+        0
+        if workers_per_angle_value == 0
+        else workers_per_angle_value * len(angles_deg)
+    )
     raw, thermal_channels = (
         sim.GetSpectrumAndDirectionalThermalChannelsForAngles(
             wavelength_values,
@@ -324,28 +335,30 @@ def _try_combine_forward_reverse_spectrum_fast(
             absorption_rows["absorptivity"], absorption_rows["emissivity"],
             reverse["R"], reverse["T"], reverse["A"],
             emissivity_rows["absorptivity"], emissivity_rows["emissivity"],
-        )).astype(float, copy=False)
-        finite_power = np.column_stack((
-            bounded_power,
             absorption_rows["incident_scattering"],
             emissivity_rows["incident_scattering"],
+            forward_transmission, reverse_transmission,
         )).astype(float, copy=False)
     except (TypeError, ValueError):
         return None
 
     if (
-        not np.all(np.isfinite(finite_power))
+        not np.all(np.isfinite(bounded_power))
         or np.any(bounded_power < -POWER_ATOL)
         or np.any(bounded_power > 1.0 + POWER_ATOL)
-        or np.any(np.abs(forward_transmission - forward["T"]) > POWER_ATOL)
-        or np.any(np.abs(reverse_transmission - reverse["T"]) > POWER_ATOL)
-        or np.any(np.abs(forward_absorption - forward["A"]) > POWER_ATOL)
-        or np.any(np.abs(reverse_absorption - reverse["A"]) > POWER_ATOL)
         or np.any(np.abs(
-            forward["R"] + forward["T"] + forward_absorption - 1.0
+            forward["R"] + forward["T"] + forward["A"] - 1.0
         ) > POWER_ATOL)
         or np.any(np.abs(
-            reverse["R"] + reverse["T"] + reverse_absorption - 1.0
+            reverse["R"] + reverse["T"] + reverse["A"] - 1.0
+        ) > POWER_ATOL)
+        or np.any(np.abs(
+            forward_absorption
+            - (forward["A"] + forward["T"] - forward_transmission)
+        ) > POWER_ATOL)
+        or np.any(np.abs(
+            reverse_absorption
+            - (reverse["A"] + reverse["T"] - reverse_transmission)
         ) > POWER_ATOL)
     ):
         return None
@@ -382,9 +395,11 @@ def _try_combine_forward_reverse_spectrum_fast(
     out["eta"] = np.abs(
         forward_absorption - emissivity_rows["emissivity"]
     )
-    out["conservation"] = forward["R"] + forward["T"] + forward_absorption
+    out["conservation"] = (
+        forward["R"] + forward_transmission + forward_absorption
+    )
     out["reverse_conservation"] = (
-        reverse["R"] + reverse["T"] + reverse_absorption
+        reverse["R"] + reverse_transmission + reverse_absorption
     )
     return out
 
@@ -494,29 +509,43 @@ def combine_forward_reverse_spectrum(
             ("A", raw_absorption),
             ("absorptivity", absorption),
             ("emissivity", emissivity),
+            ("incident_scattering", incident),
         ):
             if value < -POWER_ATOL or value > 1.0 + POWER_ATOL:
                 raise ValueError(f"{side} {name} lies outside [0,1]: {value:.12g}")
-        channel_transmission = (
-            float(channel_row["incident_scattering"])
-            - float(spectrum_row["R"])
+        raw_conservation = reflection + transmission + raw_absorption
+        if abs(raw_conservation - 1.0) > POWER_ATOL:
+            raise ValueError(
+                f"{side} raw energy balance failed: "
+                f"R+T+A={raw_conservation:.12g}"
+            )
+        channel_transmission = incident - reflection
+        if (
+            channel_transmission < -POWER_ATOL
+            or channel_transmission > 1.0 + POWER_ATOL
+        ):
+            raise ValueError(
+                f"{side} radiative transmission lies outside [0,1]: "
+                f"{channel_transmission:.12g}"
+            )
+        # Power entering a lossy exterior half-space is reported as T by the
+        # raw spectrum, but it is part of the thermodynamic absorptivity: that
+        # half-space is not an incoming/outgoing radiative scattering port.
+        expected_absorption = (
+            raw_absorption + transmission - channel_transmission
         )
-        if abs(channel_transmission - transmission) > POWER_ATOL:
+        if abs(absorption - expected_absorption) > POWER_ATOL:
             raise ValueError(
-                f"{side} transmission mismatch: spectrum={transmission:.12g}, "
-                f"thermal channel={channel_transmission:.12g}"
+                f"{side} spectrum/thermal power partition mismatch: "
+                f"absorptivity={absorption:.12g}, "
+                f"expected={expected_absorption:.12g}"
             )
-        if abs(raw_absorption - absorption) > POWER_ATOL:
-            raise ValueError(
-                f"{side} absorption mismatch: spectrum={raw_absorption:.12g}, "
-                f"thermal channel={absorption:.12g}"
-            )
-        conservation = reflection + transmission + absorption
+        conservation = reflection + channel_transmission + absorption
         if abs(conservation - 1.0) > POWER_ATOL:
             raise ValueError(
                 f"{side} energy balance failed: R+T+A={conservation:.12g}"
             )
-        return transmission, absorption
+        return channel_transmission, absorption
 
     def angle_side(angle_deg: float) -> str:
         if np.isclose(
@@ -623,8 +652,8 @@ def combine_forward_reverse_spectrum(
             emissivity,
             reverse_emissivity,
             abs(absorption - emissivity),
-            float(forward["R"]) + float(forward["T"]) + absorption,
-            float(reverse["R"]) + float(reverse["T"]) + reverse_absorption,
+            float(forward["R"]) + transmission + absorption,
+            float(reverse["R"]) + reverse_transmission + reverse_absorption,
         )
     return out
 

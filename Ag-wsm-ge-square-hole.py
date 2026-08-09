@@ -25,7 +25,7 @@ ag_height_um = 0.5
 theta_deg = 8
 phi_deg = 0.0
 polarizations = ("TE", "TM")
-wavelengths_um = np.linspace(15.4, 18.3, 1501)
+wavelengths_um = np.linspace(15.4, 18.3, 1001)
 plot_wavelength_limits_um = {
     "TE": (15.4, 16.3),
     "TM": (15.7, 18.3),

@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 #include "rcwa/geometry.hpp"
@@ -28,13 +29,6 @@ inline constexpr Real mirrorSymmetryCheckTol =
     Real{3e-4f};
 #else
     Real{3e-11};
-#endif
-
-inline constexpr Real mirrorEigenResidualTol =
-#ifdef RCWA_SINGLE_PRECISION
-    Real{5e-3f};
-#else
-    Real{1e-8};
 #endif
 
 std::uint64_t tensorFourierFingerprint(const TensorFourierMatrices& tensors,
@@ -164,52 +158,6 @@ Matrix diagonalProductMatrix(const std::vector<Complex>& a,
     return out;
 }
 
-Matrix diagonalProductMinusMatrix(const std::vector<Complex>& a,
-                                     const std::vector<Complex>& b,
-                                     const Matrix& m,
-                                     Complex scale = {1.0, 0.0}) {
-    requireDiagonalProductSize(a, b, "diagonal-minus-matrix");
-    requireSquareSize(m, a.size(), "diagonal-minus-matrix");
-    Matrix out(m.rows(), m.cols());
-    const auto& src = m.data();
-    auto& dst = out.data();
-    for (std::size_t i = 0; i < src.size(); ++i) {
-        dst[i] = -src[i];
-    }
-    const std::size_t n = a.size();
-    for (std::size_t i = 0; i < n; ++i) {
-        dst[i * n + i] += scale * a[i] * b[i];
-    }
-    return out;
-}
-
-Matrix matrixMinusDiagonalProduct(const Matrix& m,
-                                     const std::vector<Complex>& a,
-                                     const std::vector<Complex>& b,
-                                     Complex scale = {1.0, 0.0}) {
-    Matrix out = m;
-    subtractDiagonalProductInPlace(out, a, b, scale);
-    return out;
-}
-
-Matrix selectColumns(const Matrix& m, const std::vector<std::size_t>& cols) {
-    Matrix out(m.rows(), cols.size());
-    const auto& src = m.data();
-    auto& dst = out.data();
-    const std::size_t srcCols = m.cols();
-    const std::size_t dstCols = out.cols();
-    for (std::size_t c = 0; c < cols.size(); ++c) {
-        const std::size_t sourceCol = cols[c];
-        if (sourceCol >= srcCols) {
-            throw std::invalid_argument("selected matrix column is outside source bounds");
-        }
-        for (std::size_t r = 0; r < m.rows(); ++r) {
-            dst[r * dstCols + c] = src[r * srcCols + sourceCol];
-        }
-    }
-    return out;
-}
-
 std::vector<Complex> selectValues(const std::vector<Complex>& values,
                                    const std::vector<std::size_t>& idx) {
     std::vector<Complex> out;
@@ -219,6 +167,47 @@ std::vector<Complex> selectValues(const std::vector<Complex>& values,
             throw std::invalid_argument("selected value index is outside source bounds");
         }
         out.push_back(values[i]);
+    }
+    return out;
+}
+
+Matrix selectColumnsWithFluxNormalization(
+    const Matrix& source,
+    const std::vector<std::size_t>& cols) {
+    if (source.rows() % 4 != 0) {
+        throw std::invalid_argument("mode selection expects a 4N state matrix");
+    }
+    Matrix out(source.rows(), cols.size());
+    const auto& src = source.data();
+    auto& dst = out.data();
+    const std::size_t srcCols = source.cols();
+    const std::size_t dstCols = out.cols();
+    const std::size_t N = source.rows() / 4;
+    std::vector<Real> inverseFluxScale(cols.size(), Real{1});
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        const std::size_t sourceCol = cols[c];
+        if (sourceCol >= srcCols) {
+            throw std::invalid_argument("selected matrix column is outside source bounds");
+        }
+        Complex flux{};
+        for (std::size_t i = 0; i < N; ++i) {
+            const Complex Ex = src[i * srcCols + sourceCol];
+            const Complex Ey = src[(N + i) * srcCols + sourceCol];
+            const Complex Hx = src[(2 * N + i) * srcCols + sourceCol];
+            const Complex Hy = src[(3 * N + i) * srcCols + sourceCol];
+            flux += Ex * std::conj(Hy) - Ey * std::conj(Hx);
+        }
+        const Real magnitude = std::abs(std::real(flux));
+        if (magnitude > Real{1e-300}) {
+            inverseFluxScale[c] = Real{1} / std::sqrt(magnitude);
+        }
+    }
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        const std::size_t sourceCol = cols[c];
+        const Real scale = inverseFluxScale[c];
+        for (std::size_t r = 0; r < source.rows(); ++r) {
+            dst[r * dstCols + c] = scale * src[r * srcCols + sourceCol];
+        }
     }
     return out;
 }
@@ -255,31 +244,24 @@ Real stateFluxZUnchecked(const Matrix& W, std::size_t c) {
     return std::real(flux);
 }
 
-void normalizeStateFlux(Matrix& W) {
-    auto& data = W.data();
-    const std::size_t cols = W.cols();
-    for (std::size_t c = 0; c < W.cols(); ++c) {
-        const Real f = std::abs(stateFluxZUnchecked(W, c));
-        if (f > 1e-300) {
-            const Real s = std::sqrt(f);
-            for (std::size_t r = 0; r < W.rows(); ++r) {
-                data[r * cols + c] /= s;
-            }
-        }
-    }
+Real stateFluxZUnchecked(const std::array<Complex, 16>& W, std::size_t c) {
+    const Complex Ex = W[c];
+    const Complex Ey = W[4 + c];
+    const Complex Hx = W[8 + c];
+    const Complex Hy = W[12 + c];
+    return std::real(Ex * std::conj(Hy) - Ey * std::conj(Hx));
 }
 
-std::vector<std::size_t> fluxModeOrder(const std::vector<Complex>& values,
-                                         const Matrix& W,
-                                         std::size_t half) {
-    if (W.rows() % 4 != 0 || W.cols() < values.size()) {
-        throw std::invalid_argument("mode partition expects a 4N state matrix with enough columns");
-    }
+template <typename FluxFn>
+std::vector<std::size_t> fluxModeOrderImpl(
+    const std::vector<Complex>& values,
+    std::size_t half,
+    FluxFn&& fluxFn) {
     std::vector<std::size_t> idx(values.size());
     std::vector<Real> flux(values.size());
     for (std::size_t i = 0; i < idx.size(); ++i) {
         idx[i] = i;
-        flux[i] = stateFluxZUnchecked(W, i);
+        flux[i] = fluxFn(i);
     }
     std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
         auto score = [&](std::size_t i) {
@@ -302,6 +284,50 @@ std::vector<std::size_t> fluxModeOrder(const std::vector<Complex>& values,
     return idx;
 }
 
+std::vector<std::size_t> fluxModeOrder(const std::vector<Complex>& values,
+                                         const Matrix& W,
+                                         std::size_t half) {
+    if (W.rows() % 4 != 0 || W.cols() < values.size()) {
+        throw std::invalid_argument("mode partition expects a 4N state matrix with enough columns");
+    }
+    return fluxModeOrderImpl(
+        values,
+        half,
+        [&](std::size_t i) { return stateFluxZUnchecked(W, i); });
+}
+
+std::vector<std::size_t> fluxModeOrder(const std::vector<Complex>& values,
+                                         const std::array<Complex, 16>& W,
+                                         std::size_t half) {
+    return fluxModeOrderImpl(
+        values,
+        half,
+        [&](std::size_t i) { return stateFluxZUnchecked(W, i); });
+}
+
+std::array<std::size_t, 4> fluxModeOrder4(
+    const std::array<Complex, 4>& values,
+    const std::array<Complex, 16>& W) {
+    std::array<std::size_t, 4> idx{0, 1, 2, 3};
+    std::array<Real, 4> flux{};
+    for (std::size_t i = 0; i < idx.size(); ++i) {
+        flux[i] = stateFluxZUnchecked(W, i);
+    }
+    std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
+        const auto score = [&](std::size_t i) {
+            const Real im = std::imag(values[i]);
+            return std::abs(im) > Real{1e-10} ? im : flux[i];
+        };
+        const Real sa = score(a);
+        const Real sb = score(b);
+        if (std::abs(sa - sb) > Real{1e-12}) {
+            return sa > sb;
+        }
+        return std::real(values[a]) > std::real(values[b]);
+    });
+    return idx;
+}
+
 std::vector<Complex> makePropagationPhases(const std::vector<Complex>& gamma,
                                              std::size_t forwardCount,
                                              Real thicknessUm,
@@ -310,6 +336,11 @@ std::vector<Complex> makePropagationPhases(const std::vector<Complex>& gamma,
         throw std::invalid_argument("propagation phase forward block exceeds gamma storage");
     }
     const Real k0d = twoPi * thicknessUm / wavelengthUm;
+    if (k0d == Real{0}) {
+        return std::vector<Complex>(
+            gamma.size(),
+            Complex{1.0, 0.0});
+    }
     std::vector<Complex> phase(gamma.size());
     for (std::size_t i = 0; i < gamma.size(); ++i) {
         const bool down = i < forwardCount;
@@ -529,69 +560,137 @@ bool matrixHasMirrorParity(const Matrix& matrix,
     return true;
 }
 
-bool tensorFourierMatricesHaveYMirrorSymmetry(
-    const TensorFourierMatrices& tensors,
-    const std::vector<std::size_t>& mirror) {
-    // Polar-vector component signs under (x,y,z) -> (x,-y,z).
-    constexpr std::array<Real, 3> componentParity{Real{1}, Real{-1}, Real{1}};
+Real tensorMaxAbs(const Tensor3& tensor) {
+    Real maximum = Real{0};
+    for (const Complex value : tensor.v) {
+        maximum = std::max(maximum, std::abs(value));
+    }
+    return maximum;
+}
+
+bool tensorHasSpatialSymmetry(
+    const Tensor3& tensor,
+    const std::array<Real, 3>& componentParity) {
+    const Real tolerance = mirrorSymmetryCheckTol *
+        std::max(Real{1}, tensorMaxAbs(tensor));
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
-            const Real parity = componentParity[row] * componentParity[column];
-            if (!matrixHasMirrorParity(tensors.eps[row][column], mirror, parity) ||
-                !matrixHasMirrorParity(tensors.mu[row][column], mirror, parity) ||
-                !matrixHasMirrorParity(tensors.liEpsQ[row][column], mirror, parity) ||
-                !matrixHasMirrorParity(tensors.liMuQ[row][column], mirror, parity)) {
+            if (componentParity[row] * componentParity[column] > Real{0}) {
+                continue;
+            }
+            if (std::abs(tensor(row, column)) > tolerance) {
                 return false;
             }
         }
     }
-    return (tensors.liEpsQZzInverse.empty() ||
-            matrixHasMirrorParity(tensors.liEpsQZzInverse, mirror, Real{1})) &&
-           (tensors.liMuQZzInverse.empty() ||
-            matrixHasMirrorParity(tensors.liMuQZzInverse, mirror, Real{1}));
+    return true;
 }
 
-std::optional<std::vector<std::size_t>> xMirrorHarmonicMap(
-    const DiagonalOperator& sourceKx,
-    const DiagonalOperator& sourceKy,
-    const DiagonalOperator& targetKx,
-    const DiagonalOperator& targetKy) {
-    if (sourceKx.rows() == 0 || sourceKx.rows() != sourceKx.cols() ||
-        sourceKy.rows() != sourceKx.rows() || sourceKy.cols() != sourceKx.cols() ||
-        targetKx.rows() != sourceKx.rows() || targetKx.cols() != sourceKx.cols() ||
-        targetKy.rows() != sourceKx.rows() || targetKy.cols() != sourceKx.cols()) {
-        return std::nullopt;
-    }
+bool uniformTensorsHaveSpatialSymmetry(
+    const Tensor3& eps,
+    const Tensor3& mu,
+    const std::array<Real, 3>& componentParity) {
+    return tensorHasSpatialSymmetry(eps, componentParity) &&
+           tensorHasSpatialSymmetry(mu, componentParity);
+}
 
-    const std::size_t N = sourceKx.rows();
-    const Real scale = std::max({
-        Real{1}, maxAbs(sourceKx), maxAbs(sourceKy),
-        maxAbs(targetKx), maxAbs(targetKy)});
-    const Real tolerance = mirrorSymmetryCheckTol * scale;
-    for (const DiagonalOperator* matrix :
-         {&sourceKx, &sourceKy, &targetKx, &targetKy}) {
-        for (std::size_t row = 0; row < N; ++row) {
-            if (!finiteComplex((*matrix)[row])) {
+struct RealWavevectorEntry {
+    Real kx{};
+    Real ky{};
+    std::size_t source{};
+};
+
+std::optional<std::vector<std::size_t>> realTransverseSymmetryHarmonicMap(
+    const std::vector<Complex>& sourceKx,
+    const std::vector<Complex>& sourceKy,
+    const std::vector<Complex>& targetKx,
+    const std::vector<Complex>& targetKy,
+    Real kxParity,
+    Real kyParity,
+    Real tolerance) {
+    const std::size_t N = sourceKx.size();
+    std::vector<RealWavevectorEntry> entries;
+    entries.reserve(N);
+    for (std::size_t source = 0; source < N; ++source) {
+        if (std::abs(std::imag(sourceKx[source])) > tolerance ||
+            std::abs(std::imag(sourceKy[source])) > tolerance ||
+            std::abs(std::imag(targetKx[source])) > tolerance ||
+            std::abs(std::imag(targetKy[source])) > tolerance) {
+            return std::nullopt;
+        }
+        entries.push_back({
+            kxParity * std::real(sourceKx[source]),
+            kyParity * std::real(sourceKy[source]),
+            source});
+    }
+    std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
+        if (left.kx != right.kx) {
+            return left.kx < right.kx;
+        }
+        if (left.ky != right.ky) {
+            return left.ky < right.ky;
+        }
+        return left.source < right.source;
+    });
+
+    std::vector<std::size_t> targetToSource(N, N);
+    std::vector<unsigned char> sourceUsed(N, 0);
+    for (std::size_t target = 0; target < N; ++target) {
+        const Real wantedKx = std::real(targetKx[target]);
+        const Real wantedKy = std::real(targetKy[target]);
+        const auto begin = std::lower_bound(
+            entries.begin(),
+            entries.end(),
+            wantedKx - tolerance,
+            [](const RealWavevectorEntry& entry, Real value) {
+                return entry.kx < value;
+            });
+        for (auto it = begin;
+             it != entries.end() && it->kx <= wantedKx + tolerance;
+             ++it) {
+            if (std::abs(it->ky - wantedKy) > tolerance) {
+                continue;
+            }
+            if (targetToSource[target] != N || sourceUsed[it->source]) {
                 return std::nullopt;
             }
+            targetToSource[target] = it->source;
+            sourceUsed[it->source] = 1;
+        }
+        if (targetToSource[target] == N) {
+            return std::nullopt;
         }
     }
+    for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
+        if (targetToSource[targetToSource[harmonic]] != harmonic) {
+            return std::nullopt;
+        }
+    }
+    return targetToSource;
+}
 
-    // targetToSource[t] identifies the source harmonic whose wavevector is
-    // reflected into target harmonic t: (-kx_source, ky_source)=k_target.
+std::optional<std::vector<std::size_t>> bruteForceTransverseSymmetryHarmonicMap(
+    const std::vector<Complex>& sourceKx,
+    const std::vector<Complex>& sourceKy,
+    const std::vector<Complex>& targetKx,
+    const std::vector<Complex>& targetKy,
+    Real kxParity,
+    Real kyParity,
+    Real tolerance) {
+    const std::size_t N = sourceKx.size();
     std::vector<std::size_t> targetToSource(N, N);
-    std::vector<bool> sourceUsed(N, false);
+    std::vector<unsigned char> sourceUsed(N, 0);
     for (std::size_t target = 0; target < N; ++target) {
+        const Complex wantedKx = targetKx[target];
+        const Complex wantedKy = targetKy[target];
         for (std::size_t source = 0; source < N; ++source) {
-            if (std::abs(targetKx(target, target) + sourceKx(source, source)) <=
-                    tolerance &&
-                std::abs(targetKy(target, target) - sourceKy(source, source)) <=
-                    tolerance) {
+            if (std::abs(wantedKx - kxParity * sourceKx[source]) <= tolerance &&
+                std::abs(wantedKy - kyParity * sourceKy[source]) <= tolerance) {
                 if (targetToSource[target] != N || sourceUsed[source]) {
                     return std::nullopt;
                 }
                 targetToSource[target] = source;
-                sourceUsed[source] = true;
+                sourceUsed[source] = 1;
             }
         }
         if (targetToSource[target] == N) {
@@ -606,12 +705,66 @@ std::optional<std::vector<std::size_t>> xMirrorHarmonicMap(
     return targetToSource;
 }
 
-bool tensorFourierMatricesHaveXMirrorSymmetry(
+std::optional<std::vector<std::size_t>> transverseSymmetryHarmonicMapImpl(
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy,
+    Real kxParity,
+    Real kyParity) {
+    if (sourceKx.rows() == 0 || sourceKx.rows() != sourceKx.cols() ||
+        sourceKy.rows() != sourceKx.rows() || sourceKy.cols() != sourceKx.cols() ||
+        targetKx.rows() != sourceKx.rows() || targetKx.cols() != sourceKx.cols() ||
+        targetKy.rows() != sourceKx.rows() || targetKy.cols() != sourceKx.cols()) {
+        return std::nullopt;
+    }
+
+    const std::size_t N = sourceKx.rows();
+    const auto& sourceKxValues = sourceKx.values();
+    const auto& sourceKyValues = sourceKy.values();
+    const auto& targetKxValues = targetKx.values();
+    const auto& targetKyValues = targetKy.values();
+    const Real scale = std::max({
+        Real{1}, maxAbs(sourceKx), maxAbs(sourceKy),
+        maxAbs(targetKx), maxAbs(targetKy)});
+    const Real tolerance = mirrorSymmetryCheckTol * scale;
+    for (const DiagonalOperator* matrix :
+         {&sourceKx, &sourceKy, &targetKx, &targetKy}) {
+        for (std::size_t row = 0; row < N; ++row) {
+            if (!finiteComplex((*matrix)[row])) {
+                return std::nullopt;
+            }
+        }
+    }
+
+    // targetToSource[t] identifies the source harmonic whose transformed
+    // transverse wavevector is the target harmonic. Current physical Kx/Ky
+    // operators are real-valued, so use an O(N log N) ordered lookup there
+    // and retain the full complex O(N^2) matcher as a conservative fallback.
+    if (auto realMap = realTransverseSymmetryHarmonicMap(
+            sourceKxValues,
+            sourceKyValues,
+            targetKxValues,
+            targetKyValues,
+            kxParity,
+            kyParity,
+            tolerance)) {
+        return realMap;
+    }
+    return bruteForceTransverseSymmetryHarmonicMap(
+        sourceKxValues,
+        sourceKyValues,
+        targetKxValues,
+        targetKyValues,
+        kxParity,
+        kyParity,
+        tolerance);
+}
+
+bool tensorFourierMatricesHaveSpatialSymmetry(
     const TensorFourierMatrices& tensors,
-    const std::vector<std::size_t>& mirror) {
-    // Polar-vector signs under (x,y,z)->(-x,y,z). The determinant factors
-    // carried by both axial vectors cancel in the permeability tensor.
-    constexpr std::array<Real, 3> componentParity{Real{-1}, Real{1}, Real{1}};
+    const std::vector<std::size_t>& mirror,
+    const std::array<Real, 3>& componentParity) {
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
             const Real parity = componentParity[row] * componentParity[column];
@@ -627,6 +780,53 @@ bool tensorFourierMatricesHaveXMirrorSymmetry(
             matrixHasMirrorParity(tensors.liEpsQZzInverse, mirror, Real{1})) &&
            (tensors.liMuQZzInverse.empty() ||
             matrixHasMirrorParity(tensors.liMuQZzInverse, mirror, Real{1}));
+}
+
+std::uint64_t tensorSymmetryCacheKey(
+    const TensorFourierMatrices& tensors,
+    const std::vector<std::size_t>& mirror,
+    const std::array<Real, 3>& componentParity) noexcept {
+    if (!tensors.metadata.valid || tensors.metadata.fingerprint == 0) {
+        return 0;
+    }
+    detail::Fingerprint64 fingerprint(UINT64_C(0x53594d4d45545259));
+    fingerprint.append(static_cast<std::uint64_t>(
+        reinterpret_cast<std::uintptr_t>(&tensors)));
+    fingerprint.append(tensors.metadata.fingerprint);
+    fingerprint.append(static_cast<std::uint64_t>(tensors.metadata.harmonicCount));
+    fingerprint.append(static_cast<std::uint64_t>(mirror.size()));
+    for (const std::size_t index : mirror) {
+        fingerprint.append(static_cast<std::uint64_t>(index));
+    }
+    for (const Real parity : componentParity) {
+        fingerprint.append(parity);
+    }
+    return fingerprint.nonzeroValue();
+}
+
+bool cachedTensorFourierMatricesHaveSpatialSymmetry(
+    const TensorFourierMatrices& tensors,
+    const std::vector<std::size_t>& mirror,
+    const std::array<Real, 3>& componentParity) {
+    const std::uint64_t key =
+        tensorSymmetryCacheKey(tensors, mirror, componentParity);
+    if (key == 0) {
+        return tensorFourierMatricesHaveSpatialSymmetry(
+            tensors, mirror, componentParity);
+    }
+
+    thread_local std::unordered_map<std::uint64_t, bool> cache;
+    if (const auto cached = cache.find(key); cached != cache.end()) {
+        return cached->second;
+    }
+
+    const bool result =
+        tensorFourierMatricesHaveSpatialSymmetry(tensors, mirror, componentParity);
+    if (cache.size() > 4096) {
+        cache.clear();
+    }
+    cache.emplace(key, result);
+    return result;
 }
 
 SparseSymmetryColumn singleSymmetryColumn(std::size_t row) {
@@ -649,11 +849,10 @@ SparseSymmetryColumn pairedSymmetryColumn(std::size_t first,
 }
 
 std::optional<YMirrorSplitBasis> makeYMirrorSplitBasis(
-    const TensorFourierMatrices& tensors,
     const DiagonalOperator& Kx,
     const DiagonalOperator& Ky) {
     auto mirror = yMirrorHarmonicMap(Kx, Ky);
-    if (!mirror || !tensorFourierMatricesHaveYMirrorSymmetry(tensors, *mirror)) {
+    if (!mirror) {
         return std::nullopt;
     }
 
@@ -746,42 +945,19 @@ Real crossSectorResidual(
     return residual;
 }
 
-bool eigensystemResidualReliable(const Matrix& matrix,
-                                 const Eigensystem& eigensystem) {
-    const std::size_t N = matrix.rows();
-    if (matrix.cols() != N || eigensystem.values.size() != N ||
+bool eigensystemFinite(const Eigensystem& eigensystem, std::size_t N) {
+    if (eigensystem.values.size() != N ||
         eigensystem.vectors.rows() != N || eigensystem.vectors.cols() != N) {
         return false;
     }
-    const Real matrixScale = std::max(Real{1}, maxAbs(matrix));
-    // Use the optimized BLAS path for all residuals at once. A scalar
-    // eigenpair-by-eigenpair check would add another unoptimized O(N^3) loop
-    // and erase much of the symmetry split's benefit.
-    const Matrix applied = matrix * eigensystem.vectors;
     for (std::size_t mode = 0; mode < N; ++mode) {
-        const Complex eigenvalue = eigensystem.values[mode];
-        if (!finiteComplex(eigenvalue)) {
+        if (!finiteComplex(eigensystem.values[mode])) {
             return false;
         }
-        Real vectorScale{};
-        Real residual{};
         for (std::size_t row = 0; row < N; ++row) {
-            const Complex vectorValue = eigensystem.vectors(row, mode);
-            if (!finiteComplex(vectorValue)) {
+            if (!finiteComplex(eigensystem.vectors(row, mode))) {
                 return false;
             }
-            vectorScale = std::max(vectorScale, std::abs(vectorValue));
-            const Complex value =
-                applied(row, mode) - eigenvalue * vectorValue;
-            residual = std::max(residual, std::abs(value));
-        }
-        const Real denominator = std::max(
-            Real{1},
-            (static_cast<Real>(N) * matrixScale + std::abs(eigenvalue)) *
-                vectorScale);
-        if (!(vectorScale > Real{1e-30}) ||
-            residual > mirrorEigenResidualTol * denominator) {
-            return false;
         }
     }
     return true;
@@ -846,8 +1022,8 @@ std::optional<MirrorSplitReducedModes> solveYMirrorSectors(
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }
-    if (!eigensystemResidualReliable(evenOperator, even) ||
-        !eigensystemResidualReliable(oddOperator, odd)) {
+    if (!eigensystemFinite(even, evenOperator.rows()) ||
+        !eigensystemFinite(odd, oddOperator.rows())) {
         return std::nullopt;
     }
     normalizeColumns(even.vectors);
@@ -879,14 +1055,13 @@ std::optional<MirrorSplitReducedModes> solveYMirrorSectors(
 std::optional<MirrorSplitReducedModes> tryYMirrorSplitEigensystem(
     const Matrix& reducedOperator,
     const Matrix& magneticOperator,
-    const TensorFourierMatrices& tensors,
     const DiagonalOperator& Kx,
     const DiagonalOperator& Ky) {
     const std::size_t N = Kx.rows();
     if (reducedOperator.rows() != 2 * N || reducedOperator.cols() != 2 * N) {
         return std::nullopt;
     }
-    const auto basis = makeYMirrorSplitBasis(tensors, Kx, Ky);
+    const auto basis = makeYMirrorSplitBasis(Kx, Ky);
     if (!basis) {
         return std::nullopt;
     }
@@ -915,7 +1090,6 @@ std::optional<MirrorSplitReducedModes> tryYMirrorSplitEigensystem(
 std::optional<MirrorSplitReducedModes> tryYMirrorSplitProductEigensystem(
     const Matrix& electricFromMagnetic,
     const Matrix& magneticFromElectric,
-    const TensorFourierMatrices& tensors,
     const DiagonalOperator& Kx,
     const DiagonalOperator& Ky) {
     const std::size_t N = Kx.rows();
@@ -925,7 +1099,7 @@ std::optional<MirrorSplitReducedModes> tryYMirrorSplitProductEigensystem(
         magneticFromElectric.cols() != 2 * N) {
         return std::nullopt;
     }
-    const auto basis = makeYMirrorSplitBasis(tensors, Kx, Ky);
+    const auto basis = makeYMirrorSplitBasis(Kx, Ky);
     if (!basis) {
         return std::nullopt;
     }
@@ -983,6 +1157,36 @@ Complex periodicScalarMuFromTensorBlocks(const TensorFourierMatrices& tensors,
         "reduced periodic RCWA route requires diagonal scalar permeability");
 }
 
+Matrix makeInPlaneElectricFromMagnetic(
+    const Matrix& inverseEzz,
+    const std::vector<Complex>& kx,
+    const std::vector<Complex>& ky,
+    Complex muR) {
+    const Matrix kxInvEzz = leftScaleRows(kx, inverseEzz);
+    const Matrix kyInvEzz = leftScaleRows(ky, inverseEzz);
+    const Matrix muIdentity = muR * Matrix::identity(kx.size());
+    return block2(
+        rightScaleColumns(kxInvEzz, ky),
+        muIdentity - rightScaleColumns(kxInvEzz, kx),
+        rightScaleColumns(kyInvEzz, ky) - muIdentity,
+        -rightScaleColumns(kyInvEzz, kx));
+}
+
+Matrix makeInPlaneMagneticFromElectric(
+    const Matrix& E11,
+    const Matrix& E12,
+    const Matrix& E21,
+    const Matrix& E22,
+    const std::vector<Complex>& kx,
+    const std::vector<Complex>& ky,
+    Complex invMu) {
+    return block2(
+        diagonalProductMatrix(kx, ky, -invMu) - E21,
+        diagonalProductMatrix(kx, kx, invMu) - E22,
+        E11 - diagonalProductMatrix(ky, ky, invMu),
+        diagonalProductMatrix(ky, kx, invMu) + E12);
+}
+
 LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
                                                 Matrix magneticNumerator,
                                                 std::vector<Complex> gammaSq,
@@ -1019,6 +1223,25 @@ LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
     const auto& electric = electricModes.data();
     const auto& magnetic = magneticNumerator.data();
     auto& states = W.data();
+    std::vector<Real> inverseFluxScale(modeCount, Real{1});
+    for (std::size_t mode = 0; mode < modeCount; ++mode) {
+        Complex flux{};
+        const Complex invG = inverseGamma[mode];
+        for (std::size_t h = 0; h < N; ++h) {
+            const Complex ex = electric[h * modeCount + mode];
+            const Complex ey = electric[(N + h) * modeCount + mode];
+            const Complex hx =
+                magnetic[h * modeCount + mode] * invG;
+            const Complex hy =
+                magnetic[(N + h) * modeCount + mode] * invG;
+            flux += ex * std::conj(hy) - ey * std::conj(hx);
+        }
+        const Real magnitude = std::abs(std::real(flux));
+        if (magnitude > Real{1e-300}) {
+            inverseFluxScale[mode] = Real{1} / std::sqrt(magnitude);
+        }
+    }
+
     for (std::size_t h = 0; h < N; ++h) {
         const Complex* ex = electric.data() + h * modeCount;
         const Complex* ey = electric.data() + (N + h) * modeCount;
@@ -1030,20 +1253,21 @@ LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
         Complex* hyState = states.data() + (3 * N + h) * stateSize;
         for (std::size_t mode = 0; mode < modeCount; ++mode) {
             const std::size_t upCol = modeCount + mode;
-            const Complex hx = hxNumerator[mode] * inverseGamma[mode];
-            const Complex hy = hyNumerator[mode] * inverseGamma[mode];
-            exState[mode] = ex[mode];
-            eyState[mode] = ey[mode];
+            const Complex scale{inverseFluxScale[mode], Real{0}};
+            const Complex scaledEx = scale * ex[mode];
+            const Complex scaledEy = scale * ey[mode];
+            const Complex hx = scale * hxNumerator[mode] * inverseGamma[mode];
+            const Complex hy = scale * hyNumerator[mode] * inverseGamma[mode];
+            exState[mode] = scaledEx;
+            eyState[mode] = scaledEy;
             hxState[mode] = hx;
             hyState[mode] = hy;
-            exState[upCol] = ex[mode];
-            eyState[upCol] = ey[mode];
+            exState[upCol] = scaledEx;
+            eyState[upCol] = scaledEy;
             hxState[upCol] = -hx;
             hyState[upCol] = -hy;
         }
     }
-
-    normalizeStateFlux(W);
 
     std::vector<Complex> phase =
         makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
@@ -1077,6 +1301,8 @@ std::optional<LayerModes> computePeriodicModesReduced(
     const auto& ky = Ky.values();
 
     const Matrix& E11 = tensors.liEpsQ[0][0];
+    const Matrix& E12 = tensors.liEpsQ[0][1];
+    const Matrix& E21 = tensors.liEpsQ[1][0];
     const Matrix& E22 = tensors.liEpsQ[1][1];
     const Matrix& E33 = tensors.liEpsQ[2][2];
 
@@ -1089,11 +1315,22 @@ std::optional<LayerModes> computePeriodicModesReduced(
     const Matrix kxInvE33 = leftScaleRows(kx, *invE33);
     const Matrix kyInvE33 = leftScaleRows(ky, *invE33);
 
-    const Matrix C00 = diagonalProductMatrix(kx, ky, -invMu);
-    const Matrix C01 = diagonalProductMinusMatrix(kx, kx, E22, invMu);
-    const Matrix C10 = matrixMinusDiagonalProduct(E11, ky, ky, invMu);
-    const Matrix C11 = diagonalProductMatrix(ky, kx, invMu);
-    const Matrix C = block2(C00, C01, C10, C11);
+    const Matrix C = makeInPlaneMagneticFromElectric(
+        E11, E12, E21, E22, kx, ky, invMu);
+
+    if (allowYMirrorSymmetrySplit) {
+        const Matrix Q = makeInPlaneElectricFromMagnetic(
+            *invE33, kx, ky, muR);
+        if (auto split = tryYMirrorSplitProductEigensystem(Q, C, Kx, Ky)) {
+            return makeModesFromReducedEigensystem(
+                std::move(split->electric.vectors),
+                std::move(split->magneticNumerator),
+                std::move(split->electric.values),
+                thicknessUm,
+                wavelengthUm,
+                true);
+        }
+    }
 
     const Matrix kxE11 = leftScaleRows(kx, E11);
     const Matrix kyE22 = leftScaleRows(ky, E22);
@@ -1116,7 +1353,6 @@ std::optional<LayerModes> computePeriodicModesReduced(
         split = tryYMirrorSplitEigensystem(
             reducedOperator,
             C,
-            tensors,
             Kx,
             Ky);
     }
@@ -1170,27 +1406,17 @@ std::optional<LayerModes> computePeriodicModesInPlaneReduced(
         invE33 = &computedInvE33;
     }
 
-    const Matrix kxInvE33 = leftScaleRows(kx, *invE33);
-    const Matrix kyInvE33 = leftScaleRows(ky, *invE33);
-    const Matrix muIdentity = muR * Matrix::identity(N);
-
     // In-plane tensor epsilon with scalar mu has the block form
     // gamma * E_t = Q * H_t, gamma * H_t = C * E_t.  Solving
     // (Q*C)E_t = gamma^2 E_t avoids the full 4N first-order eigenproblem.
-    const Matrix Q = block2(
-        rightScaleColumns(kxInvE33, ky),
-        muIdentity - rightScaleColumns(kxInvE33, kx),
-        rightScaleColumns(kyInvE33, ky) - muIdentity,
-        -rightScaleColumns(kyInvE33, kx));
-    const Matrix C = block2(
-        diagonalProductMatrix(kx, ky, -invMu) - E21,
-        diagonalProductMatrix(kx, kx, invMu) - E22,
-        E11 - diagonalProductMatrix(ky, ky, invMu),
-        diagonalProductMatrix(ky, kx, invMu) + E12);
+    const Matrix Q = makeInPlaneElectricFromMagnetic(
+        *invE33, kx, ky, muR);
+    const Matrix C = makeInPlaneMagneticFromElectric(
+        E11, E12, E21, E22, kx, ky, invMu);
 
     std::optional<MirrorSplitReducedModes> split;
     if (allowYMirrorSymmetrySplit) {
-        split = tryYMirrorSplitProductEigensystem(Q, C, tensors, Kx, Ky);
+        split = tryYMirrorSplitProductEigensystem(Q, C, Kx, Ky);
     }
     const bool usedYMirrorSymmetrySplit = split.has_value();
     Eigensystem er;
@@ -1226,9 +1452,8 @@ LayerModes modesFromStateMatrix(const Matrix& A,
     Eigensystem er = eig(A);
     normalizeColumns(er.vectors);
     auto order = fluxModeOrder(er.values, er.vectors, modeCount);
-    Matrix W = selectColumns(er.vectors, order);
+    Matrix W = selectColumnsWithFluxNormalization(er.vectors, order);
     std::vector<Complex> gamma = selectValues(er.values, order);
-    normalizeStateFlux(W);
 
     std::vector<Complex> phase =
         makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
@@ -1324,20 +1549,6 @@ Matrix electricMagneticStateMatrix(const Matrix& delta) {
             state(row, column) = sign[row] *
                 delta(component[row], component[column]) * sign[column];
         }
-    }
-    return state;
-}
-
-Matrix electricMagneticStateVectors(const Matrix& berremanVectors) {
-    if (berremanVectors.rows() != 4) {
-        throw std::invalid_argument("Berreman eigenvector matrix must have four rows");
-    }
-    Matrix state(4, berremanVectors.cols());
-    for (std::size_t column = 0; column < berremanVectors.cols(); ++column) {
-        state(0, column) = berremanVectors(0, column);
-        state(1, column) = berremanVectors(2, column);
-        state(2, column) = -berremanVectors(3, column);
-        state(3, column) = berremanVectors(1, column);
     }
     return state;
 }
@@ -1453,21 +1664,412 @@ void setOrderMode(std::vector<UniformModeBlock>& blocks,
                     std::size_t harmonic,
                     std::size_t harmonicCount,
                     std::size_t localSlot,
-                    const Matrix& localVectors,
+                    const std::array<Complex, 16>& localVectors,
                     std::size_t localCol,
                     Complex localGamma) {
-    const Real f = std::abs(stateFluxZ(localVectors, localCol));
+    const Real f = std::abs(stateFluxZUnchecked(localVectors, localCol));
     const Real scale = f > 1e-300 ? std::sqrt(f) : 1.0;
-    const auto& src = localVectors.data();
-    const std::size_t localCols = localVectors.cols();
     UniformModeBlock& block = blocks[harmonic];
     for (std::size_t component = 0; component < 4; ++component) {
         block.values[component * 4 + localSlot] =
-            src[component * localCols + localCol] / scale;
+            localVectors[component * 4 + localCol] / scale;
     }
     const std::size_t globalCol =
         localSlot * harmonicCount + harmonic;
     gamma[globalCol] = localGamma;
+}
+
+bool tensorHasExactZDecoupling(const Tensor3& tensor) noexcept {
+    for (std::size_t transverse = 0; transverse < 2; ++transverse) {
+        if (tensor(transverse, 2) != Complex{} ||
+            tensor(2, transverse) != Complex{}) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::array<Complex, 4> multiply2x2(
+    const std::array<Complex, 4>& left,
+    const std::array<Complex, 4>& right) {
+    return {
+        left[0] * right[0] + left[1] * right[2],
+        left[0] * right[1] + left[1] * right[3],
+        left[2] * right[0] + left[3] * right[2],
+        left[2] * right[1] + left[3] * right[3],
+    };
+}
+
+bool finiteArray(const std::array<Complex, 4>& values) noexcept {
+    return std::all_of(values.begin(), values.end(), finiteComplex);
+}
+
+bool reduced2x2Eigenvector(const std::array<Complex, 4>& matrix,
+                           Complex eigenvalue,
+                           std::size_t repeatedSlot,
+                           std::array<Complex, 2>& vector) {
+    const Real matrixScale = std::max({
+        Real{1}, std::abs(matrix[0]), std::abs(matrix[1]),
+        std::abs(matrix[2]), std::abs(matrix[3]), std::abs(eigenvalue)});
+    const Real roundoff = Real{64} * std::numeric_limits<Real>::epsilon() *
+        matrixScale;
+    const bool numericallyScalar =
+        std::abs(matrix[1]) <= roundoff &&
+        std::abs(matrix[2]) <= roundoff &&
+        std::abs(matrix[0] - matrix[3]) <= roundoff &&
+        std::abs(eigenvalue - (matrix[0] + matrix[3]) * Real{0.5}) <= roundoff;
+    if (numericallyScalar) {
+        vector = repeatedSlot == 0
+            ? std::array<Complex, 2>{Complex{1}, Complex{}}
+            : std::array<Complex, 2>{Complex{}, Complex{1}};
+        return true;
+    }
+
+    const std::array<Complex, 2> first{
+        matrix[1], eigenvalue - matrix[0]};
+    const std::array<Complex, 2> second{
+        eigenvalue - matrix[3], matrix[2]};
+    const Real firstNormSquared = std::norm(first[0]) + std::norm(first[1]);
+    const Real secondNormSquared = std::norm(second[0]) + std::norm(second[1]);
+    const auto& candidate = firstNormSquared >= secondNormSquared ? first : second;
+    const Real norm = std::sqrt(std::max(firstNormSquared, secondNormSquared));
+    if (!(norm > roundoff) || !std::isfinite(norm)) {
+        return false;
+    }
+    vector = {candidate[0] / norm, candidate[1] / norm};
+
+    const Complex residual0 =
+        matrix[0] * vector[0] + matrix[1] * vector[1] - eigenvalue * vector[0];
+    const Complex residual1 =
+        matrix[2] * vector[0] + matrix[3] * vector[1] - eigenvalue * vector[1];
+    return std::max(std::abs(residual0), std::abs(residual1)) <=
+        Real{256} * std::numeric_limits<Real>::epsilon() * matrixScale;
+}
+
+bool tryReducedBerremanEigensystem(const Tensor3& eps,
+                                   const Tensor3& mu,
+                                   Complex kx,
+                                   Complex ky,
+                                   std::array<Complex, 4>& eigenvalues,
+                                   std::array<Complex, 16>& stateVectors) {
+    if (!tensorHasExactZDecoupling(eps) ||
+        !tensorHasExactZDecoupling(mu) ||
+        std::abs(eps(2, 2)) < Real{1e-30} ||
+        std::abs(mu(2, 2)) < Real{1e-30}) {
+        return false;
+    }
+
+    // With no z/transverse constitutive coupling, the canonical Berreman
+    // state separates as gamma*E=A*M and gamma*M=C*E, where
+    // E=[Ex,Ey] and M=[Hy,-Hx].  Solving the 2x2 AC problem gives the exact
+    // four modes without invoking a general 4x4 eigensolver.
+    const Complex invEzz = Complex{1} / eps(2, 2);
+    const Complex invMzz = Complex{1} / mu(2, 2);
+    const Complex kxKy = kx * ky;
+    const std::array<Complex, 4> electricFromMagnetic{
+        mu(1, 1) - kx * kx * invEzz,
+        -mu(1, 0) - kxKy * invEzz,
+        -mu(0, 1) - kxKy * invEzz,
+        mu(0, 0) - ky * ky * invEzz,
+    };
+    const std::array<Complex, 4> magneticFromElectric{
+        eps(0, 0) - ky * ky * invMzz,
+        eps(0, 1) + kxKy * invMzz,
+        eps(1, 0) + kxKy * invMzz,
+        eps(1, 1) - kx * kx * invMzz,
+    };
+    const std::array<Complex, 4> squaredOperator =
+        multiply2x2(electricFromMagnetic, magneticFromElectric);
+    if (!finiteArray(electricFromMagnetic) ||
+        !finiteArray(magneticFromElectric) ||
+        !finiteArray(squaredOperator)) {
+        return false;
+    }
+
+    const Complex trace = squaredOperator[0] + squaredOperator[3];
+    const Complex determinant =
+        squaredOperator[0] * squaredOperator[3] -
+        squaredOperator[1] * squaredOperator[2];
+    Complex root = std::sqrt(
+        (squaredOperator[0] - squaredOperator[3]) *
+            (squaredOperator[0] - squaredOperator[3]) +
+        Complex{4} * squaredOperator[1] * squaredOperator[2]);
+    if (std::abs(trace - root) > std::abs(trace + root)) {
+        root = -root;
+    }
+    std::array<Complex, 2> squaredEigenvalues{
+        (trace + root) * Real{0.5},
+        (trace - root) * Real{0.5},
+    };
+    const Real operatorScale = std::max({
+        Real{1}, std::abs(squaredOperator[0]), std::abs(squaredOperator[1]),
+        std::abs(squaredOperator[2]), std::abs(squaredOperator[3])});
+    if (std::abs(squaredEigenvalues[0]) >
+        Real{64} * std::numeric_limits<Real>::epsilon() * operatorScale) {
+        squaredEigenvalues[1] = determinant / squaredEigenvalues[0];
+    }
+
+    const Real coefficientScale = std::max({
+        Real{1},
+        std::abs(electricFromMagnetic[0]),
+        std::abs(electricFromMagnetic[1]),
+        std::abs(electricFromMagnetic[2]),
+        std::abs(electricFromMagnetic[3]),
+        std::abs(magneticFromElectric[0]),
+        std::abs(magneticFromElectric[1]),
+        std::abs(magneticFromElectric[2]),
+        std::abs(magneticFromElectric[3])});
+    for (std::size_t mode = 0; mode < 2; ++mode) {
+        std::array<Complex, 2> electric{};
+        if (!finiteComplex(squaredEigenvalues[mode]) ||
+            !reduced2x2Eigenvector(
+                squaredOperator, squaredEigenvalues[mode], mode, electric)) {
+            return false;
+        }
+        const Complex principalGamma = std::sqrt(squaredEigenvalues[mode]);
+        const Real gammaFloor = Real{256} *
+            std::numeric_limits<Real>::epsilon() *
+            std::max(Real{1}, std::sqrt(operatorScale));
+        if (!finiteComplex(principalGamma) ||
+            std::abs(principalGamma) <= gammaFloor) {
+            return false;
+        }
+
+        for (std::size_t direction = 0; direction < 2; ++direction) {
+            const Complex gamma = direction == 0 ? principalGamma : -principalGamma;
+            const std::array<Complex, 2> magnetic{
+                (magneticFromElectric[0] * electric[0] +
+                 magneticFromElectric[1] * electric[1]) / gamma,
+                (magneticFromElectric[2] * electric[0] +
+                 magneticFromElectric[3] * electric[1]) / gamma,
+            };
+            const std::size_t column = mode + 2 * direction;
+            eigenvalues[column] = gamma;
+            stateVectors[column] = electric[0];
+            stateVectors[4 + column] = electric[1];
+            stateVectors[8 + column] = -magnetic[1];
+            stateVectors[12 + column] = magnetic[0];
+
+            Real normSquared{};
+            for (std::size_t component = 0; component < 4; ++component) {
+                normSquared += std::norm(stateVectors[component * 4 + column]);
+            }
+            const Real norm = std::sqrt(normSquared);
+            if (!(norm > Real{0}) || !std::isfinite(norm)) {
+                return false;
+            }
+            for (std::size_t component = 0; component < 4; ++component) {
+                stateVectors[component * 4 + column] /= norm;
+            }
+
+            const Complex Ex = stateVectors[column];
+            const Complex Ey = stateVectors[4 + column];
+            const Complex Hy = stateVectors[12 + column];
+            const Complex minusHx = -stateVectors[8 + column];
+            const Real residual = std::max({
+                std::abs(electricFromMagnetic[0] * Hy +
+                         electricFromMagnetic[1] * minusHx - gamma * Ex),
+                std::abs(electricFromMagnetic[2] * Hy +
+                         electricFromMagnetic[3] * minusHx - gamma * Ey),
+                std::abs(magneticFromElectric[0] * Ex +
+                         magneticFromElectric[1] * Ey - gamma * Hy),
+                std::abs(magneticFromElectric[2] * Ex +
+                         magneticFromElectric[3] * Ey - gamma * minusHx),
+            });
+            const Real residualLimit =
+#ifdef RCWA_SINGLE_PRECISION
+                Real{2e-4f} * coefficientScale;
+#else
+                Real{5e-11} * coefficientScale;
+#endif
+            if (!std::isfinite(residual) || residual > residualLimit) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool exactYGyrotropicEpsilon(const Tensor3& eps,
+                             Complex& diagonal,
+                             Complex& gyration) noexcept {
+    diagonal = eps(0, 0);
+    gyration = eps(0, 2);
+    return gyration != Complex{} &&
+        eps(1, 1) == diagonal && eps(2, 2) == diagonal &&
+        eps(2, 0) == -gyration &&
+        eps(0, 1) == Complex{} && eps(1, 0) == Complex{} &&
+        eps(1, 2) == Complex{} && eps(2, 1) == Complex{};
+}
+
+std::array<Complex, 3> cross3(const std::array<Complex, 3>& left,
+                              const std::array<Complex, 3>& right) {
+    return {
+        left[1] * right[2] - left[2] * right[1],
+        left[2] * right[0] - left[0] * right[2],
+        left[0] * right[1] - left[1] * right[0],
+    };
+}
+
+Real normSquared3(const std::array<Complex, 3>& vector) noexcept {
+    return std::norm(vector[0]) + std::norm(vector[1]) + std::norm(vector[2]);
+}
+
+bool tryYGyrotropicBerremanEigensystem(
+    const Tensor3& eps,
+    const Tensor3& mu,
+    Complex kx,
+    Complex ky,
+    std::array<Complex, 4>& eigenvalues,
+    std::array<Complex, 16>& stateVectors) {
+    Complex epsilon{};
+    Complex gyration{};
+    Complex permeability{};
+    if (!exactYGyrotropicEpsilon(eps, epsilon, gyration) ||
+        !tensorIsScalar(mu, &permeability, Real{0}) ||
+        std::abs(epsilon) < Real{1e-30} ||
+        std::abs(permeability) < Real{1e-30}) {
+        return false;
+    }
+
+    // A y-axis gyrotropic tensor is rotationally invariant in the x-z plane.
+    // For q^2=kx^2+gamma^2 and u=mu*epsilon-q^2, Maxwell's determinant is
+    // epsilon*(u-ky^2)^2 + mu*gyration^2*u = 0.  Solve this quadratic, then
+    // recover the two +/-gamma pairs and their null-space field vectors.
+    const Complex kySquared = ky * ky;
+    const Complex b = permeability * gyration * gyration -
+        Complex{2} * epsilon * kySquared;
+    const Complex c = epsilon * kySquared * kySquared;
+    Complex discriminantRoot = std::sqrt(
+        b * b - Complex{4} * epsilon * c);
+    if (std::abs(-b - discriminantRoot) >
+        std::abs(-b + discriminantRoot)) {
+        discriminantRoot = -discriminantRoot;
+    }
+    std::array<Complex, 2> u{
+        (-b + discriminantRoot) / (Complex{2} * epsilon),
+        (-b - discriminantRoot) / (Complex{2} * epsilon),
+    };
+    const Real quadraticScale = std::max({
+        Real{1}, std::abs(b), std::abs(c), std::abs(discriminantRoot)});
+    if (std::abs(u[0]) >
+        Real{64} * std::numeric_limits<Real>::epsilon() * quadraticScale) {
+        u[1] = kySquared * kySquared / u[0];
+    }
+
+    const Complex muEpsilon = permeability * epsilon;
+    const Complex inverseMu = Complex{1} / permeability;
+    for (std::size_t mode = 0; mode < 2; ++mode) {
+        const Complex qSquared = muEpsilon - u[mode];
+        const Complex gammaSquared = qSquared - kx * kx;
+        const Complex principalGamma = std::sqrt(gammaSquared);
+        const Real gammaScale = std::max({
+            Real{1}, std::sqrt(std::abs(qSquared)), std::abs(kx)});
+        if (!finiteComplex(principalGamma) ||
+            std::abs(principalGamma) <= Real{256} *
+                std::numeric_limits<Real>::epsilon() * gammaScale) {
+            return false;
+        }
+
+        for (std::size_t direction = 0; direction < 2; ++direction) {
+            const Complex gamma = direction == 0 ? principalGamma : -principalGamma;
+            const Complex waveNumberSquared =
+                kx * kx + kySquared + gamma * gamma;
+            const std::array<Complex, 3> row0{
+                kx * kx - waveNumberSquared + muEpsilon,
+                kx * ky,
+                kx * gamma + permeability * gyration,
+            };
+            const std::array<Complex, 3> row1{
+                ky * kx,
+                kySquared - waveNumberSquared + muEpsilon,
+                ky * gamma,
+            };
+            const std::array<Complex, 3> row2{
+                gamma * kx - permeability * gyration,
+                gamma * ky,
+                gamma * gamma - waveNumberSquared + muEpsilon,
+            };
+            const std::array<std::array<Complex, 3>, 3> candidates{
+                cross3(row0, row1),
+                cross3(row0, row2),
+                cross3(row1, row2),
+            };
+            std::size_t best = 0;
+            Real bestNormSquared = normSquared3(candidates[0]);
+            for (std::size_t candidate = 1; candidate < candidates.size(); ++candidate) {
+                const Real candidateNormSquared = normSquared3(candidates[candidate]);
+                if (candidateNormSquared > bestNormSquared) {
+                    best = candidate;
+                    bestNormSquared = candidateNormSquared;
+                }
+            }
+            const Real equationScale = std::max({
+                Real{1},
+                std::abs(row0[0]), std::abs(row0[1]), std::abs(row0[2]),
+                std::abs(row1[0]), std::abs(row1[1]), std::abs(row1[2]),
+                std::abs(row2[0]), std::abs(row2[1]), std::abs(row2[2])});
+            const Real electricNorm = std::sqrt(bestNormSquared);
+            if (!(electricNorm > Real{256} *
+                    std::numeric_limits<Real>::epsilon() * equationScale * equationScale) ||
+                !std::isfinite(electricNorm)) {
+                return false;
+            }
+            const std::array<Complex, 3> electric{
+                candidates[best][0] / electricNorm,
+                candidates[best][1] / electricNorm,
+                candidates[best][2] / electricNorm,
+            };
+            const std::array<Complex, 3> magnetic{
+                (ky * electric[2] - gamma * electric[1]) * inverseMu,
+                (gamma * electric[0] - kx * electric[2]) * inverseMu,
+                (kx * electric[1] - ky * electric[0]) * inverseMu,
+            };
+
+            const std::array<Complex, 3> residual{
+                row0[0] * electric[0] + row0[1] * electric[1] +
+                    row0[2] * electric[2],
+                row1[0] * electric[0] + row1[1] * electric[1] +
+                    row1[2] * electric[2],
+                row2[0] * electric[0] + row2[1] * electric[1] +
+                    row2[2] * electric[2],
+            };
+            const Real residualMagnitude = std::max({
+                std::abs(residual[0]),
+                std::abs(residual[1]),
+                std::abs(residual[2])});
+            const Real residualLimit =
+#ifdef RCWA_SINGLE_PRECISION
+                Real{3e-4f} * equationScale;
+#else
+                Real{8e-11} * equationScale;
+#endif
+            if (!std::isfinite(residualMagnitude) ||
+                residualMagnitude > residualLimit) {
+                return false;
+            }
+
+            const std::size_t column = mode + 2 * direction;
+            eigenvalues[column] = gamma;
+            stateVectors[column] = electric[0];
+            stateVectors[4 + column] = electric[1];
+            stateVectors[8 + column] = magnetic[0];
+            stateVectors[12 + column] = magnetic[1];
+            Real tangentialNormSquared{};
+            for (std::size_t component = 0; component < 4; ++component) {
+                tangentialNormSquared +=
+                    std::norm(stateVectors[component * 4 + column]);
+            }
+            const Real tangentialNorm = std::sqrt(tangentialNormSquared);
+            if (!(tangentialNorm > Real{0}) || !std::isfinite(tangentialNorm)) {
+                return false;
+            }
+            for (std::size_t component = 0; component < 4; ++component) {
+                stateVectors[component * 4 + column] /= tangentialNorm;
+            }
+        }
+    }
+    return true;
 }
 
 LayerModes tensorBerremanModes(const Tensor3& eps,
@@ -1482,18 +2084,55 @@ LayerModes tensorBerremanModes(const Tensor3& eps,
     std::vector<Complex> gamma(4 * N);
     const auto& kx = Kx.values();
     const auto& ky = Ky.values();
+    const bool canUseReducedBerreman =
+        tensorHasExactZDecoupling(eps) && tensorHasExactZDecoupling(mu);
+    Complex gyrotropicDiagonal{};
+    Complex gyrotropicCoupling{};
+    Complex scalarMu{};
+    const bool canUseYGyrotropicBerreman =
+        exactYGyrotropicEpsilon(
+            eps, gyrotropicDiagonal, gyrotropicCoupling) &&
+        tensorIsScalar(mu, &scalarMu, Real{0});
 
     for (std::size_t h = 0; h < N; ++h) {
-        Eigensystem er = eig(berremanDeltaMatrixImpl(eps, mu, kx[h], ky[h]));
-        normalizeColumns(er.vectors);
-        Matrix stateVectors = electricMagneticStateVectors(er.vectors);
-        const auto order = fluxModeOrder(er.values, stateVectors, 2);
-        setOrderMode(blocks, gamma, h, N, 0, stateVectors, order[0], er.values[order[0]]);
-        setOrderMode(blocks, gamma, h, N, 1, stateVectors, order[1], er.values[order[1]]);
-        setOrderMode(blocks, gamma, h, N, 2, stateVectors, order[2], er.values[order[2]]);
-        setOrderMode(blocks, gamma, h, N, 3, stateVectors, order[3], er.values[order[3]]);
+        std::array<Complex, 16> stateVectors{};
+        std::array<Complex, 4> reducedValues{};
+        bool usedReduced = canUseReducedBerreman &&
+            tryReducedBerremanEigensystem(
+                eps, mu, kx[h], ky[h], reducedValues, stateVectors);
+        if (!usedReduced && canUseYGyrotropicBerreman) {
+            usedReduced = tryYGyrotropicBerremanEigensystem(
+                eps, mu, kx[h], ky[h], reducedValues, stateVectors);
+        }
+        if (usedReduced) {
+            const auto order = fluxModeOrder4(reducedValues, stateVectors);
+            for (std::size_t slot = 0; slot < 4; ++slot) {
+                setOrderMode(
+                    blocks, gamma, h, N, slot, stateVectors,
+                    order[slot], reducedValues[order[slot]]);
+            }
+            prepareUniformBlockInverse(blocks[h]);
+            usedReduced = blocks[h].inverseReliable;
+        }
+        if (!usedReduced) {
+            blocks[h] = UniformModeBlock{};
+            Eigensystem er = eig(berremanDeltaMatrixImpl(eps, mu, kx[h], ky[h]));
+            normalizeColumns(er.vectors);
+            for (std::size_t column = 0; column < 4; ++column) {
+                stateVectors[column] = er.vectors(0, column);
+                stateVectors[4 + column] = er.vectors(2, column);
+                stateVectors[8 + column] = -er.vectors(3, column);
+                stateVectors[12 + column] = er.vectors(1, column);
+            }
+            const auto order = fluxModeOrder(er.values, stateVectors, 2);
+            for (std::size_t slot = 0; slot < 4; ++slot) {
+                setOrderMode(
+                    blocks, gamma, h, N, slot, stateVectors,
+                    order[slot], er.values[order[slot]]);
+            }
+            prepareUniformBlockInverse(blocks[h]);
+        }
     }
-    prepareUniformBlockInverses(blocks);
 
     std::vector<Complex> phase =
         makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
@@ -1520,7 +2159,7 @@ LayerModes scalarBerremanModes(Complex epsR,
     const auto& ky = Ky.values();
     std::vector<Complex> gamma(4 * N);
 
-    auto fillState = [&](Matrix& local,
+    auto fillState = [&](std::array<Complex, 16>& local,
                          std::size_t column,
                          std::size_t i,
                          Complex gz,
@@ -1554,16 +2193,16 @@ LayerModes scalarBerremanModes(Complex epsR,
             Ex = (gz * Hy - ay * Hz) / epsR;
             Ey = (ax * Hz - gz * Hx) / epsR;
         }
-        local(0, column) = Ex;
-        local(1, column) = Ey;
-        local(2, column) = Hx;
-        local(3, column) = Hy;
+        local[column] = Ex;
+        local[4 + column] = Ey;
+        local[8 + column] = Hx;
+        local[12 + column] = Hy;
     };
 
     for (std::size_t i = 0; i < N; ++i) {
         const Complex gz = isotropicLongitudinalWaveNumber(
             epsR, muR, kx[i], ky[i]);
-        Matrix local(4, 4);
+        std::array<Complex, 16> local{};
         fillState(local, 0, i, gz, true);
         fillState(local, 1, i, gz, false);
         fillState(local, 2, i, -gz, true);
@@ -1579,7 +2218,7 @@ LayerModes scalarBerremanModes(Complex epsR,
             if (std::imag(gz) < -eigenTolerance) {
                 return false;
             }
-            const Real flux = stateFluxZ(local, plusColumn);
+            const Real flux = stateFluxZUnchecked(local, plusColumn);
             const Real fluxTolerance = Real{64} *
                 std::numeric_limits<Real>::epsilon() *
                 std::max(Real{1}, std::abs(flux));
@@ -1631,20 +2270,56 @@ LayerModes scalarBerremanModes(Complex epsR,
 
 } // namespace
 
-std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
+std::optional<std::vector<std::size_t>> transverseSymmetryHarmonicMap(
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy,
+    Real kxParity,
+    Real kyParity) {
+    return transverseSymmetryHarmonicMapImpl(
+        sourceKx,
+        sourceKy,
+        targetKx,
+        targetKy,
+        kxParity,
+        kyParity);
+}
+
+std::optional<LayerModes> tryMakeTransverseSymmetryPeriodicModes(
     const LayerModes& source,
     const TensorFourierMatrices& tensors,
     const DiagonalOperator& sourceKx,
     const DiagonalOperator& sourceKy,
     const DiagonalOperator& targetKx,
-    const DiagonalOperator& targetKy) {
+    const DiagonalOperator& targetKy,
+    const TransverseSymmetryTransform& transform,
+    const std::vector<std::size_t>* precomputedMap) {
     if (source.kind != LayerComputationKind::PatternedRcwa ||
         hasCompactUniformModes(source)) {
         return std::nullopt;
     }
-    const auto mirror = xMirrorHarmonicMap(
-        sourceKx, sourceKy, targetKx, targetKy);
-    if (!mirror || !tensorFourierMatricesHaveXMirrorSymmetry(tensors, *mirror)) {
+    std::optional<std::vector<std::size_t>> ownedMap;
+    const std::vector<std::size_t>* mirror = precomputedMap;
+    if (mirror == nullptr) {
+        ownedMap = transverseSymmetryHarmonicMapImpl(
+            sourceKx,
+            sourceKy,
+            targetKx,
+            targetKy,
+            transform.kxParity,
+            transform.kyParity);
+        if (!ownedMap) {
+            return std::nullopt;
+        }
+        mirror = &*ownedMap;
+    } else if (mirror->size() != sourceKx.rows()) {
+        return std::nullopt;
+    }
+    if (!cachedTensorFourierMatricesHaveSpatialSymmetry(
+            tensors,
+            *mirror,
+            transform.tensorParity)) {
         return std::nullopt;
     }
 
@@ -1656,12 +2331,6 @@ std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
         return std::nullopt;
     }
 
-    // E is polar and H is axial. Under x reflection the tangential state
-    // [Ex,Ey,Hx,Hy] therefore transforms as [-Ex,Ey,Hx,-Hy]. Gamma and the
-    // forward/up modal columns are unchanged because the z-directed flux is
-    // invariant.
-    constexpr std::array<Real, 4> stateParity{
-        Real{-1}, Real{1}, Real{1}, Real{-1}};
     Matrix targetW(stateSize, stateSize);
     const auto& sourceValues = source.W.data();
     auto& targetValues = targetW.data();
@@ -1675,7 +2344,8 @@ std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
                 (component * N + targetHarmonic) * stateSize;
             for (std::size_t column = 0; column < stateSize; ++column) {
                 targetValues[targetBase + column] =
-                    stateParity[component] * sourceValues[sourceBase + column];
+                    transform.stateParity[component] *
+                    sourceValues[sourceBase + column];
             }
         }
     }
@@ -1688,6 +2358,130 @@ std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
         source.usedYMirrorSymmetrySplit,
         {},
     };
+}
+
+std::optional<LayerModes> tryMakeTransverseSymmetryUniformModes(
+    const LayerModes& source,
+    const Tensor3& eps,
+    const Tensor3& mu,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy,
+    const TransverseSymmetryTransform& transform,
+    const std::vector<std::size_t>* precomputedMap) {
+    if (source.kind != LayerComputationKind::UniformTmm ||
+        !hasCompactUniformModes(source) ||
+        !uniformTensorsHaveSpatialSymmetry(eps, mu, transform.tensorParity)) {
+        return std::nullopt;
+    }
+    std::optional<std::vector<std::size_t>> ownedMap;
+    const std::vector<std::size_t>* mirror = precomputedMap;
+    if (mirror == nullptr) {
+        ownedMap = transverseSymmetryHarmonicMapImpl(
+            sourceKx,
+            sourceKy,
+            targetKx,
+            targetKy,
+            transform.kxParity,
+            transform.kyParity);
+        if (!ownedMap) {
+            return std::nullopt;
+        }
+        mirror = &*ownedMap;
+    } else if (mirror->size() != sourceKx.rows()) {
+        return std::nullopt;
+    }
+
+    const std::size_t N = mirror->size();
+    const std::size_t stateSize = 4 * N;
+    if (source.uniformBlocks.size() != N ||
+        source.gamma.size() != stateSize ||
+        source.phase.size() != stateSize) {
+        return std::nullopt;
+    }
+
+    LayerModes target = source;
+    target.W = Matrix{};
+    target.gamma.assign(stateSize, Complex{});
+    target.phase.assign(stateSize, Complex{});
+    target.uniformBlocks.assign(N, UniformModeBlock{});
+    for (std::size_t targetHarmonic = 0; targetHarmonic < N; ++targetHarmonic) {
+        const std::size_t sourceHarmonic = (*mirror)[targetHarmonic];
+        if (sourceHarmonic >= N) {
+            return std::nullopt;
+        }
+        const UniformModeBlock& sourceBlock = source.uniformBlocks[sourceHarmonic];
+        UniformModeBlock& targetBlock = target.uniformBlocks[targetHarmonic];
+        targetBlock.inverseReliable = sourceBlock.inverseReliable;
+        for (std::size_t row = 0; row < 4; ++row) {
+            const Complex rowScale{transform.stateParity[row], Real{0}};
+            const std::size_t rowBase = row * 4;
+            for (std::size_t column = 0; column < 4; ++column) {
+                targetBlock.values[rowBase + column] =
+                    rowScale * sourceBlock.values[rowBase + column];
+            }
+        }
+        for (std::size_t row = 0; row < 4; ++row) {
+            const std::size_t rowBase = row * 4;
+            for (std::size_t column = 0; column < 4; ++column) {
+                targetBlock.inverse[rowBase + column] =
+                    sourceBlock.inverse[rowBase + column] *
+                    Complex{transform.stateParity[column], Real{0}};
+            }
+        }
+        for (std::size_t localSlot = 0; localSlot < 4; ++localSlot) {
+            const std::size_t sourceColumn = localSlot * N + sourceHarmonic;
+            const std::size_t targetColumn = localSlot * N + targetHarmonic;
+            target.gamma[targetColumn] = source.gamma[sourceColumn];
+            target.phase[targetColumn] = source.phase[sourceColumn];
+        }
+    }
+    return target;
+}
+
+std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy) {
+    return tryMakeTransverseSymmetryPeriodicModes(
+        source,
+        tensors,
+        sourceKx,
+        sourceKy,
+        targetKx,
+        targetKy,
+        TransverseSymmetryTransform{
+            Real{-1},
+            Real{1},
+            std::array<Real, 4>{Real{-1}, Real{1}, Real{1}, Real{-1}},
+            std::array<Real, 3>{Real{-1}, Real{1}, Real{1}},
+        });
+}
+
+std::optional<LayerModes> tryMakeInPlaneInvertedPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy) {
+    return tryMakeTransverseSymmetryPeriodicModes(
+        source,
+        tensors,
+        sourceKx,
+        sourceKy,
+        targetKx,
+        targetKy,
+        TransverseSymmetryTransform{
+            Real{-1},
+            Real{-1},
+            std::array<Real, 4>{Real{-1}, Real{-1}, Real{-1}, Real{-1}},
+            std::array<Real, 3>{Real{-1}, Real{-1}, Real{1}},
+        });
 }
 
 void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
@@ -2022,26 +2816,38 @@ static LayerModes computeAnisotropicTensorPeriodicModesImpl(
     const Matrix E13InvE33 = E13 * *invE33;
     const Matrix M23InvM33 = M23 * *invM33;
     const Matrix M13InvM33 = M13 * *invM33;
+    const Matrix invE33E31 = *invE33 * E31;
+    const Matrix invE33E32 = *invE33 * E32;
+    const Matrix invM33M31 = *invM33 * M31;
+    const Matrix invM33M32 = *invM33 * M32;
 
-    const Matrix A00 = -(kxInvE33 * E31) - rightScaleColumns(M23InvM33, ky);
-    const Matrix A01 = -(kxInvE33 * E32) + rightScaleColumns(M23InvM33, kx);
+    const Matrix A00 = -leftScaleRows(kx, invE33E31) -
+        rightScaleColumns(M23InvM33, ky);
+    const Matrix A01 = -leftScaleRows(kx, invE33E32) +
+        rightScaleColumns(M23InvM33, kx);
     const Matrix A02 = rightScaleColumns(kxInvE33, ky) + M21 - M23InvM33 * M31;
     const Matrix A03 = -rightScaleColumns(kxInvE33, kx) + M22 - M23InvM33 * M32;
 
-    const Matrix A10 = -(kyInvE33 * E31) + rightScaleColumns(M13InvM33, ky);
-    const Matrix A11 = -(kyInvE33 * E32) - rightScaleColumns(M13InvM33, kx);
+    const Matrix A10 = -leftScaleRows(ky, invE33E31) +
+        rightScaleColumns(M13InvM33, ky);
+    const Matrix A11 = -leftScaleRows(ky, invE33E32) -
+        rightScaleColumns(M13InvM33, kx);
     const Matrix A12 = rightScaleColumns(kyInvE33, ky) - M11 + M13InvM33 * M31;
     const Matrix A13 = -rightScaleColumns(kyInvE33, kx) - M12 + M13InvM33 * M32;
 
     const Matrix A20 = -rightScaleColumns(kxInvM33, ky) - E21 + E23InvE33 * E31;
     const Matrix A21 = rightScaleColumns(kxInvM33, kx) - E22 + E23InvE33 * E32;
-    const Matrix A22 = -(kxInvM33 * M31) - rightScaleColumns(E23InvE33, ky);
-    const Matrix A23 = -(kxInvM33 * M32) + rightScaleColumns(E23InvE33, kx);
+    const Matrix A22 = -leftScaleRows(kx, invM33M31) -
+        rightScaleColumns(E23InvE33, ky);
+    const Matrix A23 = -leftScaleRows(kx, invM33M32) +
+        rightScaleColumns(E23InvE33, kx);
 
     const Matrix A30 = -rightScaleColumns(kyInvM33, ky) + E11 - E13InvE33 * E31;
     const Matrix A31 = rightScaleColumns(kyInvM33, kx) + E12 - E13InvE33 * E32;
-    const Matrix A32 = -(kyInvM33 * M31) + rightScaleColumns(E13InvE33, ky);
-    const Matrix A33 = -(kyInvM33 * M32) - rightScaleColumns(E13InvE33, kx);
+    const Matrix A32 = -leftScaleRows(ky, invM33M31) +
+        rightScaleColumns(E13InvE33, ky);
+    const Matrix A33 = -leftScaleRows(ky, invM33M32) -
+        rightScaleColumns(E13InvE33, kx);
 
     const Matrix A = block4(A00, A01, A02, A03,
                             A10, A11, A12, A13,

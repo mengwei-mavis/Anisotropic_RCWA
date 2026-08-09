@@ -57,7 +57,7 @@ solver_magnetic_field_sign = +1.0
 # The paper does not report its retained Fourier order. Circular (6, 6)
 # retains 113 reciprocal vectors and resolves the four disconnected sectors
 # while keeping the 0.2-nm wavelength grid practical.
-orders = (5, 5)
+orders = (6, 6)
 sector_arc_vertex_count = 64
 workers = 20
 

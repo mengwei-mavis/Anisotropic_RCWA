@@ -290,6 +290,16 @@ public:
         mSubstrateName = material;
     }
 
+    void setStackingAlgorithm(rcwa::StackingAlgorithm algorithm) {
+        switch (algorithm) {
+        case rcwa::StackingAlgorithm::ScatteringMatrix:
+        case rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix:
+            mStackingAlgorithm = algorithm;
+            return;
+        }
+        throw std::invalid_argument("unsupported RCWA stacking algorithm");
+    }
+
     void addLayer(const std::string& name, Real thicknessUm, const std::string& material) {
         requireMaterial(material);
         mLayers.emplace_back(name, thicknessUm, material);
@@ -2398,6 +2408,9 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Extrapolation") = "error")
         .def("SetSuperstrate", &Simulation::setSuperstrate, py::arg("Material"))
         .def("SetSubstrate", &Simulation::setSubstrate, py::arg("Material"))
+        .def("SetStackingAlgorithm",
+             &Simulation::setStackingAlgorithm,
+             py::arg("Algorithm"))
         .def("AddLayer",
              &Simulation::addLayer,
              py::arg("Name"),
@@ -2644,6 +2657,13 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("v_points"),
              py::arg("fixed_um"),
              py::arg("Workers") = 1);
+
+    py::enum_<rcwa::StackingAlgorithm>(m, "StackingAlgorithm")
+        .value("ScatteringMatrix", rcwa::StackingAlgorithm::ScatteringMatrix)
+        .value(
+            "EnhancedTransmittanceMatrix",
+            rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix)
+        .export_values();
 
     m.def(
         "New",

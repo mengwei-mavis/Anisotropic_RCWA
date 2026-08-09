@@ -52,6 +52,13 @@ struct LayerModes {
     std::vector<UniformModeBlock> uniformBlocks;
 };
 
+struct TransverseSymmetryTransform {
+    Real kxParity{};
+    Real kyParity{};
+    std::array<Real, 4> stateParity{};
+    std::array<Real, 3> tensorParity{};
+};
+
 [[nodiscard]] bool hasCompactUniformModes(const LayerModes& modes) noexcept;
 [[nodiscard]] std::size_t layerHarmonicCount(const LayerModes& modes);
 [[nodiscard]] std::size_t layerStateSize(const LayerModes& modes);
@@ -70,7 +77,44 @@ struct LayerModes {
 [[nodiscard]] Real stateFluxZ(const Matrix& state, std::size_t column);
 [[nodiscard]] Real propagatingFluxWeight(const LayerModes& modes, std::size_t column);
 
+[[nodiscard]] std::optional<std::vector<std::size_t>> transverseSymmetryHarmonicMap(
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy,
+    Real kxParity,
+    Real kyParity);
+
+[[nodiscard]] std::optional<LayerModes> tryMakeTransverseSymmetryPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy,
+    const TransverseSymmetryTransform& transform,
+    const std::vector<std::size_t>* precomputedMap = nullptr);
+
+[[nodiscard]] std::optional<LayerModes> tryMakeTransverseSymmetryUniformModes(
+    const LayerModes& source,
+    const Tensor3& eps,
+    const Tensor3& mu,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy,
+    const TransverseSymmetryTransform& transform,
+    const std::vector<std::size_t>* precomputedMap = nullptr);
+
 [[nodiscard]] std::optional<LayerModes> tryMakeXMirroredPeriodicModes(
+    const LayerModes& source,
+    const TensorFourierMatrices& tensors,
+    const DiagonalOperator& sourceKx,
+    const DiagonalOperator& sourceKy,
+    const DiagonalOperator& targetKx,
+    const DiagonalOperator& targetKy);
+
+[[nodiscard]] std::optional<LayerModes> tryMakeInPlaneInvertedPeriodicModes(
     const LayerModes& source,
     const TensorFourierMatrices& tensors,
     const DiagonalOperator& sourceKx,
