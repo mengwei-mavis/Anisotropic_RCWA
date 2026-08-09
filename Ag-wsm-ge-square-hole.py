@@ -77,10 +77,7 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < ge_hole_width_um < period_um:
         raise ValueError("ge_hole_width_um must be positive and smaller than period_um.")
 
-    sim = rcwa.New(
-        Lattice=(period_um, period_um),
-        Orders=orders,
-    )
+    sim = rcwa.New(Lattice=(period_um, period_um), Orders=orders)
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Ge", 4.0**2 + 0.0j)
     sim.SetMaterialModel("MoO3", "PhononPolariton", moo3_parameters)

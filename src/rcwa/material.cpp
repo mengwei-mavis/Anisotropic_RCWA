@@ -449,6 +449,7 @@ enum class MaterialModelKind {
     InAsMagneto,
     CdTeLorentzDrude,
     InSbLorentzDrude,
+    MoS2,
     Unknown,
 };
 
@@ -504,11 +505,124 @@ MaterialModelKind materialModelKindFromKey(const std::string& key) {
         key == "insb_magneto" || key == "insbmagneto" || key == "insb") {
         return MaterialModelKind::InSbLorentzDrude;
     }
+    if (key == "mos2" || key == "mo_s2" || key == "molybdenum_disulfide") {
+        return MaterialModelKind::MoS2;
+    }
     return MaterialModelKind::Unknown;
 }
 
 MaterialModelKind materialModelKind(const std::string& model) {
     return materialModelKindFromKey(lowercase(model));
+}
+
+Real dawsonFunction(Real x) {
+    if (x == Real{0}) {
+        return Real{0};
+    }
+
+    const Real ax = std::abs(x);
+    if (ax < Real{4.5}) {
+        Real term = x;
+        Real sum = term;
+        for (int n = 1; n < 1024; ++n) {
+            term *= -Real{2} * x * x / static_cast<Real>(2 * n + 1);
+            sum += term;
+            if (std::abs(term) < Real{1e-18} * std::max(Real{1}, std::abs(sum))) {
+                break;
+            }
+        }
+        return sum;
+    }
+
+    Real term = Real{1} / (Real{2} * x);
+    Real sum = term;
+    Real previousAbs = std::abs(term);
+    for (int n = 1; n < 256; ++n) {
+        term *= static_cast<Real>(2 * n - 1) / (Real{2} * x * x);
+        const Real currentAbs = std::abs(term);
+        if (currentAbs > previousAbs) {
+            break;
+        }
+        sum += term;
+        previousAbs = currentAbs;
+    }
+    return sum;
+}
+
+Complex mos2Epsilon(Real wavelengthUm) {
+    constexpr Real epsilonInf = 4.44;
+    constexpr Real plasmaEnergyEv = 0.0046075;
+    constexpr Real temperatureK = 300.0;
+    constexpr Real boltzmannEvPerK = 8.621738e-05;
+    constexpr Real gaussianAlpha = 23.224;
+    constexpr Real gaussianCenterEv = 2.7982;
+    constexpr Real gaussianSigmaEv = 0.30893;
+
+    constexpr std::array<Real, 6> oscillatorEnergiesEv{
+        0.0,
+        1.895,
+        2.06532481,
+        2.97493578,
+        4.10199274,
+        4.34,
+    };
+    std::array<Real, 6> oscillatorStrength{
+        200890.0,
+        57534.0,
+        81496.0,
+        82293.0,
+        331300.0,
+        4390600.0,
+    };
+    std::array<Real, 6> oscillatorGammaEv{
+        0.010853,
+        0.059099,
+        0.11302,
+        0.11957,
+        0.28322,
+        0.78515,
+    };
+
+    const Real kbT = boltzmannEvPerK * temperatureK;
+    const Real ddd = std::exp(
+        -((Real{2} * Real{0} - kbT) * (Real{2} * Real{0} - kbT)) /
+        (boltzmannEvPerK * temperatureK));
+    oscillatorStrength[1] *= ddd * ddd * ddd * ddd;
+    oscillatorStrength[2] *= ddd;
+    oscillatorStrength[3] *= ddd;
+    oscillatorStrength[4] *= ddd;
+    oscillatorGammaEv[1] /= ddd;
+    oscillatorGammaEv[2] /= ddd;
+    oscillatorGammaEv[3] /= ddd;
+    oscillatorGammaEv[4] /= ddd;
+
+    const Real photonEnergyEv = Real{1.24} / wavelengthUm;
+    const Real gaussianCenterShiftedEv = gaussianCenterEv - kbT;
+    const Real gaussianImag = gaussianAlpha * std::exp(
+        -((photonEnergyEv - gaussianCenterShiftedEv) *
+          (photonEnergyEv - gaussianCenterShiftedEv)) /
+        (Real{2} * gaussianSigmaEv * gaussianSigmaEv));
+    const Real gaussianReal = -gaussianAlpha / std::sqrt(std::numbers::pi_v<Real>) *
+        (
+            dawsonFunction(
+                (photonEnergyEv - gaussianCenterShiftedEv) /
+                (std::sqrt(Real{2}) * gaussianSigmaEv)) +
+            dawsonFunction(
+                (-photonEnergyEv - gaussianCenterShiftedEv) /
+                (std::sqrt(Real{2}) * gaussianSigmaEv)));
+
+    Complex epsilon{epsilonInf, 0.0};
+    const Real plasmaEnergySquaredEv2 = plasmaEnergyEv * plasmaEnergyEv;
+    for (std::size_t i = 0; i < oscillatorEnergiesEv.size(); ++i) {
+        const Real resonanceEv = oscillatorEnergiesEv[i];
+        const Real gammaEv = oscillatorGammaEv[i];
+        epsilon += oscillatorStrength[i] * plasmaEnergySquaredEv2 /
+            (resonanceEv * resonanceEv -
+             photonEnergyEv * photonEnergyEv -
+             Complex{0.0, 1.0} * gammaEv * photonEnergyEv);
+    }
+    epsilon += Complex{gaussianReal, gaussianImag};
+    return epsilon;
 }
 
 Real angularFrequencyFromWavelengthUm(Real wavelengthUm) {
@@ -1183,13 +1297,19 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
             name,
             model,
             defaultInsbLorentzDrudeModelParameters(model));
+    case MaterialModelKind::MoS2:
+        return rcwa::Material::dispersive(
+            name,
+            [](Real wavelengthUm) {
+                return std::make_pair(mos2Epsilon(wavelengthUm), Complex{1.0, 0.0});
+            });
     case MaterialModelKind::Unknown:
         break;
     }
     throw std::invalid_argument(
         "built-in material model must be Air, Si, Ge, YIG, WSM, BP, Drude, "
-        "GrapheneKubo, PhononPolariton, InAsMagneto, CdTeLorentzDrude, or "
-        "InSbLorentzDrude");
+        "GrapheneKubo, PhononPolariton, InAsMagneto, CdTeLorentzDrude, "
+        "InSbLorentzDrude, or MoS2");
 }
 
 rcwa::Material builtinMaterialModel(const std::string& name,
