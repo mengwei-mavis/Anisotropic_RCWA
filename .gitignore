@@ -28,6 +28,7 @@ images/Ag-wsm-ge-square-hole-local-period.png
 
 # Generated numeric outputs
 images/*.csv
+tmp/
 
 # Claude Code skills
 .codex/
