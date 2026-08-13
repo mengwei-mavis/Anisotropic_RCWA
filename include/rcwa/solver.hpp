@@ -296,6 +296,14 @@ public:
         int workers) const;
     [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
     [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request) const;
+    [[nodiscard]] FieldPlaneRequest makeFieldPlaneRequest(
+        const FieldSamplingOptions& options = {}) const;
+    [[nodiscard]] FieldPlaneResult solveFieldPlane(
+        FieldComponent component = FieldComponent::E) const;
+    [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldSamplingOptions& options) const;
+    [[nodiscard]] FieldGridResult solveFieldGrid(
+        FieldComponent component = FieldComponent::E) const;
+    [[nodiscard]] FieldGridResult solveFieldGrid(const FieldSamplingOptions& options) const;
 
 private:
     SolverState mState;

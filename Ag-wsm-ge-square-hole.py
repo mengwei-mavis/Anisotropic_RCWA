@@ -15,23 +15,23 @@ from asyrcwa.spectrum import plot_fr_axes, solve_fr
 
 # Air is the incident superstrate at z < 0. Finite layers start at z = 0
 # and are stacked in AddLayer order toward +z.
-period_um = 8.36
-ge_hole_width_um = 3.21
-ge_hole_layer_height_um = 3.31
+period_um = 8.32
+ge_hole_width_um = 3.24
+ge_hole_layer_height_um = 3.30
 moo3_height_um = 0.2
-wsm_height_um = 0.48
+wsm_height_um = 0.44
 ag_height_um = 0.5
 
 theta_deg = 8
 phi_deg = 0.0
 polarizations = ("TE", "TM")
-wavelengths_um = np.linspace(15.4, 18.3, 1001)
+wavelengths_um = np.linspace(15.3, 18.1, 1501)
 plot_wavelength_limits_um = {
-    "TE": (15.4, 16.3),
+    "TE": (15.3, 15.9),
     "TM": (15.7, 18.3),
 }
 angles_deg = (+theta_deg, -theta_deg)
-orders = (5, 5)
+orders = (7, 7)
 workers = 14
 workers_per_angle = max(1, workers // len(angles_deg))
 

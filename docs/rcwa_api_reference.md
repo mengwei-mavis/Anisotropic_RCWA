@@ -25,7 +25,7 @@ JOSA A 12, 1077-1086 (1995) 中的增强透射矩阵递推。
 | Python Geometry Regions | Layer, grating, and `SetRegion...` geometry entry points. |
 | Python Spectrum API | `GetSpectrum`, `GetSpectrumForAngles`, and structured-array fields. |
 | Python S-Parameter API | `GetSParameters`, `GetZeroOrderAmplitudes`, and structured-array fields. |
-| Python Field API | `GetFieldPlane` signature and structured-array fields. |
+| Python Field API | Compact `GetFieldGrid`/`GetFieldPlane` workflows and outputs. |
 | 完整 Python 签名索引 | 当前绑定的全部构造函数和 67 个 `Simulation` 方法。 |
 | Python 辅助模块 | `asyrcwa.spectrum`、`material_response` 与运行时工具。 |
 | C++ 完整高层接口 | `RcwaSolver`、输入结构和结果结构的完整方法清单。 |
@@ -260,18 +260,44 @@ not power efficiencies. Power spectra still use the existing flux-normalized
 
 ## C++ Field API
 
-Near fields use one public entry point:
+The compact C++ entry point derives the plane, periodic bounds, finite-stack
+depth, and sampling resolution from the configured solver:
+
+```cpp
+const rcwa::FieldGridResult field =
+    solver.solveFieldGrid(rcwa::FieldComponent::Hy);
+```
+
+Override only the values needed for a particular analysis:
+
+```cpp
+rcwa::FieldSamplingOptions options;
+options.components = {rcwa::FieldComponent::Hy};
+options.uPoints = 241;
+options.vPoints = 301;
+options.paddingBeforeUm = 2.0;
+options.workers = 8;
+
+const rcwa::FieldGridResult field = solver.solveFieldGrid(options);
+```
+
+`solveFieldPlane(...)` provides matching compact overloads for row-oriented
+`FieldPlaneResult` output. `solver.makeFieldPlaneRequest(options)` exposes the
+fully resolved request without running the field solve.
+
+For complete coordinate control, the existing explicit request remains
+available:
 
 ```cpp
 rcwa::FieldPlaneRequest request;
 request.plane = rcwa::FieldPlane::XZ;
-request.u_min_um = -4.15;
-request.u_max_um = 4.15;
-request.u_points = 161;
-request.v_min_um = 0.0;
-request.v_max_um = 7.1;
-request.v_points = 181;
-request.fixed_um = 0.0;
+request.uMinUm = -4.15;
+request.uMaxUm = 4.15;
+request.uPoints = 161;
+request.vMinUm = 0.0;
+request.vMaxUm = 7.1;
+request.vPoints = 181;
+request.fixedUm = 0.0;
 request.components = {rcwa::FieldComponent::E, rcwa::FieldComponent::H};
 request.workers = 8;
 
@@ -284,7 +310,7 @@ finite stack samples the transmission half space.
 
 Plane coordinate mapping:
 
-| Plane | `u` axis | `v` axis | `fixed_um` |
+| Plane | `u` axis | `v` axis | `fixedUm` |
 | --- | --- | --- | --- |
 | `XY` | `x` | `y` | `z` |
 | `XZ` | `x` | `z` | `y` |
@@ -1107,72 +1133,93 @@ radiative far-field transmission; power entering that substrate contributes to
 
 ### Python Field API
 
-`GetFieldPlane` returns a structured array of field samples:
+For plotting and numerical post-processing, use `GetFieldGrid`. The compact
+form inherits the excitation configured by `SetExcitationPlanewave` and derives
+the sampling plane, unit-cell bounds, finite-stack depth, and point counts:
 
 ```python
-field = sim.GetFieldPlane(
+sim.SetExcitationPlanewave((5.0, 0.0), sAmplitude=0j, pAmplitude=1.0)
+field = sim.GetFieldGrid(16.9, "Hy")
+
+x_um = field["x_um"]
+z_um = field["z_um"]
+hy = field["Hy"]                 # complex array shaped (z, x)
+hy_magnitude = field["magnitude"]
+```
+
+Only the wavelength and desired component are needed in the usual case. Both
+may also be omitted: the current wavelength and `"E"` are the defaults.
+
+Automatic behavior:
+
+- `Plane="auto"` chooses the active one-dimensional periodic direction. For a
+  two-dimensional basis it chooses `"xz"` or `"yz"` from the incidence
+  azimuth; at normal incidence the default is `"xz"`.
+- A cross section spans one periodic cell laterally and all finite layers from
+  `z=0` to the final interface. An `xy` plane spans one x/y cell at the middle
+  of the finite stack.
+- Point counts preserve the section aspect ratio, use 201 points on its longest
+  axis, and never undersample the retained lateral Fourier orders.
+- `Polarization`, `Theta`, and `Phi` inherit the current excitation.
+- `Workers=0` automatically uses the available CPU concurrency.
+
+The compact signature is:
+
+```python
+sim.GetFieldGrid(
+    Wavelength=None,
+    Components="E",
+    *,
+    Plane="auto",
+    Bounds=None,
+    Points=None,
+    fixed_um=None,
+    Padding=None,
+    Polarization=None,
+    Theta=None,
+    Phi=None,
+    Workers=0,
+)
+```
+
+`Components` accepts one name or a sequence. Valid values are `"E"`, `"Ex"`,
+`"Ey"`, `"Ez"`, `"H"`, `"Hx"`, `"Hy"`, and `"Hz"`. Valid polarizations are
+`"TE"`, `"TM"`, `"Both"`, `"LCP"`, and `"RCP"`.
+
+Overrides remain concise. This example includes incident-side air, selects an
+explicit resolution, and relies on all other defaults:
+
+```python
+field = sim.GetFieldGrid(
     16.9,
-    "TM",
-    5.0,
-    0.0,
-    ["E", "H"],
-    "xz",
-    -4.15,
-    4.15,
-    161,
-    0.0,
-    7.1,
-    181,
-    0.0,
-    Workers=8,
+    "Hy",
+    Points=(241, 301),
+    Padding=(2.0, 0.0),
 )
 ```
 
-Signature:
+`Padding=(before_um, after_um)` extends an automatically bounded `xz/yz`
+section into the superstrate and substrate. A scalar applies equal padding to
+both sides. `Bounds=((u_min, u_max), (v_min, v_max))` replaces all automatic
+bounds and cannot be combined with `Padding`. `Points` accepts a positive
+integer for both variable axes or an `(u_points, v_points)` pair. Setting an
+axis count to `1` samples the center of its automatically derived range.
+
+`GetFieldGrid` returns `values` in `[component, v, u]` order and also exposes
+each requested component by name without the component dimension. For a single
+component, `magnitude` is its absolute value. Coordinate aliases such as
+`x_um`, `y_um`, and `z_um` follow the selected plane. The result also contains
+`layer_names`, `layer_thickness_um`, `interfaces_z_um`, and
+`stack_bounds_z_um`, so plotting code does not need to reconstruct the stack.
+
+`GetFieldPlane` supports the same compact arguments when a structured row array
+is more convenient:
 
 ```python
-sim.GetFieldPlane(
-    Wavelength,
-    Polarization,
-    Theta,
-    Phi,
-    Components,
-    Plane,
-    u_min_um,
-    u_max_um,
-    u_points,
-    v_min_um,
-    v_max_um,
-    v_points,
-    fixed_um,
-    Workers=1,
-)
+rows = sim.GetFieldPlane(16.9, "Hy", Points=(1, 501))
 ```
 
-Valid planes are `"xy"`, `"xz"`, and `"yz"`. Valid components are `"E"`,
-`"Ex"`, `"Ey"`, `"Ez"`, `"H"`, `"Hx"`, `"Hy"`, and `"Hz"`.
-Valid polarizations are `"TE"`, `"TM"`, `"Both"`, `"LCP"`, and `"RCP"`.
-
-Example `xy` plane:
-
-```python
-field_xy = sim.GetFieldPlane(
-    0.66,
-    "TM",
-    0.0,
-    0.0,
-    ["E"],
-    "xy",
-    -0.175,
-    0.175,
-    161,
-    -0.175,
-    0.175,
-    161,
-    1.60,
-    Workers=8,
-)
-```
+It returns the following fields:
 
 Field structured-array fields:
 
@@ -1186,6 +1233,11 @@ Field structured-array fields:
 | `z_local_um` | Local depth in the containing region. |
 | `value_re`, `value_im` | Complex component value. |
 | `magnitude` | Absolute value of the returned component. |
+
+The previous fully explicit positional signatures of `GetFieldGrid` and
+`GetFieldPlane` remain available for compatibility. New code should use the
+compact form and override only the defaults that are meaningful for the
+particular figure or analysis.
 
 ### Utility Functions
 
@@ -1333,9 +1385,11 @@ Python 前端固定 RETICOLO `li=1` ordered-Li、无 Lanczos 平滑和内部几�
 | `GetSParametersAnalyticContinuationAtGamma(Wavelength)` | 上一接口在 Gamma 点的便捷形式。 |
 | `GetZeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
 | `GetDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |
-| `GetFieldPlane(Wavelength, Polarization, Theta, Phi, Components, Plane, u_min_um, u_max_um, u_points, v_min_um, v_max_um, v_points, fixed_um, Workers=1)` | 返回指定平面的复电磁场结构化数组。 |
+| `GetFieldGrid(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 返回自动推导截面与范围的紧凑复场网格，并提供分量名、坐标名和层界面键。 |
+| `GetFieldPlane(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 与上一接口使用相同自动参数，返回逐点结构化数组；旧完整位置参数重载仍兼容。 |
 
-`Workers` 必须为正整数。批量接口在 C++ 中释放 Python GIL；为了避免外层任务线程
+批量接口的 `Workers` 必须为正整数；场接口还接受 `0` 以自动选择并发数。所有接口
+在 C++ 中释放 Python GIL；为了避免外层任务线程
 与 MKL/OMP 内层线程过度订阅，默认运行时把 BLAS 线程数设为 1，可用
 `RCWA_BLAS_THREADS` 显式调整。
 
@@ -1448,7 +1502,10 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 | `solveDirectionalThermalChannels() const` | 当前状态 `DirectionalThermalChannelResult`。 |
 | `solveDirectionalThermalChannelsBatchOnly(wavelengthsUm[, workers]) const` | 定向热通道批量结果。 |
 | `solveSpectrumThermalBatchForAngles(thetaDegs, phiDeg, wavelengthsUm, polarizations, workers) const` | 联合返回 `SpectrumThermalBatchResult`。 |
-| `solveFieldPlane(const FieldPlaneRequest& request) const` | 返回 `FieldPlaneResult`。 |
+| `makeFieldPlaneRequest(const FieldSamplingOptions& options={}) const` | 将自动采样选项解析为完整坐标请求，不执行求解。 |
+| `solveFieldGrid(FieldComponent component=E) const` / `solveFieldGrid(const FieldSamplingOptions& options) const` | 返回自动推导截面的紧凑 `FieldGridResult`。 |
+| `solveFieldPlane(FieldComponent component=E) const` / `solveFieldPlane(const FieldSamplingOptions& options) const` | 返回自动推导截面的逐点 `FieldPlaneResult`。 |
+| `solveFieldGrid(const FieldPlaneRequest& request) const` / `solveFieldPlane(const FieldPlaneRequest& request) const` | 完全显式坐标控制的兼容重载。 |
 
 方括号中的 `[, workers]` 表示头文件同时提供无 workers 和显式 workers 两个重载。
 所有批量返回顺序与同名 Python 接口一致。
@@ -1473,8 +1530,10 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 | `ZeroOrderAmplitudeResult` | `R/T` 两个 `2x2` TE/TM 复振幅矩阵及状态。 |
 | `DirectionalThermalChannelResult` | TE/TM/LCP/RCP 的吸收、发射、入射/出射散射功率及状态。 |
 | `SpectrumThermalBatchResult` | `spectra` 与 `thermalChannels` 两个向量。 |
+| `FieldSamplingOptions` | 自动平面、可选边界/周期、点数、固定坐标、半空间留白、目标分辨率、分量和 workers。 |
 | `FieldPlaneRequest` | 平面、u/v 范围与点数、固定坐标、分量列表、workers。 |
 | `FieldPlaneResult` | 平面元数据、坐标轴、分量和按 `iv -> iu -> component` 排列的样本。 |
+| `FieldGridResult` | `[component][v][u]` 连续复场、u/v 坐标、层索引和状态元数据。 |
 
 ### C++ 材料模型函数
 

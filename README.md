@@ -164,6 +164,28 @@ for row in spectrum[::25]:
 提高 `Orders` 会增加 Fourier 谐波数量和计算成本。正式计算应对谐波阶数、图案
 采样分辨率和可选 Fourier 公式进行联合收敛检查。
 
+### 最小场分布调用
+
+场分布会复用仿真中已经设置的激励与几何信息。通常只需给出波长和分量：
+
+```python
+simulation.SetExcitationPlanewave(
+    (30.0, 0.0),
+    sAmplitude=0j,
+    pAmplitude=1.0,
+)
+field = simulation.GetFieldGrid(1.0, "Hy")
+
+x_um = field["x_um"]
+z_um = field["z_um"]
+hy_magnitude = field["magnitude"]
+```
+
+默认截面覆盖一个周期和完整有限层堆，并自动选择采样点数。需要包含半空间或指定
+分辨率时，只覆盖对应选项，例如
+`GetFieldGrid(1.0, "Hy", Padding=(0.5, 0.2), Points=(241, 301))`。
+完整参数和返回键见 [场分布 API](docs/rcwa_api_reference.md#python-field-api)。
+
 ### 运行仓库实例
 
 ```powershell

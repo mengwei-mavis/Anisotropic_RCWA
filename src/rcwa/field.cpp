@@ -313,8 +313,52 @@ Real totalStackThickness(const std::vector<Real>& thicknesses) {
     return total;
 }
 
+FieldPlane automaticFieldPlane(const StackGeometry& geometry, Real phiDeg) {
+    bool hasXOrder = false;
+    bool hasYOrder = false;
+    for (const HarmonicIndex order : geometry.basis.orders) {
+        hasXOrder = hasXOrder || order.m != 0;
+        hasYOrder = hasYOrder || order.n != 0;
+    }
+    if (!hasXOrder && hasYOrder) {
+        return FieldPlane::YZ;
+    }
+    if (hasXOrder && hasYOrder) {
+        const Real phiRad = phiDeg * pi / Real{180.0};
+        return std::abs(std::sin(phiRad)) > std::abs(std::cos(phiRad))
+            ? FieldPlane::YZ
+            : FieldPlane::XZ;
+    }
+    return FieldPlane::XZ;
+}
+
+int automaticFieldPointCount(Real span,
+                             Real maximumSpan,
+                             int targetPoints,
+                             int minimumVariablePoints) {
+    if (span == 0.0 || maximumSpan == 0.0) {
+        return 1;
+    }
+    const int scaled = static_cast<int>(std::lround(
+        Real{1} + static_cast<Real>(targetPoints - 1) * span / maximumSpan));
+    return std::max(minimumVariablePoints, scaled);
+}
+
+int maximumHarmonicOrder(const HarmonicBasis& basis, bool alongY) {
+    int maximum = 0;
+    for (const HarmonicIndex order : basis.orders) {
+        maximum = std::max(maximum, std::abs(alongY ? order.n : order.m));
+    }
+    return maximum;
+}
+
 LocatedGlobalDepth locateGlobalDepth(const std::vector<Real>& thicknesses, Real zUm) {
     requireFinite(zUm, "field z coordinate");
+    if (thicknesses.empty()) {
+        return zUm <= 0.0
+            ? LocatedGlobalDepth{LocatedRegion::Superstrate, -1, zUm}
+            : LocatedGlobalDepth{LocatedRegion::Substrate, 0, zUm};
+    }
     if (zUm < 0.0) {
         return {LocatedRegion::Superstrate, -1, zUm};
     }
@@ -653,6 +697,146 @@ Complex fieldComponentValue(const FieldValue& value, FieldComponent component) {
         return {std::sqrt(std::norm(value.Hx) + std::norm(value.Hy) + std::norm(value.Hz)), 0.0};
     }
     throw std::invalid_argument("unsupported field component");
+}
+
+FieldPlaneRequest RcwaSolver::makeFieldPlaneRequest(
+    const FieldSamplingOptions& options) const {
+    if (options.components.empty()) {
+        throw std::invalid_argument("field component list must not be empty");
+    }
+    if (options.uPoints < 0 || options.vPoints < 0) {
+        throw std::invalid_argument("field point counts must be non-negative");
+    }
+    if (options.targetPoints <= 0 || options.minimumVariablePoints <= 0) {
+        throw std::invalid_argument("automatic field point-count controls must be positive");
+    }
+    requireFinite(options.paddingBeforeUm, "field padding before");
+    requireFinite(options.paddingAfterUm, "field padding after");
+    if (options.paddingBeforeUm < 0.0 || options.paddingAfterUm < 0.0) {
+        throw std::invalid_argument("field padding must be non-negative");
+    }
+    if (options.bounds.has_value() &&
+        (options.paddingBeforeUm != 0.0 || options.paddingAfterUm != 0.0)) {
+        throw std::invalid_argument("field bounds and padding cannot be specified together");
+    }
+
+    const StackBuilder builder(
+        mState.harmonicCount,
+        mState.orderX,
+        mState.orderY,
+        mState.harmonicCountMode,
+        mState.truncation,
+        mState.layers);
+    const StackGeometry& geometry = builder.geometry();
+    const Real periodXUm = options.periodXUm.value_or(geometry.lattice.periodXUm);
+    const Real periodYUm = options.periodYUm.value_or(geometry.lattice.periodYUm);
+    requirePositive(periodXUm, "field period_x");
+    requirePositive(periodYUm, "field period_y");
+    FieldPlaneRequest request;
+    request.plane = options.plane.value_or(
+        automaticFieldPlane(geometry, mState.phiDeg));
+    request.components = options.components;
+    request.workers = options.workers;
+
+    const Real stackThicknessUm = totalStackThickness(
+        finiteLayerThicknesses(mState.layers));
+    const bool usesAutomaticBounds = !options.bounds.has_value();
+    if (options.bounds.has_value()) {
+        request.uMinUm = options.bounds->uMinUm;
+        request.uMaxUm = options.bounds->uMaxUm;
+        request.vMinUm = options.bounds->vMinUm;
+        request.vMaxUm = options.bounds->vMaxUm;
+    } else if (request.plane == FieldPlane::XY) {
+        if (options.paddingBeforeUm != 0.0 || options.paddingAfterUm != 0.0) {
+            throw std::invalid_argument(
+                "field padding applies only to XZ/YZ cross sections");
+        }
+        request.uMinUm = -Real{0.5} * periodXUm;
+        request.uMaxUm = +Real{0.5} * periodXUm;
+        request.vMinUm = -Real{0.5} * periodYUm;
+        request.vMaxUm = +Real{0.5} * periodYUm;
+    } else {
+        const Real periodUm = request.plane == FieldPlane::XZ
+            ? periodXUm
+            : periodYUm;
+        request.uMinUm = -Real{0.5} * periodUm;
+        request.uMaxUm = +Real{0.5} * periodUm;
+        if (stackThicknessUm > 0.0) {
+            request.vMinUm = -options.paddingBeforeUm;
+            request.vMaxUm = stackThicknessUm + options.paddingAfterUm;
+        } else {
+            const Real halfSpan = Real{0.5} * mState.wavelengthUm;
+            request.vMinUm = -halfSpan - options.paddingBeforeUm;
+            request.vMaxUm = +halfSpan + options.paddingAfterUm;
+        }
+    }
+
+    request.fixedUm = options.fixedUm.value_or(
+        request.plane == FieldPlane::XY ? Real{0.5} * stackThicknessUm : Real{0.0});
+    const Real uSpan = std::abs(request.uMaxUm - request.uMinUm);
+    const Real vSpan = std::abs(request.vMaxUm - request.vMinUm);
+    const Real maximumSpan = std::max(uSpan, vSpan);
+    request.uPoints = options.uPoints > 0
+        ? options.uPoints
+        : automaticFieldPointCount(
+              uSpan,
+              maximumSpan,
+              options.targetPoints,
+              options.minimumVariablePoints);
+    request.vPoints = options.vPoints > 0
+        ? options.vPoints
+        : automaticFieldPointCount(
+              vSpan,
+              maximumSpan,
+              options.targetPoints,
+              options.minimumVariablePoints);
+    if (options.uPoints == 0 && uSpan == 0.0) {
+        request.uPoints = 1;
+    }
+    if (options.vPoints == 0 && vSpan == 0.0) {
+        request.vPoints = 1;
+    }
+    if (options.uPoints == 0 && uSpan > 0.0) {
+        const bool alongY = request.plane == FieldPlane::YZ;
+        request.uPoints = std::max(
+            request.uPoints,
+            2 * maximumHarmonicOrder(geometry.basis, alongY) + 1);
+    }
+    if (options.vPoints == 0 && request.plane == FieldPlane::XY && vSpan > 0.0) {
+        request.vPoints = std::max(
+            request.vPoints,
+            2 * maximumHarmonicOrder(geometry.basis, true) + 1);
+    }
+    if (usesAutomaticBounds && request.uPoints == 1) {
+        request.uMinUm = request.uMaxUm =
+            Real{0.5} * (request.uMinUm + request.uMaxUm);
+    }
+    if (usesAutomaticBounds && request.vPoints == 1) {
+        request.vMinUm = request.vMaxUm =
+            Real{0.5} * (request.vMinUm + request.vMaxUm);
+    }
+    validateFieldPlaneRequest(request);
+    return request;
+}
+
+FieldGridResult RcwaSolver::solveFieldGrid(FieldComponent component) const {
+    FieldSamplingOptions options;
+    options.components = {component};
+    return solveFieldGrid(options);
+}
+
+FieldGridResult RcwaSolver::solveFieldGrid(const FieldSamplingOptions& options) const {
+    return solveFieldGrid(makeFieldPlaneRequest(options));
+}
+
+FieldPlaneResult RcwaSolver::solveFieldPlane(FieldComponent component) const {
+    FieldSamplingOptions options;
+    options.components = {component};
+    return solveFieldPlane(options);
+}
+
+FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldSamplingOptions& options) const {
+    return solveFieldPlane(makeFieldPlaneRequest(options));
 }
 
 FieldGridResult RcwaSolver::solveFieldGrid(const FieldPlaneRequest& request) const {

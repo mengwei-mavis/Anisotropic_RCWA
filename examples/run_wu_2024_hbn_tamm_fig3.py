@@ -174,20 +174,17 @@ def solve_reflection_conditions() -> dict[str, np.ndarray]:
 
 
 def solve_field_profile() -> np.ndarray:
-    rows = build_complete_structure().GetFieldPlane(
+    simulation = build_complete_structure()
+    simulation.SetExcitationPlanewave(
+        (theta_deg, phi_deg),
+        sAmplitude=0j,
+        pAmplitude=1.0,
+    )
+    rows = simulation.GetFieldPlane(
         resonance_wavelength_um,
-        polarization,
-        theta_deg,
-        phi_deg,
-        ["E"],
-        "xz",
-        0.0,
-        0.0,
-        1,
-        field_z_min_um,
-        field_z_max_um,
-        field_z_point_count,
-        0.0,
+        "E",
+        Points=(1, field_z_point_count),
+        Padding=(0.8, 4.0),
         Workers=workers,
     )
     return np.sort(rows, order="z_um")

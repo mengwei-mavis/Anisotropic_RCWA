@@ -247,20 +247,16 @@ def solve_field_profile(angle_deg: float) -> np.ndarray:
         metal_lossy_damping_rad_s,
         field_probe_metal_thickness_um,
     )
+    simulation.SetExcitationPlanewave(
+        (angle_deg, phi_deg),
+        sAmplitude=0j,
+        pAmplitude=1.0,
+    )
     return simulation.GetFieldPlane(
         field_probe_wavelength_um,
-        polarization,
-        angle_deg,
-        phi_deg,
-        ["Hy"],
-        "xz",
-        0.0,
-        0.0,
-        1,
-        field_z_min_um,
-        field_z_max_um,
-        field_z_point_count,
-        0.0,
+        "Hy",
+        Points=(1, field_z_point_count),
+        Padding=(0.20, 0.20),
         Workers=workers,
     )
 

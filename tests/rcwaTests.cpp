@@ -1267,6 +1267,31 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     solver.setPolarization(Polarization::TE);
     solver.addUniformLayer(Material::vacuum(), 0.5);
 
+    const FieldPlaneRequest automaticRequest = solver.makeFieldPlaneRequest();
+    REQUIRE(automaticRequest.plane == FieldPlane::XZ);
+    REQUIRE(automaticRequest.uMinUm == Catch::Approx(-0.5));
+    REQUIRE(automaticRequest.uMaxUm == Catch::Approx(0.5));
+    REQUIRE(automaticRequest.uPoints == 201);
+    REQUIRE(automaticRequest.vMinUm == Catch::Approx(0.0));
+    REQUIRE(automaticRequest.vMaxUm == Catch::Approx(0.5));
+    REQUIRE(automaticRequest.vPoints == 101);
+    REQUIRE(automaticRequest.components == std::vector<FieldComponent>{FieldComponent::E});
+
+    FieldSamplingOptions compactFieldOptions;
+    compactFieldOptions.components = {FieldComponent::Ey};
+    compactFieldOptions.uPoints = 1;
+    compactFieldOptions.vPoints = 3;
+    compactFieldOptions.paddingBeforeUm = 0.1;
+    compactFieldOptions.paddingAfterUm = 0.2;
+    const FieldGridResult compactGrid = solver.solveFieldGrid(compactFieldOptions);
+    REQUIRE(compactGrid.plane == FieldPlane::XZ);
+    REQUIRE(compactGrid.values.size() == 3);
+    REQUIRE(compactGrid.uUm == std::vector<Real>{0.0});
+    REQUIRE(compactGrid.vUm[0] == Catch::Approx(-0.1));
+    REQUIRE(compactGrid.vUm[1] == Catch::Approx(0.3));
+    REQUIRE(compactGrid.vUm[2] == Catch::Approx(0.7));
+    REQUIRE(compactGrid.components == std::vector<FieldComponent>{FieldComponent::Ey});
+
     const auto legacy = solver.solve();
     const auto spectrum = solver.solveSpectrumOnly();
     REQUIRE(legacy.rTotal == Catch::Approx(spectrum.rTotal).margin(1e-12));

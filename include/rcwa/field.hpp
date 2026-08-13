@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "rcwa/types.hpp"
@@ -46,6 +47,31 @@ struct FieldPlaneRequest {
     Real fixedUm{};
     std::vector<FieldComponent> components{FieldComponent::E};
     int workers{1};
+};
+
+struct FieldPlaneBounds {
+    Real uMinUm{};
+    Real uMaxUm{};
+    Real vMinUm{};
+    Real vMaxUm{};
+};
+
+// Geometry-aware field sampling. Zero point counts are derived automatically;
+// all other optional values inherit the configured solver state and stack.
+struct FieldSamplingOptions {
+    std::vector<FieldComponent> components{FieldComponent::E};
+    std::optional<FieldPlane> plane;
+    std::optional<FieldPlaneBounds> bounds;
+    std::optional<Real> periodXUm;
+    std::optional<Real> periodYUm;
+    int uPoints{};
+    int vPoints{};
+    std::optional<Real> fixedUm;
+    Real paddingBeforeUm{};
+    Real paddingAfterUm{};
+    int targetPoints{201};
+    int minimumVariablePoints{33};
+    int workers{};
 };
 
 struct FieldPlaneSample {

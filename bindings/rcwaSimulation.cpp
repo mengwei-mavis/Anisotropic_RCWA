@@ -44,8 +44,10 @@ using rcwa::DirectionalThermalChannelResult;
 using rcwa::FieldComponent;
 using rcwa::FieldGridResult;
 using rcwa::FieldPlane;
+using rcwa::FieldPlaneBounds;
 using rcwa::FieldPlaneRequest;
 using rcwa::FieldPlaneResult;
+using rcwa::FieldSamplingOptions;
 using rcwa::LatticeTruncation;
 using rcwa::Polarization;
 using rcwa::Real;
@@ -1076,6 +1078,39 @@ public:
         return fieldPlaneArray(polarization, result);
     }
 
+    py::array getFieldPlaneAutomatic(py::object wavelength,
+                                     py::object components,
+                                     py::object plane,
+                                     py::object bounds,
+                                     py::object points,
+                                     py::object fixedUm,
+                                     py::object padding,
+                                     py::object polarization,
+                                     py::object theta,
+                                     py::object phi,
+                                     int workers) const {
+        const AutomaticFieldRequest automatic = makeAutomaticFieldRequest(
+            std::move(wavelength),
+            std::move(components),
+            std::move(plane),
+            std::move(bounds),
+            std::move(points),
+            std::move(fixedUm),
+            std::move(padding),
+            std::move(polarization),
+            std::move(theta),
+            std::move(phi),
+            workers);
+        auto solver = makeSolver(automatic.wavelengthUm, automatic.polarization);
+        solver.setIncidence(automatic.thetaDeg, automatic.phiDeg);
+        FieldPlaneResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveFieldPlane(automatic.options);
+        }
+        return fieldPlaneArray(polarizationName(automatic.polarization), result);
+    }
+
     py::dict getFieldGrid(Real wavelengthUm,
                           const std::string& polarization,
                           Real thetaDeg,
@@ -1108,10 +1143,166 @@ public:
             py::gil_scoped_release release;
             result = solver.solveFieldGrid(request);
         }
-        return fieldGridDict(polarization, std::move(result));
+        py::dict out = fieldGridDict(polarization, std::move(result));
+        addFieldStructureMetadata(out);
+        return out;
+    }
+
+    py::dict getFieldGridAutomatic(py::object wavelength,
+                                   py::object components,
+                                   py::object plane,
+                                   py::object bounds,
+                                   py::object points,
+                                   py::object fixedUm,
+                                   py::object padding,
+                                   py::object polarization,
+                                   py::object theta,
+                                   py::object phi,
+                                   int workers) const {
+        const AutomaticFieldRequest automatic = makeAutomaticFieldRequest(
+            std::move(wavelength),
+            std::move(components),
+            std::move(plane),
+            std::move(bounds),
+            std::move(points),
+            std::move(fixedUm),
+            std::move(padding),
+            std::move(polarization),
+            std::move(theta),
+            std::move(phi),
+            workers);
+        auto solver = makeSolver(automatic.wavelengthUm, automatic.polarization);
+        solver.setIncidence(automatic.thetaDeg, automatic.phiDeg);
+        FieldGridResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveFieldGrid(automatic.options);
+        }
+        py::dict out = fieldGridDict(
+            polarizationName(automatic.polarization), std::move(result));
+        addFieldStructureMetadata(out);
+        return out;
     }
 
 private:
+    struct AutomaticFieldRequest {
+        FieldSamplingOptions options;
+        Real wavelengthUm{};
+        Real thetaDeg{};
+        Real phiDeg{};
+        Polarization polarization{Polarization::TE};
+    };
+
+    [[nodiscard]] std::vector<FieldComponent> fieldComponentsFromObject(
+        py::object components) const {
+        if (components.is_none()) {
+            return {FieldComponent::E};
+        }
+        if (py::isinstance<py::str>(components)) {
+            return {parseFieldComponent(components.cast<std::string>())};
+        }
+        std::vector<FieldComponent> out;
+        for (py::handle component : components) {
+            out.push_back(parseFieldComponent(component.cast<std::string>()));
+        }
+        if (out.empty()) {
+            throw std::invalid_argument("field component list must not be empty");
+        }
+        return out;
+    }
+
+    static std::pair<Real, Real> nonnegativePaddingFromObject(py::object padding) {
+        if (padding.is_none()) {
+            return {0.0, 0.0};
+        }
+        std::pair<Real, Real> out;
+        if (py::isinstance<py::float_>(padding) || py::isinstance<py::int_>(padding)) {
+            const Real value = padding.cast<Real>();
+            out = {value, value};
+        } else {
+            out = pairFromObject(std::move(padding), "Padding");
+        }
+        if (!std::isfinite(out.first) || !std::isfinite(out.second) ||
+            out.first < 0.0 || out.second < 0.0) {
+            throw std::invalid_argument("Padding must contain finite non-negative values");
+        }
+        return out;
+    }
+
+    static std::array<Real, 4> fieldBoundsFromObject(py::object bounds) {
+        py::sequence axes = py::reinterpret_borrow<py::sequence>(bounds);
+        if (axes.size() != 2) {
+            throw std::invalid_argument("Bounds must contain the u and v axis ranges");
+        }
+        const auto u = pairFromObject(
+            py::reinterpret_borrow<py::object>(axes[0]), "Bounds[0]");
+        const auto v = pairFromObject(
+            py::reinterpret_borrow<py::object>(axes[1]), "Bounds[1]");
+        if (!std::isfinite(u.first) || !std::isfinite(u.second) ||
+            !std::isfinite(v.first) || !std::isfinite(v.second)) {
+            throw std::invalid_argument("Bounds must contain only finite values");
+        }
+        return {u.first, u.second, v.first, v.second};
+    }
+
+    [[nodiscard]] AutomaticFieldRequest makeAutomaticFieldRequest(
+        py::object wavelength,
+        py::object components,
+        py::object plane,
+        py::object bounds,
+        py::object points,
+        py::object fixedUm,
+        py::object padding,
+        py::object polarization,
+        py::object theta,
+        py::object phi,
+        int workers) const {
+        AutomaticFieldRequest out;
+        out.wavelengthUm = optionalReal(wavelength, mWavelengthUm);
+        out.thetaDeg = optionalReal(theta, mThetaDeg);
+        out.phiDeg = optionalReal(phi, mPhiDeg);
+        out.polarization = polarization.is_none()
+            ? mPolarization
+            : parsePolarization(polarization.cast<std::string>());
+
+        out.options.components = fieldComponentsFromObject(std::move(components));
+        out.options.periodXUm = mPeriodXUm;
+        out.options.periodYUm = mPeriodYUm;
+        if (!plane.is_none() && lowercase(plane.cast<std::string>()) != "auto") {
+            out.options.plane = parseFieldPlane(plane.cast<std::string>());
+        }
+        if (!bounds.is_none()) {
+            const auto requestedBounds = fieldBoundsFromObject(std::move(bounds));
+            out.options.bounds = FieldPlaneBounds{
+                requestedBounds[0],
+                requestedBounds[1],
+                requestedBounds[2],
+                requestedBounds[3],
+            };
+        }
+        if (!points.is_none()) {
+            if (py::isinstance<py::int_>(points)) {
+                const int count = exactPositiveInteger(
+                    points.cast<Real>(), "Points");
+                out.options.uPoints = count;
+                out.options.vPoints = count;
+            } else {
+                const auto pair = pairFromObject(std::move(points), "Points");
+                out.options.uPoints = exactPositiveInteger(pair.first, "Points[0]");
+                out.options.vPoints = exactPositiveInteger(pair.second, "Points[1]");
+            }
+        }
+        if (!fixedUm.is_none()) {
+            out.options.fixedUm = fixedUm.cast<Real>();
+        }
+        const auto [beforeUm, afterUm] = nonnegativePaddingFromObject(
+            std::move(padding));
+        out.options.paddingBeforeUm = beforeUm;
+        out.options.paddingAfterUm = afterUm;
+        out.options.workers = workers;
+        return out;
+    }
+
     static FieldPlaneRequest makeFieldPlaneRequest(
         py::object components,
         const std::string& plane,
@@ -1210,6 +1401,14 @@ private:
                 std::string(name) + " must be an exact non-negative integer");
         }
         return static_cast<int>(value);
+    }
+
+    static int exactPositiveInteger(Real value, const char* name) {
+        const int out = exactNonnegativeInteger(value, name);
+        if (out == 0) {
+            throw std::invalid_argument(std::string(name) + " must be positive");
+        }
+        return out;
     }
 
     static int exactInteger(Real value, const char* name) {
@@ -1940,7 +2139,41 @@ private:
         out[py::str("theta_deg")] = result.thetaDeg;
         out[py::str("phi_deg")] = result.phiDeg;
         out[py::str("harmonics")] = result.N;
+
+        // Named axis/component views make the common one-component plotting
+        // path independent of the compact storage dimension order.
+        out[py::str(std::string(uAxis) + "_um")] = out[py::str("u_um")];
+        out[py::str(std::string(vAxis) + "_um")] = out[py::str("v_um")];
+        out[py::str(std::string(fixedAxis) + "_um")] = result.fixedUm;
+        py::object allValues = out[py::str("values")];
+        for (std::size_t i = 0; i < result.components.size(); ++i) {
+            const char* name = rcwa::fieldComponentName(result.components[i]);
+            out[py::str(name)] = allValues.attr("__getitem__")(py::int_(i));
+        }
+        if (result.components.size() == 1) {
+            const char* name = rcwa::fieldComponentName(result.components.front());
+            out[py::str("magnitude")] = py::module_::import("numpy").attr("abs")(
+                out[py::str(name)]);
+        }
         return out;
+    }
+
+    void addFieldStructureMetadata(py::dict& out) const {
+        py::tuple layerNames(mLayers.size());
+        py::array_t<Real> layerThicknesses(mLayers.size());
+        py::array_t<Real> interfaces(mLayers.size() + 1);
+        Real zUm = 0.0;
+        interfaces.mutable_data()[0] = zUm;
+        for (std::size_t i = 0; i < mLayers.size(); ++i) {
+            layerNames[i] = py::str(mLayers[i].name);
+            layerThicknesses.mutable_data()[i] = mLayers[i].thicknessUm;
+            zUm += mLayers[i].thicknessUm;
+            interfaces.mutable_data()[i + 1] = zUm;
+        }
+        out[py::str("layer_names")] = std::move(layerNames);
+        out[py::str("layer_thickness_um")] = std::move(layerThicknesses);
+        out[py::str("interfaces_z_um")] = std::move(interfaces);
+        out[py::str("stack_bounds_z_um")] = py::make_tuple(Real{0.0}, zUm);
     }
 
     const rcwa::Material& requireMaterial(const std::string& name) const {
@@ -2640,7 +2873,26 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("v_max_um"),
              py::arg("v_points"),
              py::arg("fixed_um"),
-             py::arg("Workers") = 1)
+             py::arg("Workers") = 1,
+             "Legacy explicit field sampler. Prefer the compact overload that "
+             "derives the plane, bounds, excitation, and sampling defaults.")
+        .def("GetFieldPlane",
+             &Simulation::getFieldPlaneAutomatic,
+             py::arg("Wavelength") = py::none(),
+             py::arg("Components") = py::str("E"),
+             py::kw_only(),
+             py::arg("Plane") = py::str("auto"),
+             py::arg("Bounds") = py::none(),
+             py::arg("Points") = py::none(),
+             py::arg("fixed_um") = py::none(),
+             py::arg("Padding") = py::none(),
+             py::arg("Polarization") = py::none(),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none(),
+             py::arg("Workers") = 0,
+             "Sample near fields with geometry-aware defaults. Components may be "
+             "one name or a sequence. The current excitation is inherited; the "
+             "default cross section spans one periodic cell and the finite stack.")
         .def("GetFieldGrid",
              &Simulation::getFieldGrid,
              py::arg("Wavelength"),
@@ -2656,7 +2908,24 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("v_max_um"),
              py::arg("v_points"),
              py::arg("fixed_um"),
-             py::arg("Workers") = 1);
+             py::arg("Workers") = 1,
+             "Legacy explicit compact-grid sampler. Prefer the geometry-aware overload.")
+        .def("GetFieldGrid",
+             &Simulation::getFieldGridAutomatic,
+             py::arg("Wavelength") = py::none(),
+             py::arg("Components") = py::str("E"),
+             py::kw_only(),
+             py::arg("Plane") = py::str("auto"),
+             py::arg("Bounds") = py::none(),
+             py::arg("Points") = py::none(),
+             py::arg("fixed_um") = py::none(),
+             py::arg("Padding") = py::none(),
+             py::arg("Polarization") = py::none(),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none(),
+             py::arg("Workers") = 0,
+             "Return a plot-ready field grid with geometry-aware defaults and named "
+             "component/coordinate views. The current excitation is inherited.");
 
     py::enum_<rcwa::StackingAlgorithm>(m, "StackingAlgorithm")
         .value("ScatteringMatrix", rcwa::StackingAlgorithm::ScatteringMatrix)
