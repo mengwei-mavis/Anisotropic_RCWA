@@ -823,7 +823,6 @@ private:
                        std::size_t wavelengthIndex,
                        const PreparedStack& stack) const {
         const AngleGroup& group = mGroups[groupIndex];
-        const Real wavelengthUm = mWavelengthsUm[wavelengthIndex];
         auto diffraction = Traits::compute(
             stack,
             group.polarizations,

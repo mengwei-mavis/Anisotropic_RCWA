@@ -2349,7 +2349,6 @@ std::vector<DiffractionOutput<IncludeOrders>> efficienciesFromScattering(
     const ScatteringMatrixView& scattering,
     const FluxWeights& weights,
     const std::vector<std::size_t>& projectedOutputRows) {
-    const std::size_t block = 2 * N;
     const std::size_t center = static_cast<std::size_t>(centerIdx);
     const std::size_t te0 = center;
     const std::size_t tm0 = N + center;

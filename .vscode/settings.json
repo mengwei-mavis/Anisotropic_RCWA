@@ -27,6 +27,9 @@
         "RCWA_ENABLE_PYTHON_BINDINGS": "ON",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
     },
+    "files.exclude": {
+        "**/build-*": true
+    },
     "code-runner.runInTerminal": true,
     "code-runner.saveFileBeforeRun": true,
     "terminal.integrated.env.windows": {

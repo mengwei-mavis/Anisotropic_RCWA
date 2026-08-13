@@ -6,16 +6,30 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(RCWA_ENABLE_PYTHON_BINDINGS "Build Python extension bindings" ON)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(_rcwa_top_level ON)
+else()
+    set(_rcwa_top_level OFF)
+endif()
+option(
+    RCWA_ENABLE_PYTHON_BINDINGS
+    "Build Python extension bindings (defaults to ON only for a top-level build)"
+    ${_rcwa_top_level})
 option(RCWA_SINGLE_PRECISION "Build the solver with float/complex-float arithmetic" OFF)
 option(RCWA_ENABLE_IPO "Enable interprocedural optimization for release builds when available" ON)
+option(
+    RCWA_BUILD_TESTING
+    "Build RCWA tests (defaults to ON only for a top-level build)"
+    ${_rcwa_top_level})
 set(RCWA_REQUIRE_FFTW ON)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake)
 
 rcwa_add_mkl()
 rcwa_add_fftw()
-rcwa_add_catch2()
+if(RCWA_BUILD_TESTING)
+    rcwa_add_catch2()
+endif()
 
 # Library sources
 
@@ -47,7 +61,11 @@ set(RCWA_SOURCES
 )
 
 add_library(rcwa STATIC ${RCWA_SOURCES})
-target_include_directories(rcwa PUBLIC include)
+add_library(rcwa::rcwa ALIAS rcwa)
+target_compile_features(rcwa PUBLIC cxx_std_20)
+target_include_directories(rcwa PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+)
 set_target_properties(rcwa PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(_rcwa_ipo_supported OFF)
@@ -142,11 +160,13 @@ endif()
 
 # Tests
 
-enable_testing()
+if(RCWA_BUILD_TESTING)
+    enable_testing()
 
-add_executable(rcwaTests tests/rcwaTests.cpp)
-target_link_libraries(rcwaTests PRIVATE rcwa Catch2::Catch2WithMain)
-rcwa_add_test_with_runtime(rcwaTests rcwaTests)
+    add_executable(rcwaTests tests/rcwaTests.cpp)
+    target_link_libraries(rcwaTests PRIVATE rcwa Catch2::Catch2WithMain)
+    rcwa_add_test_with_runtime(rcwaTests rcwaTests)
+endif()
 
 # Python bindings
 
@@ -182,11 +202,7 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         )
     endforeach()
 
-    # Keep the binding target buildable for downstream users that do not ship
-    # the optional repository-level Python smoke test.  Register it only when
-    # the script is present; otherwise CTest would report a false backend
-    # failure before executing any code.
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py")
+    if(RCWA_BUILD_TESTING)
         rcwa_collect_windows_runtime_dirs(_rcwa_python_runtime_dirs)
         if(WIN32 AND _rcwa_python_runtime_dirs)
             cmake_path(
@@ -196,25 +212,21 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
             string(REPLACE ";" "\;" _rcwa_python_runtime_path "${_rcwa_python_runtime_path}")
             string(REPLACE ";" "\;" _rcwa_python_host_path "$ENV{PATH}")
             add_test(
-                NAME rcwaPythonBindingTests
+                NAME rcwaPythonRuntimeTests
                 COMMAND "${CMAKE_COMMAND}" -E env
                     "PATH=${_rcwa_python_runtime_path}\;${_rcwa_python_host_path}"
                     "MKL_NUM_THREADS=1"
                     "OMP_NUM_THREADS=1"
                     "MKL_THREADING_LAYER=SEQUENTIAL"
                     "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
-                    "$<TARGET_FILE_DIR:rcwa_cpp>"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtimeTests.py"
                     "${CMAKE_CURRENT_SOURCE_DIR}")
         else()
             add_test(
-                NAME rcwaPythonBindingTests
+                NAME rcwaPythonRuntimeTests
                 COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonBindingTests.py"
-                    "$<TARGET_FILE_DIR:rcwa_cpp>"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtimeTests.py"
                     "${CMAKE_CURRENT_SOURCE_DIR}")
         endif()
-    else()
-        message(STATUS "RCWA: optional tests/pythonBindingTests.py not present; skipping binding smoke test")
     endif()
 endif()

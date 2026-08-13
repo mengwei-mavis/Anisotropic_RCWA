@@ -1388,7 +1388,6 @@ std::optional<LayerModes> computePeriodicModesInPlaneReduced(
         return std::nullopt;
     }
 
-    const std::size_t N = Kx.rows();
     const Complex invMu = Complex{1.0, 0.0} / muR;
     const auto& kx = Kx.values();
     const auto& ky = Ky.values();

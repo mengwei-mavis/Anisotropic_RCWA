@@ -202,11 +202,17 @@ def command_environment() -> dict[str, str]:
     env = os.environ.copy()
     runtime_dirs = runtime_library_dirs()
     if runtime_dirs:
-        existing_path = env.get("PATH", "")
-        env["PATH"] = os.pathsep.join(
-            [str(path) for path in runtime_dirs]
-            + ([existing_path] if existing_path else [])
-        )
+        existing_parts = [
+            part for part in env.get("PATH", "").split(os.pathsep) if part
+        ]
+        seen = {_path_key(part) for part in existing_parts}
+        prepended: list[str] = []
+        for path in runtime_dirs:
+            key = _path_key(path)
+            if key not in seen:
+                prepended.append(str(path))
+                seen.add(key)
+        env["PATH"] = os.pathsep.join(prepended + existing_parts)
     try:
         blas_threads = int(env.get("RCWA_BLAS_THREADS", "1"))
     except (TypeError, ValueError):
@@ -251,22 +257,35 @@ def module_directory_without_environment() -> Path:
     configured_build_dir = os.environ.get("RCWA_BUILD_DIR")
     if configured_build_dir:
         return absolute_path(Path(configured_build_dir)) / "python"
-    return DEFAULT_BUILD_DIR / "python"
+    return build_directory() / "python"
 
 
 def _oneapi_bin_candidates() -> list[Path]:
-    root = Path(r"C:\Program Files (x86)\Intel\oneAPI")
-    if not root.exists():
-        return []
     candidates: list[Path] = []
-    for subdir in ("mkl", "compiler"):
-        parent = root / subdir
-        if parent.exists():
-            for version in sorted(parent.iterdir(), reverse=True):
-                candidates.append(version / "bin")
-    for version in sorted(root.glob("20*"), reverse=True):
-        candidates.append(version / "bin")
+    roots = [
+        Path(value)
+        for value in (
+            os.environ.get("ONEAPI_ROOT"),
+            r"C:\Program Files (x86)\Intel\oneAPI",
+            r"C:\Program Files\Intel\oneAPI",
+        )
+        if value
+    ]
+    for root in roots:
+        if not root.exists():
+            continue
+        for subdir in ("mkl", "compiler"):
+            parent = root / subdir
+            if parent.exists():
+                for version in sorted(parent.iterdir(), reverse=True):
+                    candidates.append(version / "bin")
+        for version in sorted(root.glob("20*"), reverse=True):
+            candidates.append(version / "bin")
     return candidates
+
+
+def _path_key(path: str | Path) -> str:
+    return os.path.normcase(os.path.abspath(os.path.expanduser(str(path))))
 
 
 def add_dll_directories(paths: list[Path]) -> None:

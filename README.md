@@ -103,15 +103,18 @@ cmake --build build-cpp --parallel
 ctest --test-dir build-cpp --output-on-failure
 ```
 
-下游 CMake 项目可通过 `add_subdirectory` 引入本仓库，并链接静态库目标 `rcwa`。
+下游 CMake 项目可通过 `add_subdirectory` 引入本仓库，并链接目标 `rcwa::rcwa`。
+作为子项目时 Python 绑定与测试均默认关闭，不会查找 pybind11、下载 Catch2
+或向父项目注册测试；需要时可显式开启对应选项。
 
 ### 常用构建选项
 
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `RCWA_ENABLE_PYTHON_BINDINGS` | `ON` | 构建 `rcwa_cpp` Python 扩展 |
+| `RCWA_ENABLE_PYTHON_BINDINGS` | 顶层 `ON`，子项目 `OFF` | 构建 `rcwa_cpp` Python 扩展 |
 | `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数/复数和 FFTW3f |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO |
+| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++/Python 回归测试 |
 
 ## 实例
 
