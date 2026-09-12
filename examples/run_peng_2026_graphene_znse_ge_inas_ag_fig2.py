@@ -67,7 +67,8 @@ theta_deg = 3.2
 phi_deg = 0.0
 angles_deg = (+theta_deg, -theta_deg)
 polarizations = ("TE", "TM")
-orders = (6, 6)
+# RETICOLO V9's reference run uses order limits [-5, 5] in x and y.
+orders = (5, 5)
 workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
 
@@ -130,6 +131,7 @@ def build_simulation() -> object:
         "ZnSe",
         Center=(0.0, 0.0),
         Radius=znse_cylinder_radius_um,
+        Rectangles=31,
     )
 
     simulation.AddLayer("Ge_in_ZnSe", ge_znse_composite_height_um, "ZnSe")
@@ -138,6 +140,7 @@ def build_simulation() -> object:
         "Ge",
         Center=(0.0, 0.0),
         Radius=ge_cylinder_radius_um,
+        Rectangles=31,
     )
 
     simulation.AddLayer("InAs", inas_height_um, "InAs")

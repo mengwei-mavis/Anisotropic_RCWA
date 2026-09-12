@@ -87,13 +87,18 @@ inline std::size_t checkedGridSize(int x, int y, const char* context) {
 // Shared indexed work scheduler for spectra, fields, and binding utilities.
 // Zero requests automatic hardware-limited concurrency.
 inline int hardwareWorkerCount() noexcept {
-    const unsigned int available = std::thread::hardware_concurrency();
-    if (available == 0) {
-        return 1;
-    }
-    return static_cast<int>(std::min<unsigned int>(
-        available,
-        static_cast<unsigned int>(std::numeric_limits<int>::max())));
+    // hardware_concurrency() is queried for every batch helper invocation;
+    // the machine topology does not change during a solver call.
+    static const int cached = [] {
+        const unsigned int available = std::thread::hardware_concurrency();
+        if (available == 0) {
+            return 1;
+        }
+        return static_cast<int>(std::min<unsigned int>(
+            available,
+            static_cast<unsigned int>(std::numeric_limits<int>::max())));
+    }();
+    return cached;
 }
 
 inline int boundedWorkerCount(int workers, std::size_t jobs) {
@@ -143,13 +148,16 @@ void runIndexedJobs(std::size_t jobCount, int workers, JobFn&& jobFn) {
     }
 
     const int workerCount = boundedWorkerCount(workers, jobCount);
-    auto&& fn = jobFn;
-    if (workerCount == 1) {
+    // Thread creation and the atomic work queue cost more than the useful
+    // work for very small batches.  Keep the single-thread path deterministic
+    // and avoid spawning a pool when there are only a handful of jobs.
+    if (workerCount == 1 || jobCount <= 2) {
         for (std::size_t index = 0; index < jobCount; ++index) {
-            fn(index);
+            jobFn(index);
         }
         return;
     }
+    auto&& fn = jobFn;
 
     WorkerErrorState errors;
     std::atomic<std::size_t> next{0};

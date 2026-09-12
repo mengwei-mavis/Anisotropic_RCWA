@@ -49,10 +49,15 @@ TEST_CASE("canonical isotropic wave formulas use the outgoing branch") {
     const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
 
     REQUIRE(outgoingSqrt(Complex{4.0, 0.0}) == Complex{2.0, 0.0});
-    REQUIRE(std::abs(outgoingSqrt(Complex{4.0, -1e-15}) -
-                     Complex{2.0, 0.0}) < tolerance);
+    REQUIRE(std::real(outgoingSqrt(Complex{4.0, -1e-15})) < 0.0);
+    REQUIRE(std::imag(outgoingSqrt(Complex{4.0, -1e-15})) > 0.0);
     REQUIRE(std::imag(outgoingSqrt(Complex{-4.0, 0.0})) ==
             Catch::Approx(2.0).margin(tolerance));
+    // RETICOLO's outgoing branch keeps an infinitesimal loss/gain sign when
+    // the square-root real part is nonzero, while selecting positive
+    // attenuation for purely evanescent orders.
+    REQUIRE(std::real(outgoingSqrt(Complex{4.0, 1e-15})) > 0.0);
+    REQUIRE(std::imag(outgoingSqrt(Complex{4.0, 1e-15})) > 0.0);
 
     const auto properties = isotropicWaveProperties(
         {2.25, 0.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 0.0});
@@ -216,9 +221,9 @@ void requireComplexMultisetClose(std::vector<rcwa::Complex> a,
 
 std::pair<double, double> circularZeroOrderTotals(const rcwa::SParameterResult& s,
                                                       bool leftHanded) {
-    using C = std::complex<double>;
+    using C = rcwa::Complex;
     REQUIRE(s.N == 1);
-    const C te = C{1.0 / std::sqrt(2.0), 0.0};
+    const C te = C{rcwa::Real{1.0} / std::sqrt(rcwa::Real{2.0}), 0.0};
     const C tm = (leftHanded ? C{0.0, 1.0} : C{0.0, -1.0}) * te;
     const C rTe = s.S11(0, 0) * te + s.S11(0, 1) * tm;
     const C rTm = s.S11(1, 0) * te + s.S11(1, 1) * tm;
@@ -233,7 +238,7 @@ std::pair<double, double> circularZeroOrderTotals(const rcwa::SParameterResult& 
 struct DirectBerremanLayer {
     rcwa::Tensor3 epsilon;
     rcwa::Tensor3 mu;
-    double thicknessUm{};
+    rcwa::Real thicknessUm{};
 };
 
 struct DirectBerremanPower {
@@ -246,7 +251,7 @@ rcwa::Matrix isotropicPortState(double epsilon,
                                 bool forward,
                                 rcwa::Polarization polarization) {
     using namespace rcwa;
-    Complex gamma = std::sqrt(Complex{epsilon, 0.0} - kx * kx);
+    Complex gamma = std::sqrt(Complex{static_cast<Real>(epsilon), 0.0} - kx * kx);
     if (std::real(gamma) < 0.0 ||
         (std::real(gamma) == 0.0 && std::imag(gamma) < 0.0)) {
         gamma = -gamma;
@@ -261,7 +266,7 @@ rcwa::Matrix isotropicPortState(double epsilon,
         state(2, 0) = -gamma;
     } else if (polarization == Polarization::TM) {
         state(0, 0) = {1.0, 0.0};
-        state(3, 0) = epsilon / gamma;
+        state(3, 0) = Complex{static_cast<Real>(epsilon), 0.0} / gamma;
     } else {
         throw std::invalid_argument("direct Berreman port state requires TE or TM");
     }
@@ -288,16 +293,16 @@ rcwa::Matrix scaledState(const rcwa::Matrix& state, rcwa::Complex amplitude) {
 // stacks, but must not replace the production cascade for optically thick media.
 DirectBerremanPower directBerremanStackPower(
     const std::vector<DirectBerremanLayer>& layers,
-    double wavelengthUm,
-    double thetaDeg,
-    double entryIndex,
-    double substrateIndex,
+    rcwa::Real wavelengthUm,
+    rcwa::Real thetaDeg,
+    rcwa::Real entryIndex,
+    rcwa::Real substrateIndex,
     rcwa::Polarization incidentPolarization) {
     using namespace rcwa;
-    const double theta = thetaDeg * pi / 180.0;
+    const Real theta = thetaDeg * pi / Real{180.0};
     const Complex kx{entryIndex * std::sin(theta), 0.0};
     const Complex ky{};
-    const Complex phaseScale{0.0, 2.0 * pi / wavelengthUm};
+    const Complex phaseScale{0.0, twoPi / wavelengthUm};
 
     Matrix transfer = Matrix::identity(4);
     for (const auto& layer : layers) {
@@ -1050,7 +1055,7 @@ TEST_CASE("sampled Fourier coefficients use FFTW convention") {
         std::invalid_argument);
     REQUIRE_THROWS_AS(
         fourierCoeffsFromSamples(
-            {{1.0, 0.0}, {std::numeric_limits<double>::infinity(), 0.0}},
+            {{1.0, 0.0}, {std::numeric_limits<Real>::infinity(), 0.0}},
             3),
         std::invalid_argument);
 }
@@ -1165,6 +1170,36 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
                 Catch::Approx(fresnelReflectance(1.0, 1.7, 37.0, pol)).margin(1e-8));
         REQUIRE(ro.conservation == Catch::Approx(1.0).margin(1e-8));
     }
+}
+
+TEST_CASE("1D lamellar smoke point matches RETICOLO V9") {
+    using namespace rcwa;
+
+    // This is the repository's MATLAB RETICOLO smoke_test_reticolo.m case:
+    // lambda=6, period=10, TM, five orders on each side, a 20-um lamellar
+    // layer with n=1.5 over an air interval of width 8, and n=1.5 below.
+    RcwaSolver solver;
+    solver.setWavelength(6.0);
+    solver.setHarmonicOrders(5, 0, LatticeTruncation::Parallelogramic);
+    solver.setIncidence(0.0, 0.0);
+    solver.setSuperstrate(Material::air());
+    solver.setSubstrate(Material::fromIndex("smoke substrate", {1.5, 0.0}));
+    PatternedLayer2D layer;
+    layer.background = Material::fromIndex("smoke ridge", {1.5, 0.0});
+    layer.periodXUm = 10.0;
+    layer.periodYUm = 10.0;
+    layer.thicknessUm = 20.0;
+    layer.regions.push_back(PatternRegion::rectangle(
+        Material::air(), {0.0, 0.0}, 0.0, {4.0, 5.0}));
+    solver.addPatternedLayer2d(layer);
+    solver.setPolarization(Polarization::TM);
+
+    const SpectrumResult result = solver.solveSpectrumOnly();
+    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{3e-12};
+    REQUIRE(result.N == 11);
+    REQUIRE(result.tOrders[5] == Catch::Approx(0.9108230459339913).margin(tolerance));
+    REQUIRE(result.rTotal == Catch::Approx(0.0329121778206903).margin(tolerance));
+    REQUIRE(result.tTotal == Catch::Approx(0.9670878221793097).margin(tolerance));
 }
 
 TEST_CASE("uniform film agrees with Airy result") {

@@ -7,27 +7,18 @@
 
 namespace rcwa {
 
-namespace {
-
-constexpr Real branchTolerance() {
-#ifdef RCWA_SINGLE_PRECISION
-    return Real{5e-6f};
-#else
-    return Real{5e-14};
-#endif
-}
-
-} // namespace
-
 Complex outgoingSqrt(Complex qSquared) {
     if (!isFinite(qSquared)) {
         throw std::invalid_argument(
             std::string("longitudinal wave-number square must be finite"));
     }
     Complex q = std::sqrt(qSquared);
-    const Real tolerance = branchTolerance() * std::max(Real{1}, std::abs(q));
-    if (std::imag(q) < -tolerance ||
-        (std::abs(std::imag(q)) <= tolerance && std::real(q) < -tolerance)) {
+    // RETICOLO's retsqrt(x, 0) uses the outgoing Petit cut: attenuation
+    // (Im(q) > 0) has priority, and only the exactly lossless branch is
+    // oriented toward +Re(q).  Do not introduce a tolerance here; an
+    // infinitesimal material loss must select the same side of the cut.
+    if (std::imag(q) < Real{0.0} ||
+        (std::imag(q) == Real{0.0} && std::real(q) < Real{0.0})) {
         q = -q;
     }
     return q;

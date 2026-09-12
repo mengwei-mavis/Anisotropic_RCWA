@@ -167,10 +167,12 @@ struct Layer {
         : name(other.name),
           thicknessUm(other.thicknessUm),
           background(other.background),
-          regions(other.regions),
-          cachedPrecomputed(other.cachedPrecomputed),
-          cachedGeometry(other.cachedGeometry),
-          cachedMaterialDependencies(other.cachedMaterialDependencies) {}
+          regions(other.regions) {
+        std::lock_guard<std::mutex> lock(other.cacheMutex);
+        cachedPrecomputed = other.cachedPrecomputed;
+        cachedGeometry = other.cachedGeometry;
+        cachedMaterialDependencies = other.cachedMaterialDependencies;
+    }
 
     Layer& operator=(const Layer& other) {
         if (this == &other) {
@@ -191,10 +193,12 @@ struct Layer {
         : name(std::move(other.name)),
           thicknessUm(other.thicknessUm),
           background(std::move(other.background)),
-          regions(std::move(other.regions)),
-          cachedPrecomputed(std::move(other.cachedPrecomputed)),
-          cachedGeometry(std::move(other.cachedGeometry)),
-          cachedMaterialDependencies(std::move(other.cachedMaterialDependencies)) {}
+          regions(std::move(other.regions)) {
+        std::lock_guard<std::mutex> lock(other.cacheMutex);
+        cachedPrecomputed = std::move(other.cachedPrecomputed);
+        cachedGeometry = std::move(other.cachedGeometry);
+        cachedMaterialDependencies = std::move(other.cachedMaterialDependencies);
+    }
 
     Layer& operator=(Layer&& other) noexcept {
         if (this == &other) {
@@ -326,9 +330,7 @@ public:
         region.radius = radius;
         region.reticoloRectangleCount = rectangles;
         target.regions.push_back(std::move(region));
-        target.cachedPrecomputed.reset();
-        target.cachedGeometry.reset();
-        target.cachedMaterialDependencies.clear();
+        invalidateLayerCache(target);
     }
 
     void setRegionRectangle(const std::string& layer,
@@ -349,9 +351,7 @@ public:
         region.halfwidthX = hw.first;
         region.halfwidthY = hw.second;
         target.regions.push_back(std::move(region));
-        target.cachedPrecomputed.reset();
-        target.cachedGeometry.reset();
-        target.cachedMaterialDependencies.clear();
+        invalidateLayerCache(target);
     }
 
     void setRegionPolygon(const std::string& layer,
@@ -359,23 +359,16 @@ public:
                           py::object center,
                           Real angle,
                           py::object vertices) {
-        requireMaterial(material);
-        auto& target = layerByName(layer);
         const auto c = pairFromObject(center, "Center");
         const Real theta = angle * rcwa::pi / 180.0;
-        Region region;
-        region.shape = Region::Shape::Polygon;
-        region.material = material;
+        std::vector<rcwa::Vec2> transformed;
         for (py::handle item : vertices) {
             const auto v = pairFromObject(py::reinterpret_borrow<py::object>(item), "Vertex");
             const Real xr = v.first * std::cos(theta) - v.second * std::sin(theta);
             const Real yr = v.first * std::sin(theta) + v.second * std::cos(theta);
-            region.vertices.push_back({c.first + xr, c.second + yr});
+            transformed.push_back({c.first + xr, c.second + yr});
         }
-        target.regions.push_back(std::move(region));
-        target.cachedPrecomputed.reset();
-        target.cachedGeometry.reset();
-        target.cachedMaterialDependencies.clear();
+        addPolygonRegion(layer, material, transformed);
     }
 
     void addPolygonRegion(const std::string& layer,
@@ -391,9 +384,7 @@ public:
         region.material = material;
         region.vertices = vertices;
         target.regions.push_back(std::move(region));
-        target.cachedPrecomputed.reset();
-        target.cachedGeometry.reset();
-        target.cachedMaterialDependencies.clear();
+        invalidateLayerCache(target);
     }
 
     void rotateLastRegionAbout(const std::string& layer,
@@ -415,6 +406,7 @@ public:
             vertex.x = centerX + xr;
             vertex.y = centerY + yr;
         }
+        invalidateLayerCache(target);
     }
 
     void setRegionEllipse(const std::string& layer,
@@ -1411,17 +1403,6 @@ private:
         return out;
     }
 
-    static int exactInteger(Real value, const char* name) {
-        if (!std::isfinite(value) ||
-            value < static_cast<Real>(std::numeric_limits<int>::min()) ||
-            value > static_cast<Real>(std::numeric_limits<int>::max()) ||
-            std::floor(value) != value) {
-            throw std::invalid_argument(
-                std::string(name) + " must be an exact integer");
-        }
-        return static_cast<int>(value);
-    }
-
     static std::pair<Real, Real> pairFromObject(py::object obj, const char* name) {
         py::sequence seq = py::reinterpret_borrow<py::sequence>(obj);
         if (seq.size() != 2) {
@@ -2202,21 +2183,21 @@ private:
         throw std::invalid_argument("unknown layer: " + name);
     }
 
-    std::size_t finiteLayerIndexByName(const std::string& name) const {
-        for (std::size_t index = 0; index < mLayers.size(); ++index) {
-            if (mLayers[index].name == name) {
-                return index;
-            }
-        }
-        throw std::invalid_argument("unknown layer: " + name);
-    }
-
     void clearCachedLayers() {
         for (auto& layer : mLayers) {
-            layer.cachedPrecomputed.reset();
-            layer.cachedGeometry.reset();
-            layer.cachedMaterialDependencies.clear();
+            invalidateLayerCache(layer);
         }
+    }
+
+    static void invalidateLayerCache(Layer& layer) {
+        std::lock_guard<std::mutex> lock(layer.cacheMutex);
+        invalidateLayerCacheUnlocked(layer);
+    }
+
+    static void invalidateLayerCacheUnlocked(Layer& layer) noexcept {
+        layer.cachedPrecomputed.reset();
+        layer.cachedGeometry.reset();
+        layer.cachedMaterialDependencies.clear();
     }
 
     bool materialIsDispersive(const std::string& name) const {
@@ -2249,20 +2230,19 @@ private:
 
     void invalidateLayersUsingMaterial(const std::string& material) {
         for (auto& layer : mLayers) {
+            std::lock_guard<std::mutex> lock(layer.cacheMutex);
             if (layer.cachedPrecomputed &&
                 layer.cachedMaterialDependencies.find(material) ==
                     layer.cachedMaterialDependencies.end()) {
                 continue;
             }
             if (layer.background == material) {
-                layer.cachedPrecomputed.reset();
-                layer.cachedMaterialDependencies.clear();
+                invalidateLayerCacheUnlocked(layer);
                 continue;
             }
             for (const auto& region : layer.regions) {
                 if (region.material == material) {
-                    layer.cachedPrecomputed.reset();
-                    layer.cachedMaterialDependencies.clear();
+                    invalidateLayerCacheUnlocked(layer);
                     break;
                 }
             }

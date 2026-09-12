@@ -47,7 +47,9 @@ phi_deg = 0.0
 polarizations = ("TE", "TM")
 angles_deg = (+theta_deg, -theta_deg)
 # RETICOLO V9 uses nx=ny=11 here: orders -5...5 on both axes, 121 modes.
-harmonic_orders = (6, 6)
+# The Python binding uses the same order limits, so (5, 5) is the faithful
+# RETICOLO setting.
+harmonic_orders = (5, 5)
 workers = 14
 workers_per_angle = max(1, workers // len(angles_deg))
 

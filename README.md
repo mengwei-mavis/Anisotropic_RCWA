@@ -1,5 +1,10 @@
 # ASYRCWA
 
+ASYRCWA 是一个与 RETICOLO V9 约定校准的 RCWA 求解器。本文给出从源码构建、
+运行第一个光栅算例、选择数值精度和提交前验证的完整路径；公开 Python/C++ 方法的
+逐项签名请参阅 [完整接口文档](docs/rcwa_api_reference.md)，Li Fourier 数学约定请参阅
+[Li 分解说明](docs/li_fourier_factorization.md)。
+
 ASYRCWA 是一个面向周期光学结构与各向异性分层介质的高性能 RCWA
 （Rigorous Coupled-Wave Analysis，严格耦合波分析）求解器。项目以 C++20
 实现数值核心，通过 pybind11 提供 Python 接口，适合光栅、超表面、光子晶体、
@@ -43,6 +48,24 @@ docs/           算法推导和技术说明
 ```
 
 ## 启动方式
+
+### 快速开始（Python）
+
+在仓库根目录执行下面的命令即可构建扩展并运行最小示例：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m pip install -e .
+cmake --preset release
+cmake --build --preset release --parallel
+ctest --preset release --output-on-failure
+python examples\run_emlab_1d_grating_spectrum.py
+```
+
+脚本默认会显示 Matplotlib 图形。无图形环境下，将示例中的 `show_plot = False`
+设为 `False` 即可保存 PNG 而不打开窗口。
 
 ### 环境要求
 
@@ -115,6 +138,12 @@ ctest --test-dir build-cpp --output-on-failure
 | `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数/复数和 FFTW3f |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO |
 | `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++/Python 回归测试 |
+
+性能计算建议使用 `Release`，并保留 `RCWA_ENABLE_IPO=ON`。`RCWA_SINGLE_PRECISION=ON`
+可降低内存占用，但材料色散、峰值位置和能量守恒的误差容限会明显放宽；发表或与
+RETICOLO 对照时应使用默认双精度。批量接口的 `Workers=0` 表示按硬件并发度自动选择，
+也可以传入正整数限制外层工作线程数。若 MKL 已启用，避免同时把 MKL/OMP 和外层
+`Workers` 都设置为机器满线程数，以免过度订阅。
 
 ## 实例
 
@@ -230,3 +259,17 @@ ctest --preset release
 
 当前 Release 回归包含 Li TE/TM 有效介质极限、有序二维分解、各向异性模式、能量
 守恒和独立 S4 基准。项目使用 [MIT License](LICENSE)。
+
+## 贡献与提交检查
+
+提交前请确认工作区没有误删的材料、CSV 或示例，并执行：
+
+```powershell
+git status --short
+cmake --build --preset release --parallel
+ctest --preset release --output-on-failure
+```
+
+新增公开接口时，同时更新 `docs/rcwa_api_reference.md`、最小可运行示例和相应回归
+测试；涉及 Fourier 或模态排序时，还应在 `docs/li_fourier_factorization.md` 中记录
+数学约定与 RETICOLO 对照依据。

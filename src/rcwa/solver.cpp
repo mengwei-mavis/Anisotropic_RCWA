@@ -237,6 +237,9 @@ SpectrumResult RcwaSolver::solve() const {
 
 SpectrumResult RcwaSolver::solveSpectrumOnly() const {
     auto results = solveCurrentSpectra(mState, {mState.pol});
+    if (results.empty()) {
+        throw std::runtime_error("spectrum solve produced no result");
+    }
     return std::move(results.front());
 }
 
@@ -368,17 +371,29 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
         previousPeakWavelength = wavelengths[peakIndex];
     }
 
+    const Real xMinus = wavelengths[peakIndex - 1];
+    const Real xZero = wavelengths[peakIndex];
+    const Real xPlus = wavelengths[peakIndex + 1];
     const Real yMinus = absorptivity(*spectra[peakIndex - 1]);
     const Real yZero = absorptivity(*spectra[peakIndex]);
     const Real yPlus = absorptivity(*spectra[peakIndex + 1]);
-    const Real denominator = yMinus - Real{2.0} * yZero + yPlus;
-    Real offset{};
-    if (denominator != Real{0.0}) {
-        offset = Real{0.5} * (yMinus - yPlus) / denominator;
-        offset = std::clamp(offset, Real{-1.0}, Real{1.0});
+    const Real leftSpacing = xZero - xMinus;
+    const Real rightSpacing = xPlus - xZero;
+    Real peakWavelength = xZero;
+    if (leftSpacing > Real{0.0} && rightSpacing > Real{0.0} &&
+        std::isfinite(yMinus) && std::isfinite(yZero) && std::isfinite(yPlus)) {
+        const Real leftSlope = (yZero - yMinus) / leftSpacing;
+        const Real rightSlope = (yPlus - yZero) / rightSpacing;
+        const Real quadratic = (rightSlope - leftSlope) /
+            (leftSpacing + rightSpacing);
+        const Real linear = leftSlope + quadratic * leftSpacing;
+        if (quadratic < Real{0.0} && linear != Real{0.0}) {
+            const Real candidate = xZero - linear / (Real{2.0} * quadratic);
+            if (candidate >= xMinus && candidate <= xPlus) {
+                peakWavelength = candidate;
+            }
+        }
     }
-    const Real step = wavelengths[1] - wavelengths[0];
-    const Real peakWavelength = wavelengths[peakIndex] + offset * step;
     const auto cachedPeak = evaluated.find(peakWavelength);
     if (cachedPeak != evaluated.end()) {
         return cachedPeak->second;
