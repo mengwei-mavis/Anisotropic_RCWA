@@ -2750,17 +2750,34 @@ static LayerModes computeIsotropicPeriodicModesImpl(
             "isotropic periodic RCWA route requires scalar epsilon tensor blocks");
     }
     const Complex muR = periodicScalarMuFromTensorBlocks(tensors, N);
-    if (auto reduced = computePeriodicModesReduced(
-            tensors,
-            Kx,
-            Ky,
-            muR,
-            thicknessUm,
-            wavelengthUm,
-            allowYMirrorSymmetrySplit)) {
-        return std::move(*reduced);
-    }
-    throw std::runtime_error("isotropic periodic RCWA route requires diagonal epsilon blocks");
+    // Scalar periodic media use the same direct-convolution Moharam P/Q
+    // formulation as rcwa_zao.  Li blocks remain reserved for anisotropic
+    // and bianisotropic routes.
+    const Matrix& eps = tensors.eps[0][0];
+    const auto& kx = Kx.values();
+    const auto& ky = Ky.values();
+    const Matrix invEps = inverse(eps);
+    const Matrix muI = muR * Matrix::identity(N);
+    const Matrix P = block2(
+        Kx.toDense() * invEps * Ky.toDense(),
+        muI - Kx.toDense() * invEps * Kx.toDense(),
+        Ky.toDense() * invEps * Ky.toDense() - muI,
+        -Ky.toDense() * invEps * Kx.toDense());
+    const Matrix Q = block2(
+        diagonalProductMatrix(kx, ky, Complex{1.0, 0.0} / muR),
+        eps - diagonalProductMatrix(kx, kx, Complex{1.0, 0.0} / muR),
+        diagonalProductMatrix(ky, ky, Complex{1.0, 0.0} / muR) - tensors.eps[1][1],
+        -diagonalProductMatrix(ky, kx, Complex{1.0, 0.0} / muR));
+    Eigensystem eigensystem = eig(-(P * Q));
+    normalizeColumns(eigensystem.vectors);
+    const Matrix magneticNumerator = Q * eigensystem.vectors;
+    return makeModesFromReducedEigensystem(
+        std::move(eigensystem.vectors),
+        magneticNumerator,
+        std::move(eigensystem.values),
+        thicknessUm,
+        wavelengthUm,
+        false);
 }
 
 static LayerModes computeAnisotropicTensorPeriodicModesImpl(

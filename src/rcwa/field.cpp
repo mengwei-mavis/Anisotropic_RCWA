@@ -85,28 +85,45 @@ bool inverseMatchesBlock(const Matrix& inverseBlock, const Matrix& block) {
 }
 
 FieldLayerOperators fieldLayerOperatorsFromTensors(const TensorFourierMatrices& tensors) {
-    const Matrix& E31 = tensors.liEpsQ[2][0].empty()
+    const bool directIsotropic = tensors.metadata.scalarEpsilonBlocks &&
+        tensors.metadata.commonScalarMuIdentity &&
+        tensors.metadata.factorizationComplete;
+    const Matrix& E31 = directIsotropic
         ? tensors.eps[2][0]
-        : tensors.liEpsQ[2][0];
-    const Matrix& E32 = tensors.liEpsQ[2][1].empty()
+        : (tensors.liEpsQ[2][0].empty()
+        ? tensors.eps[2][0]
+        : tensors.liEpsQ[2][0]);
+    const Matrix& E32 = directIsotropic
         ? tensors.eps[2][1]
-        : tensors.liEpsQ[2][1];
-    const Matrix& E33 = tensors.liEpsQ[2][2].empty()
+        : (tensors.liEpsQ[2][1].empty()
+        ? tensors.eps[2][1]
+        : tensors.liEpsQ[2][1]);
+    const Matrix& E33 = directIsotropic
         ? tensors.eps[2][2]
-        : tensors.liEpsQ[2][2];
-    const Matrix& M31 = tensors.liMuQ[2][0].empty()
+        : (tensors.liEpsQ[2][2].empty()
+        ? tensors.eps[2][2]
+        : tensors.liEpsQ[2][2]);
+    const Matrix& M31 = directIsotropic
         ? tensors.mu[2][0]
-        : tensors.liMuQ[2][0];
-    const Matrix& M32 = tensors.liMuQ[2][1].empty()
+        : (tensors.liMuQ[2][0].empty()
+        ? tensors.mu[2][0]
+        : tensors.liMuQ[2][0]);
+    const Matrix& M32 = directIsotropic
         ? tensors.mu[2][1]
-        : tensors.liMuQ[2][1];
-    const Matrix& M33 = tensors.liMuQ[2][2].empty()
+        : (tensors.liMuQ[2][1].empty()
+        ? tensors.mu[2][1]
+        : tensors.liMuQ[2][1]);
+    const Matrix& M33 = directIsotropic
         ? tensors.mu[2][2]
-        : tensors.liMuQ[2][2];
-    Matrix invE33 = inverseMatchesBlock(tensors.liEpsQZzInverse, E33)
+        : (tensors.liMuQ[2][2].empty()
+        ? tensors.mu[2][2]
+        : tensors.liMuQ[2][2]);
+    Matrix invE33 = !directIsotropic &&
+        inverseMatchesBlock(tensors.liEpsQZzInverse, E33)
         ? tensors.liEpsQZzInverse
         : inverse(E33);
-    Matrix invM33 = inverseMatchesBlock(tensors.liMuQZzInverse, M33)
+    Matrix invM33 = !directIsotropic &&
+        inverseMatchesBlock(tensors.liMuQZzInverse, M33)
         ? tensors.liMuQZzInverse
         : inverse(M33);
     return {
