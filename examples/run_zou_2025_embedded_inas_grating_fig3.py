@@ -1,4 +1,4 @@
-"""Reproduce the embedded-InAs-grating spectrum in Zou et al. (2025), Fig. 3.
+﻿"""Reproduce the embedded-InAs-grating spectrum in Zou et al. (2025), Fig. 3.
 
 Article: "Wide-angle strong nonreciprocal thermal radiation with the embedded
 InAs grating".
@@ -57,16 +57,16 @@ strip_exposed_height_um = strip_height_um - strip_embedding_depth_um
 
 sio2_refractive_index = 1.45
 inas_parameters = {
-    "magnetic_field_t": 1.0,
+    "B_T": 1.0,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_drude_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 theta_deg = 60.0
@@ -119,7 +119,7 @@ def build_simulation(rcwa: object) -> object:
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
     simulation.SetMaterialModel("Al", "Drude", al_drude_parameters)
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("SiO2")
@@ -240,7 +240,7 @@ def main() -> np.ndarray:
     print(
         f"Orders={orders}, workers={workers}, "
         f"theta=+/-{theta_deg:g} deg, B_solver="
-        f"{inas_parameters['magnetic_field_t']:g} T."
+        f"{inas_parameters['b']:g} T."
     )
     with asyrcwa.timed_step("solve forward/reverse spectrum"):
         spectrum = solve_fr(
@@ -261,3 +261,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

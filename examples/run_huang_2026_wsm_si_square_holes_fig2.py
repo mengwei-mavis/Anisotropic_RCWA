@@ -1,4 +1,4 @@
-"""Reproduce Huang et al., IJHMT 267 (2026) 128958, Fig. 2(c,d)."""
+﻿"""Reproduce Huang et al., IJHMT 267 (2026) 128958, Fig. 2(c,d)."""
 
 from __future__ import annotations
 
@@ -24,22 +24,22 @@ si_refractive_index = 3.48
 ge_refractive_index = 4.00
 
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
+    "B_T": 2.0e9,
     # The paper uses +z out of the stack; this backend stacks layers along +z.
     # Keeping +x fixed in the right-handed coordinate transform maps +y to -y.
-    "node_separation_direction": (0.0, -1.0, 0.0),
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "dir": (0.0, -1.0, 0.0),
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 5.0
@@ -223,3 +223,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

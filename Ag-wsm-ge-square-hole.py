@@ -1,4 +1,4 @@
-"""Evaluate a Ge square-hole/alpha-MoO3/WSM/Ag nonreciprocal spectrum."""
+﻿"""Evaluate a Ge square-hole/alpha-MoO3/WSM/Ag nonreciprocal spectrum."""
 
 from __future__ import annotations
 
@@ -31,31 +31,31 @@ plot_wavelength_limits_um = {
     "TM": (15.7, 18.3),
 }
 angles_deg = (+theta_deg, -theta_deg)
-orders = (7, 7)
+orders = (5, 5)
 workers = 14
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
-    "node_separation_direction": (0.0, 1.0, 0.0),
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "b_m_inv": 2.0e9,
+    "dir": (0.0, 1.0, 0.0),
+    "vf_m_s": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 moo3_parameters = {
-    "epsilon_inf": (4.0, 5.2, 2.4),
-    "omega_to_cm_inv": (818.0, 545.0, 962.0),
-    "omega_lo_cm_inv": (974.0, 851.0, 1010.0),
-    "damping_cm_inv": (4.0, 4.0, 2.0),
+    "eps_inf": (4.0, 5.2, 2.4),
+    "wt_cm_inv": (818.0, 545.0, 962.0),
+    "wl_cm_inv": (974.0, 851.0, 1010.0),
+    "gamma_cm_inv": (4.0, 4.0, 2.0),
     "twist_deg": 0.0,
 }
 
@@ -166,3 +166,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

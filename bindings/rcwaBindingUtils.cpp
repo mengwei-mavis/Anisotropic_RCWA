@@ -16,6 +16,8 @@ namespace py = pybind11;
 
 namespace rcwaPy {
 
+std::string lowercase(std::string text);
+
 namespace {
 
 using rcwa::Complex;
@@ -29,6 +31,7 @@ using rcwa::InSbLorentzDrudeModelParameters;
 using rcwa::PhononPolaritonModelParameters;
 using rcwa::WsmModelParameters;
 using rcwa::YigModelParameters;
+using rcwa::LorentzDrudeModelParameters;
 using rcwa::builtinMaterialModel;
 using rcwa::defaultBlackPhosphorusModelParameters;
 using rcwa::defaultCdteLorentzDrudeModelParameters;
@@ -49,6 +52,27 @@ using rcwa::isPhononPolaritonMaterialModel;
 using rcwa::isWsmMaterialModel;
 using rcwa::isYigMaterialModel;
 
+std::string resolveBuiltinModel(const std::string& materialName,
+                                const std::string& model) {
+    const std::string modelKey = lowercase(model);
+    const std::string nameKey = lowercase(materialName);
+    if (modelKey == "drude" && nameKey.find("inas") != std::string::npos) {
+        return "InAsMagneto";
+    }
+    if (modelKey == "lorentzdrude") {
+        if (nameKey.find("insb") != std::string::npos) {
+            return "InSbLorentzDrude";
+        }
+        if (nameKey.find("cdte") != std::string::npos) {
+            return "CdTeLorentzDrude";
+        }
+        // The generic model is retained for standalone tensor queries. CdTe
+        // is the historical default when no material name disambiguates it.
+        return "CdTeLorentzDrude";
+    }
+    return model;
+}
+
 template <typename T>
 T getOr(const py::dict& dict, const char* key, T defaultValue) {
     if (!dict.contains(key)) {
@@ -66,82 +90,46 @@ bool tensorsIdentical(const rcwa::Tensor3& a, const rcwa::Tensor3& b) {
     return true;
 }
 
-Real getRealAny(const py::dict& dict,
-                  std::initializer_list<const char*> keys,
-                  Real defaultValue) {
-    const char* selectedKey = nullptr;
-    Real selectedValue = defaultValue;
-    for (const char* key : keys) {
-        if (dict.contains(py::str(key))) {
-            if (selectedKey != nullptr) {
-                throw std::invalid_argument(
-                    std::string("conflicting aliases '") + selectedKey + "' and '" + key + "'");
-            }
-            selectedKey = key;
-            selectedValue = dict[py::str(key)].cast<Real>();
-            if (!std::isfinite(selectedValue)) {
-                throw std::invalid_argument(std::string(key) + " must be finite");
-            }
-        }
+Real getReal(const py::dict& dict, const char* key, Real defaultValue) {
+    if (!dict.contains(py::str(key))) {
+        return defaultValue;
     }
-    return selectedValue;
+    const Real value = dict[py::str(key)].cast<Real>();
+    if (!std::isfinite(value)) {
+        throw std::invalid_argument(std::string(key) + " must be finite");
+    }
+    return value;
 }
 
-Complex getComplexAny(const py::dict& dict,
-                      std::initializer_list<const char*> keys,
-                      Complex defaultValue) {
-    const char* selectedKey = nullptr;
-    Complex selectedValue = defaultValue;
-    for (const char* key : keys) {
-        if (dict.contains(py::str(key))) {
-            if (selectedKey != nullptr) {
-                throw std::invalid_argument(
-                    std::string("conflicting aliases '") + selectedKey + "' and '" + key + "'");
-            }
-            selectedKey = key;
-            selectedValue = dict[py::str(key)].cast<Complex>();
-            if (!std::isfinite(std::real(selectedValue)) ||
-                !std::isfinite(std::imag(selectedValue))) {
-                throw std::invalid_argument(std::string(key) + " must be finite");
-            }
-        }
+Complex getComplex(const py::dict& dict, const char* key, Complex defaultValue) {
+    if (!dict.contains(py::str(key))) {
+        return defaultValue;
     }
-    return selectedValue;
+    const Complex value = dict[py::str(key)].cast<Complex>();
+    if (!std::isfinite(std::real(value)) || !std::isfinite(std::imag(value))) {
+        throw std::invalid_argument(std::string(key) + " must be finite");
+    }
+    return value;
 }
 
-std::array<Real, 3> getRealTripleAny(
-    const py::dict& dict,
-    std::initializer_list<const char*> keys,
-    std::array<Real, 3> defaultValue) {
-    const char* selectedKey = nullptr;
-    std::array<Real, 3> selectedValue = defaultValue;
-    for (const char* key : keys) {
-        if (!dict.contains(py::str(key))) {
-            continue;
-        }
-        if (selectedKey != nullptr) {
-            throw std::invalid_argument(
-                std::string("conflicting aliases '") + selectedKey + "' and '" + key + "'");
-        }
-        selectedKey = key;
-        const py::sequence values =
-            py::reinterpret_borrow<py::sequence>(dict[py::str(key)]);
-        if (py::len(values) != 3) {
-            throw std::invalid_argument(
-                std::string(key) + " must contain exactly three x/y/z values");
-        }
-        selectedValue = {
-            values[0].cast<Real>(),
-            values[1].cast<Real>(),
-            values[2].cast<Real>(),
-        };
-        if (!std::all_of(
-                selectedValue.begin(), selectedValue.end(),
-                [](Real value) { return std::isfinite(value); })) {
-            throw std::invalid_argument(std::string(key) + " must contain finite values");
-        }
+std::array<Real, 3> getVec(const py::dict& dict,
+                           const char* key,
+                           std::array<Real, 3> defaultValue) {
+    if (!dict.contains(py::str(key))) {
+        return defaultValue;
     }
-    return selectedValue;
+    const py::sequence values = py::reinterpret_borrow<py::sequence>(dict[py::str(key)]);
+    if (py::len(values) != 3) {
+        throw std::invalid_argument(std::string(key) + " must contain three values");
+    }
+    const std::array<Real, 3> result{
+        values[0].cast<Real>(), values[1].cast<Real>(), values[2].cast<Real>()};
+    if (!std::all_of(result.begin(), result.end(), [](Real value) {
+            return std::isfinite(value);
+        })) {
+        throw std::invalid_argument(std::string(key) + " must contain finite values");
+    }
+    return result;
 }
 
 bool isCommonMaterialDefinitionKey(const std::string& key) {
@@ -171,469 +159,120 @@ void validateParameterKeys(const py::dict& dict,
     }
 }
 
-void requireAtMostOneParameter(const py::dict& dict,
-                               const char* quantity,
-                               std::initializer_list<const char*> keys) {
-    const char* selectedKey = nullptr;
-    for (const char* key : keys) {
-        if (!dict.contains(py::str(key))) {
-            continue;
-        }
-        if (selectedKey != nullptr) {
-            throw std::invalid_argument(
-                std::string(quantity) + " was specified more than once ('" +
-                selectedKey + "' and '" + key + "')");
-        }
-        selectedKey = key;
-    }
-}
-
 GrapheneModelParameters grapheneParametersFromDict(const std::string& model,
                                                       const py::dict& dict) {
-    if (dict.contains("parameter")) {
-        throw std::invalid_argument(
-            "Graphene parameters use 'fermi_energy_ev'; the old 'parameter' key is not accepted");
-    }
-    if (dict.contains("include_intraband") || dict.contains("intraband") ||
-        dict.contains("include_interband") || dict.contains("interband")) {
-        throw std::invalid_argument(
-            "GrapheneKubo is the only graphene material model; intraband/interband switches "
-            "are not accepted");
-    }
-    validateParameterKeys(
-        dict,
-        "GrapheneKubo",
-        {"fermi_energy_ev", "fermi_ev", "ef_ev", "chemical_potential_ev", "mu_c_ev",
-         "chemical_potential", "mu_c", "temperature_k", "temperature",
-         "relaxation_time_s", "tau_s", "tau", "relaxation_time_ps", "tau_ps",
-         "relaxation_time_fs", "tau_fs", "thickness_m", "graphene_thickness_m",
-         "thickness_nm", "graphene_thickness_nm", "thickness_um",
-         "graphene_thickness_um"});
-    requireAtMostOneParameter(
-        dict,
-        "Graphene relaxation time",
-        {"relaxation_time_s", "tau_s", "tau", "relaxation_time_ps", "tau_ps",
-         "relaxation_time_fs", "tau_fs"});
-    requireAtMostOneParameter(
-        dict,
-        "Graphene thickness",
-        {"thickness_m", "graphene_thickness_m", "thickness_nm",
-         "graphene_thickness_nm", "thickness_um", "graphene_thickness_um"});
+    validateParameterKeys(dict, "GrapheneKubo", {"ef_ev", "T_K", "tau_ps", "thickness_nm"});
     GrapheneModelParameters parameters = defaultGrapheneModelParameters(model);
-    parameters.fermiEnergyEv = getRealAny(
-        dict,
-        {"fermi_energy_ev", "fermi_ev", "ef_ev", "chemical_potential_ev", "mu_c_ev",
-         "chemical_potential", "mu_c"},
-        parameters.fermiEnergyEv);
-    parameters.temperatureK = getRealAny(
-        dict,
-        {"temperature_k", "temperature"},
-        parameters.temperatureK);
-
-    parameters.relaxationTimeS = getRealAny(
-        dict,
-        {"relaxation_time_s", "tau_s", "tau"},
-        parameters.relaxationTimeS);
-    const Real relaxationTimePs = getRealAny(
-        dict,
-        {"relaxation_time_ps", "tau_ps"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(relaxationTimePs)) {
-        parameters.relaxationTimeS = relaxationTimePs * Real{1e-12};
-    }
-    const Real relaxationTimeFs = getRealAny(
-        dict,
-        {"relaxation_time_fs", "tau_fs"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(relaxationTimeFs)) {
-        parameters.relaxationTimeS = relaxationTimeFs * Real{1e-15};
-    }
-
-    parameters.thicknessM = getRealAny(
-        dict,
-        {"thickness_m", "graphene_thickness_m"},
-        parameters.thicknessM);
-    const Real thicknessNm = getRealAny(
-        dict,
-        {"thickness_nm", "graphene_thickness_nm"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(thicknessNm)) {
-        parameters.thicknessM = thicknessNm * Real{1e-9};
-    }
-    const Real thicknessUm = getRealAny(
-        dict,
-        {"thickness_um", "graphene_thickness_um"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(thicknessUm)) {
-        parameters.thicknessM = thicknessUm * Real{1e-6};
-    }
-
+    parameters.fermiEnergyEv = getReal(dict, "ef_ev", parameters.fermiEnergyEv);
+    parameters.temperatureK = getReal(dict, "T_K", parameters.temperatureK);
+    parameters.relaxationTimeS = getReal(dict, "tau_ps", parameters.relaxationTimeS * Real{1e12}) * Real{1e-12};
+    parameters.thicknessM = getReal(dict, "thickness_nm", parameters.thicknessM * Real{1e9}) * Real{1e-9};
     return parameters;
 }
 
 DrudeModelParameters drudeParametersFromDict(const std::string& model,
                                                 const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "Drude",
-        {"eps_inf", "epsilon_inf", "eps_infinity", "plasma_frequency_rad_s",
-         "omega_p_rad_s", "wp_rad_s", "wp", "damping_rate_rad_s", "gamma_rad_s",
-         "gamma", "relaxation_rate_rad_s"});
+    validateParameterKeys(dict, "Drude", {"eps_inf", "wp_rad_s", "gamma_rad_s"});
     DrudeModelParameters parameters = defaultDrudeModelParameters(model);
-    parameters.epsInf = getRealAny(
-        dict,
-        {"eps_inf", "epsilon_inf", "eps_infinity"},
-        parameters.epsInf);
-    parameters.plasmaFrequencyRadS = getRealAny(
-        dict,
-        {"plasma_frequency_rad_s", "omega_p_rad_s", "wp_rad_s", "wp"},
-        parameters.plasmaFrequencyRadS);
-    parameters.dampingRateRadS = getRealAny(
-        dict,
-        {"damping_rate_rad_s", "gamma_rad_s", "gamma", "relaxation_rate_rad_s"},
-        parameters.dampingRateRadS);
+    parameters.epsInf = getReal(dict, "eps_inf", parameters.epsInf);
+    parameters.plasmaFrequencyRadS = getReal(dict, "wp_rad_s", parameters.plasmaFrequencyRadS);
+    parameters.dampingRateRadS = getReal(dict, "gamma_rad_s", parameters.dampingRateRadS);
     return parameters;
 }
 
 PhononPolaritonModelParameters phononPolaritonParametersFromDict(
     const std::string& model,
     const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "PhononPolariton",
-        {"epsilon_inf", "eps_inf", "omega_to_cm_inv", "transverse_wavenumber_cm_inv",
-         "omega_lo_cm_inv", "longitudinal_wavenumber_cm_inv", "damping_cm_inv",
-         "gamma_cm_inv", "twist_deg", "rotation_deg"});
+    validateParameterKeys(dict, "PhononPolariton", {"eps_inf", "wt_cm_inv", "wl_cm_inv", "gamma_cm_inv", "twist_deg"});
     PhononPolaritonModelParameters parameters =
         defaultPhononPolaritonModelParameters(model);
-    parameters.epsilonInf = getRealTripleAny(
-        dict,
-        {"epsilon_inf", "eps_inf"},
-        parameters.epsilonInf);
-    parameters.transverseWavenumberCmInv = getRealTripleAny(
-        dict,
-        {"omega_to_cm_inv", "transverse_wavenumber_cm_inv"},
-        parameters.transverseWavenumberCmInv);
-    parameters.longitudinalWavenumberCmInv = getRealTripleAny(
-        dict,
-        {"omega_lo_cm_inv", "longitudinal_wavenumber_cm_inv"},
-        parameters.longitudinalWavenumberCmInv);
-    parameters.dampingWavenumberCmInv = getRealTripleAny(
-        dict,
-        {"damping_cm_inv", "gamma_cm_inv"},
-        parameters.dampingWavenumberCmInv);
-    parameters.twistDeg = getRealAny(
-        dict,
-        {"twist_deg", "rotation_deg"},
-        parameters.twistDeg);
+    parameters.epsilonInf = getVec(dict, "eps_inf", parameters.epsilonInf);
+    parameters.transverseWavenumberCmInv = getVec(dict, "wt_cm_inv", parameters.transverseWavenumberCmInv);
+    parameters.longitudinalWavenumberCmInv = getVec(dict, "wl_cm_inv", parameters.longitudinalWavenumberCmInv);
+    parameters.dampingWavenumberCmInv = getVec(dict, "gamma_cm_inv", parameters.dampingWavenumberCmInv);
+    parameters.twistDeg = getReal(dict, "twist_deg", parameters.twistDeg);
     return parameters;
 }
 
 YigModelParameters yigParametersFromDict(const std::string& model,
                                          const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "YIG",
-        {"diagonal_epsilon", "epsilon_diagonal", "epsilon", "eps",
-         "offdiagonal_gyration", "off_diagonal_gyration", "offdiagonal_b",
-         "off_diagonal_b", "gyration", "b", "magnetization_direction",
-         "magnetic_field_direction", "bias_direction"});
+    validateParameterKeys(dict, "YIG", {"eps_inf", "g", "dir"});
     YigModelParameters parameters = defaultYigModelParameters(model);
-    parameters.diagonalEpsilon = getComplexAny(
-        dict,
-        {"diagonal_epsilon", "epsilon_diagonal", "epsilon", "eps"},
-        parameters.diagonalEpsilon);
-    parameters.offDiagonalGyration = getComplexAny(
-        dict,
-        {"offdiagonal_gyration", "off_diagonal_gyration", "offdiagonal_b",
-         "off_diagonal_b", "gyration", "b"},
-        parameters.offDiagonalGyration);
-    parameters.magnetizationDirection = getRealTripleAny(
-        dict,
-        {"magnetization_direction", "magnetic_field_direction", "bias_direction"},
-        parameters.magnetizationDirection);
+    parameters.diagonalEpsilon = getComplex(dict, "eps_inf", parameters.diagonalEpsilon);
+    parameters.offDiagonalGyration = getComplex(dict, "g", parameters.offDiagonalGyration);
+    parameters.magnetizationDirection = getVec(dict, "dir", parameters.magnetizationDirection);
     return parameters;
 }
 
 WsmModelParameters wsmParametersFromDict(const std::string& model,
                                             const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "WSM",
-        {"node_separation_m_inv", "b_m_inv", "b", "node_separation_direction",
-         "b_direction", "node_direction", "fermi_velocity_m_s", "v_f_m_s", "vf_m_s",
-         "v_f", "cutoff_xi", "xi_c", "xi", "background_epsilon", "eps_b",
-         "epsilon_b", "temperature_k", "temperature", "degeneracy", "g",
-         "relaxation_time_s", "tau_s", "tau", "relaxation_time_fs", "tau_fs",
-         "fermi_energy_ev", "fermi_ev", "ef_ev"});
-    requireAtMostOneParameter(
-        dict,
-        "WSM relaxation time",
-        {"relaxation_time_s", "tau_s", "tau", "relaxation_time_fs", "tau_fs"});
+    validateParameterKeys(dict, "WSM", {"b_m_inv", "dir", "vf_m_s", "xi", "eps_b", "T_K", "g", "tau_fs", "ef_ev"});
     WsmModelParameters parameters = defaultWsmModelParameters(model);
-    parameters.nodeSeparationMInv = getRealAny(
-        dict,
-        {"node_separation_m_inv", "b_m_inv", "b"},
-        parameters.nodeSeparationMInv);
-    parameters.nodeSeparationDirection = getRealTripleAny(
-        dict,
-        {"node_separation_direction", "b_direction", "node_direction"},
-        parameters.nodeSeparationDirection);
-    parameters.fermiVelocityMS = getRealAny(
-        dict,
-        {"fermi_velocity_m_s", "v_f_m_s", "vf_m_s", "v_f"},
-        parameters.fermiVelocityMS);
-    parameters.cutoffXi = getRealAny(
-        dict,
-        {"cutoff_xi", "xi_c", "xi"},
-        parameters.cutoffXi);
-    parameters.backgroundEpsilon = getRealAny(
-        dict,
-        {"background_epsilon", "eps_b", "epsilon_b"},
-        parameters.backgroundEpsilon);
-    parameters.temperatureK = getRealAny(
-        dict,
-        {"temperature_k", "temperature"},
-        parameters.temperatureK);
-    parameters.degeneracy = getRealAny(
-        dict,
-        {"degeneracy", "g"},
-        parameters.degeneracy);
-    parameters.relaxationTimeS = getRealAny(
-        dict,
-        {"relaxation_time_s", "tau_s", "tau"},
-        parameters.relaxationTimeS);
-    const Real relaxationTimeFs = getRealAny(
-        dict,
-        {"relaxation_time_fs", "tau_fs"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(relaxationTimeFs)) {
-        parameters.relaxationTimeS = relaxationTimeFs * Real{1e-15};
-    }
-    parameters.fermiEnergyEv = getRealAny(
-        dict,
-        {"fermi_energy_ev", "fermi_ev", "ef_ev"},
-        parameters.fermiEnergyEv);
+    parameters.nodeSeparationMInv = getReal(dict, "b_m_inv", parameters.nodeSeparationMInv);
+    parameters.nodeSeparationDirection = getVec(dict, "dir", parameters.nodeSeparationDirection);
+    parameters.fermiVelocityMS = getReal(dict, "vf_m_s", parameters.fermiVelocityMS);
+    parameters.cutoffXi = getReal(dict, "xi", parameters.cutoffXi);
+    parameters.backgroundEpsilon = getReal(dict, "eps_b", parameters.backgroundEpsilon);
+    parameters.temperatureK = getReal(dict, "T_K", parameters.temperatureK);
+    parameters.degeneracy = getReal(dict, "g", parameters.degeneracy);
+    parameters.relaxationTimeS = getReal(dict, "tau_fs", parameters.relaxationTimeS * Real{1e15}) * Real{1e-15};
+    parameters.fermiEnergyEv = getReal(dict, "ef_ev", parameters.fermiEnergyEv);
     return parameters;
 }
 
 BlackPhosphorusModelParameters blackPhosphorusParametersFromDict(
     const std::string& model,
     const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "BlackPhosphorusDrude",
-        {"carrier_density_cm2", "density_cm2", "n_cm2", "N_cm2", "N",
-         "carrier_density_m2", "density_m2", "n_m2", "scattering_rate_ev", "eta_ev",
-         "damping_ev", "scattering_rate_mev", "eta_mev", "damping_mev", "thickness_m",
-         "bp_thickness_m", "thickness_nm", "bp_thickness_nm", "thickness_um",
-         "bp_thickness_um", "bandgap_ev", "delta_ev", "Delta_ev", "lattice_constant_m",
-         "a_m", "lattice_constant_nm", "a_nm", "twistDeg", "twist_deg",
-         "rotation_deg"});
-    requireAtMostOneParameter(
-        dict,
-        "Black-phosphorus carrier density",
-        {"carrier_density_cm2", "density_cm2", "n_cm2", "N_cm2", "N",
-         "carrier_density_m2", "density_m2", "n_m2"});
-    requireAtMostOneParameter(
-        dict,
-        "Black-phosphorus scattering rate",
-        {"scattering_rate_ev", "eta_ev", "damping_ev", "scattering_rate_mev", "eta_mev",
-         "damping_mev"});
-    requireAtMostOneParameter(
-        dict,
-        "Black-phosphorus thickness",
-        {"thickness_m", "bp_thickness_m", "thickness_nm", "bp_thickness_nm",
-         "thickness_um", "bp_thickness_um"});
-    requireAtMostOneParameter(
-        dict,
-        "Black-phosphorus lattice constant",
-        {"lattice_constant_m", "a_m", "lattice_constant_nm", "a_nm"});
+    validateParameterKeys(dict, "BlackPhosphorusDrude", {"n_cm2", "eta_ev", "thickness_nm", "gap_ev", "a_nm", "twist_deg"});
     BlackPhosphorusModelParameters parameters =
         defaultBlackPhosphorusModelParameters(model);
-    parameters.carrierDensityCm2 = getRealAny(
-        dict,
-        {"carrier_density_cm2", "density_cm2", "n_cm2", "N_cm2", "N"},
-        parameters.carrierDensityCm2);
-    const Real carrierDensityM2 = getRealAny(
-        dict,
-        {"carrier_density_m2", "density_m2", "n_m2"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(carrierDensityM2)) {
-        parameters.carrierDensityCm2 = carrierDensityM2 / Real{1.0e4};
-    }
-
-    parameters.scatteringRateEv = getRealAny(
-        dict,
-        {"scattering_rate_ev", "eta_ev", "damping_ev"},
-        parameters.scatteringRateEv);
-    const Real scatteringRateMev = getRealAny(
-        dict,
-        {"scattering_rate_mev", "eta_mev", "damping_mev"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(scatteringRateMev)) {
-        parameters.scatteringRateEv = scatteringRateMev * Real{1.0e-3};
-    }
-
-    parameters.thicknessM = getRealAny(
-        dict,
-        {"thickness_m", "bp_thickness_m"},
-        parameters.thicknessM);
-    const Real thicknessNm = getRealAny(
-        dict,
-        {"thickness_nm", "bp_thickness_nm"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(thicknessNm)) {
-        parameters.thicknessM = thicknessNm * Real{1e-9};
-    }
-    const Real thicknessUm = getRealAny(
-        dict,
-        {"thickness_um", "bp_thickness_um"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(thicknessUm)) {
-        parameters.thicknessM = thicknessUm * Real{1e-6};
-    }
-
-    parameters.bandgapEv = getRealAny(
-        dict,
-        {"bandgap_ev", "delta_ev", "Delta_ev"},
-        parameters.bandgapEv);
-    parameters.latticeConstantM = getRealAny(
-        dict,
-        {"lattice_constant_m", "a_m"},
-        parameters.latticeConstantM);
-    const Real latticeConstantNm = getRealAny(
-        dict,
-        {"lattice_constant_nm", "a_nm"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(latticeConstantNm)) {
-        parameters.latticeConstantM = latticeConstantNm * Real{1e-9};
-    }
-    parameters.twistDeg = getRealAny(
-        dict,
-        {"twistDeg", "twist_deg", "rotation_deg"},
-        parameters.twistDeg);
+    parameters.carrierDensityCm2 = getReal(dict, "n_cm2", parameters.carrierDensityCm2);
+    parameters.scatteringRateEv = getReal(dict, "eta_ev", parameters.scatteringRateEv);
+    parameters.thicknessM = getReal(dict, "thickness_nm", parameters.thicknessM * Real{1e9}) * Real{1e-9};
+    parameters.bandgapEv = getReal(dict, "gap_ev", parameters.bandgapEv);
+    parameters.latticeConstantM = getReal(dict, "a_nm", parameters.latticeConstantM * Real{1e9}) * Real{1e-9};
+    parameters.twistDeg = getReal(dict, "twist_deg", parameters.twistDeg);
     return parameters;
 }
 
 template <typename Parameters>
 Parameters carrierMagnetoParametersFromDict(
     Parameters parameters,
-    const py::dict& dict,
-    bool acceptCollisionFrequency) {
-    parameters.magneticFieldT = getRealAny(
-        dict,
-        {"magnetic_field_t", "b_t", "B_t", "B"},
-        parameters.magneticFieldT);
-    parameters.epsInf = getRealAny(
-        dict,
-        {"eps_inf", "epsilon_inf", "eps_infinity"},
-        parameters.epsInf);
-    parameters.carrierDensityCm3 = getRealAny(
-        dict,
-        {"carrier_density_cm3", "density_cm3", "n_cm3"},
-        parameters.carrierDensityCm3);
-    const Real densityM3 = getRealAny(
-        dict,
-        {"carrier_density_m3", "density_m3", "n_m3"},
-        std::numeric_limits<Real>::quiet_NaN());
-    if (std::isfinite(densityM3)) {
-        parameters.carrierDensityCm3 = densityM3 / Real{1.0e6};
-    }
-    parameters.effectiveMassRatio = getRealAny(
-        dict,
-        {"effective_mass_ratio", "m_eff_over_me", "mstar"},
-        parameters.effectiveMassRatio);
-    parameters.dampingRateRadS = acceptCollisionFrequency
-        ? getRealAny(
-            dict,
-            {"damping_rate_rad_s", "collision_frequency_rad_s", "gamma_rad_s",
-             "gamma", "relaxation_rate_rad_s"},
-            parameters.dampingRateRadS)
-        : getRealAny(
-            dict,
-            {"damping_rate_rad_s", "gamma_rad_s", "gamma", "relaxation_rate_rad_s"},
-            parameters.dampingRateRadS);
+    const py::dict& dict) {
+    parameters.magneticFieldT = getReal(dict, "B_T", parameters.magneticFieldT);
+    parameters.epsInf = getReal(dict, "eps_inf", parameters.epsInf);
+    parameters.carrierDensityCm3 = getReal(dict, "n_cm3", parameters.carrierDensityCm3);
+    parameters.effectiveMassRatio = getReal(dict, "m_eff", parameters.effectiveMassRatio);
+    parameters.dampingRateRadS = getReal(dict, "gamma_rad_s", parameters.dampingRateRadS);
     return parameters;
 }
 
 InAsMagnetoModelParameters inasMagnetoParametersFromDict(
     const std::string& model,
     const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "InAsMagneto",
-        {"magnetic_field_t", "b_t", "B_t", "B", "eps_inf", "epsilon_inf",
-         "eps_infinity", "carrier_density_cm3", "density_cm3", "n_cm3",
-         "carrier_density_m3", "density_m3", "n_m3", "effective_mass_ratio",
-         "m_eff_over_me", "mstar", "damping_rate_rad_s", "gamma_rad_s", "gamma",
-         "relaxation_rate_rad_s"});
-    requireAtMostOneParameter(
-        dict,
-        "InAs carrier density",
-        {"carrier_density_cm3", "density_cm3", "n_cm3", "carrier_density_m3",
-         "density_m3", "n_m3"});
-    return carrierMagnetoParametersFromDict(
-        defaultInasMagnetoModelParameters(model),
-        dict,
-        false);
+    validateParameterKeys(dict, "InAsMagneto", {"B_T", "eps_inf", "n_cm3", "m_eff", "gamma_rad_s"});
+    return carrierMagnetoParametersFromDict(defaultInasMagnetoModelParameters(model), dict);
 }
 
 template <typename Parameters>
 Parameters lorentzDrudeParametersFromDict(Parameters parameters, const py::dict& dict) {
-    parameters = carrierMagnetoParametersFromDict(
-        std::move(parameters),
-        dict,
-        true);
-    parameters.transverseResonanceRadS = getRealAny(
-        dict,
-        {"transverse_resonance_rad_s", "omega_t_rad_s", "omega_t"},
-        parameters.transverseResonanceRadS);
+    parameters = carrierMagnetoParametersFromDict(std::move(parameters), dict);
+    parameters.transverseResonanceRadS = getReal(dict, "wt_rad_s", parameters.transverseResonanceRadS);
     return parameters;
 }
 
 CdTeLorentzDrudeModelParameters cdteLorentzDrudeParametersFromDict(
     const std::string& model,
     const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "CdTeLorentzDrude",
-        {"magnetic_field_t", "b_t", "B_t", "B", "eps_inf", "epsilon_inf",
-         "eps_infinity", "carrier_density_cm3", "density_cm3", "n_cm3",
-         "carrier_density_m3", "density_m3", "n_m3", "effective_mass_ratio",
-         "m_eff_over_me", "mstar", "damping_rate_rad_s", "collision_frequency_rad_s",
-         "gamma_rad_s", "gamma", "relaxation_rate_rad_s", "transverse_resonance_rad_s",
-         "omega_t_rad_s", "omega_t"});
-    requireAtMostOneParameter(
-        dict,
-        "CdTe carrier density",
-        {"carrier_density_cm3", "density_cm3", "n_cm3", "carrier_density_m3",
-         "density_m3", "n_m3"});
-    return lorentzDrudeParametersFromDict(
-        defaultCdteLorentzDrudeModelParameters(model),
-        dict);
+    validateParameterKeys(dict, "CdTeLorentzDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "wt_rad_s", "gamma_rad_s"});
+    return lorentzDrudeParametersFromDict(defaultCdteLorentzDrudeModelParameters(model), dict);
 }
 
 InSbLorentzDrudeModelParameters insbLorentzDrudeParametersFromDict(
     const std::string& model,
     const py::dict& dict) {
-    validateParameterKeys(
-        dict,
-        "InSbLorentzDrude",
-        {"magnetic_field_t", "b_t", "B_t", "B", "eps_inf", "epsilon_inf",
-         "eps_infinity", "carrier_density_cm3", "density_cm3", "n_cm3",
-         "carrier_density_m3", "density_m3", "n_m3", "effective_mass_ratio",
-         "m_eff_over_me", "mstar", "damping_rate_rad_s", "collision_frequency_rad_s",
-         "gamma_rad_s", "gamma", "relaxation_rate_rad_s", "transverse_resonance_rad_s",
-         "omega_t_rad_s", "omega_t"});
-    requireAtMostOneParameter(
-        dict,
-        "InSb carrier density",
-        {"carrier_density_cm3", "density_cm3", "n_cm3", "carrier_density_m3",
-         "density_m3", "n_m3"});
-    return lorentzDrudeParametersFromDict(
-        defaultInsbLorentzDrudeModelParameters(model),
-        dict);
+    validateParameterKeys(dict, "InSbLorentzDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "wt_rad_s", "gamma_rad_s"});
+    return lorentzDrudeParametersFromDict(defaultInsbLorentzDrudeModelParameters(model), dict);
 }
 
 rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
@@ -674,7 +313,7 @@ rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
     rcwa::MaterialExtrapolation extrapolationMode;
     if (extrapolation == "error") {
         extrapolationMode = rcwa::MaterialExtrapolation::Error;
-    } else if (extrapolation == "clamp" || extrapolation == "hold") {
+    } else if (extrapolation == "clamp") {
         extrapolationMode = rcwa::MaterialExtrapolation::Clamp;
     } else {
         throw std::invalid_argument(
@@ -750,8 +389,7 @@ rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
         if (kind == "index") {
             return rcwa::Material::fromIndex(name, dict[py::str("n")].cast<Complex>());
         }
-        if (kind == "tabulated_index" || kind == "tabulated-index" ||
-            kind == "tabulated") {
+        if (kind == "tabulated_index") {
             return tabulatedIndexMaterialFromDict(name, dict);
         }
         if (kind == "tensor") {
@@ -761,18 +399,12 @@ rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
                 : rcwa::Tensor3::isotropic({1.0, 0.0});
             return rcwa::Material::anisotropic(name, eps, mu);
         }
-        if (kind == "builtin" || kind == "built-in" || kind == "model") {
+        if (kind == "builtin") {
             const std::string model = getOr(dict, "model", std::string{});
+            const std::string resolvedModel = resolveBuiltinModel(name, model);
             if (dict.contains("parameters")) {
-                return builtinMaterialModelFromObject(name, model, dict[py::str("parameters")]);
-            }
-            if (dict.contains("params")) {
-                return builtinMaterialModelFromObject(name, model, dict[py::str("params")]);
-            }
-            if (dict.contains("parameter")) {
-                throw std::invalid_argument(
-                    "built-in material dictionaries use 'parameters', not the old scalar "
-                    "'parameter' key");
+                return builtinMaterialModelFromObject(
+                    name, resolvedModel, dict[py::str("parameters")]);
             }
             if (isGrapheneMaterialModel(model) || isDrudeMaterialModel(model) ||
                 isPhononPolaritonMaterialModel(model) ||
@@ -780,10 +412,19 @@ rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
                 isWsmMaterialModel(model) || isBlackPhosphorusMaterialModel(model) ||
                 isInasMagnetoMaterialModel(model) ||
                 isCdteLorentzDrudeMaterialModel(model) ||
-                isInsbLorentzDrudeMaterialModel(model)) {
+                isInsbLorentzDrudeMaterialModel(model) ||
+                isGrapheneMaterialModel(resolvedModel) ||
+                isDrudeMaterialModel(resolvedModel) ||
+                isPhononPolaritonMaterialModel(resolvedModel) ||
+                isYigMaterialModel(resolvedModel) ||
+                isWsmMaterialModel(resolvedModel) ||
+                isBlackPhosphorusMaterialModel(resolvedModel) ||
+                isInasMagnetoMaterialModel(resolvedModel) ||
+                isCdteLorentzDrudeMaterialModel(resolvedModel) ||
+                isInsbLorentzDrudeMaterialModel(resolvedModel)) {
                 return builtinMaterialModelFromObject(name, model, dict);
             }
-            return builtinMaterialModel(name, model);
+            return builtinMaterialModel(name, resolvedModel);
         }
         throw std::invalid_argument(
             "material kind must be vacuum, constant, index, tabulated_index, "
@@ -799,52 +440,63 @@ rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
 rcwa::Material builtinMaterialModelFromObject(const std::string& name,
                                                   const std::string& model,
                                                   py::handle parameters) {
+    const std::string resolvedModel = resolveBuiltinModel(name, model);
     if (parameters.is_none()) {
-        return builtinMaterialModel(name, model);
+        return builtinMaterialModel(name, resolvedModel);
     }
     if (py::isinstance<py::dict>(parameters)) {
         const py::dict dict = py::reinterpret_borrow<py::dict>(parameters);
-        if (isGrapheneMaterialModel(model)) {
-            return builtinMaterialModel(name, model, grapheneParametersFromDict(model, dict));
+        if (isGrapheneMaterialModel(resolvedModel)) {
+            return builtinMaterialModel(
+                name, resolvedModel, grapheneParametersFromDict(resolvedModel, dict));
         }
-        if (isDrudeMaterialModel(model)) {
-            return builtinMaterialModel(name, model, drudeParametersFromDict(model, dict));
+        if (isDrudeMaterialModel(resolvedModel)) {
+            if (isInasMagnetoMaterialModel(resolvedModel)) {
+                return builtinMaterialModel(
+                    name,
+                    resolvedModel,
+                    inasMagnetoParametersFromDict(resolvedModel, dict));
+            }
+            return builtinMaterialModel(
+                name, resolvedModel, drudeParametersFromDict(resolvedModel, dict));
         }
-        if (isPhononPolaritonMaterialModel(model)) {
+        if (isInasMagnetoMaterialModel(resolvedModel)) {
             return builtinMaterialModel(
                 name,
-                model,
-                phononPolaritonParametersFromDict(model, dict));
+                resolvedModel,
+                inasMagnetoParametersFromDict(resolvedModel, dict));
         }
-        if (isYigMaterialModel(model)) {
-            return builtinMaterialModel(name, model, yigParametersFromDict(model, dict));
-        }
-        if (isWsmMaterialModel(model)) {
-            return builtinMaterialModel(name, model, wsmParametersFromDict(model, dict));
-        }
-        if (isBlackPhosphorusMaterialModel(model)) {
+        if (isPhononPolaritonMaterialModel(resolvedModel)) {
             return builtinMaterialModel(
                 name,
-                model,
-                blackPhosphorusParametersFromDict(model, dict));
+                resolvedModel,
+                phononPolaritonParametersFromDict(resolvedModel, dict));
         }
-        if (isInasMagnetoMaterialModel(model)) {
+        if (isYigMaterialModel(resolvedModel)) {
+            return builtinMaterialModel(
+                name, resolvedModel, yigParametersFromDict(resolvedModel, dict));
+        }
+        if (isWsmMaterialModel(resolvedModel)) {
+            return builtinMaterialModel(
+                name, resolvedModel, wsmParametersFromDict(resolvedModel, dict));
+        }
+        if (isBlackPhosphorusMaterialModel(resolvedModel)) {
             return builtinMaterialModel(
                 name,
-                model,
-                inasMagnetoParametersFromDict(model, dict));
+                resolvedModel,
+                blackPhosphorusParametersFromDict(resolvedModel, dict));
         }
-        if (isCdteLorentzDrudeMaterialModel(model)) {
+        if (isCdteLorentzDrudeMaterialModel(resolvedModel)) {
             return builtinMaterialModel(
                 name,
-                model,
-                cdteLorentzDrudeParametersFromDict(model, dict));
+                resolvedModel,
+                cdteLorentzDrudeParametersFromDict(resolvedModel, dict));
         }
-        if (isInsbLorentzDrudeMaterialModel(model)) {
+        if (isInsbLorentzDrudeMaterialModel(resolvedModel)) {
             return builtinMaterialModel(
                 name,
-                model,
-                insbLorentzDrudeParametersFromDict(model, dict));
+                resolvedModel,
+                insbLorentzDrudeParametersFromDict(resolvedModel, dict));
         }
         throw std::invalid_argument(
             "this built-in material model does not accept parameter dictionaries");
@@ -861,21 +513,19 @@ bool materialsIdenticalAtReferenceWavelength(const rcwa::Material& a,
 
 rcwa::Polarization parsePolarization(std::string_view text) {
     const std::string value = lowercase(std::string{text});
-    if (value == "te" || value == "s") {
+    if (value == "te") {
         return rcwa::Polarization::TE;
     }
-    if (value == "tm" || value == "p") {
+    if (value == "tm") {
         return rcwa::Polarization::TM;
     }
-    if (value == "both" || value == "linear45") {
+    if (value == "both") {
         return rcwa::Polarization::Both;
     }
-    if (value == "lcp" || value == "lhcp" || value == "left" ||
-        value == "leftcircular" || value == "left-circular") {
+    if (value == "lcp") {
         return rcwa::Polarization::LCP;
     }
-    if (value == "rcp" || value == "rhcp" || value == "right" ||
-        value == "rightcircular" || value == "right-circular") {
+    if (value == "rcp") {
         return rcwa::Polarization::RCP;
     }
     throw std::invalid_argument("polarization must be TE, TM, Both, LCP, or RCP");
@@ -911,9 +561,10 @@ rcwa::FieldComponent parseFieldComponent(std::string_view text) {
 }
 
 rcwa::FieldPlane parseFieldPlane(std::string_view text) {
-    if (text == "xy" || text == "XY") return rcwa::FieldPlane::XY;
-    if (text == "xz" || text == "XZ") return rcwa::FieldPlane::XZ;
-    if (text == "yz" || text == "YZ") return rcwa::FieldPlane::YZ;
+    const std::string value = lowercase(std::string{text});
+    if (value == "xy") return rcwa::FieldPlane::XY;
+    if (value == "xz") return rcwa::FieldPlane::XZ;
+    if (value == "yz") return rcwa::FieldPlane::YZ;
     throw std::invalid_argument("field plane must be xy, xz, or yz");
 }
 

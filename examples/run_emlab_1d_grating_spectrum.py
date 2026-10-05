@@ -1,4 +1,4 @@
-"""Compute the spectrum of the EMLab one-dimensional dielectric grating.
+﻿"""Compute the spectrum of the EMLab one-dimensional dielectric grating.
 
 This is the scattering-matrix example with a 0.7-um period, a 0.46-um
 thickness, and a 30-percent silicon ridge fill factor.  The analytic lamellar
@@ -157,3 +157,4 @@ def main() -> dict[str, np.ndarray | float]:
 
 if __name__ == "__main__":
     main()
+

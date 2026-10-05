@@ -1,4 +1,4 @@
-"""Reproduce Fang et al., ICHMT 159 (2024) 108147, Fig. 2(c,d).
+﻿"""Reproduce Fang et al., ICHMT 159 (2024) 108147, Fig. 2(c,d).
 
 The silicon square rings use analytic nested-rectangle Fourier coefficients.
 The local RCWA backend computes the TE absorptivity, emissivity, and
@@ -34,9 +34,9 @@ silicon_refractive_index = 3.48
 # matching Eq. (1).
 saturation_magnetization_oe = 100.0
 ceyig_parameters = {
-    "diagonal_epsilon": 4.0,
-    "offdiagonal_gyration": 0.10,
-    "magnetization_direction": (0.0, 1.0, 0.0),
+    "eps": 4.0,
+    "g": 0.10,
+    "dir": (0.0, 1.0, 0.0),
 }
 
 # The article refers to Zhao and Zhang, JQSRT 135 (2014), for Ag without
@@ -44,8 +44,8 @@ ceyig_parameters = {
 # Drude approximation and is therefore a modeling assumption, not a paper fit.
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 4.0
@@ -104,7 +104,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("CeYIG", "YIG", ceyig_parameters)
+    sim.SetMaterialModel("YIG", "YIG", ceyig_parameters)
     sim.SetMaterialModel("Ag", "Drude", ag_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Si")
@@ -314,3 +314,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

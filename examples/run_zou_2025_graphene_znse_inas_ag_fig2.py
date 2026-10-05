@@ -1,4 +1,4 @@
-"""Reproduce Zou et al., Diamond Relat. Mater. 152 (2025) 112004, Fig. 2.
+﻿"""Reproduce Zou et al., Diamond Relat. Mater. 152 (2025) 112004, Fig. 2.
 
 Article: "Strong nonreciprocal thermal graphene-based emitter under a 0.8 T
 magnetic field for TE polarization".
@@ -36,7 +36,7 @@ ag_height_um = 0.20
 znse_epsilon = 5.73
 
 graphene_parameters = {
-    "fermi_energy_ev": 0.10,
+    "ef_ev": 0.10,
     "tau_ps": 0.5,
     "thickness_nm": 0.34,
 }
@@ -46,17 +46,17 @@ graphene_parameters = {
 # InAs parameters used by neighboring InAs nonreciprocal examples. The negative
 # signed field reproduces the paper ordering alpha(+55 deg) before e(+55 deg).
 inas_parameters = {
-    "magnetic_field_t": -0.80,
+    "B_T": -0.80,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 55.0
@@ -104,7 +104,7 @@ def build_simulation(rcwa: object) -> object:
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterial("ZnSe", znse_epsilon + 0.0j)
     simulation.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    simulation.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
     simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
 
     simulation.SetSuperstrate("Air")
@@ -240,7 +240,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
     axis.set_title(
         r"ZnSe grating / graphene / InAs / Ag, TE, "
         rf"$\theta={theta_deg:g}^\circ$, $\beta={phi_deg:g}^\circ$, "
-        rf"$B={abs(inas_parameters['magnetic_field_t']):g}$ T"
+        rf"$B={abs(inas_parameters['b']):g}$ T"
     )
     axis.grid(True, color="#dddddd", linewidth=0.7, alpha=0.75)
     axis.legend(frameon=False, loc="upper right")
@@ -256,7 +256,7 @@ def main() -> np.ndarray:
     print(
         f"Orders={orders}, workers={workers}, theta=+/-{theta_deg:g} deg, "
         f"phi={phi_deg:g} deg, B_solver="
-        f"{inas_parameters['magnetic_field_t']:g} T."
+        f"{inas_parameters['b']:g} T."
     )
     with asyrcwa.timed_step("solve Zou et al. Fig. 2 spectrum"):
         spectrum = solve_spectrum()
@@ -270,3 +270,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

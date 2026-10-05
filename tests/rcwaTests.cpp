@@ -493,7 +493,7 @@ TEST_CASE("built-in material models are available from the core library") {
     REQUIRE(std::abs(air.epsilon(1.0) - Complex{1.0, 0.0}) ==
             Catch::Approx(0.0).margin(1e-12));
 
-    const Material silicon = builtinMaterialModel("Si", "silicon");
+    const Material silicon = builtinMaterialModel("Si", "Si");
     REQUIRE(std::real(silicon.refractiveIndex(1.0)) == Catch::Approx(3.48).margin(1e-12));
     REQUIRE(std::imag(silicon.refractiveIndex(1.0)) == Catch::Approx(0.0).margin(1e-12));
 
@@ -555,7 +555,7 @@ TEST_CASE("built-in material models are available from the core library") {
 
     yig.magnetizationDirection = {0.0, -1.0, 0.0};
     const auto epsYigReversed =
-        builtinMaterialModel("Ce:YIG -y", "Ce:YIG", yig).epsilonTensor(1.7);
+        builtinMaterialModel("Ce:YIG -y", "YIG", yig).epsilonTensor(1.7);
     REQUIRE(std::abs(epsYigReversed(0, 2) + epsYig(0, 2)) ==
             Catch::Approx(0.0).margin(1e-12));
     REQUIRE(std::abs(epsYigReversed(2, 0) + epsYig(2, 0)) ==
@@ -563,7 +563,7 @@ TEST_CASE("built-in material models are available from the core library") {
 
     yig.magnetizationDirection = {0.0, 0.0, 3.0};
     const auto epsYigAlongZ =
-        builtinMaterialModel("Ce:YIG +z", "MagnetoOpticalYIG", yig)
+        builtinMaterialModel("Ce:YIG +z", "YIG", yig)
             .epsilonTensor(1.7);
     REQUIRE(std::abs(epsYigAlongZ(0, 1) - Complex{0.0, 1.0} *
                          yig.offDiagonalGyration) ==
@@ -646,7 +646,7 @@ TEST_CASE("built-in material models are available from the core library") {
     bp.scatteringRateEv = 0.010;
     bp.thicknessM = 1.0e-9;
     const Material blackPhosphorus =
-        builtinMaterialModel("BP", "BlackPhosphorusDrude", bp);
+        builtinMaterialModel("BP", "BP", bp);
     REQUIRE(blackPhosphorus.isDispersive());
     const auto epsBp = blackPhosphorus.epsilonTensor(10.0);
     REQUIRE(std::isfinite(std::real(epsBp(0, 0))));
@@ -1068,7 +1068,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
     vacuum.setSuperstrate(Material::vacuum());
     vacuum.setSubstrate(Material::vacuum());
     vacuum.setPolarization(Polarization::TE);
-    const auto rv = vacuum.solve();
+    const auto rv = vacuum.solveSpectrumOnly();
     REQUIRE(rv.rTotal == Catch::Approx(0.0).margin(1e-8));
     REQUIRE(rv.tTotal == Catch::Approx(1.0).margin(1e-8));
 
@@ -1077,7 +1077,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
     vacuum2d.setSuperstrate(Material::vacuum());
     vacuum2d.setSubstrate(Material::vacuum());
     vacuum2d.setPolarization(Polarization::TE);
-    const auto r2d = vacuum2d.solve();
+    const auto r2d = vacuum2d.solveSpectrumOnly();
     REQUIRE(r2d.N == 9);
     REQUIRE(r2d.centerIdx == 4);
     REQUIRE(r2d.rTotal == Catch::Approx(0.0).margin(1e-8));
@@ -1088,7 +1088,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
     circularVacuum.setSuperstrate(Material::vacuum());
     circularVacuum.setSubstrate(Material::vacuum());
     circularVacuum.setPolarization(Polarization::TE);
-    const auto rcirc = circularVacuum.solve();
+    const auto rcirc = circularVacuum.solveSpectrumOnly();
     REQUIRE(rcirc.N == 9);
     REQUIRE(rcirc.rTotal == Catch::Approx(0.0).margin(1e-8));
     REQUIRE(rcirc.tTotal == Catch::Approx(1.0).margin(1e-8));
@@ -1103,7 +1103,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
         exactCutoff.setSuperstrate(Material::vacuum());
         exactCutoff.setSubstrate(Material::vacuum());
         exactCutoff.setPolarization(pol);
-        const auto cutoffResult = exactCutoff.solve();
+        const auto cutoffResult = exactCutoff.solveSpectrumOnly();
         REQUIRE(cutoffResult.rTotal == Catch::Approx(0.0).margin(1e-12));
         REQUIRE(cutoffResult.tTotal == Catch::Approx(1.0).margin(1e-12));
     }
@@ -1139,7 +1139,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
     grazing.setSubstrate(Material::vacuum());
     grazing.setPolarization(Polarization::TE);
     grazing.addGratingLayer(grazingGrating);
-    const auto rgrazing = grazing.solve();
+    const auto rgrazing = grazing.solveSpectrumOnly();
     REQUIRE(rgrazing.rOrders.size() == 3);
     REQUIRE(rgrazing.tOrders.size() == 3);
     for (std::size_t i = 0; i < rgrazing.rOrders.size(); ++i) {
@@ -1153,7 +1153,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
     interfaceSolver.setSuperstrate(Material::vacuum());
     interfaceSolver.setSubstrate(Material::fromIndex("n1.5", {1.5, 0.0}));
     interfaceSolver.setPolarization(Polarization::TE);
-    const auto ri = interfaceSolver.solve();
+    const auto ri = interfaceSolver.solveSpectrumOnly();
     const double fresnelR = std::pow((1.0 - 1.5) / (1.0 + 1.5), 2.0);
     REQUIRE(ri.rTotal == Catch::Approx(fresnelR).margin(1e-8));
     REQUIRE(ri.conservation == Catch::Approx(1.0).margin(1e-8));
@@ -1165,7 +1165,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
         obliqueInterface.setSuperstrate(Material::vacuum());
         obliqueInterface.setSubstrate(Material::fromIndex("n1.7", {1.7, 0.0}));
         obliqueInterface.setPolarization(pol);
-        const auto ro = obliqueInterface.solve();
+        const auto ro = obliqueInterface.solveSpectrumOnly();
         REQUIRE(ro.rTotal ==
                 Catch::Approx(fresnelReflectance(1.0, 1.7, 37.0, pol)).margin(1e-8));
         REQUIRE(ro.conservation == Catch::Approx(1.0).margin(1e-8));
@@ -1212,7 +1212,7 @@ TEST_CASE("uniform film agrees with Airy result") {
     solver.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
     solver.setPolarization(Polarization::TE);
     solver.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.11);
-    const auto r = solver.solve();
+    const auto r = solver.solveSpectrumOnly();
     REQUIRE(r.rTotal == Catch::Approx(airyReflectance(1.0, 2.1, 1.52, 0.11, 0.633)).margin(1e-8));
     REQUIRE(r.conservation == Catch::Approx(1.0).margin(1e-8));
 
@@ -1223,7 +1223,7 @@ TEST_CASE("uniform film agrees with Airy result") {
     circularSolver.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
     circularSolver.setPolarization(Polarization::TE);
     circularSolver.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.11);
-    const auto circularR = circularSolver.solve();
+    const auto circularR = circularSolver.solveSpectrumOnly();
     REQUIRE(circularR.rTotal ==
             Catch::Approx(airyReflectance(1.0, 2.1, 1.52, 0.11, 0.633)).margin(1e-8));
     REQUIRE(circularR.conservation == Catch::Approx(1.0).margin(1e-8));
@@ -1237,7 +1237,7 @@ TEST_CASE("uniform film agrees with Airy result") {
         oblique.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
         oblique.setPolarization(pol);
         oblique.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.11);
-        const auto ro = oblique.solve();
+        const auto ro = oblique.solveSpectrumOnly();
         REQUIRE(ro.rTotal == Catch::Approx(airyReflectanceOblique(
             1.0, 2.1, 1.52, 0.11, 0.633, 31.0, pol)).margin(1e-8));
         REQUIRE(ro.conservation == Catch::Approx(1.0).margin(1e-8));
@@ -1278,15 +1278,15 @@ TEST_CASE("RcwaSolver direct state preserves copy and move behavior") {
     solver.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
     solver.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.11);
 
-    const SpectrumResult original = solver.solve();
+    const SpectrumResult original = solver.solveSpectrumOnly();
     RcwaSolver copied = solver;
     copied.setWavelength(0.7);
-    const SpectrumResult copiedResult = copied.solve();
-    REQUIRE(solver.solve().rTotal == Catch::Approx(original.rTotal).margin(1e-12));
+    const SpectrumResult copiedResult = copied.solveSpectrumOnly();
+    REQUIRE(solver.solveSpectrumOnly().rTotal == Catch::Approx(original.rTotal).margin(1e-12));
     REQUIRE(copiedResult.wavelengthUm == Catch::Approx(0.7));
 
     RcwaSolver moved = std::move(copied);
-    const SpectrumResult movedResult = moved.solve();
+    const SpectrumResult movedResult = moved.solveSpectrumOnly();
     REQUIRE(movedResult.rTotal == Catch::Approx(copiedResult.rTotal).margin(1e-12));
     REQUIRE(movedResult.tTotal == Catch::Approx(copiedResult.tTotal).margin(1e-12));
 }
@@ -1318,7 +1318,7 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     compactFieldOptions.vPoints = 3;
     compactFieldOptions.paddingBeforeUm = 0.1;
     compactFieldOptions.paddingAfterUm = 0.2;
-    const FieldGridResult compactGrid = solver.solveFieldGrid(compactFieldOptions);
+    const FieldGridResult compactGrid = solver.solveFieldGrid(solver.makeFieldPlaneRequest(compactFieldOptions));
     REQUIRE(compactGrid.plane == FieldPlane::XZ);
     REQUIRE(compactGrid.values.size() == 3);
     REQUIRE(compactGrid.uUm == std::vector<Real>{0.0});
@@ -1327,7 +1327,7 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     REQUIRE(compactGrid.vUm[2] == Catch::Approx(0.7));
     REQUIRE(compactGrid.components == std::vector<FieldComponent>{FieldComponent::Ey});
 
-    const auto legacy = solver.solve();
+    const auto legacy = solver.solveSpectrumOnly();
     const auto spectrum = solver.solveSpectrumOnly();
     REQUIRE(legacy.rTotal == Catch::Approx(spectrum.rTotal).margin(1e-12));
     REQUIRE(legacy.tTotal == Catch::Approx(spectrum.tTotal).margin(1e-12));
@@ -1961,7 +1961,7 @@ TEST_CASE("anisotropic uniform layers remain finite and conservative") {
     solver.setSuperstrate(Material::vacuum());
     solver.setSubstrate(Material::vacuum());
     solver.addUniformLayer(Material::anisotropic("biaxial", eps), 0.3);
-    const auto r = solver.solve();
+    const auto r = solver.solveSpectrumOnly();
     REQUIRE(std::isfinite(r.rTotal));
     REQUIRE(std::isfinite(r.tTotal));
     REQUIRE(r.conservation == Catch::Approx(1.0).margin(1e-8));
@@ -1976,7 +1976,7 @@ TEST_CASE("anisotropic uniform layers remain finite and conservative") {
     tilted.setSubstrate(Material::vacuum());
     tilted.setPolarization(Polarization::TE);
     tilted.addUniformLayer(Material::anisotropic("tilted_biaxial", eps), 0.25);
-    REQUIRE(tilted.solve().conservation == Catch::Approx(1.0).margin(1e-8));
+    REQUIRE(tilted.solveSpectrumOnly().conservation == Catch::Approx(1.0).margin(1e-8));
 
     Tensor3 mu = Tensor3::diagonal({1.05, 0.0}, {1.12, 0.0}, {0.97, 0.0});
     mu(0, 2) = {0.03, 0.0};
@@ -1988,7 +1988,7 @@ TEST_CASE("anisotropic uniform layers remain finite and conservative") {
     magnetic.setSuperstrate(Material::vacuum());
     magnetic.setSubstrate(Material::vacuum());
     magnetic.addUniformLayer(Material::anisotropic("tensor_mu_slab", eps, mu), 0.21);
-    const auto rm = magnetic.solve();
+    const auto rm = magnetic.solveSpectrumOnly();
     REQUIRE(std::isfinite(rm.rTotal));
     REQUIRE(std::isfinite(rm.tTotal));
     REQUIRE(rm.conservation == Catch::Approx(1.0).margin(1e-7));
@@ -3167,7 +3167,7 @@ TEST_CASE("anisotropic spectra use the spectrum-only path consistently") {
     solver.addUniformLayer(Material::anisotropic("gyrotropic slab", eps), 0.35);
     solver.addUniformLayer(Material::constant("lossy cap", {2.25, 0.08}), 0.12);
 
-    const auto viaSolve = solver.solve();
+    const auto viaSolve = solver.solveSpectrumOnly();
     const auto te = solver.solveSpectrumOnly();
     REQUIRE(te.N == viaSolve.N);
     REQUIRE(te.rTotal == Catch::Approx(viaSolve.rTotal).margin(1e-12));
@@ -4289,7 +4289,7 @@ TEST_CASE("uniform limit of patterned grating matches uniform tensor layer") {
     uniform.setSubstrate(Material::vacuum());
     uniform.setPolarization(Polarization::TE);
     uniform.addUniformLayer(Material::anisotropic("uniform tensor", eps), 0.3);
-    const auto ru = uniform.solve();
+    const auto ru = uniform.solveSpectrumOnly();
 
     GratingLayer g;
     g.materialRidge = Material::anisotropic("same tensor ridge", eps);
@@ -4306,10 +4306,77 @@ TEST_CASE("uniform limit of patterned grating matches uniform tensor layer") {
     grating.setSubstrate(Material::vacuum());
     grating.setPolarization(Polarization::TE);
     grating.addGratingLayer(g);
-    const auto rg = grating.solve();
+    const auto rg = grating.solveSpectrumOnly();
     REQUIRE(rg.conservation == Catch::Approx(1.0).margin(1e-7));
     REQUIRE(rg.rTotal == Catch::Approx(ru.rTotal).margin(1e-6));
     REQUIRE(rg.tTotal == Catch::Approx(ru.tTotal).margin(1e-6));
+}
+
+TEST_CASE("precomputed uniform patterned layers keep the scalar spectral path") {
+    using namespace rcwa;
+
+    const Material air = Material::vacuum();
+    const Material film = Material::constant("film", {2.25, 0.1});
+    PatternedLayer2D layer;
+    layer.background = film;
+    layer.periodXUm = 1.0;
+    layer.periodYUm = 1.0;
+    layer.thicknessUm = 0.3;
+    // A region with the same material is physically uniform, but this is the
+    // precomputed path used by the Python binding for patterned layers.
+    layer.regions.push_back(PatternRegion::rectangle(
+        film, {0.0, 0.0}, 0.0, {0.2, 0.5}));
+
+    RcwaSolver reference;
+    reference.setWavelength(1.0);
+    reference.setIncidence(30.0, 0.0);
+    reference.setHarmonicOrders(4, 0, LatticeTruncation::Parallelogramic);
+    reference.setSuperstrate(air);
+    reference.setSubstrate(air);
+    reference.setPolarization(Polarization::TE);
+    reference.addUniformLayer(film, 0.3);
+    const SpectrumResult expected = reference.solveSpectrumOnly();
+
+    const HarmonicBasis basis = makeHarmonicBasisOrders(
+        4, 0, LatticeTruncation::Parallelogramic);
+    auto precomputed = std::make_shared<PrecomputedPeriodicLayer2D>(
+        precomputePatternedLayer2d(layer, basis, 1.0));
+    RcwaSolver actual = reference;
+    actual.clearLayers();
+    actual.addPrecomputedPeriodicLayer2d(std::move(precomputed));
+    const SpectrumResult result = actual.solveSpectrumOnly();
+
+    REQUIRE(result.rTotal == Catch::Approx(expected.rTotal).margin(1e-12));
+    REQUIRE(result.tTotal == Catch::Approx(expected.tTotal).margin(1e-12));
+    REQUIRE(result.conservation == Catch::Approx(expected.conservation).margin(1e-12));
+}
+
+TEST_CASE("enhanced spectral stacking falls back at normal-incidence modal degeneracy") {
+    using namespace rcwa;
+
+    GratingLayer grating;
+    grating.materialRidge = Material::constant("ridge", {4.0, 0.0});
+    grating.materialGroove = Material::vacuum();
+    grating.fillFactor = 0.62;
+    grating.periodUm = 1.0;
+    grating.thicknessUm = 0.23;
+
+    RcwaSolver scattering;
+    scattering.setWavelength(1.0);
+    scattering.setIncidence(0.0, 13.0);
+    scattering.setHarmonicOrders(3, 0, LatticeTruncation::Parallelogramic);
+    scattering.setSuperstrate(Material::vacuum());
+    scattering.setSubstrate(Material::vacuum());
+    scattering.setPolarization(Polarization::TE);
+    scattering.addGratingLayer(grating);
+    const SpectrumResult reference = scattering.solveSpectrumOnly();
+
+    RcwaSolver enhanced = scattering;
+    enhanced.setStackingAlgorithm(StackingAlgorithm::EnhancedTransmittanceMatrix);
+    const SpectrumResult result = enhanced.solveSpectrumOnly();
+    REQUIRE(result.rTotal == Catch::Approx(reference.rTotal).margin(1e-10));
+    REQUIRE(result.tTotal == Catch::Approx(reference.tTotal).margin(1e-10));
+    REQUIRE(result.conservation == Catch::Approx(reference.conservation).margin(1e-10));
 }
 
 TEST_CASE("adaptive tapered grating expands to midpoint lamellar slices") {
@@ -4358,7 +4425,7 @@ TEST_CASE("adaptive tapered grating expands to midpoint lamellar slices") {
     adaptive.setSubstrate(air);
     adaptive.setPolarization(Polarization::TE);
     adaptive.addAdaptiveTaperedGratingLayer(tapered);
-    const auto ra = adaptive.solve();
+    const auto ra = adaptive.solveSpectrumOnly();
 
     RcwaSolver manual;
     manual.setWavelength(1.0);
@@ -4370,7 +4437,7 @@ TEST_CASE("adaptive tapered grating expands to midpoint lamellar slices") {
     for (const auto& slice : slices) {
         manual.addGratingLayer(slice);
     }
-    const auto rm = manual.solve();
+    const auto rm = manual.solveSpectrumOnly();
 
     REQUIRE(ra.N == rm.N);
     REQUIRE(ra.rTotal == Catch::Approx(rm.rTotal).margin(1e-12));
@@ -4434,7 +4501,7 @@ TEST_CASE("adaptive profiled grating allocates slices over nonlinear fill profil
     adaptive.setSubstrate(air);
     adaptive.setPolarization(Polarization::TM);
     adaptive.addAdaptiveProfiledGratingLayer(profiled);
-    const auto ra = adaptive.solve();
+    const auto ra = adaptive.solveSpectrumOnly();
 
     RcwaSolver manual;
     manual.setWavelength(1.0);
@@ -4446,7 +4513,7 @@ TEST_CASE("adaptive profiled grating allocates slices over nonlinear fill profil
     for (const auto& slice : slices) {
         manual.addGratingLayer(slice);
     }
-    const auto rm = manual.solve();
+    const auto rm = manual.solveSpectrumOnly();
 
     REQUIRE(ra.N == rm.N);
     REQUIRE(ra.rTotal == Catch::Approx(rm.rTotal).margin(1e-12));
@@ -4480,7 +4547,7 @@ TEST_CASE("anisotropic grating and lossy metal cases are stable") {
     grating.setSubstrate(Material::vacuum());
     grating.setPolarization(Polarization::TE);
     grating.addGratingLayer(g);
-    const auto rg = grating.solve();
+    const auto rg = grating.solveSpectrumOnly();
     REQUIRE(std::isfinite(rg.rTotal));
     REQUIRE(std::isfinite(rg.tTotal));
     REQUIRE(rg.conservation == Catch::Approx(1.0).margin(1e-6));
@@ -4493,7 +4560,7 @@ TEST_CASE("anisotropic grating and lossy metal cases are stable") {
     metal.setSubstrate(Material::vacuum());
     metal.setPolarization(Polarization::TM);
     metal.addUniformLayer(Material::constant("lossy metal", {-100.0, 10.0}), 1.0);
-    const auto rm = metal.solve();
+    const auto rm = metal.solveSpectrumOnly();
     REQUIRE(std::isfinite(rm.rTotal));
     REQUIRE(std::isfinite(rm.tTotal));
 }
@@ -4525,7 +4592,7 @@ TEST_CASE("lamellar grating uses the same Li factorization in 1D and 2D harmonic
     oneDimensional.setSubstrate(Material::vacuum());
     oneDimensional.setPolarization(Polarization::TE);
     oneDimensional.addGratingLayer(g);
-    const auto r1 = oneDimensional.solve();
+    const auto r1 = oneDimensional.solveSpectrumOnly();
 
     RcwaSolver liftedTo2d;
     liftedTo2d.setWavelength(1.0);
@@ -4535,7 +4602,7 @@ TEST_CASE("lamellar grating uses the same Li factorization in 1D and 2D harmonic
     liftedTo2d.setSubstrate(Material::vacuum());
     liftedTo2d.setPolarization(Polarization::TE);
     liftedTo2d.addGratingLayer(g);
-    const auto r2 = liftedTo2d.solve();
+    const auto r2 = liftedTo2d.solveSpectrumOnly();
 
     REQUIRE(r2.N == 9);
     REQUIRE(r2.rTotal == Catch::Approx(r1.rTotal).margin(1e-7));
@@ -4653,7 +4720,7 @@ TEST_CASE("y-only sampled tensor layers use y-normal Li factorization") {
     solver.setSuperstrate(Material::vacuum());
     solver.setSubstrate(Material::vacuum());
     solver.addPeriodicLayer2d(sampled);
-    const auto result = solver.solve();
+    const auto result = solver.solveSpectrumOnly();
     REQUIRE(std::isfinite(result.rTotal));
     REQUIRE(std::isfinite(result.tTotal));
     REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-6));
@@ -4723,7 +4790,7 @@ TEST_CASE("binary 1D grating matches the equivalent centered rectangle layer") {
     native.setSubstrate(air);
     native.setPolarization(Polarization::TE);
     native.addGratingLayer(grating);
-    const auto rn = native.solve();
+    const auto rn = native.solveSpectrumOnly();
 
     RcwaSolver patterned;
     patterned.setWavelength(wavelength);
@@ -4733,7 +4800,7 @@ TEST_CASE("binary 1D grating matches the equivalent centered rectangle layer") {
     patterned.setSubstrate(air);
     patterned.setPolarization(Polarization::TE);
     patterned.addPatternedLayer2d(rectangle);
-    const auto rp = patterned.solve();
+    const auto rp = patterned.solveSpectrumOnly();
 
     REQUIRE(rn.N == rp.N);
     REQUIRE(rn.rTotal == Catch::Approx(rp.rTotal).margin(1e-10));
@@ -4810,7 +4877,7 @@ TEST_CASE("binary 1D grating offset matches the equivalent shifted rectangle lay
     native.setSubstrate(air);
     native.setPolarization(Polarization::TE);
     native.addGratingLayer(grating);
-    const auto rn = native.solve();
+    const auto rn = native.solveSpectrumOnly();
 
     RcwaSolver patterned;
     patterned.setWavelength(wavelength);
@@ -4820,7 +4887,7 @@ TEST_CASE("binary 1D grating offset matches the equivalent shifted rectangle lay
     patterned.setSubstrate(air);
     patterned.setPolarization(Polarization::TE);
     patterned.addPatternedLayer2d(rectangle);
-    const auto rp = patterned.solve();
+    const auto rp = patterned.solveSpectrumOnly();
 
     REQUIRE(rn.N == rp.N);
     REQUIRE(rn.rTotal == Catch::Approx(rp.rTotal).margin(1e-10));
@@ -4892,7 +4959,7 @@ TEST_CASE("multi-strip full-height grating uses analytic lamellar Fourier blocks
     solver.setSubstrate(air);
     solver.setPolarization(Polarization::TM);
     solver.addPatternedLayer2d(fourPart);
-    const auto result = solver.solve();
+    const auto result = solver.solveSpectrumOnly();
     REQUIRE(std::isfinite(result.rTotal));
     REQUIRE(std::isfinite(result.tTotal));
 }
@@ -4917,7 +4984,7 @@ TEST_CASE("tensor permeability patterned layers solve instead of using scalar-mu
     gratingSolver.setSuperstrate(Material::vacuum());
     gratingSolver.setSubstrate(Material::vacuum());
     gratingSolver.addGratingLayer(magneticGrating);
-    const auto gratingResult = gratingSolver.solve();
+    const auto gratingResult = gratingSolver.solveSpectrumOnly();
     REQUIRE(std::isfinite(gratingResult.rTotal));
     REQUIRE(std::isfinite(gratingResult.tTotal));
     REQUIRE(gratingResult.conservation == Catch::Approx(1.0).margin(1e-6));
@@ -4950,7 +5017,7 @@ TEST_CASE("tensor permeability patterned layers solve instead of using scalar-mu
     patternedSolver.setSuperstrate(Material::vacuum());
     patternedSolver.setSubstrate(Material::vacuum());
     patternedSolver.addPatternedLayer2d(patterned);
-    const auto patternedResult = patternedSolver.solve();
+    const auto patternedResult = patternedSolver.solveSpectrumOnly();
     REQUIRE(std::isfinite(patternedResult.rTotal));
     REQUIRE(std::isfinite(patternedResult.tTotal));
     REQUIRE(patternedResult.conservation == Catch::Approx(1.0).margin(1e-6));
@@ -4982,7 +5049,7 @@ TEST_CASE("tensor permeability grating matches fixed numerical benchmark") {
     solver.setSubstrate(Material::vacuum());
     solver.setPolarization(Polarization::TE);
     solver.addGratingLayer(grating);
-    const auto result = solver.solve();
+    const auto result = solver.solveSpectrumOnly();
     REQUIRE(result.rTotal == Catch::Approx(0.15265524353243431).margin(1e-11));
     REQUIRE(result.tTotal == Catch::Approx(0.8473447564675656).margin(1e-11));
     REQUIRE(result.conservation == Catch::Approx(1.0).margin(1e-12));
@@ -5002,7 +5069,7 @@ TEST_CASE("invalid lattice inputs are rejected") {
     RcwaSolver sampledSolver;
     sampledSolver.setHarmonicOrders(1, 1, LatticeTruncation::Parallelogramic);
     sampledSolver.addPeriodicLayer2d(underSampled);
-    REQUIRE(throwsContaining([&] { (void)sampledSolver.solve(); }, "sampling"));
+    REQUIRE(throwsContaining([&] { (void)sampledSolver.solveSpectrumOnly(); }, "sampling"));
 
     GratingLayer g;
     g.materialRidge = Material::constant("hi", {2.25, 0.0});
@@ -5020,7 +5087,7 @@ TEST_CASE("invalid lattice inputs are rejected") {
     mixed.setHarmonicOrders(1, 1, LatticeTruncation::Parallelogramic);
     mixed.addGratingLayer(g);
     mixed.addPeriodicLayer2d(p);
-    REQUIRE(throwsContaining([&] { (void)mixed.solve(); }, "lattice"));
+    REQUIRE(throwsContaining([&] { (void)mixed.solveSpectrumOnly(); }, "lattice"));
 }
 
 TEST_CASE("invalid global solve parameters are rejected before computation") {
@@ -5028,19 +5095,19 @@ TEST_CASE("invalid global solve parameters are rejected before computation") {
 
     RcwaSolver badWavelength;
     badWavelength.setWavelength(0.0);
-    REQUIRE(throwsContaining([&] { (void)badWavelength.solve(); }, "wavelength"));
+    REQUIRE(throwsContaining([&] { (void)badWavelength.solveSpectrumOnly(); }, "wavelength"));
 
     RcwaSolver badAngle;
     badAngle.setIncidence(std::numeric_limits<double>::quiet_NaN(), 0.0);
-    REQUIRE(throwsContaining([&] { (void)badAngle.solve(); }, "theta_deg"));
+    REQUIRE(throwsContaining([&] { (void)badAngle.solveSpectrumOnly(); }, "theta_deg"));
 
     RcwaSolver grazingIncident;
     grazingIncident.setIncidence(90.0, 0.0);
-    REQUIRE(throwsContaining([&] { (void)grazingIncident.solve(); }, "theta_deg"));
+    REQUIRE(throwsContaining([&] { (void)grazingIncident.solveSpectrumOnly(); }, "theta_deg"));
 
     RcwaSolver lossyIncident;
     lossyIncident.setSuperstrate(Material::fromIndex("lossy incident", {1.4, 0.01}));
-    REQUIRE(throwsContaining([&] { (void)lossyIncident.solve(); }, "lossless"));
+    REQUIRE(throwsContaining([&] { (void)lossyIncident.solveSpectrumOnly(); }, "lossless"));
 
     REQUIRE_THROWS_AS(
         Material::constant(
@@ -5053,7 +5120,7 @@ TEST_CASE("invalid global solve parameters are rejected before computation") {
 
     RcwaSolver badHarmonics;
     badHarmonics.setHarmonicCount(0, LatticeTruncation::Parallelogramic);
-    REQUIRE(throwsContaining([&] { (void)badHarmonics.solve(); }, "harmonic count"));
+    REQUIRE(throwsContaining([&] { (void)badHarmonics.solveSpectrumOnly(); }, "harmonic count"));
 
     REQUIRE(throwsContaining(
         [&] {
@@ -5079,7 +5146,7 @@ TEST_CASE("2D sampled layer cell count is validated without integer overflow") {
     RcwaSolver solver;
     solver.setHarmonicOrders(1, 1, LatticeTruncation::Parallelogramic);
     solver.addPeriodicLayer2d(huge);
-    REQUIRE(throwsContaining([&] { (void)solver.solve(); }, "cells size"));
+    REQUIRE(throwsContaining([&] { (void)solver.solveSpectrumOnly(); }, "cells size"));
 }
 
 TEST_CASE("sampled 2D periodic layers are finite and match uniform limit") {
@@ -5107,7 +5174,7 @@ TEST_CASE("sampled 2D periodic layers are finite and match uniform limit") {
     solver.setSubstrate(Material::vacuum());
     solver.setPolarization(Polarization::TE);
     solver.addPeriodicLayer2d(layer);
-    const auto r = solver.solve();
+    const auto r = solver.solveSpectrumOnly();
     REQUIRE(r.N == 9);
     REQUIRE(r.centerIdx == 4);
     REQUIRE(std::isfinite(r.rTotal));
@@ -5125,7 +5192,7 @@ TEST_CASE("sampled 2D periodic layers are finite and match uniform limit") {
     uniform.setSuperstrate(Material::vacuum());
     uniform.setSubstrate(Material::vacuum());
     uniform.addUniformLayer(Material::anisotropic("uniform 3D tensor", eps), 0.18);
-    const auto ru = uniform.solve();
+    const auto ru = uniform.solveSpectrumOnly();
 
     PeriodicLayer2D sampled;
     sampled.sampleCountX = 5;
@@ -5140,7 +5207,7 @@ TEST_CASE("sampled 2D periodic layers are finite and match uniform limit") {
     periodic.setSuperstrate(Material::vacuum());
     periodic.setSubstrate(Material::vacuum());
     periodic.addPeriodicLayer2d(sampled);
-    const auto rp = periodic.solve();
+    const auto rp = periodic.solveSpectrumOnly();
     REQUIRE(rp.rTotal == Catch::Approx(ru.rTotal).margin(1e-7));
     REQUIRE(rp.tTotal == Catch::Approx(ru.tTotal).margin(1e-7));
 
@@ -5168,7 +5235,7 @@ TEST_CASE("sampled 2D periodic layers are finite and match uniform limit") {
     precomputedSolver.setSuperstrate(Material::vacuum());
     precomputedSolver.setSubstrate(Material::vacuum());
     precomputedSolver.addPrecomputedPeriodicLayer2d(precomputed);
-    const auto rpre = precomputedSolver.solve();
+    const auto rpre = precomputedSolver.solveSpectrumOnly();
     REQUIRE(rpre.rTotal == Catch::Approx(rp.rTotal).margin(1e-10));
     REQUIRE(rpre.tTotal == Catch::Approx(rp.tTotal).margin(1e-10));
 }
@@ -5888,7 +5955,7 @@ TEST_CASE("S4 normal-vector formulation improves the square-pillar convergence s
             {2.1336630260081355, 0.0}));
         solver.setFourierConvergenceOptions(pillar.fourierOptions);
         solver.addPatternedLayer2d(pillar);
-        const SpectrumResult result = solver.solve();
+        const SpectrumResult result = solver.solveSpectrumOnly();
         REQUIRE(result.rTotal == Catch::Approx(expectedR[index]).margin(margins[index]));
         REQUIRE(result.tTotal == Catch::Approx(expectedT[index]).margin(margins[index]));
     }
@@ -6140,7 +6207,7 @@ TEST_CASE("library patterned 2D layers parse simple regions") {
     solver.setSubstrate(air);
     solver.setPolarization(Polarization::TE);
     solver.addPatternedLayer2d(rectangle);
-    const auto r = solver.solve();
+    const auto r = solver.solveSpectrumOnly();
     REQUIRE(r.N == 9);
     REQUIRE(std::isfinite(r.rTotal));
     REQUIRE(std::isfinite(r.tTotal));
@@ -6511,7 +6578,7 @@ TEST_CASE("arbitrary shapes use a common rectilinear geometry for direct and Li 
     solver.setSubstrate(air);
     solver.setPolarization(Polarization::TE);
     solver.addPatternedLayer2d(disjointPolygons);
-    const auto result = solver.solve();
+    const auto result = solver.solveSpectrumOnly();
     REQUIRE(result.N == 25);
     REQUIRE(std::isfinite(result.rTotal));
     REQUIRE(std::isfinite(result.tTotal));
@@ -6685,7 +6752,7 @@ TEST_CASE("sampled patterned library supports composed polygon-style shapes") {
     solver.setSubstrate(air);
     solver.setPolarization(Polarization::TE);
     solver.addPatternedLayer2d(shapes);
-    const auto result = solver.solve();
+    const auto result = solver.solveSpectrumOnly();
     REQUIRE(result.N == 5);
     REQUIRE(std::isfinite(result.rTotal));
     REQUIRE(std::isfinite(result.tTotal));
@@ -6860,7 +6927,7 @@ TEST_CASE("sampled 2D anisotropic patterned layers solve through full tensor rou
     solver.setSuperstrate(Material::vacuum());
     solver.setSubstrate(Material::vacuum());
     solver.addPeriodicLayer2d(sampled);
-    const auto result = solver.solve();
+    const auto result = solver.solveSpectrumOnly();
     REQUIRE(result.N == 9);
     REQUIRE(std::isfinite(result.rTotal));
     REQUIRE(std::isfinite(result.tTotal));
@@ -7079,7 +7146,7 @@ TEST_CASE("periodic modes handle scalar and tensor epsilon blocks") {
     legacySolver.setSuperstrate(Material::vacuum());
     legacySolver.setSubstrate(Material::vacuum());
     legacySolver.addPrecomputedPeriodicLayer2d(legacyPrecomputed);
-    REQUIRE_THROWS_AS(legacySolver.solve(), std::invalid_argument);
+    REQUIRE_THROWS_AS(legacySolver.solveSpectrumOnly(), std::invalid_argument);
     FieldPlaneRequest request;
     request.plane = FieldPlane::XY;
     request.uPoints = 1;

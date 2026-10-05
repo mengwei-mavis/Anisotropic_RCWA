@@ -202,7 +202,7 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         )
     endforeach()
 
-    if(RCWA_BUILD_TESTING)
+    if(RCWA_BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtimeTests.py")
         rcwa_collect_windows_runtime_dirs(_rcwa_python_runtime_dirs)
         if(WIN32 AND _rcwa_python_runtime_dirs)
             cmake_path(

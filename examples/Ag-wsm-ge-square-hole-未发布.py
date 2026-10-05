@@ -1,4 +1,4 @@
-"""Evaluate a Ge square-hole/Ge/WSM/Ag nonreciprocal spectrum.
+﻿"""Evaluate a Ge square-hole/Ge/WSM/Ag nonreciprocal spectrum.
 
 This unpublished parameter study keeps its geometry, material, solver, and
 plotting constants explicit and follows the paper-example script layout.
@@ -38,19 +38,19 @@ workers_per_angle = max(1, workers // len(angles_deg))
 
 
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "B_T": 2.0e9,
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 plot_path = project_root / "images" / "Ag-wsm-ge-square-hole.png"
 figure_size = (12.0, 4.8)
@@ -133,3 +133,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

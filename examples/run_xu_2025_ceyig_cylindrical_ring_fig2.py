@@ -1,4 +1,4 @@
-"""Reproduce TE/TM spectra and nonreciprocity from one published article.
+﻿"""Reproduce TE/TM spectra and nonreciprocity from one published article.
 
 Article: "Near-infrared violation of Kirchhoff's law of thermal radiation at
 near-zero angle".
@@ -44,14 +44,14 @@ ceyig_diagonal_epsilon = 4.0
 ceyig_offdiagonal_b = 0.10
 ceyig_magnetization_direction = (0.0, -1.0, 0.0)
 ceyig_parameters = {
-    "diagonal_epsilon": 4,
-    "offdiagonal_gyration": 0.1,
-    "magnetization_direction": ceyig_magnetization_direction,
+    "eps": 4,
+    "g": 0.1,
+    "dir": ceyig_magnetization_direction,
 }
 ag_drude_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 2.0
@@ -101,7 +101,7 @@ def build_simulation() -> object:
 
     simulation.SetMaterial("Air", 1.0 + 0.0j)
     simulation.SetMaterial("Si", si_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("CeYIG", "YIG", ceyig_parameters)
+    simulation.SetMaterialModel("YIG", "YIG", ceyig_parameters)
     simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
 
     simulation.SetSuperstrate("Air")
@@ -305,3 +305,4 @@ def main() -> dict[str, dict[str, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
+

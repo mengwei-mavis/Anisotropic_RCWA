@@ -1,4 +1,4 @@
-"""Reproduce Shi and Wang, J. Mater. Chem. A 13 (2025) 17578, Fig. 2(a,b)."""
+﻿"""Reproduce Shi and Wang, J. Mater. Chem. A 13 (2025) 17578, Fig. 2(a,b)."""
 
 from __future__ import annotations
 
@@ -28,16 +28,16 @@ sio2_refractive_index = 1.45
 # The paper uses the standard magnetized-InAs tensor from refs. 44-46.  These
 # constants reproduce wp=2.7396e14 rad/s with m*=0.033 me.
 inas_parameters = {
-    "magnetic_field_t": +0.8,
+    "B_T": +0.8,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.782250266240598e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.782250266240598e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 4.7
@@ -99,7 +99,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Ge", "Ge")
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Ag", "Drude", ag_parameters)
     sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     sim.SetSuperstrate("Air")
@@ -189,3 +189,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

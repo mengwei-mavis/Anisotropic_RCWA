@@ -1,4 +1,4 @@
-"""Reproduce Wu et al., ICHMT 172 (2026) 110653, Fig. 2(a).
+﻿"""Reproduce Wu et al., ICHMT 172 (2026) 110653, Fig. 2(a).
 
 The local RCWA backend evaluates the normal-incidence emissivity of the
 VO2 grating / BaF2 spacer / opaque Ag reflector in metallic and insulating
@@ -34,10 +34,10 @@ paper_vo2_plasma_frequency_rad_s = 1.51e15
 paper_vo2_damping_rate_rad_s = 1.88e15
 metallic_vo2_parameters = {
     "eps_inf": 0.0,
-    "plasma_frequency_rad_s": (
+    "wp_rad_s": (
         np.sqrt(paper_vo2_epsilon_inf) * paper_vo2_plasma_frequency_rad_s
     ),
-    "damping_rate_rad_s": paper_vo2_damping_rate_rad_s,
+    "gamma_rad_s": paper_vo2_damping_rate_rad_s,
 }
 
 # The paper cites Barker et al. (1966) for insulating VO2 but does not print
@@ -58,8 +58,8 @@ insulating_vo2_tensor = np.diag(
 # a Drude model but does not print its coefficients.
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 0.0
@@ -243,3 +243,4 @@ def main() -> dict[str, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

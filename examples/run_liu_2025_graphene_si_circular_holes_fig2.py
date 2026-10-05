@@ -1,4 +1,4 @@
-"""Recompute Liu et al., Diamond & Related Materials 159 (2025) 112839, Fig. 2."""
+﻿"""Recompute Liu et al., Diamond & Related Materials 159 (2025) 112839, Fig. 2."""
 
 from __future__ import annotations
 
@@ -23,23 +23,23 @@ inas_height_um = 2.06
 al_height_um = 1.00
 
 graphene_parameters = {
-    "fermi_energy_ev": 0.5,
+    "ef_ev": 0.5,
     "tau_ps": 0.5,
     "thickness_nm": 0.34,
 }
 # The paper gives eps_inf and damping but refers to Refs. 39-41 for wp and
 # m*. These are the repository's standard n-InAs values (wp=2.743e14 rad/s).
 inas_parameters = {
-    "magnetic_field_t": +5.0,
+    "B_T": +5.0,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 sio2_refractive_index = 1.45
 
@@ -87,7 +87,7 @@ def build_simulation(rcwa: object) -> object:
     sim.SetMaterialModel("Si", "Si")
     sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     sim.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Al", "Drude", al_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
@@ -159,3 +159,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

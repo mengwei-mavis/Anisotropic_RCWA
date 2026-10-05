@@ -1,4 +1,4 @@
-"""Reproduce the main InSb square-hole-cylinder spectra in Zhu et al. Fig. 3.
+﻿"""Reproduce the main InSb square-hole-cylinder spectra in Zhu et al. Fig. 3.
 
 Article: "Nonreciprocal photothermal effect of InSb square-hole cylinders in
 the mid-infrared region".
@@ -43,14 +43,14 @@ square_hole_halfwidth_um = 0.5 * square_hole_side_um
 # convention used below, solver +B_y reproduces the paper's enhanced
 # absorptivity at +18 degrees. Reversing both B and theta is equivalent.
 insb_parameters_b3 = {
-    "magnetic_field_t": +3.0,
+    "B_T": +3.0,
     "eps_inf": 15.68,
-    "carrier_density_cm3": 5.8e17,
-    "effective_mass_ratio": 0.014,
-    "transverse_resonance_rad_s": 3.376e13,
-    "damping_rate_rad_s": 2.017e12,
+    "n_cm3": 5.8e17,
+    "m_eff": 0.014,
+    "wt_rad_s": 3.376e13,
+    "gamma_rad_s": 2.017e12,
 }
-insb_parameters_b0 = dict(insb_parameters_b3, magnetic_field_t=0.0)
+insb_parameters_b0 = dict(insb_parameters_b3, b=0.0)
 
 theta_deg = 18.0
 phi_deg = 0.0
@@ -92,7 +92,7 @@ def build_simulation(insb_parameters: dict[str, float]) -> object:
         Orders=orders,
     )
     simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterialModel("InSb", "InSbLorentzDrude", insb_parameters)
+    simulation.SetMaterialModel("InSb", "LorentzDrude", insb_parameters)
 
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Air")
@@ -300,3 +300,5 @@ def main() -> dict[str, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+
+

@@ -1,4 +1,4 @@
-"""Reproduce Mutlu et al., Optics Letters 37 (2012) 2094, Figs. 3-4.
+﻿"""Reproduce Mutlu et al., Optics Letters 37 (2012) 2094, Figs. 3-4.
 
 The binary high-contrast grating uses the backend's analytic one-dimensional
 lamellar Fourier coefficients and Li inverse factorization. The plotted
@@ -392,3 +392,4 @@ def main() -> dict[str, np.ndarray | float | tuple[float, float]]:
 
 if __name__ == "__main__":
     main()
+

@@ -1,4 +1,4 @@
-"""Reproduce Yu et al. (2026), Figs. 1-2 and Table 2.
+﻿"""Reproduce Yu et al. (2026), Figs. 1-2 and Table 2.
 
 The paper studies a laterally uniform GST/(InAs/Ge) multilayer with a
 Ge/VO2/Ge phase-change spacer, a (Ge/InAs) multilayer, and an Al back
@@ -35,15 +35,15 @@ gst_crystalline_path = project_root / "materials" / "GST_C.txt"
 
 inas_parameters = {
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.78e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
-    "magnetic_field_t": 3.0,
+    "n_cm3": 7.78e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
+    "B_T": 3.0,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 # The backend Drude model uses eps_inf - wp^2/[omega(omega+i*gamma)].
@@ -53,10 +53,10 @@ vo2_paper_eps_inf = 9.0
 vo2_paper_plasma_frequency_rad_s = 1.51e15
 vo2_parameters_metallic = {
     "eps_inf": 0.0,
-    "plasma_frequency_rad_s": (
+    "wp_rad_s": (
         np.sqrt(vo2_paper_eps_inf) * vo2_paper_plasma_frequency_rad_s
     ),
-    "damping_rate_rad_s": 1.88e15,
+    "gamma_rad_s": 1.88e15,
 }
 
 # Representative LWIR insulating-VO2 tensor.  See the module docstring.
@@ -149,7 +149,7 @@ def build_simulation(rcwa: object, state: str, polarization: str) -> object:
         gst_amorphous_path if gst_phase == "amorphous" else gst_crystalline_path,
     )
     simulation.SetMaterial("Ge", ge_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
     simulation.SetMaterialModel(
         "VO2",
         "Drude",
@@ -350,3 +350,5 @@ def main() -> dict[str, dict[str, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
+
+

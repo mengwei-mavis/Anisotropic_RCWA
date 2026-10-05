@@ -1,4 +1,4 @@
-"""Reproduce Wu et al., Physica Scripta 99 (2024) 075537, Fig. 3.
+﻿"""Reproduce Wu et al., Physica Scripta 99 (2024) 075537, Fig. 3.
 
 The structure is the uniform stack (TiO2/SiO2)^6 / air spacer / semi-infinite
 hBN. Panels (a) and (b) evaluate the two mirror reflection coefficients from
@@ -29,10 +29,10 @@ spacer_thickness_um = 1.75
 
 # hBN optic axis is solver z. Phonon parameters are quoted in cm^-1.
 hbn_parameters = {
-    "epsilon_inf": (4.87, 4.87, 2.95),
-    "omega_to_cm_inv": (1370.0, 1370.0, 780.0),
-    "omega_lo_cm_inv": (1610.0, 1610.0, 830.0),
-    "damping_cm_inv": (5.0, 5.0, 4.0),
+    "eps_inf": (4.87, 4.87, 2.95),
+    "wt_rad_s": (1370.0, 1370.0, 780.0),
+    "wl_cm_inv": (1610.0, 1610.0, 830.0),
+    "gamma_rad_s": (5.0, 5.0, 4.0),
 }
 
 theta_deg = 0.0
@@ -355,3 +355,4 @@ def main() -> tuple[dict[str, np.ndarray], np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

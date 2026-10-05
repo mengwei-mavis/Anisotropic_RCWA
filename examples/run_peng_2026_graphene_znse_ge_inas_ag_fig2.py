@@ -1,4 +1,4 @@
-"""Reproduce TE/TM spectra and nonreciprocity from one published article.
+﻿"""Reproduce TE/TM spectra and nonreciprocity from one published article.
 
 Article: "Dynamical modulation for graphene-based highly nonreciprocal
 emitter with TE-four/TM-ten bands".
@@ -41,26 +41,26 @@ znse_epsilon = 5.73
 ge_refractive_index = 4.0
 
 graphene_parameters = {
-    "fermi_energy_ev": 0.1,
+    "ef_ev": 0.1,
     "tau_ps": 1.0,
     "thickness_nm": 0.34,
 }
 
 # The article gives the InAs tensor equations and cites Refs. [44-46] for
 # material constants, but does not print those constants in the paper. These
-# explicit values are the project's standard InAsMagneto parameter set.
+# explicit values are the project's standard Drude parameter set.
 inas_parameters = {
-    "magnetic_field_t": -1.5,
+    "B_T": -1.5,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 
 ag_drude_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 3.2
@@ -113,7 +113,7 @@ def build_simulation() -> object:
     simulation.SetMaterial("ZnSe", znse_epsilon + 0.0j)
     simulation.SetMaterial("Ge", ge_refractive_index**2 + 0.0j)
     simulation.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    simulation.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
     simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
 
     simulation.SetSuperstrate("Air")
@@ -212,7 +212,7 @@ def print_summary(spectra: dict[str, dict[str, np.ndarray]]) -> None:
     print(
         f"orders={orders}, retained wavelength points={wavelength_point_count}, "
         f"theta=+/-{theta_deg:g} deg, phi={phi_deg:g} deg, "
-        f"InAs B_solver={inas_parameters['magnetic_field_t']:g} T"
+        f"InAs B_solver={inas_parameters['b']:g} T"
     )
     for polarization in polarizations:
         spectrum = spectra[polarization]
@@ -316,3 +316,5 @@ def main() -> dict[str, dict[str, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
+
+

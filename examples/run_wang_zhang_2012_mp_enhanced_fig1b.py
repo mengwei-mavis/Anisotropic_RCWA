@@ -1,4 +1,4 @@
-"""Reproduce the MP-enhanced emitter in Wang and Zhang, APL 100 (2012).
+﻿"""Reproduce the MP-enhanced emitter in Wang and Zhang, APL 100 (2012).
 
 This is the red "MP-enhanced [16]" curve compared in Tchoffo et al.,
 IJBAS 12 (2023), Fig. 3.  The structure is a one-dimensional tungsten strip
@@ -321,3 +321,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

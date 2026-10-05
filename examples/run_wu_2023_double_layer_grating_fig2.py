@@ -1,4 +1,4 @@
-"""Reproduce Wu and Qing, Adv. Compos. Hybrid Mater. 6 (2023) 87, Fig. 2.
+﻿"""Reproduce Wu and Qing, Adv. Compos. Hybrid Mater. 6 (2023) 87, Fig. 2.
 
 The aligned Al/InAs double-layer grating is invariant along solver y,
 periodic along solver x, and stacked along solver +z. Both patterned slices
@@ -43,16 +43,16 @@ angles_deg = (+theta_deg, -theta_deg)
 # and the standard InAs benchmark used by the authors. Solver +y gives the
 # Fig. 2 absorptivity/emissivity ordering; reversing B swaps those channels.
 inas_parameters = {
-    "magnetic_field_t": 3.0,
+    "B_T": 3.0,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 # The paper uses a numerical full-wave solver and does not report its Fourier
@@ -97,7 +97,7 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
     )
     sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Al", "Drude", al_parameters)
     sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     sim.SetSuperstrate("Air")
@@ -171,7 +171,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         r"Wu and Qing (2023), Fig. 2: Al/InAs double grating, "
-        rf"$\theta={theta_deg:g}^\circ$, $B={inas_parameters['magnetic_field_t']:g}$ T"
+        rf"$\theta={theta_deg:g}^\circ$, $B={inas_parameters['b']:g}$ T"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(plot_path, dpi=figure_dpi)
@@ -196,3 +196,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

@@ -56,8 +56,6 @@ solver.setPolarization(rcwa::Polarization::TE);
 const rcwa::SpectrumResult spectrum = solver.solveSpectrumOnly();
 ```
 
-`solve()` is a compatibility alias for `solveSpectrumOnly()`.
-
 Global convention: fields have time dependence `exp(-i omega t)`. Finite
 layers are stacked along solver `+z`. The
 superstrate is the incident half-space at `z < 0`; by default this is `Air`,
@@ -234,6 +232,11 @@ The same grouping is available with diffraction-order output through
 | `N` | Number of retained harmonics. |
 
 Absorption is usually computed by callers as `1 - R_total - T_total`.
+
+`GetPowerFlux(Layer=None, zOffset=0.0)` returns `[R, T]` for the active
+wavelength, incidence, and polarization. The optional layer and offset retain
+the established call shape; the result is total exterior power, not a local
+internal Poynting flux.
 
 ## C++ S-Parameter API
 
@@ -476,18 +479,18 @@ Supported material dictionaries:
 ```python
 {"kind": "vacuum"}
 {"kind": "constant", "epsilon": 12.0 + 0.0j, "mu": 1.0 + 0.0j}
-{"kind": "index", "n": 3.48 + 0.0j}
-{"kind": "tabulated_index", "wavelength_um": wavelength, "n": n, "k": k, "extrapolation": "error"}
+{"kind": "index", "n_cm3": 3.48 + 0.0j}
+{"kind": "tabulated_index", "wavelength_um": wavelength, "n_cm3": n, "k": k, "extrapolation": "error"}
 {"kind": "tensor", "epsilon": eps_3x3, "mu": mu_3x3}
-{"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp": 1.39e16, "gamma": 2.7e13}}
-{"kind": "builtin", "model": "PhononPolariton", "parameters": {"epsilon_inf": [4.0, 5.2, 2.4], "omega_to_cm_inv": [818.0, 545.0, 962.0], "omega_lo_cm_inv": [974.0, 851.0, 1010.0], "damping_cm_inv": [4.0, 4.0, 2.0]}}
-{"kind": "builtin", "model": "YIG", "parameters": {"diagonal_epsilon": 4.0, "offdiagonal_gyration": 0.1, "magnetization_direction": [0.0, 1.0, 0.0]}}
-{"kind": "builtin", "model": "WSM", "parameters": {"fermi_energy_ev": 0.15}}
-{"kind": "builtin", "model": "BP", "parameters": {"carrier_density_cm2": 5.0e13, "scattering_rate_mev": 10.0}}
-{"kind": "builtin", "model": "GrapheneKubo", "parameters": {"fermi_energy_ev": 0.3}}
-{"kind": "builtin", "model": "InAsMagneto", "parameters": {"magnetic_field_t": 3.0}}
-{"kind": "builtin", "model": "CdTeLorentzDrude", "parameters": {"magnetic_field_t": 3.0}}
-{"kind": "builtin", "model": "InSbLorentzDrude", "parameters": {"magnetic_field_t": 3.0}}
+{"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp_rad_s": 1.39e16, "gamma_rad_s": 2.7e13}}
+{"kind": "builtin", "model": "PhononPolariton", "parameters": {"eps_inf": [4.0, 5.2, 2.4], "wt_rad_s": [818.0, 545.0, 962.0], "wl_cm_inv": [974.0, 851.0, 1010.0], "gamma_rad_s": [4.0, 4.0, 2.0]}}
+{"kind": "builtin", "model": "YIG", "parameters": {"eps": 4.0, "g": 0.1, "dir": [0.0, 1.0, 0.0]}}
+{"kind": "builtin", "model": "WSM", "parameters": {"ef_ev": 0.15}}
+{"kind": "builtin", "model": "BP", "parameters": {"n_cm2": 5.0e13, "eta_ev": 0.01}}
+{"kind": "builtin", "model": "GrapheneKubo", "parameters": {"ef_ev": 0.3}}
+{"kind": "builtin", "model": "Drude", "parameters": {"B_T": 3.0}}
+{"kind": "builtin", "model": "LorentzDrude", "parameters": {"B_T": 3.0}}
+{"kind": "builtin", "model": "LorentzDrude", "parameters": {"B_T": 3.0}}
 ```
 
 `tabulated_index` accepts equal-length, strictly increasing one-dimensional
@@ -514,16 +517,13 @@ all performed by the C++ backend.
 
 `SetMaterialModel(Name, Model, Parameters=None)` is the built-in material
 entry point. `Parameters` must be a dictionary whenever the selected built-in
-model has variable physical parameters. The old scalar `parameter` key and
-scalar third argument were removed.
+model has variable physical parameters.
 
-The scalar Drude model accepts `damping_rate_rad_s=0` for the lossless limit
+The scalar Drude model accepts `gamma=0` for the lossless limit
 used in idealized paper comparisons. Negative damping is rejected.
 
-Parameter dictionaries are strict: an unknown key, a non-finite numeric
-value, two aliases for the same quantity, or the same physical quantity in
-two unit systems raises `ValueError`. This is intentional so a misspelled
-paper parameter cannot be silently replaced by a model default.
+Parameter dictionaries are strict: an unknown key or a non-finite numeric
+value raises `ValueError`.
 
 Built-in materials are grouped by calculation model, not by one-off material
 names. Use the same model name and change the parameter dictionary for
@@ -531,29 +531,29 @@ different parameter sets:
 
 | Category | Model names | Notes |
 | --- | --- | --- |
-| Fixed isotropic | `Air`, `Vacuum`, `Si`, `Silicon`, `Ge`, `Germanium` | no parameter dictionary needed |
-| Metal Drude | `Drude`, `MetalDrude`, `Metal_Drude` | use parameters for Ag, Al, or any other Drude metal; element-specific Drude model names from older revisions are not supported |
-| Anisotropic phonon polariton | `PhononPolariton`, `Phonon_Polariton`, `LorentzPhonon`, `Lorentz_Phonon` | three-axis Lorentz oscillator specified by x/y/z TO, LO, damping wavenumbers, with optional in-plane tensor rotation |
-| Magneto-optical garnet | `YIG`, `CeYIG`, `Ce:YIG`, `MagnetoOpticalYIG`, `MagnetoOpticYIG` | constant gyrotropic tensor with complex diagonal permittivity, complex gyration, and arbitrary magnetization direction |
-| Weyl semimetal | `WSM`, `Weyl_Semimetal`, `Weyl-Semimetal` | tensor orientation is fixed to the solver's xz gyrotropy convention |
-| Black phosphorus Drude sheet | `BP`, `BlackPhosphorus`, `BlackPhosphorusDrude`, `Phosphorene`, `PhosphoreneDrude` | anisotropic BP surface conductivity from the Zanbouri et al. 2025 absorber paper, converted to an effective thin-layer tensor |
-| Magnetized InAs | `InAsMagneto`, `InAs_Magneto`, `InAs` | magnetization is fixed along the y axis; paper-specific n-InAs variants from older revisions were removed |
-| Magnetized CdTe | `CdTeLorentzDrude`, `CdTe_Lorentz_Drude`, `CdTeMagneto`, `CdTe` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
-| Magnetized InSb | `InSbLorentzDrude`, `InSb_Lorentz_Drude`, `InSbMagneto`, `InSb` | Lorentz-Drude tensor with transverse optical resonance; magnetization is fixed along the y axis |
+| Fixed isotropic | `Air`, `Si`, `Ge` | no parameter dictionary needed |
+| Metal Drude | `Drude` | use parameters for any Drude metal |
+| Anisotropic phonon polariton | `PhononPolariton` | three-axis Lorentz oscillator with optional in-plane rotation |
+| Magneto-optical garnet | `YIG` | constant gyrotropic tensor |
+| Weyl semimetal | `WSM` | xz gyrotropy convention |
+| Black phosphorus Drude sheet | `BP` | anisotropic BP effective thin-layer tensor |
+| Magnetized InAs | `Drude` | magnetization along y |
+| Magnetized CdTe | `LorentzDrude` | Lorentz-Drude tensor |
+| Magnetized InSb | `LorentzDrude` | Lorentz-Drude tensor |
 | Graphene Kubo | `GrapheneKubo` | full local Kubo conductivity model |
 
 All three carrier magneto-optical models use the same signed field convention.
-For positive `magnetic_field_t` (`+B_y`) and positive carrier density, their
+For positive `b` (`+B_y`) and positive carrier density, their
 xz Hall block is oriented as `epsilon_xz = -i*g` and
 `epsilon_zx = +i*g` (with complex dispersive `g` as defined by the selected
-model). Reversing `magnetic_field_t` reverses both off-diagonal entries. This
+model). Reversing `b` reverses both off-diagonal entries. This
 statement is part of the public coordinate convention; examples must not
 reinterpret the sign differently for InAs, CdTe, or InSb.
 
 The YIG model uses
-`epsilon = diagonal_epsilon*I - i*offdiagonal_gyration*[m_hat]_x`, where
+`epsilon = eps*I - i*g*[m_hat]_x`, where
 `[m_hat]_x` is the cross-product matrix of the normalized solver-coordinate
-magnetization direction. For `magnetization_direction=(0, +1, 0)`, this gives
+magnetization direction. For `dir=(0, +1, 0)`, this gives
 `epsilon_xz=-i*g` and `epsilon_zx=+i*g`. Reversing the direction reverses all
 off-diagonal entries. Both dielectric parameters may be complex.
 
@@ -562,13 +562,13 @@ Example Drude parameter dictionaries:
 ```python
 AG_DRUDE_PARAMETERS = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 AL_DRUDE_PARAMETERS = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 sim.SetMaterialModel("Ag", "Drude", AG_DRUDE_PARAMETERS)
@@ -579,210 +579,61 @@ Example alpha-MoO3 phonon-polariton parameter dictionary:
 
 ```python
 MOO3_PARAMETERS = {
-    "epsilon_inf": (4.0, 5.2, 2.4),
-    "omega_to_cm_inv": (818.0, 545.0, 962.0),
-    "omega_lo_cm_inv": (974.0, 851.0, 1010.0),
-    "damping_cm_inv": (4.0, 4.0, 2.0),
+    "eps_inf": (4.0, 5.2, 2.4),
+    "wt_rad_s": (818.0, 545.0, 962.0),
+    "wl_cm_inv": (974.0, 851.0, 1010.0),
+    "gamma_rad_s": (4.0, 4.0, 2.0),
     "twist_deg": 0.0,
 }
 
 sim.SetMaterialModel("MoO3", "PhononPolariton", MOO3_PARAMETERS)
 ```
 
-Example Ce:YIG parameter dictionary:
+The short parameter names are the only accepted names.
 
 ```python
-CEYIG_PARAMETERS = {
-    "diagonal_epsilon": 4.0,
-    "offdiagonal_gyration": 0.1,
-    "magnetization_direction": (0.0, 1.0, 0.0),
-}
-
-sim.SetMaterialModel("CeYIG", "YIG", CEYIG_PARAMETERS)
-```
-
-Example WSM and y-magnetized InAs parameter dictionaries:
-
-```python
-WSM_PARAMETERS = {
-    "node_separation_m_inv": 2.0e9,
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
-    "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
-}
-INAS_PARAMETERS = {
-    "magnetic_field_t": 4.0,
-    "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
-}
-
-sim.SetMaterialModel("WSM", "WSM", WSM_PARAMETERS)
-sim.SetMaterialModel("InAs", "InAsMagneto", INAS_PARAMETERS)
-```
-
-Example black-phosphorus parameter dictionary:
-
-```python
-BP_PARAMETERS = {
-    # Zanbouri et al. 2025 use N = 1e13 to 10e13 cm^-2 and eta = 10 meV.
-    "carrier_density_cm2": 5.0e13,
-    "scattering_rate_mev": 10.0,
-    # Effective thin-layer thickness used to convert surface conductivity to epsilon.
-    "thickness_nm": 1.0,
-    "twistDeg": 0.0,
-}
-
-sim.SetMaterialModel("BP", "BP", BP_PARAMETERS)
-```
-
-Example y-magnetized CdTe Lorentz-Drude parameter dictionary:
-
-```python
-CDTE_PARAMETERS = {
-    "magnetic_field_t": 3.0,
-    "eps_inf": 7.1,
-    "carrier_density_cm3": 3.0e17,
-    "effective_mass_ratio": 0.09,
-    "transverse_resonance_rad_s": 2.652e13,
-    "damping_rate_rad_s": 1.24e12,
-}
-
-sim.SetMaterialModel("CdTe", "CdTeLorentzDrude", CDTE_PARAMETERS)
-```
-
-Example y-magnetized InSb Lorentz-Drude parameter dictionary:
-
-```python
-INSB_PARAMETERS = {
-    "magnetic_field_t": 3.0,
-    "eps_inf": 15.68,
-    "carrier_density_m3": 5.8e23,
-    "effective_mass_ratio": 0.014,
-    "transverse_resonance_rad_s": 3.376e13,
-    "damping_rate_rad_s": 2.017e12,
-}
-
-sim.SetMaterialModel("InSb", "InSbLorentzDrude", INSB_PARAMETERS)
-```
-
-Graphene uses the complete local Kubo model. Custom settings must be passed
-as a named dictionary:
-
-```python
+sim.SetMaterialModel("YIG", "YIG", {
+    "eps": 4.0, "g": 0.1, "dir": (0.0, 1.0, 0.0),
+})
+sim.SetMaterialModel("WSM", "WSM", {
+    "B_T": 2.0e9, "dir": (0.0, 0.0, 1.0), "vf": 0.83e5,
+    "xi": 3.0, "eps_b": 6.2, "T_K": 300.0,
+    "g": 2.0, "tau_fs": 1000.0, "ef_ev": 0.15,
+})
+sim.SetMaterialModel("BP", "BP", {
+    "n_cm2": 5.0e13, "eta_ev": 0.01, "thickness_nm": 1.0,
+    "gap_ev": 2.0, "a_nm": 0.223, "twist_deg": 0.0,
+})
+sim.SetMaterialModel("InAs", "Drude", {
+    "B_T": 4.0, "eps_inf": 12.37, "n_cm3": 7.8e17,
+    "m_eff": 0.033, "gamma_rad_s": 1.55e11,
+})
+sim.SetMaterialModel("CdTe", "LorentzDrude", {
+    "B_T": 3.0, "eps_inf": 7.1, "n_cm3": 3.0e17, "m_eff": 0.09,
+    "wt_rad_s": 2.652e13, "gamma_rad_s": 1.24e12,
+})
+sim.SetMaterialModel("InSb", "LorentzDrude", {
+    "B_T": 3.0, "eps_inf": 15.68, "n_cm3": 5.8e17, "m_eff": 0.014,
+    "wt_rad_s": 3.376e13, "gamma_rad_s": 2.017e12,
+})
 sim.SetMaterialModel("Graphene", "GrapheneKubo", {
-    "fermi_energy_ev": 0.3,
-    "temperature_k": 300.0,
-    "tau_ps": 1.0,
-    "thickness_nm": 0.34,
-})
-
-sim.SetMaterial("Graphene", {
-    "kind": "builtin",
-    "model": "GrapheneKubo",
-    "parameters": {
-        "fermi_energy_ev": 0.3,
-        "tau_ps": 1.0,
-        "thickness_nm": 0.34,
-    },
+    "ef_ev": 0.3, "T_K": 300.0, "tau_ps": 1.0, "thickness_nm": 0.34,
 })
 ```
 
-Graphene parameter keys:
+Parameter keys:
 
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| Fermi energy / chemical potential | `fermi_energy_ev`, `fermi_ev`, `ef_ev`, `chemical_potential_ev`, `mu_c_ev`, `chemical_potential`, `mu_c` | eV | `1.0` |
-| Temperature | `temperature_k`, `temperature` | K | `300` |
-| Relaxation time | `relaxation_time_s`, `tau_s`, `tau`, `relaxation_time_ps`, `tau_ps`, `relaxation_time_fs`, `tau_fs` | s, ps, or fs by key | `0.5 ps` |
-| Effective thickness | `thickness_m`, `graphene_thickness_m`, `thickness_nm`, `graphene_thickness_nm`, `thickness_um`, `graphene_thickness_um` | m, nm, or um by key | `0.34 nm` |
-
-Drude parameter keys:
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `1.0` |
-| Plasma angular frequency | `plasma_frequency_rad_s`, `omega_p_rad_s`, `wp_rad_s`, `wp` | rad/s | required |
-| Damping angular frequency | `damping_rate_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | required |
-
-PhononPolariton parameter keys (each axis tuple is ordered x/y/z):
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| High-frequency permittivity | `epsilon_inf`, `eps_inf` | dimensionless | required |
-| Transverse optical phonon wavenumber | `omega_to_cm_inv`, `transverse_wavenumber_cm_inv` | cm^-1 | required |
-| Longitudinal optical phonon wavenumber | `omega_lo_cm_inv`, `longitudinal_wavenumber_cm_inv` | cm^-1 | required |
-| Phonon damping wavenumber | `damping_cm_inv`, `gamma_cm_inv` | cm^-1 | required |
-| In-plane dielectric-tensor rotation | `twist_deg`, `rotation_deg` | degrees, counterclockwise from solver +x toward +y | `0.0` |
-
-YIG parameter keys:
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| Diagonal relative permittivity | `diagonal_epsilon`, `epsilon_diagonal`, `epsilon`, `eps` | dimensionless, real or complex | `4.0` |
-| Off-diagonal gyration | `offdiagonal_gyration`, `off_diagonal_gyration`, `offdiagonal_b`, `off_diagonal_b`, `gyration`, `b` | dimensionless, real or complex | `0.0` |
-| Magnetization direction | `magnetization_direction`, `magnetic_field_direction`, `bias_direction` | normalized internally, solver x/y/z | `(0, 1, 0)` |
-
-WSM parameter keys:
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| Weyl-node separation | `node_separation_m_inv`, `b_m_inv`, `b` | 1/m | `2.0e9` |
-| Fermi velocity | `fermi_velocity_m_s`, `v_f_m_s`, `vf_m_s`, `v_f` | m/s | `0.83e5` |
-| Cutoff | `cutoff_xi`, `xi_c`, `xi` | dimensionless | `3.0` |
-| Background permittivity | `background_epsilon`, `eps_b`, `epsilon_b` | dimensionless | `6.2` |
-| Temperature | `temperature_k`, `temperature` | K | `300` |
-| Degeneracy | `degeneracy`, `g` | dimensionless | `2.0` |
-| Relaxation time | `relaxation_time_s`, `tau_s`, `tau`, `relaxation_time_fs`, `tau_fs` | s or fs by key | `1000 fs` |
-| Fermi energy | `fermi_energy_ev`, `fermi_ev`, `ef_ev` | eV | `0.15` |
-
-Black phosphorus parameter keys:
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| 2D carrier density | `carrier_density_cm2`, `density_cm2`, `n_cm2`, `N_cm2`, `N`, `carrier_density_m2`, `density_m2`, `n_m2` | cm^-2 or m^-2 by key | `1.0e13 cm^-2` |
-| Scattering rate | `scattering_rate_ev`, `eta_ev`, `damping_ev`, `scattering_rate_mev`, `eta_mev`, `damping_mev` | eV or meV by key | `10 meV` |
-| Effective thickness | `thickness_m`, `bp_thickness_m`, `thickness_nm`, `bp_thickness_nm`, `thickness_um`, `bp_thickness_um` | m, nm, or um by key | `1.0 nm` |
-| Bandgap Delta | `bandgap_ev`, `delta_ev`, `Delta_ev` | eV | `2.0` |
-| Lattice constant a | `lattice_constant_m`, `a_m`, `lattice_constant_nm`, `a_nm` | m or nm by key | `0.223 nm` |
-| In-plane dielectric-tensor twist | `twist_deg`, `rotation_deg` (`twistDeg` retained for compatibility) | degrees, counterclockwise from solver +x toward +y | `0.0` |
-
-InAsMagneto parameter keys:
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| Magnetic field along y | `magnetic_field_t`, `b_t`, `B_t`, `B` | T | `0.0` |
-| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `12.37` |
-| Carrier density | `carrier_density_cm3`, `density_cm3`, `n_cm3`, `carrier_density_m3`, `density_m3`, `n_m3` | cm^-3 or m^-3 by key | `7.8e17 cm^-3` |
-| Effective mass ratio | `effective_mass_ratio`, `m_eff_over_me`, `mstar` | m*/me | `0.033` |
-| Damping angular frequency | `damping_rate_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | `1.55e11` |
-
-CdTeLorentzDrude parameter keys:
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| Magnetic field along y | `magnetic_field_t`, `b_t`, `B_t`, `B` | T | `0.0` |
-| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `7.1` |
-| Carrier density | `carrier_density_cm3`, `density_cm3`, `n_cm3`, `carrier_density_m3`, `density_m3`, `n_m3` | cm^-3 or m^-3 by key | `3.0e17 cm^-3` |
-| Effective mass ratio | `effective_mass_ratio`, `m_eff_over_me`, `mstar` | m*/me | `0.09` |
-| Transverse resonance angular frequency | `transverse_resonance_rad_s`, `omega_t_rad_s`, `omega_t` | rad/s | `2.652e13` |
-| Damping/collision angular frequency | `damping_rate_rad_s`, `collision_frequency_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | `1.24e12` |
-
-InSbLorentzDrude parameter keys:
-
-| Parameter | Accepted keys | Unit | Default |
-| --- | --- | --- | --- |
-| Magnetic field along y | `magnetic_field_t`, `b_t`, `B_t`, `B` | T | `0.0` |
-| High-frequency permittivity | `eps_inf`, `epsilon_inf`, `eps_infinity` | dimensionless | `15.68` |
-| Carrier density | `carrier_density_cm3`, `density_cm3`, `n_cm3`, `carrier_density_m3`, `density_m3`, `n_m3` | cm^-3 or m^-3 by key | `5.8e17 cm^-3` |
-| Effective mass ratio | `effective_mass_ratio`, `m_eff_over_me`, `mstar` | m*/me | `0.014` |
-| Transverse resonance angular frequency | `transverse_resonance_rad_s`, `omega_t_rad_s`, `omega_t` | rad/s | `3.376e13` |
-| Damping/collision angular frequency | `damping_rate_rad_s`, `collision_frequency_rad_s`, `gamma_rad_s`, `gamma`, `relaxation_rate_rad_s` | rad/s | `2.017e12` |
+| Model | Keys | Units |
+| --- | --- | --- |
+| `GrapheneKubo` | `ef_ev`, `T_K`, `tau_ps`, `thickness_nm` | eV, K, ps, nm |
+| `Drude` | `eps_inf`, `wp_rad_s`, `gamma_rad_s` | dimensionless, rad/s, rad/s |
+| `PhononPolariton` | `eps_inf`, `wt_cm_inv`, `wl_cm_inv`, `gamma_cm_inv`, `twist_deg` | triples in cm^-1 except `eps_inf` and `twist` |
+| `YIG` | `eps_inf`, `g`, `dir` | tensor values and normalized x/y/z direction |
+| `WSM` | `b_m_inv`, `dir`, `vf_m_s`, `xi`, `eps_b`, `T_K`, `g`, `tau_fs`, `ef_ev` | SI values as named |
+| `BP` | `n_cm2`, `eta_ev`, `thickness_nm`, `gap_ev`, `a_nm`, `twist` | cm^-2, eV, nm, eV, nm, deg |
+| `Drude` | `B_T`, `eps_inf`, `n_cm3`, `m_eff`, `gamma_rad_s` | T, dimensionless, cm^-3, m*/me, rad/s |
+| `LorentzDrude` | `B_T`, `eps_inf`, `n_cm3`, `m_eff`, `wt_rad_s`, `gamma_rad_s` | T, dimensionless, cm^-3, m*/me, rad/s, rad/s |
+| `LorentzDrude` | `B_T`, `eps_inf`, `n_cm3`, `m_eff`, `wt_rad_s`, `gamma_rad_s` | T, dimensionless, cm^-3, m*/me, rad/s, rad/s |
 
 ### Python Geometry Regions
 
@@ -930,12 +781,6 @@ precomputed patterned-layer Fourier matrices by material dependency: changing
 a wavelength-dependent uniform layer such as `WSM`, `InAs`, or `Ag` does not
 force unrelated patterned geometry layers such as `Si/Air` pores to rebuild
 their sampled Fourier blocks.
-
-`GetPowerFlux(Layer=None, zOffset=0.0)` is a compatibility helper. In the
-current binding it ignores `Layer` and `zOffset` and returns a two-element
-array `[R, T]` for the active wavelength, incidence, and polarization. Use
-`GetSpectrum` for wavelength-resolved spectra and `GetFieldPlane` for spatial
-field sampling.
 
 For circular-dichroism spectra, request both handednesses explicitly:
 
@@ -1087,7 +932,7 @@ channels = sim.GetDirectionalThermalChannels(
 
 `GetDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1,
 Polarizations=None)` returns the upward zero-order channels requested through
-`Polarizations`. The backwards-compatible default is `TE` and `TM`; request
+`Polarizations`. The default is `TE` and `TM`; request
 `LCP` or `RCP` explicitly when needed. Circular rows retain the coherent TE-TM
 cross term; they are not an incoherent average. `absorptivity` is the column deficit and `emissivity` is the row
 deficit of the flux-normalized complete scattering matrix. Both sums include
@@ -1207,7 +1052,7 @@ axis count to `1` samples the center of its automatically derived range.
 
 `GetFieldGrid` returns `values` in `[component, v, u]` order and also exposes
 each requested component by name without the component dimension. For a single
-component, `magnitude` is its absolute value. Coordinate aliases such as
+component, `magnitude` is its absolute value. Coordinate fields such as
 `x_um`, `y_um`, and `z_um` follow the selected plane. The result also contains
 `layer_names`, `layer_thickness_um`, `interfaces_z_um`, and
 `stack_bounds_z_um`, so plotting code does not need to reconstruct the stack.
@@ -1234,9 +1079,7 @@ Field structured-array fields:
 | `value_re`, `value_im` | Complex component value. |
 | `magnitude` | Absolute value of the returned component. |
 
-The previous fully explicit positional signatures of `GetFieldGrid` and
-`GetFieldPlane` remain available for compatibility. New code should use the
-compact form and override only the defaults that are meaningful for the
+Use the compact form and override only the defaults that are meaningful for the
 particular figure or analysis.
 
 ### Utility Functions
@@ -1330,7 +1173,6 @@ Python 前端固定 RETICOLO `li=1` ordered-Li、无 Lanczos 平滑和内部几�
 
 | `Simulation` 方法 | 返回值 |
 | --- | --- |
-| `GetPowerFlux(Layer=None, zOffset=0.0)` | 返回 `[R_total, T_total]`。当前兼容实现忽略 `Layer` 和 `zOffset`，不代表指定深度的局部 Poynting 通量。 |
 | `GetHarmonicBasis()` | 结构化数组，字段为 `order_index, m, n`。 |
 | `GetWavevectorMatrices(Wavelength=None, Theta=None, Phi=None)` | 返回求解状态、`orders`、复数 `Kx/Ky` 对角矩阵及 `kx_diag/ky_diag`。 |
 | `GetLayerFourierMatrices(Layer, Wavelength=None)` | 返回普通材料卷积块、Li Q 块、zz 逆块及因子分解元数据。 |
@@ -1386,7 +1228,7 @@ Python 前端固定 RETICOLO `li=1` ordered-Li、无 Lanczos 平滑和内部几�
 | `GetZeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
 | `GetDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |
 | `GetFieldGrid(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 返回自动推导截面与范围的紧凑复场网格，并提供分量名、坐标名和层界面键。 |
-| `GetFieldPlane(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 与上一接口使用相同自动参数，返回逐点结构化数组；旧完整位置参数重载仍兼容。 |
+| `GetFieldPlane(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 与上一接口使用相同自动参数，返回逐点结构化数组。 |
 
 批量接口的 `Workers` 必须为正整数；场接口还接受 `0` 以自动选择并发数。所有接口
 在 C++ 中释放 Python GIL；为了避免外层任务线程
@@ -1444,7 +1286,7 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 | --- | --- |
 | `material_tensor_component_ratio(rcwa, model, wavelengths_um, parameters, numerator=(0,2), denominator=(0,0))` | 逐波长返回 `abs(epsilon[numerator]) / abs(epsilon[denominator])`。 |
 | `wsm_gamma(rcwa, wavelengths_um, parameters)` | 上一函数对 `WSM` 模型的便捷封装。 |
-| `inas_magneto_gamma(rcwa, wavelengths_um, parameters)` | 上一函数对 `InAsMagneto` 模型的便捷封装。 |
+| `inas_magneto_gamma(rcwa, wavelengths_um, parameters)` | 上一函数对 `Drude` 模型的便捷封装。 |
 | `bismuth_iron_garnet_epsilon_tensor(wavelength_um, *, refractive_index_a=2.36, refractive_index_b_nm=413.0, extinction_a_nm=1660.0, extinction_b=15.2, gyration_prefactor=100.0, gyration_decay_per_nm=0.011, gyration_floor=0.0, magnetization_sign=1.0)` | 返回 Yan 等人 (2023) 使用的 BIG `complex128[3,3]` 经验张量。 |
 
 ## C++ 完整高层接口
@@ -1484,7 +1326,6 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 
 | 方法 | 返回值 |
 | --- | --- |
-| `solve() const` | `SpectrumResult`，兼容入口。 |
 | `solveSpectrumOnly() const` | 当前状态的 `SpectrumResult`。 |
 | `solveSpectrumOnlyForPolarizations(polarizations) const` | 同一准备栈上的多个 `SpectrumResult`。 |
 | `solveSpectrumBatchOnly(wavelengthsUm, polarizations[, workers]) const` | 波长主序、偏振次序的完整级次结果。 |
@@ -1503,9 +1344,9 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 | `solveDirectionalThermalChannelsBatchOnly(wavelengthsUm[, workers]) const` | 定向热通道批量结果。 |
 | `solveSpectrumThermalBatchForAngles(thetaDegs, phiDeg, wavelengthsUm, polarizations, workers) const` | 联合返回 `SpectrumThermalBatchResult`。 |
 | `makeFieldPlaneRequest(const FieldSamplingOptions& options={}) const` | 将自动采样选项解析为完整坐标请求，不执行求解。 |
-| `solveFieldGrid(FieldComponent component=E) const` / `solveFieldGrid(const FieldSamplingOptions& options) const` | 返回自动推导截面的紧凑 `FieldGridResult`。 |
-| `solveFieldPlane(FieldComponent component=E) const` / `solveFieldPlane(const FieldSamplingOptions& options) const` | 返回自动推导截面的逐点 `FieldPlaneResult`。 |
-| `solveFieldGrid(const FieldPlaneRequest& request) const` / `solveFieldPlane(const FieldPlaneRequest& request) const` | 完全显式坐标控制的兼容重载。 |
+| `makeFieldPlaneRequest(const FieldSamplingOptions& options={}) const` | 将自动采样选项解析为完整坐标请求，不执行求解。 |
+| `solveFieldGrid(const FieldPlaneRequest& request) const` | 返回自动推导截面的紧凑 `FieldGridResult`。 |
+| `solveFieldPlane(const FieldPlaneRequest& request) const` | 返回自动推导截面的逐点 `FieldPlaneResult`。 |
 
 方括号中的 `[, workers]` 表示头文件同时提供无 workers 和显式 workers 两个重载。
 所有批量返回顺序与同名 Python 接口一致。
@@ -1561,8 +1402,8 @@ emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
 `material.hpp` 为每个可参数化模型提供 `...ModelParameters`、
 `default...ModelParameters(model)` 和 `builtinMaterialModel(name, model,
 parameters)` 重载。模型族为 `GrapheneKubo`、`Drude`、
-`PhononPolariton`、`YIG`、`WSM`、`BlackPhosphorusDrude`、`InAsMagneto`、
-`CdTeLorentzDrude`、`InSbLorentzDrude`；无参数内置材料还包括 `Air`、`Si` 和
+`PhononPolariton`、`YIG`、`WSM`、`BP`、`Drude`、
+`LorentzDrude`、`LorentzDrude`；无参数内置材料还包括 `Air`、`Si` 和
 `Ge`。模型别名与 Python 参数键以前文“Python Materials”表为准。
 
 `materialPassivity(epsilon, mu)` 和 `Material::passivity(wavelengthUm)` 返回
@@ -1626,3 +1467,8 @@ Current material and patterning support:
 
 These restrictions are part of the public contract: unsupported configurations
 raise explicit errors instead of silently using an incorrect factorization.
+
+
+
+
+

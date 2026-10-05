@@ -23,33 +23,17 @@ def material_tensor_component_ratio(
     if not np.all(np.isfinite(wavelengths)) or np.any(wavelengths <= 0.0):
         raise ValueError("wavelengths_um must contain finite positive values")
 
-    # Build the dispersion model once and evaluate the complete wavelength
-    # vector in native code.  The fallback keeps this helper usable with small
-    # test doubles or older extension modules.
-    batch_evaluator = getattr(rcwa, "MaterialModelTensorsBatch", None)
-    if callable(batch_evaluator):
-        tensors = batch_evaluator(model, wavelengths, dict(parameters))
-        epsilon = np.asarray(tensors["epsilon"], dtype=np.complex128)
-        expected_shape = (len(wavelengths), 3, 3)
-        if epsilon.shape != expected_shape:
-            raise ValueError(
-                "MaterialModelTensorsBatch returned an unexpected epsilon shape"
-            )
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return np.abs(epsilon[:, numerator[0], numerator[1]]) / np.abs(
-                epsilon[:, denominator[0], denominator[1]]
-            )
-
-    ratio = np.empty_like(wavelengths, dtype=float)
-    for i, wavelength_um in enumerate(wavelengths):
-        tensors = rcwa.MaterialModelTensors(
-            model,
-            float(wavelength_um),
-            dict(parameters),
+    tensors = rcwa.MaterialModelTensorsBatch(model, wavelengths, dict(parameters))
+    epsilon = np.asarray(tensors["epsilon"], dtype=np.complex128)
+    expected_shape = (len(wavelengths), 3, 3)
+    if epsilon.shape != expected_shape:
+        raise ValueError(
+            "MaterialModelTensorsBatch returned an unexpected epsilon shape"
         )
-        epsilon = np.asarray(tensors["epsilon"], dtype=np.complex128)
-        ratio[i] = abs(epsilon[numerator]) / abs(epsilon[denominator])
-    return ratio
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.abs(epsilon[:, numerator[0], numerator[1]]) / np.abs(
+            epsilon[:, denominator[0], denominator[1]]
+        )
 
 
 def wsm_gamma(

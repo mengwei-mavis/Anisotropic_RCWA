@@ -1,4 +1,4 @@
-"""Evaluate a Ge-patch/Ge/WSM/Ag nonreciprocal spectrum.
+﻿"""Evaluate a Ge-patch/Ge/WSM/Ag nonreciprocal spectrum.
 
 This unpublished parameter study uses the same self-contained structure as the
 paper-reproduction examples: explicit geometry, material, solver, and plotting
@@ -36,20 +36,20 @@ phi_deg = 0.0
 polarizations = ("TE", "TM")
 angles_deg = (+theta_deg, -theta_deg)
 wavelengths_um = np.linspace(15, 16, 1001)
-orders = (7, 7)
+orders = (5, 5)
 workers = 14
 # Fourier convergence controls. "Default" preserves the original example result.
 workers_per_angle = max(1, workers // len(angles_deg))
 
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "B_T": 2.0e9,
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 # WSM material formula/unit audit, matching the source-image notation used by
 # the built-in "WSM" model. All formula terms are evaluated in SI units:
@@ -69,8 +69,8 @@ wsm_parameters = {
 # directly in eV or tau directly in fs into these formulas would break units.
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 
@@ -150,3 +150,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

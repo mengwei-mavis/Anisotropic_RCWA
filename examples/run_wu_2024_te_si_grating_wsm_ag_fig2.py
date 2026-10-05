@@ -1,4 +1,4 @@
-"""Reproduce Wu and Qing, ICHMT 151 (2024) 107254, Fig. 2.
+﻿"""Reproduce Wu and Qing, ICHMT 151 (2024) 107254, Fig. 2.
 
 The one-dimensional Si grating uses the backend's analytic lamellar
 Fourier-factorization route. The local RCWA backend computes the paper's TE
@@ -28,24 +28,24 @@ silicon_epsilon = 11.9
 substrate_refractive_index = 1.45
 
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
+    "B_T": 2.0e9,
     # Fig. 1 uses paper y as the stack normal and paper z along the grooves.
     # Paper z therefore maps to solver y; -y selects its high-e(+56 deg) branch
     # under the backend's exp(-i*omega*t) convention.
-    "node_separation_direction": (0.0, -1.0, 0.0),
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "dir": (0.0, -1.0, 0.0),
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
     # The paper defines EF(T) but does not print its numerical value.
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 56.0
@@ -161,3 +161,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

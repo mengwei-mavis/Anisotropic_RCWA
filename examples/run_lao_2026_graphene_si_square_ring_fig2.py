@@ -1,4 +1,4 @@
-"""Recompute Lao et al., IJHMT 267 (2026) 128918, Fig. 2 with Li factorization."""
+﻿"""Recompute Lao et al., IJHMT 267 (2026) 128918, Fig. 2 with Li factorization."""
 
 from __future__ import annotations
 
@@ -26,14 +26,14 @@ graphene_height_um = 0.00034
 si_refractive_index = 3.48
 inas_base_parameters = {
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 theta_deg = 36.0
@@ -53,15 +53,15 @@ wavelengths_um = np.linspace(wavelength_min_um, wavelength_max_um, wavelength_po
 cases = (
     {
         "label": "B=4 T, Ef=1.0 eV",
-        "magnetic_field_t": -4.0,
-        "fermi_energy_ev": 1.0,
+        "B_T": -4.0,
+        "ef": 1.0,
         "paper_peaks_um": (13.452, 13.587),
         "paper_eta": (0.98, 0.93),
     },
     {
         "label": "B=0.8 T, Ef=0.1 eV",
-        "magnetic_field_t": -0.8,
-        "fermi_energy_ev": 0.1,
+        "B_T": -0.8,
+        "ef": 0.1,
         "paper_peaks_um": (13.560, 13.589),
         "paper_eta": (0.86, 0.79),
     },
@@ -79,9 +79,9 @@ import matplotlib.pyplot as plt
 
 def build_simulation(rcwa: object, case: dict[str, object]) -> object:
     inas = dict(inas_base_parameters)
-    inas["magnetic_field_t"] = case["magnetic_field_t"]
+    inas["b"] = case["b"]
     graphene = {
-        "fermi_energy_ev": case["fermi_energy_ev"],
+        "ef": case["ef"],
         "tau_ps": 0.5,
         "thickness_nm": 0.34,
     }
@@ -92,7 +92,7 @@ def build_simulation(rcwa: object, case: dict[str, object]) -> object:
     sim.SetMaterial("Air", 1.0 + 0.0j)
     sim.SetMaterial("Si", si_refractive_index**2 + 0.0j)
     sim.SetMaterialModel("Graphene", "GrapheneKubo", graphene)
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas)
+    sim.SetMaterialModel("InAs", "Drude", inas)
     sim.SetMaterialModel("Al", "Drude", al_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Air")
@@ -173,3 +173,4 @@ def main() -> list[np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

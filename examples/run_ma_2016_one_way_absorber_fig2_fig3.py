@@ -1,4 +1,4 @@
-"""Reproduce Ma et al. (2016), Chinese Journal of Lasers 43, 0117001.
+﻿"""Reproduce Ma et al. (2016), Chinese Journal of Lasers 43, 0117001.
 
 The paper's structure is a laterally uniform magneto-optical multilayer,
 ``(AB)^11 D C D (AB)^11``.  This example therefore uses the dedicated
@@ -123,8 +123,8 @@ def build_simulation(gamma_rad_s: float, metal_thickness_um: float) -> object:
         "Drude",
         {
             "eps_inf": metal_eps_inf,
-            "plasma_frequency_rad_s": metal_plasma_frequency_rad_s,
-            "damping_rate_rad_s": gamma_rad_s,
+            "wp_rad_s": metal_plasma_frequency_rad_s,
+            "gamma_rad_s": gamma_rad_s,
         },
     )
     simulation.SetSuperstrate("Air")
@@ -425,3 +425,4 @@ def main() -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[int, 
 
 if __name__ == "__main__":
     main()
+

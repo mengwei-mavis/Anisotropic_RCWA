@@ -1,4 +1,4 @@
-"""Reproduce the TE nonreciprocal spectrum in Li and Wang (2024), Fig. 2.
+﻿"""Reproduce the TE nonreciprocal spectrum in Li and Wang (2024), Fig. 2.
 
 Article: "Tunable nonreciprocal thermal emitter based on graphene/indium
 arsenide/silver microstructure".
@@ -34,14 +34,14 @@ ag_height_um = 0.2
 # Paper Eqs. (1)-(3). GrapheneKubo contains the paper's intraband term and a
 # negligible interband correction for Ef=1 eV at these mid-IR wavelengths.
 graphene_parameters = {
-    "fermi_energy_ev": 1.0,
+    "ef_ev": 1.0,
     "tau_ps": 1.0,
     "thickness_nm": 0.34,
 }
 ag_drude_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 # The paper prints the InAs tensor equations but refers to its cited material
@@ -49,11 +49,11 @@ ag_drude_parameters = {
 # that InAs model. With the solver axes used here, +3 T reproduces the ordering
 # of the paper's alpha(+27 deg) and e(+27 deg) resonance peaks.
 inas_parameters = {
-    "magnetic_field_t": 3.0,
+    "B_T": 3.0,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 
 theta_deg = 27.0
@@ -102,7 +102,7 @@ def build_simulation() -> object:
         "GrapheneKubo",
         graphene_parameters,
     )
-    simulation.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
     simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
 
     simulation.SetSuperstrate("Air")
@@ -266,3 +266,5 @@ def main() -> dict[str, np.ndarray | float]:
 
 if __name__ == "__main__":
     main()
+
+

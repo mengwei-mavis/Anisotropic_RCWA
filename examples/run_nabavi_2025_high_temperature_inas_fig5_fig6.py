@@ -1,4 +1,4 @@
-"""Reproduce Nabavi et al. (arXiv:2502.07245v2), Figs. 5 and 6.
+﻿"""Reproduce Nabavi et al. (arXiv:2502.07245v2), Figs. 5 and 6.
 
 The paper considers a laterally uniform, opaque 525-um n-doped InAs slab in
 air.  The theoretical curves are evaluated with the local RCWA multilayer
@@ -8,7 +8,7 @@ because their underlying measured data are not supplied with the PDF.
 
 The paper's coordinates have the layer normal along ``y`` and the magnetic
 field along ``z``.  The project convention uses layers along ``z`` and the
-InAsMagneto model uses a Hall tensor in the ``x-z`` plane for a signed field
+Drude model uses a Hall tensor in the ``x-z`` plane for a signed field
 along ``+y``.  The in-plane rotation therefore maps the paper directly to
 the project convention: ``theta`` is the x-z incidence angle and
 ``magnetic_field_t=+1`` represents the paper's +1 T case.  Reversing the sign
@@ -81,7 +81,7 @@ import matplotlib.pyplot as plt
 
 
 def temperature_parameters(doping_cm3: float, temperature_k: float) -> dict[str, float]:
-    """Return InAsMagneto parameters from the paper's Eqs. (8)-(16)."""
+    """Return Drude parameters from the paper's Eqs. (8)-(16)."""
 
     bandgap_ev = bandgap_0_ev - bandgap_varshni_a_ev_per_k * temperature_k**2 / (
         temperature_k + bandgap_varshni_b_k
@@ -116,11 +116,11 @@ def temperature_parameters(doping_cm3: float, temperature_k: float) -> dict[str,
     )
 
     return {
-        "magnetic_field_t": magnetic_field_t,
+        "B_T": magnetic_field_t,
         "eps_inf": eps_inf_slope_per_k * temperature_k + eps_inf_intercept,
-        "carrier_density_cm3": float(carrier_density_cm3),
-        "effective_mass_ratio": float(effective_mass_ratio),
-        "damping_rate_rad_s": float(damping_rate_rad_s),
+        "n_cm3": float(carrier_density_cm3),
+        "m_eff": float(effective_mass_ratio),
+        "gamma_rad_s": float(damping_rate_rad_s),
     }
 
 
@@ -129,7 +129,7 @@ def build_simulation(doping_cm3: float, temperature_k: float) -> object:
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialModel(
         "InAs",
-        "InAsMagneto",
+        "Drude",
         temperature_parameters(doping_cm3, temperature_k),
     )
     simulation.SetSuperstrate("Air")
@@ -274,3 +274,5 @@ def main() -> tuple[dict[str, dict[float, dict[str, np.ndarray]]], dict[str, dic
 
 if __name__ == "__main__":
     main()
+
+

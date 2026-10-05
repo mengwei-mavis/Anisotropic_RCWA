@@ -461,51 +461,43 @@ std::string lowercase(std::string text) {
 }
 
 MaterialModelKind materialModelKindFromKey(const std::string& key) {
-    if (key == "vacuum" || key == "air") {
+    if (key == "air") {
         return MaterialModelKind::Air;
     }
-    if (key == "si" || key == "silicon") {
+    if (key == "si") {
         return MaterialModelKind::Silicon;
     }
-    if (key == "ge" || key == "germanium") {
+    if (key == "ge") {
         return MaterialModelKind::Germanium;
     }
-    if (key == "graphene_kubo" || key == "graphenekubo") {
+    if (key == "graphenekubo") {
         return MaterialModelKind::GrapheneKubo;
     }
-    if (key == "drude" || key == "metal_drude" || key == "metaldrude") {
+    if (key == "drude") {
         return MaterialModelKind::Drude;
     }
-    if (key == "phonon_polariton" || key == "phononpolariton" ||
-        key == "lorentz_phonon" || key == "lorentzphonon") {
+    if (key == "phononpolariton") {
         return MaterialModelKind::PhononPolariton;
     }
-    if (key == "yig" || key == "ceyig" || key == "ce:yig" || key == "ce-yig" ||
-        key == "magneto_optical_yig" || key == "magnetoopticalyig" ||
-        key == "magneto_optic_yig" || key == "magnetoopticyig") {
+    if (key == "yig") {
         return MaterialModelKind::Yig;
     }
-    if (key == "wsm" || key == "weyl_semimetal" || key == "weyl-semimetal") {
+    if (key == "wsm") {
         return MaterialModelKind::Wsm;
     }
-    if (key == "bp" || key == "black_phosphorus" || key == "black-phosphorus" ||
-        key == "blackphosphorus" || key == "black_phosphorus_drude" ||
-        key == "black-phosphorus-drude" || key == "blackphosphorusdrude" ||
-        key == "phosphorene" || key == "phosphorene_drude") {
+    if (key == "bp") {
         return MaterialModelKind::BlackPhosphorusDrude;
     }
-    if (key == "inas_magneto" || key == "inasmagneto" || key == "inas") {
+    if (key == "inasmagneto") {
         return MaterialModelKind::InAsMagneto;
     }
-    if (key == "cdte_lorentz_drude" || key == "cdtelorentzdrude" ||
-        key == "cdte_magneto" || key == "cdtemagneto" || key == "cdte") {
+    if (key == "cdtelorentzdrude") {
         return MaterialModelKind::CdTeLorentzDrude;
     }
-    if (key == "insb_lorentz_drude" || key == "insblorentzdrude" ||
-        key == "insb_magneto" || key == "insbmagneto" || key == "insb") {
+    if (key == "insblorentzdrude") {
         return MaterialModelKind::InSbLorentzDrude;
     }
-    if (key == "mos2" || key == "mo_s2" || key == "molybdenum_disulfide") {
+    if (key == "mos2") {
         return MaterialModelKind::MoS2;
     }
     return MaterialModelKind::Unknown;
@@ -513,6 +505,20 @@ MaterialModelKind materialModelKindFromKey(const std::string& key) {
 
 MaterialModelKind materialModelKind(const std::string& model) {
     return materialModelKindFromKey(lowercase(model));
+}
+
+MaterialModelKind materialModelKindForMaterial(const std::string& name,
+                                               const std::string& model) {
+    const std::string modelKey = lowercase(model);
+    if (modelKey == "drude" && lowercase(name).find("inas") != std::string::npos) {
+        return MaterialModelKind::InAsMagneto;
+    }
+    if (modelKey == "lorentzdrude") {
+        return lowercase(name).find("insb") != std::string::npos
+            ? MaterialModelKind::InSbLorentzDrude
+            : MaterialModelKind::CdTeLorentzDrude;
+    }
+    return materialModelKindFromKey(modelKey);
 }
 
 Real dawsonFunction(Real x) {
@@ -1217,6 +1223,12 @@ bool isInsbLorentzDrudeMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::InSbLorentzDrude;
 }
 
+bool isLorentzDrudeMaterialModel(const std::string& model) {
+    return lowercase(model) == "lorentzdrude" ||
+           isCdteLorentzDrudeMaterialModel(model) ||
+           isInsbLorentzDrudeMaterialModel(model);
+}
+
 GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model) {
     (void)model;
     return {};
@@ -1259,8 +1271,13 @@ InSbLorentzDrudeModelParameters defaultInsbLorentzDrudeModelParameters(
     return {};
 }
 
+LorentzDrudeModelParameters defaultLorentzDrudeModelParameters(
+    const std::string&) {
+    return {};
+}
+
 rcwa::Material builtinMaterialModel(const std::string& name, const std::string& model) {
-    switch (materialModelKind(model)) {
+    switch (materialModelKindForMaterial(name, model)) {
     case MaterialModelKind::Air:
         return rcwa::Material::constant(name, Complex{1.0, 0.0});
     case MaterialModelKind::Silicon:
@@ -1425,7 +1442,7 @@ rcwa::Material builtinMaterialModel(
 rcwa::Material builtinMaterialModel(const std::string& name,
                                       const std::string& model,
                                       const InAsMagnetoModelParameters& parameters) {
-    if (!isInasMagnetoMaterialModel(model)) {
+    if (materialModelKindForMaterial(name, model) != MaterialModelKind::InAsMagneto) {
         throw std::invalid_argument(
             "InAsMagneto parameters can only be used with InAsMagneto models");
     }
@@ -1443,7 +1460,8 @@ rcwa::Material builtinMaterialModel(
     const std::string& name,
     const std::string& model,
     const CdTeLorentzDrudeModelParameters& parameters) {
-    if (!isCdteLorentzDrudeMaterialModel(model)) {
+    if (materialModelKindForMaterial(name, model) !=
+        MaterialModelKind::CdTeLorentzDrude) {
         throw std::invalid_argument(
             "CdTeLorentzDrude parameters can only be used with CdTeLorentzDrude models");
     }
@@ -1461,7 +1479,8 @@ rcwa::Material builtinMaterialModel(
     const std::string& name,
     const std::string& model,
     const InSbLorentzDrudeModelParameters& parameters) {
-    if (!isInsbLorentzDrudeMaterialModel(model)) {
+    if (materialModelKindForMaterial(name, model) !=
+        MaterialModelKind::InSbLorentzDrude) {
         throw std::invalid_argument(
             "InSbLorentzDrude parameters can only be used with InSbLorentzDrude models");
     }
@@ -1473,6 +1492,37 @@ rcwa::Material builtinMaterialModel(
                 insbLorentzDrudeEpsilonTensor(wavelengthUm, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
+}
+
+rcwa::Material builtinMaterialModel(
+    const std::string& name,
+    const std::string& model,
+    const LorentzDrudeModelParameters& parameters) {
+    const MaterialModelKind kind = materialModelKindForMaterial(name, model);
+    if (kind == MaterialModelKind::InSbLorentzDrude) {
+        const InSbLorentzDrudeModelParameters specific{
+            parameters.B_T,
+            parameters.eps_inf,
+            parameters.n_cm3,
+            parameters.m_eff,
+            parameters.wt_rad_s,
+            parameters.gamma_rad_s,
+        };
+        return builtinMaterialModel(name, model, specific);
+    }
+    if (kind == MaterialModelKind::CdTeLorentzDrude) {
+        const CdTeLorentzDrudeModelParameters specific{
+            parameters.B_T,
+            parameters.eps_inf,
+            parameters.n_cm3,
+            parameters.m_eff,
+            parameters.wt_rad_s,
+            parameters.gamma_rad_s,
+        };
+        return builtinMaterialModel(name, model, specific);
+    }
+    throw std::invalid_argument(
+        "LorentzDrude parameters can only be used with CdTe or InSb materials");
 }
 
 } // namespace rcwa

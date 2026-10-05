@@ -1,4 +1,4 @@
-"""Reproduce Yu et al., Phys. Scr. 101 (2026) 295509, Fig. 2.
+﻿"""Reproduce Yu et al., Phys. Scr. 101 (2026) 295509, Fig. 2.
 
 The paper studies a cross-sector Si metasurface on magnetized InAs and an
 opaque Al reflector.  The script computes absorptivity at +theta, emissivity
@@ -33,14 +33,14 @@ silicon_refractive_index = 3.48
 
 inas_base_parameters = {
     "eps_inf": 12.37,
-    "carrier_density_cm3": 5.0e18,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 5.0e18,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 theta_deg = 9.0
@@ -129,10 +129,10 @@ def build_simulation(magnetic_field_t: float) -> object:
     simulation.SetMaterialModel("Si", "Si")
     simulation.SetMaterialModel(
         "InAs",
-        "InAsMagneto",
+        "Drude",
         {
             **inas_base_parameters,
-            "magnetic_field_t": (
+            "B_T": (
                 solver_magnetic_field_sign * magnetic_field_t
             ),
         },
@@ -338,3 +338,5 @@ def main() -> dict[float, dict[str, dict[str, np.ndarray]]]:
 
 if __name__ == "__main__":
     main()
+
+

@@ -1,4 +1,4 @@
-"""Reproduce Zou et al., IJHMT 231 (2024) 125819, Fig. 2.
+﻿"""Reproduce Zou et al., IJHMT 231 (2024) 125819, Fig. 2.
 
 The paper studies a two-dimensional Si-cylinder grating on an InAs
 magneto-optical film and an Ag reflector.  The spectra are calculated with
@@ -30,20 +30,20 @@ ag_height_um = 0.50
 silicon_refractive_index = 3.48
 
 # The paper gives the InAs plasma frequency in Eq. (4).  The repository's
-# built-in InAsMagneto model takes carrier density and effective mass instead;
+# built-in Drude model takes carrier density and effective mass instead;
 # this density is the equivalent value for wp=2.7396e14 rad/s and m*=0.033 me.
 inas_plasma_frequency_rad_s = 2.7396e14
 inas_parameters = {
-    "magnetic_field_t": +3.0,
+    "B_T": +3.0,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.782250266240598e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.782250266240598e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 33.0
@@ -103,7 +103,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Ag", "Drude", ag_parameters)
     sim.SetSuperstrate("Air")
     # The 0.5-um Ag reflector is treated as the opaque bottom layer; Air is
@@ -167,7 +167,7 @@ def main() -> np.ndarray:
     print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
     print(
         f"period={period_um:g} um, diameter={silicon_cylinder_diameter_um:g} um, "
-        f"B={inas_parameters['magnetic_field_t']:g} T, "
+        f"B={inas_parameters['b']:g} T, "
         f"wp(InAs)={inas_plasma_frequency_rad_s:.6e} rad/s"
     )
     with asyrcwa.timed_step("solve Zou et al. Fig. 2 spectrum"):
@@ -189,3 +189,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

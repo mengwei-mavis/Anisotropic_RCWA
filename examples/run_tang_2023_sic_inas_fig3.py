@@ -1,4 +1,4 @@
-"""Reproduce Tang and Fan, EPL 142 (2023) 35001, Fig. 3(b).
+﻿"""Reproduce Tang and Fan, EPL 142 (2023) 35001, Fig. 3(b).
 
 The SiC strips are invariant along solver y, periodic along solver x, and the
 stack follows solver +z. The local RCWA backend evaluates the paper's three
@@ -41,9 +41,9 @@ solver_magnetic_field_sign = +1.0
 
 inas_base_parameters = {
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 
 speed_of_light_cm_s = 2.99792458e10
@@ -55,21 +55,21 @@ sic_omega_to_rad_s = 1.49e14
 # (n=3.98-4.18 and k=0.015-0.020 over 18.8-19.6 THz).
 sic_damping_rad_s = 8.97e11
 sic_parameters = {
-    "epsilon_inf": (sic_epsilon_inf,) * 3,
-    "omega_to_cm_inv": (
+    "eps_inf": (sic_epsilon_inf,) * 3,
+    "wt_rad_s": (
         sic_omega_to_rad_s * angular_frequency_to_cm_inv,
     ) * 3,
-    "omega_lo_cm_inv": (
+    "wl_cm_inv": (
         sic_omega_lo_rad_s * angular_frequency_to_cm_inv,
     ) * 3,
-    "damping_cm_inv": (
+    "gamma_rad_s": (
         sic_damping_rad_s * angular_frequency_to_cm_inv,
     ) * 3,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 # The paper uses COMSOL and does not report its spatial/Fourier resolution.
@@ -114,7 +114,7 @@ def build_simulation(rcwa: object, magnetic_field_t: float) -> object:
 
     inas_parameters = {
         **inas_base_parameters,
-        "magnetic_field_t": solver_magnetic_field_sign * magnetic_field_t,
+        "B_T": solver_magnetic_field_sign * magnetic_field_t,
     }
     sim = rcwa.New(
         Lattice=period_um,
@@ -122,7 +122,7 @@ def build_simulation(rcwa: object, magnetic_field_t: float) -> object:
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("SiC", "PhononPolariton", sic_parameters)
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Al", "Drude", al_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Al")
@@ -244,3 +244,5 @@ def main() -> dict[float, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+
+

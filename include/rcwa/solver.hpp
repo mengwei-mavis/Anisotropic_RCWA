@@ -204,7 +204,6 @@ public:
     void addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2DPtr layer);
     void clearLayers();
 
-    [[nodiscard]] SpectrumResult solve() const;
     [[nodiscard]] SpectrumResult solveSpectrumOnly() const;
     [[nodiscard]] std::vector<SpectrumResult> solveSpectrumOnlyForPolarizations(
         const std::vector<Polarization>& polarizations) const;
@@ -298,12 +297,6 @@ public:
     [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request) const;
     [[nodiscard]] FieldPlaneRequest makeFieldPlaneRequest(
         const FieldSamplingOptions& options = {}) const;
-    [[nodiscard]] FieldPlaneResult solveFieldPlane(
-        FieldComponent component = FieldComponent::E) const;
-    [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldSamplingOptions& options) const;
-    [[nodiscard]] FieldGridResult solveFieldGrid(
-        FieldComponent component = FieldComponent::E) const;
-    [[nodiscard]] FieldGridResult solveFieldGrid(const FieldSamplingOptions& options) const;
 
 private:
     SolverState mState;

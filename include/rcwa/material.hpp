@@ -244,6 +244,15 @@ struct InSbLorentzDrudeModelParameters {
     Real dampingRateRadS = 2.017e12;
 };
 
+struct LorentzDrudeModelParameters {
+    Real B_T = 0.0;
+    Real eps_inf = 7.1;
+    Real n_cm3 = 3.0e17;
+    Real m_eff = 0.09;
+    Real wt_rad_s = 2.652e13;
+    Real gamma_rad_s = 1.24e12;
+};
+
 bool isGrapheneMaterialModel(const std::string& model);
 bool isDrudeMaterialModel(const std::string& model);
 bool isPhononPolaritonMaterialModel(const std::string& model);
@@ -253,6 +262,7 @@ bool isBlackPhosphorusMaterialModel(const std::string& model);
 bool isInasMagnetoMaterialModel(const std::string& model);
 bool isCdteLorentzDrudeMaterialModel(const std::string& model);
 bool isInsbLorentzDrudeMaterialModel(const std::string& model);
+bool isLorentzDrudeMaterialModel(const std::string& model);
 
 GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model);
 DrudeModelParameters defaultDrudeModelParameters(const std::string& model);
@@ -266,6 +276,8 @@ InAsMagnetoModelParameters defaultInasMagnetoModelParameters(const std::string& 
 CdTeLorentzDrudeModelParameters defaultCdteLorentzDrudeModelParameters(
     const std::string& model);
 InSbLorentzDrudeModelParameters defaultInsbLorentzDrudeModelParameters(
+    const std::string& model);
+LorentzDrudeModelParameters defaultLorentzDrudeModelParameters(
     const std::string& model);
 
 Material builtinMaterialModel(const std::string& name, const std::string& model);
@@ -296,5 +308,8 @@ Material builtinMaterialModel(const std::string& name,
 Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const InSbLorentzDrudeModelParameters& parameters);
+Material builtinMaterialModel(const std::string& name,
+                                const std::string& model,
+                                const LorentzDrudeModelParameters& parameters);
 
 } // namespace rcwa

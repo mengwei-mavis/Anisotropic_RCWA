@@ -1,4 +1,4 @@
-"""Reproduce Wang et al., Optics Express 27 (2019) 25983, Fig. 2(a,b).
+﻿"""Reproduce Wang et al., Optics Express 27 (2019) 25983, Fig. 2(a,b).
 
 The local RCWA backend evaluates the normal-incidence Jones reflection matrix
 of the copper / FR-4 / copper absorber.  The paper's Eq. (2) converts the
@@ -57,8 +57,8 @@ copper_damping_rate_rad_s = (
 )
 copper_drude_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": copper_plasma_frequency_rad_s,
-    "damping_rate_rad_s": copper_damping_rate_rad_s,
+    "wp_rad_s": copper_plasma_frequency_rad_s,
+    "gamma_rad_s": copper_damping_rate_rad_s,
 }
 
 theta_deg = 0.0
@@ -316,3 +316,4 @@ def main() -> dict[str, np.ndarray | float]:
 
 if __name__ == "__main__":
     main()
+

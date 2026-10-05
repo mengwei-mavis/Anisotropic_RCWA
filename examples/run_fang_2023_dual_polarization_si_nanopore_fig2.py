@@ -1,4 +1,4 @@
-"""Reproduce Fang et al., ICHMT 148 (2023) 107031, Fig. 2(a,b).
+﻿"""Reproduce Fang et al., ICHMT 148 (2023) 107031, Fig. 2(a,b).
 
 The circular-hole layer uses RETICOLO's area-normalized rectangle geometry,
 and the directional absorptivity, emissivity, and nonreciprocity are computed
@@ -30,16 +30,16 @@ silicon_refractive_index = 3.48
 # With the backend's +z-into-the-stack convention, +5 T reproduces the
 # absorption/emission peak ordering in Fig. 2 for both polarizations.
 inas_parameters = {
-    "magnetic_field_t": +5.0,
+    "B_T": +5.0,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 theta_deg = 1.5
@@ -105,7 +105,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Al", "Drude", al_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Si")
@@ -204,7 +204,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
         "Si circular-nanopore array / InAs / Al / Si, "
-        f"B={inas_parameters['magnetic_field_t']:g} T, "
+        f"B={inas_parameters['b']:g} T, "
         f"theta=+/-{theta_deg:g} deg, orders={orders}"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,3 +238,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

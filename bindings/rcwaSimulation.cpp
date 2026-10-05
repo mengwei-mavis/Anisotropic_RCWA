@@ -258,13 +258,9 @@ public:
                        std::string extrapolation) {
         wavelengthUnit = lowercase(std::move(wavelengthUnit));
         Real wavelengthScaleToUm{};
-        if (wavelengthUnit == "um" || wavelengthUnit == "micrometer" ||
-            wavelengthUnit == "micrometers" || wavelengthUnit == "micrometre" ||
-            wavelengthUnit == "micrometres") {
+        if (wavelengthUnit == "um") {
             wavelengthScaleToUm = Real{1};
-        } else if (wavelengthUnit == "nm" || wavelengthUnit == "nanometer" ||
-                   wavelengthUnit == "nanometers" || wavelengthUnit == "nanometre" ||
-                   wavelengthUnit == "nanometres") {
+        } else if (wavelengthUnit == "nm") {
             wavelengthScaleToUm = Real{1e-3};
         } else {
             throw std::invalid_argument("WavelengthUnit must be 'um' or 'nm'");
@@ -274,7 +270,7 @@ public:
         rcwa::MaterialExtrapolation extrapolationMode;
         if (extrapolation == "error") {
             extrapolationMode = rcwa::MaterialExtrapolation::Error;
-        } else if (extrapolation == "clamp" || extrapolation == "hold") {
+        } else if (extrapolation == "clamp") {
             extrapolationMode = rcwa::MaterialExtrapolation::Clamp;
         } else {
             throw std::invalid_argument("Extrapolation must be 'error' or 'clamp'");
@@ -579,17 +575,6 @@ public:
         clearCachedLayers();
     }
 
-    py::array getPowerFlux(py::object layerName, Real zOffset) const {
-        (void)layerName;
-        (void)zOffset;
-        const auto result = solveOne(mPolarization);
-        py::array_t<Real> out({2});
-        auto view = out.mutable_unchecked<1>();
-        view(0) = result.rTotal;
-        view(1) = result.tTotal;
-        return out;
-    }
-
     py::array getHarmonicBasis() const {
         return harmonicBasisArray(harmonicBasis());
     }
@@ -656,10 +641,6 @@ public:
         out[py::str("phi_deg")] = phiDeg;
         out[py::str("harmonics")] = static_cast<int>(basis.size());
         out[py::str("kind")] = layerModeKindName(modes.kind);
-        // Backward-compatible diagnostic key.  Scalar and tensor homogeneous
-        // layers now share the same 4x4 TMM; this flag only says that the
-        // scalar-degenerate Berreman eigenbasis was built analytically.
-        out[py::str("is_isotropic_uniform")] = modes.usesAnalyticScalarBasis;
         out[py::str("uses_analytic_scalar_basis")] =
             modes.usesAnalyticScalarBasis;
         out[py::str("used_y_mirror_symmetry_split")] =
@@ -1035,41 +1016,6 @@ public:
         return directionalThermalChannelArray(results, channels);
     }
 
-    py::array getFieldPlane(Real wavelengthUm,
-                            const std::string& polarization,
-                            Real thetaDeg,
-                            Real phiDeg,
-                            py::object components,
-                            const std::string& plane,
-                            Real uMinUm,
-                            Real uMaxUm,
-                            int uPoints,
-                            Real vMinUm,
-                            Real vMaxUm,
-                            int vPoints,
-                            Real fixedUm,
-                            int workers) const {
-        auto solver = makeSolver(wavelengthUm, parsePolarization(polarization));
-        solver.setIncidence(thetaDeg, phiDeg);
-        const FieldPlaneRequest request = makeFieldPlaneRequest(
-            components,
-            plane,
-            uMinUm,
-            uMaxUm,
-            uPoints,
-            vMinUm,
-            vMaxUm,
-            vPoints,
-            fixedUm,
-            workers);
-        FieldPlaneResult result;
-        {
-            py::gil_scoped_release release;
-            result = solver.solveFieldPlane(request);
-        }
-        return fieldPlaneArray(polarization, result);
-    }
-
     py::array getFieldPlaneAutomatic(py::object wavelength,
                                      py::object components,
                                      py::object plane,
@@ -1098,46 +1044,9 @@ public:
         FieldPlaneResult result;
         {
             py::gil_scoped_release release;
-            result = solver.solveFieldPlane(automatic.options);
+            result = solver.solveFieldPlane(solver.makeFieldPlaneRequest(automatic.options));
         }
         return fieldPlaneArray(polarizationName(automatic.polarization), result);
-    }
-
-    py::dict getFieldGrid(Real wavelengthUm,
-                          const std::string& polarization,
-                          Real thetaDeg,
-                          Real phiDeg,
-                          py::object components,
-                          const std::string& plane,
-                          Real uMinUm,
-                          Real uMaxUm,
-                          int uPoints,
-                          Real vMinUm,
-                          Real vMaxUm,
-                          int vPoints,
-                          Real fixedUm,
-                          int workers) const {
-        auto solver = makeSolver(wavelengthUm, parsePolarization(polarization));
-        solver.setIncidence(thetaDeg, phiDeg);
-        const FieldPlaneRequest request = makeFieldPlaneRequest(
-            components,
-            plane,
-            uMinUm,
-            uMaxUm,
-            uPoints,
-            vMinUm,
-            vMaxUm,
-            vPoints,
-            fixedUm,
-            workers);
-        FieldGridResult result;
-        {
-            py::gil_scoped_release release;
-            result = solver.solveFieldGrid(request);
-        }
-        py::dict out = fieldGridDict(polarization, std::move(result));
-        addFieldStructureMetadata(out);
-        return out;
     }
 
     py::dict getFieldGridAutomatic(py::object wavelength,
@@ -1168,11 +1077,23 @@ public:
         FieldGridResult result;
         {
             py::gil_scoped_release release;
-            result = solver.solveFieldGrid(automatic.options);
+            result = solver.solveFieldGrid(solver.makeFieldPlaneRequest(automatic.options));
         }
         py::dict out = fieldGridDict(
             polarizationName(automatic.polarization), std::move(result));
         addFieldStructureMetadata(out);
+        return out;
+    }
+
+    py::array getPowerFlux(py::object layer, Real zOffset) const {
+        (void)layer;
+        (void)zOffset;
+        const auto result = solveOne(mPolarization == Polarization::Both
+            ? Polarization::TE : mPolarization);
+        py::array_t<Real> out(2);
+        auto view = out.mutable_unchecked<1>();
+        view(0) = result.rTotal;
+        view(1) = result.tTotal;
         return out;
     }
 
@@ -1293,40 +1214,6 @@ private:
         out.options.paddingAfterUm = afterUm;
         out.options.workers = workers;
         return out;
-    }
-
-    static FieldPlaneRequest makeFieldPlaneRequest(
-        py::object components,
-        const std::string& plane,
-        Real uMinUm,
-        Real uMaxUm,
-        int uPoints,
-        Real vMinUm,
-        Real vMaxUm,
-        int vPoints,
-        Real fixedUm,
-        int workers) {
-        FieldPlaneRequest request;
-        request.plane = parseFieldPlane(plane);
-        request.uMinUm = uMinUm;
-        request.uMaxUm = uMaxUm;
-        request.uPoints = uPoints;
-        request.vMinUm = vMinUm;
-        request.vMaxUm = vMaxUm;
-        request.vPoints = vPoints;
-        request.fixedUm = fixedUm;
-        request.workers = normalizedWorkerCount(
-            workers,
-            checkedProduct(
-                static_cast<std::size_t>(std::max(uPoints, 1)),
-                static_cast<std::size_t>(std::max(vPoints, 1)),
-                "field plane point"));
-        request.components.clear();
-        for (py::handle component : components) {
-            request.components.push_back(
-                parseFieldComponent(component.cast<std::string>()));
-        }
-        return request;
     }
 
     void setLattice(py::object lattice) {
@@ -2726,10 +2613,6 @@ void bindRcwaCpp(py::module_& m) {
              &Simulation::setHarmonicOrders,
              py::arg("OrderX"),
              py::arg("OrderY"))
-        .def("GetPowerFlux",
-             &Simulation::getPowerFlux,
-             py::arg("Layer") = py::none(),
-             py::arg("zOffset") = 0.0)
         .def("GetHarmonicBasis",
              &Simulation::getHarmonicBasis)
         .def("GetWavevectorMatrices",
@@ -2768,6 +2651,11 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Wavelengths"),
              py::arg("Polarizations") = py::none(),
              py::arg("Workers") = 1)
+        .def("GetPowerFlux",
+             &Simulation::getPowerFlux,
+             py::arg("Layer") = py::none(),
+             py::arg("zOffset") = 0.0,
+             "Return [R, T] for the active wavelength, angle, and polarization.")
         .def("GetDiffractionOrders",
              &Simulation::getDiffractionOrders,
              py::arg("Wavelengths"),
@@ -2838,25 +2726,7 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Phi") = py::none(),
              py::arg("Workers") = 1,
              py::arg("Polarizations") = py::none())
-        .def("GetFieldPlane",
-             &Simulation::getFieldPlane,
-             py::arg("Wavelength"),
-             py::arg("Polarization"),
-             py::arg("Theta"),
-             py::arg("Phi"),
-             py::arg("Components"),
-             py::arg("Plane"),
-             py::arg("u_min_um"),
-             py::arg("u_max_um"),
-             py::arg("u_points"),
-             py::arg("v_min_um"),
-             py::arg("v_max_um"),
-             py::arg("v_points"),
-             py::arg("fixed_um"),
-             py::arg("Workers") = 1,
-             "Legacy explicit field sampler. Prefer the compact overload that "
-             "derives the plane, bounds, excitation, and sampling defaults.")
-        .def("GetFieldPlane",
+         .def("GetFieldPlane",
              &Simulation::getFieldPlaneAutomatic,
              py::arg("Wavelength") = py::none(),
              py::arg("Components") = py::str("E"),
@@ -2873,24 +2743,7 @@ void bindRcwaCpp(py::module_& m) {
              "Sample near fields with geometry-aware defaults. Components may be "
              "one name or a sequence. The current excitation is inherited; the "
              "default cross section spans one periodic cell and the finite stack.")
-        .def("GetFieldGrid",
-             &Simulation::getFieldGrid,
-             py::arg("Wavelength"),
-             py::arg("Polarization"),
-             py::arg("Theta"),
-             py::arg("Phi"),
-             py::arg("Components"),
-             py::arg("Plane"),
-             py::arg("u_min_um"),
-             py::arg("u_max_um"),
-             py::arg("u_points"),
-             py::arg("v_min_um"),
-             py::arg("v_max_um"),
-             py::arg("v_points"),
-             py::arg("fixed_um"),
-             py::arg("Workers") = 1,
-             "Legacy explicit compact-grid sampler. Prefer the geometry-aware overload.")
-        .def("GetFieldGrid",
+         .def("GetFieldGrid",
              &Simulation::getFieldGridAutomatic,
              py::arg("Wavelength") = py::none(),
              py::arg("Components") = py::str("E"),

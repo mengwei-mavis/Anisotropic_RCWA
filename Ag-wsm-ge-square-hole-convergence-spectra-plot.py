@@ -1,4 +1,4 @@
-"""Plot 5/6/7/8 Fourier-truncation spectra for the current square-hole structure."""
+﻿"""Plot 5/6/7/8 Fourier-truncation spectra for the current square-hole structure."""
 
 from __future__ import annotations
 
@@ -203,3 +203,5 @@ def main() -> dict[int, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+
+

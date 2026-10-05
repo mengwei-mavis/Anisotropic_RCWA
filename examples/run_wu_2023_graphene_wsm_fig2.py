@@ -1,4 +1,4 @@
-"""Reproduce Wu and Qing, PCCP 25 (2023) 9586-9591, Fig. 2."""
+﻿"""Reproduce Wu and Qing, PCCP 25 (2023) 9586-9591, Fig. 2."""
 
 from __future__ import annotations
 
@@ -24,21 +24,21 @@ dielectric_index = 1.64
 substrate_index = 2.41
 
 graphene_parameters = {
-    "fermi_energy_ev": 1.0,
+    "ef_ev": 1.0,
     "tau_ps": 0.5,
     "thickness_nm": 0.34,
 }
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
+    "B_T": 2.0e9,
     # Solver +y reproduces the paper's high e(+66 deg), low alpha(+66 deg).
-    "node_separation_direction": (0.0, 1.0, 0.0),
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "dir": (0.0, 1.0, 0.0),
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 
 theta_deg = 66.0
@@ -136,3 +136,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

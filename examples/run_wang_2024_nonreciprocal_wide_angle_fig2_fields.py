@@ -1,4 +1,4 @@
-"""Reproduce Wang et al. (2024), Fig. 2(e-l), magnetic-field maps.
+﻿"""Reproduce Wang et al. (2024), Fig. 2(e-l), magnetic-field maps.
 
 Article: "Nonreciprocal wide-angle and narrowband thermal emitter".
 Journal: Materials Today Physics 46 (2024) 101515.
@@ -60,11 +60,11 @@ stack_height_um = (
 # Paper-specific n-InAs parameters from Eqs. (1)-(4).  In particular, the
 # carrier density is 7.8e18 cm^-3, one decade above the backend default.
 inas_parameters = {
-    "magnetic_field_t": magnetic_field_t,
+    "B_T": magnetic_field_t,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e18,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e18,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 
 # The paper cites measured SiO2 and Ag optical data without tabulating it.
@@ -72,8 +72,8 @@ inas_parameters = {
 sio2_refractive_index = 1.45
 ag_drude_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 plot_path = (
@@ -95,7 +95,7 @@ def build_simulation(rcwa: object = asyrcwa) -> object:
     simulation = rcwa.New(Lattice=period_um, Orders=orders)
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
     simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Air")
@@ -280,3 +280,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

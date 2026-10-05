@@ -619,15 +619,20 @@ void validatePrecomputedPeriodicLayer2d(const PrecomputedPeriodicLayer2D& layer)
     requirePositive(layer.periodYUm, "precomputed 2D layer period_y");
 }
 
-bool exactScalarIdentityValue(const Matrix& matrix, Complex& value) {
+bool scalarIdentityValueWithinTolerance(const Matrix& matrix, Complex& value) {
     if (matrix.rows() == 0 || matrix.rows() != matrix.cols()) {
         return false;
     }
     value = matrix(0, 0);
+    const Real toleranceScale = Real{256} *
+        std::numeric_limits<Real>::epsilon();
     for (std::size_t row = 0; row < matrix.rows(); ++row) {
         for (std::size_t column = 0; column < matrix.cols(); ++column) {
             const Complex expected = row == column ? value : Complex{};
-            if (matrix(row, column) != expected) {
+            const Real scale = std::max({
+                Real{1.0}, std::abs(matrix(row, column)), std::abs(expected)});
+            if (std::abs(matrix(row, column) - expected) >
+                toleranceScale * scale) {
                 return false;
             }
         }
@@ -646,16 +651,22 @@ std::optional<UniformTensorPair> exactUniformTensors(
             Complex muValue{};
             Complex factorizedEpsValue{};
             Complex factorizedMuValue{};
-            if (!exactScalarIdentityValue(
+            if (!scalarIdentityValueWithinTolerance(
                     layer.tensors.eps[row][column], epsValue) ||
-                !exactScalarIdentityValue(
+                !scalarIdentityValueWithinTolerance(
                     layer.tensors.mu[row][column], muValue) ||
-                !exactScalarIdentityValue(
+                !scalarIdentityValueWithinTolerance(
                     layer.tensors.liEpsQ[row][column], factorizedEpsValue) ||
-                !exactScalarIdentityValue(
+                !scalarIdentityValueWithinTolerance(
                     layer.tensors.liMuQ[row][column], factorizedMuValue) ||
-                factorizedEpsValue != epsValue ||
-                factorizedMuValue != muValue) {
+                std::abs(factorizedEpsValue - epsValue) >
+                    Real{256} * std::numeric_limits<Real>::epsilon() *
+                        std::max({Real{1.0}, std::abs(factorizedEpsValue),
+                                  std::abs(epsValue)}) ||
+                std::abs(factorizedMuValue - muValue) >
+                    Real{256} * std::numeric_limits<Real>::epsilon() *
+                        std::max({Real{1.0}, std::abs(factorizedMuValue),
+                                  std::abs(muValue)})) {
                 return std::nullopt;
             }
             eps(row, column) = epsValue;
@@ -667,12 +678,18 @@ std::optional<UniformTensorPair> exactUniformTensors(
     }
     Complex epsZzInverse{};
     Complex muZzInverse{};
-    if (!exactScalarIdentityValue(
+    if (!scalarIdentityValueWithinTolerance(
             layer.tensors.liEpsQZzInverse, epsZzInverse) ||
-        !exactScalarIdentityValue(
+        !scalarIdentityValueWithinTolerance(
             layer.tensors.liMuQZzInverse, muZzInverse) ||
-        epsZzInverse != Complex{1.0, 0.0} / eps(2, 2) ||
-        muZzInverse != Complex{1.0, 0.0} / mu(2, 2)) {
+        std::abs(epsZzInverse - Complex{1.0, 0.0} / eps(2, 2)) >
+            Real{256} * std::numeric_limits<Real>::epsilon() *
+                std::max({Real{1.0}, std::abs(epsZzInverse),
+                          std::abs(Complex{1.0, 0.0} / eps(2, 2))}) ||
+        std::abs(muZzInverse - Complex{1.0, 0.0} / mu(2, 2)) >
+            Real{256} * std::numeric_limits<Real>::epsilon() *
+                std::max({Real{1.0}, std::abs(muZzInverse),
+                          std::abs(Complex{1.0, 0.0} / mu(2, 2))})) {
         return std::nullopt;
     }
     return UniformTensorPair{eps, mu};

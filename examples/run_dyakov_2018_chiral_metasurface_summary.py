@@ -1,4 +1,4 @@
-"""Reproduce the main data of Dyakov et al., Phys. Rev. B 98, 235416 (2018).
+﻿"""Reproduce the main data of Dyakov et al., Phys. Rev. B 98, 235416 (2018).
 
 Article: "Magnetic field free circularly polarized thermal emission from a
 chiral metasurface", DOI 10.1103/PhysRevB.98.235416.
@@ -791,3 +791,4 @@ def main() -> dict[str, object]:
 
 if __name__ == "__main__":
     main()
+

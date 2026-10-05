@@ -1,4 +1,4 @@
-"""Compute the normal-incidence spectrum of a dispersive Drude metal slab.
+﻿"""Compute the normal-incidence spectrum of a dispersive Drude metal slab.
 
 The structure is air / 0.3-um Drude metal / air.  The RCWA backend uses its
 multilayer scattering-matrix path, and the result is checked against the
@@ -59,17 +59,17 @@ def build_simulation() -> object:
     simulation = asyrcwa.New()
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialModel(
-        "DrudeMetal",
+        "Drude",
         "Drude",
         {
             "eps_inf": epsilon_infinity,
-            "plasma_frequency_rad_s": plasma_frequency_rad_s,
-            "damping_rate_rad_s": damping_rate_rad_s,
+            "wp_rad_s": plasma_frequency_rad_s,
+            "gamma_rad_s": damping_rate_rad_s,
         },
     )
     simulation.SetSuperstrate("Air")
     simulation.SetSubstrate("Air")
-    simulation.AddLayer("metal_slab", slab_thickness_um, "DrudeMetal")
+    simulation.AddLayer("metal_slab", slab_thickness_um, "Drude")
     simulation.SetExcitationPlanewave((theta_deg, phi_deg))
     return simulation
 
@@ -169,3 +169,4 @@ def main() -> dict[str, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

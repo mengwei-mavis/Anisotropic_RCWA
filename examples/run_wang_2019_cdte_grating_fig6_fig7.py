@@ -1,4 +1,4 @@
-"""Reproduce Wang and Qi, IJHMT 135 (2019) 142-148, Fig. 6(a) and Fig. 7(a).
+﻿"""Reproduce Wang and Qi, IJHMT 135 (2019) 142-148, Fig. 6(a) and Fig. 7(a).
 
 Article: "Omnidirectional infrared nonreciprocal absorbers based on CdTe
 gratings".
@@ -6,7 +6,7 @@ DOI: 10.1016/j.ijheatmasstransfer.2019.01.126.
 
 The paper used FDTD with a metal boundary and converted the CdTe gyrotropic
 response to equivalent anisotropic refractive indices. This example uses the
-current project's full tensor CdTeLorentzDrude material in RCWA, with a finite
+current project's full tensor LorentzDrude material in RCWA, with a finite
 0.2-um Ag reflector under the CdTe planar layer.
 """
 
@@ -33,16 +33,16 @@ metal_height_um = 0.2
 # Paper optical parameters for N=3e17 cm^-3.
 cdte_base_parameters = {
     "eps_inf": 7.1,
-    "carrier_density_cm3": 3.0e17,
-    "effective_mass_ratio": 0.09,
-    "transverse_resonance_rad_s": 2.652e13,
-    "damping_rate_rad_s": 1.24e12,
+    "n_cm3": 3.0e17,
+    "m_eff": 0.09,
+    "wt_rad_s": 2.652e13,
+    "gamma_rad_s": 1.24e12,
 }
 
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 45.0
@@ -84,8 +84,8 @@ def build_simulation(magnetic_field_t: float) -> object:
     simulation.SetMaterialModel("Air", "Air")
     simulation.SetMaterialModel(
         "CdTe",
-        "CdTeLorentzDrude",
-        {**cdte_base_parameters, "magnetic_field_t": magnetic_field_t},
+        "LorentzDrude",
+        {**cdte_base_parameters, "B_T": magnetic_field_t},
     )
     simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
     simulation.SetSuperstrate("Air")
@@ -275,3 +275,5 @@ def main() -> dict[float, dict[float, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
+
+

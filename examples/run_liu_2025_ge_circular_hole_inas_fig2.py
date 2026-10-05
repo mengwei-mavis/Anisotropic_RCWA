@@ -1,4 +1,4 @@
-"""Recompute Liu et al., Physica Scripta 100 (2025) 115527, Fig. 2."""
+﻿"""Recompute Liu et al., Physica Scripta 100 (2025) 115527, Fig. 2."""
 
 from __future__ import annotations
 
@@ -26,17 +26,17 @@ al_height_um = 0.20
 # fixed mid-IR model (n=4.0); n=1.45 is used for the SiO2 substrate.
 sio2_refractive_index = 1.45
 inas_parameters = {
-    "magnetic_field_t": +2.0,
+    "B_T": +2.0,
     "eps_inf": 12.37,
     # Derived from the paper's wp=2.7396e14 rad/s with m*=0.033 m_e.
-    "carrier_density_cm3": 7.782250266240598e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.782250266240598e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 theta_deg = 7.0
@@ -62,7 +62,7 @@ paper_markers = {pol: (paper_peak_um[pol],) for pol in polarizations}
 plot_path = project_root / "images" / "liu_2025_ge_circular_hole_inas_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -77,7 +77,7 @@ def build_simulation(rcwa: object) -> object:
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Ge", "Ge")
     sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Al", "Drude", al_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("SiO2")
@@ -148,3 +148,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

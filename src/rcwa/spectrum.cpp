@@ -194,6 +194,28 @@ private:
     return cache.empty() ? nullptr : &cache;
 }
 
+struct UniqueWavelengths {
+    std::vector<Real> values;
+    std::vector<std::size_t> sourceIndex;
+};
+
+[[nodiscard]] UniqueWavelengths uniqueWavelengths(
+    const std::vector<Real>& wavelengths) {
+    UniqueWavelengths out;
+    out.values.reserve(wavelengths.size());
+    out.sourceIndex.reserve(wavelengths.size());
+    std::unordered_map<Real, std::size_t> firstIndex;
+    firstIndex.reserve(wavelengths.size());
+    for (const Real wavelength : wavelengths) {
+        const auto [it, inserted] = firstIndex.emplace(wavelength, out.values.size());
+        if (inserted) {
+            out.values.push_back(wavelength);
+        }
+        out.sourceIndex.push_back(it->second);
+    }
+    return out;
+}
+
 template <typename Plan>
 void runCachedJobs(const Plan& plan,
                      int workers,
@@ -900,15 +922,40 @@ std::vector<BatchResult<TotalsOnly>> runAngleSweep(
         ? std::vector<Polarization>{state.pol}
         : polarizations;
     const StackBuilder builder = makeStackBuilder(state);
-    return runSpectrumPlan(
+    const UniqueWavelengths unique = uniqueWavelengths(wavelengthsUm);
+    auto uniqueResults = runSpectrumPlan(
         AngleSweepPlan<TotalsOnly>(
             state,
             builder,
             thetaDegs,
             phiDeg,
-            wavelengthsUm,
+            unique.values,
             std::move(pols)),
         workers);
+    if (unique.values.size() == wavelengthsUm.size()) {
+        return uniqueResults;
+    }
+    const std::size_t polarizationCount = polarizations.empty()
+        ? std::size_t{1}
+        : polarizations.size();
+    std::vector<BatchResult<TotalsOnly>> out;
+    out.resize(checkedProduct(
+        checkedProduct(thetaDegs.size(), wavelengthsUm.size(), "spectrum result"),
+        polarizationCount,
+        "spectrum result"));
+    for (std::size_t angle = 0; angle < thetaDegs.size(); ++angle) {
+        for (std::size_t wavelength = 0; wavelength < wavelengthsUm.size(); ++wavelength) {
+            const std::size_t uniqueWavelength = unique.sourceIndex[wavelength];
+            const std::size_t sourceBase =
+                (angle * unique.values.size() + uniqueWavelength) * polarizationCount;
+            const std::size_t targetBase =
+                (angle * wavelengthsUm.size() + wavelength) * polarizationCount;
+            for (std::size_t pol = 0; pol < polarizationCount; ++pol) {
+                out[targetBase + pol] = uniqueResults[sourceBase + pol];
+            }
+        }
+    }
+    return out;
 }
 
 template <bool TotalsOnly>
@@ -922,14 +969,28 @@ std::vector<BatchResult<TotalsOnly>> runAnglePolarizationSweep(
         return {};
     }
     const StackBuilder builder = makeStackBuilder(state);
-    return runSpectrumPlan(
+    const UniqueWavelengths unique = uniqueWavelengths(wavelengthsUm);
+    auto uniqueResults = runSpectrumPlan(
         AnglePolarizationPlan<TotalsOnly>(
             state,
             builder,
             requests,
             phiDeg,
-            wavelengthsUm),
+            unique.values),
         workers);
+    if (unique.values.size() == wavelengthsUm.size()) {
+        return uniqueResults;
+    }
+    std::vector<BatchResult<TotalsOnly>> out;
+    out.resize(checkedProduct(
+        requests.size(), wavelengthsUm.size(), "spectrum pair result"));
+    for (std::size_t request = 0; request < requests.size(); ++request) {
+        for (std::size_t wavelength = 0; wavelength < wavelengthsUm.size(); ++wavelength) {
+            out[request * wavelengthsUm.size() + wavelength] =
+                uniqueResults[request * unique.values.size() + unique.sourceIndex[wavelength]];
+        }
+    }
+    return out;
 }
 
 SpectrumThermalBatchResult runThermalSweep(

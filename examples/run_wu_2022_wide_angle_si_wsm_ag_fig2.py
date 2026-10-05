@@ -1,4 +1,4 @@
-"""Reproduce Wu et al., Case Studies in Thermal Engineering 40 (2022), Fig. 2.
+﻿"""Reproduce Wu et al., Case Studies in Thermal Engineering 40 (2022), Fig. 2.
 
 The one-dimensional Si grating uses the backend's analytic lamellar
 Fourier-factorization route. Both the wavelength spectrum and the fixed-
@@ -37,22 +37,22 @@ external_magnetic_field_t = 0.0
 # Thus the paper x-y incidence plane is solver x-z (phi=0), and its Weyl-node
 # separation along paper +z maps to the local groove direction +y.
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
-    "node_separation_direction": (0.0, 1.0, 0.0),
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "B_T": 2.0e9,
+    "dir": (0.0, 1.0, 0.0),
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
     # The paper delegates EF(T) to Refs. 29 and 30 and does not print it. This
     # explicit finite-temperature value reproduces the two Fig. 2(a) bands.
-    "fermi_energy_ev": 0.082,
+    "ef_ev": 0.082,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 30.0
@@ -281,3 +281,4 @@ def main() -> tuple[np.ndarray, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

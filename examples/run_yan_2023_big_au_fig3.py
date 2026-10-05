@@ -1,4 +1,4 @@
-"""Reproduce Yan et al., Optics & Laser Technology 161 (2023) 109193, Fig. 3.
+﻿"""Reproduce Yan et al., Optics & Laser Technology 161 (2023) 109193, Fig. 3.
 
 The four panels compare the Faraday rotation and zero-order transmittance of a
 bare BIG/GGG film, a closed Au ring, a single-opening ring, and a double-opening
@@ -51,8 +51,8 @@ big_magnetization_sign = 1.0
 # paper. The article does not state the fitted database coefficients.
 au_parameters = {
     "eps_inf": 9.54,
-    "plasma_frequency_rad_s": 1.37e16,
-    "damping_rate_rad_s": 1.075e14,
+    "wp_rad_s": 1.37e16,
+    "gamma_rad_s": 1.075e14,
 }
 
 theta_deg = 0.0
@@ -352,3 +352,4 @@ def main() -> dict[str, dict[str, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
+

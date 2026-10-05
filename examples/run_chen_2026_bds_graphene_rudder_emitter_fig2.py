@@ -1,4 +1,4 @@
-"""Reproduce Chen et al. (2026), Fig. 2(a): BDS/graphene THz emitter.
+﻿"""Reproduce Chen et al. (2026), Fig. 2(a): BDS/graphene THz emitter.
 
 The article uses FDTD for a square lattice of rudder-shaped bulk Dirac
 semimetal (BDS) resonators above a continuous graphene/TiO2/Au stack.  The
@@ -48,8 +48,8 @@ tio2_refractive_index = 2.84
 # examples and is sufficiently opaque at this thickness.
 au_drude_parameters = {
     "eps_inf": 1.53,
-    "plasma_frequency_rad_s": 1.37e16,
-    "damping_rate_rad_s": 4.05e13,
+    "wp_rad_s": 1.37e16,
+    "gamma_rad_s": 4.05e13,
 }
 
 # Kubo-RPA parameters quoted in Section 2.  The equations as typeset in the
@@ -188,7 +188,7 @@ def build_simulation(
         {
             "kind": "tabulated_index",
             "wavelength_um": wavelengths_um,
-            "n": np.real(bds_index),
+            "n_cm3": np.real(bds_index),
             "k": np.maximum(np.imag(bds_index), 0.0),
             "extrapolation": "error",
         },
@@ -198,7 +198,7 @@ def build_simulation(
         {
             "kind": "tabulated_index",
             "wavelength_um": wavelengths_um,
-            "n": np.real(graphene_index),
+            "n_cm3": np.real(graphene_index),
             "k": np.maximum(np.imag(graphene_index), 0.0),
             "extrapolation": "error",
         },
@@ -371,3 +371,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

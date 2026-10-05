@@ -1,4 +1,4 @@
-"""Fourier-truncation convergence audit for the current square-hole structure."""
+﻿"""Fourier-truncation convergence audit for the current square-hole structure."""
 
 from __future__ import annotations
 
@@ -271,3 +271,5 @@ def main() -> list[dict[str, object]]:
 
 if __name__ == "__main__":
     main()
+
+

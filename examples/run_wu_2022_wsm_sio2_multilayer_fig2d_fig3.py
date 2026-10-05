@@ -1,4 +1,4 @@
-"""Reproduce Wu et al., Int. J. Therm. Sci. 181 (2022) 107788, Figs. 2(d) and 3.
+﻿"""Reproduce Wu et al., Int. J. Therm. Sci. 181 (2022) 107788, Figs. 2(d) and 3.
 
 The laterally uniform five-pair WSM/SiO2 stack is solved with the backend's
 exact zero-order Berreman/TMM route.  The paper's spectrum and normalized
@@ -31,23 +31,23 @@ substrate_refractive_index = 1.45
 ag_thickness_um = 0.30
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 # Wu et al. take the WSM model and all explicit parameters from Zhao et al.,
 # Nano Lett. 20 (2020) 1923-1927, DOI 10.1021/acs.nanolett.9b05179.
 # Paper +y node separation gives epsilon_xz=+i*epsilon_a in local coordinates.
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
-    "node_separation_direction": (0.0, 1.0, 0.0),
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "B_T": 2.0e9,
+    "dir": (0.0, 1.0, 0.0),
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 
 theta_deg = 30.0
@@ -380,3 +380,4 @@ def main() -> tuple[np.ndarray, dict[float, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
+

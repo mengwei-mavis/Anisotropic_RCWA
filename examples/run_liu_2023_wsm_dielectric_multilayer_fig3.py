@@ -1,4 +1,4 @@
-"""Reproduce Liu et al., JQSRT 300 (2023) 108528, Fig. 3.
+﻿"""Reproduce Liu et al., JQSRT 300 (2023) 108528, Fig. 3.
 
 Article: "Realization of the nonreciprocal thermal radiation by the front
 and back sides of the Weyl semimetal-dielectric multilayer structures".
@@ -55,18 +55,18 @@ wavelengths_um = np.linspace(
 )
 
 paper_wsm_parameters = {
-    "node_separation_m_inv": 8.5e8,
-    "node_separation_direction": (0.0, 1.0, 0.0),
-    "fermi_velocity_m_s": 0.85e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": temperature_k,
-    "degeneracy": 2.0,
+    "B_T": 8.5e8,
+    "dir": (0.0, 1.0, 0.0),
+    "vf": 0.85e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": temperature_k,
+    "g": 2.0,
     "tau_fs": 1000.0,
     # The paper states E_F=0.30 eV at T=300 K.  It is therefore supplied as
     # the finite-temperature chemical potential used in Eqs. (2)-(3), rather
     # than reinterpreted as E_F(0) in Eq. (4).
-    "fermi_energy_ev": 0.30,
+    "ef_ev": 0.30,
 }
 
 # The rounded paper parameters do not reproduce every labelled feature at
@@ -84,12 +84,12 @@ wsm_parameters = dict(paper_wsm_parameters)
 if wsm_parameter_mode == "gamma_calibrated":
     wsm_parameters.update(
         {
-            "fermi_energy_ev": gamma_calibrated_fermi_energy_ev,
+            "ef_ev": gamma_calibrated_fermi_energy_ev,
             "tau_fs": gamma_calibrated_tau_fs,
         }
     )
 elif wsm_parameter_mode == "spectrum_calibrated":
-    wsm_parameters["fermi_velocity_m_s"] = (
+    wsm_parameters["vf"] = (
         spectrum_calibrated_fermi_velocity_m_s
     )
 elif wsm_parameter_mode != "paper_stated":
@@ -227,9 +227,9 @@ def print_material_check() -> None:
     peak_index = int(np.argmax(gamma))
     print(
         f"WSM parameters: {wsm_parameter_label}; "
-        f"E_F={wsm_parameters['fermi_energy_ev']:.9f} eV, "
+        f"E_F={wsm_parameters['ef']:.9f} eV, "
         f"tau={wsm_parameters['tau_fs']:.6f} fs, "
-        f"v_F={wsm_parameters['fermi_velocity_m_s']:.6g} m/s\n"
+        f"v_F={wsm_parameters['vf']:.6g} m/s\n"
         "WSM gamma peak: "
         f"{gamma[peak_index]:.6f} at "
         f"{material_wavelengths_um[peak_index]:.6f} um; "
@@ -357,3 +357,4 @@ def main() -> dict[str, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

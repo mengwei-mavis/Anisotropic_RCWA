@@ -1,4 +1,4 @@
-"""Reproduce Song et al., Applied Physics Letters 113, 041106 (2018), Fig. 1.
+﻿"""Reproduce Song et al., Applied Physics Letters 113, 041106 (2018), Fig. 1.
 
 The passive structure is a square-lattice dielectric slab suspended in air.
 Panel (a) uses the local RCWA reflectance API along Gamma-X, panel (c) uses a
@@ -413,3 +413,4 @@ def main() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

@@ -1,4 +1,4 @@
-"""Reproduce Chen et al., Sci. China Tech. Sci. 67 (2024), Fig. 2(a,b)."""
+﻿"""Reproduce Chen et al., Sci. China Tech. Sci. 67 (2024), Fig. 2(a,b)."""
 
 from __future__ import annotations
 
@@ -22,14 +22,14 @@ pair_count = 6
 
 inas_base_parameters = {
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 theta_deg = 60.0
@@ -73,8 +73,8 @@ def build_simulation(with_defect: bool, magnetic_field_t: float) -> object:
     simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     simulation.SetMaterialModel(
         "InAs",
-        "InAsMagneto",
-        {**inas_base_parameters, "magnetic_field_t": magnetic_field_t},
+        "Drude",
+        {**inas_base_parameters, "B_T": magnetic_field_t},
     )
     simulation.SetMaterialModel("Al", "Drude", al_parameters)
     simulation.SetSuperstrate("Air")
@@ -161,7 +161,7 @@ def plot_spectra(spectra: dict[str, dict[float, dict[str, np.ndarray]]]) -> None
         axis.grid(True, color="#dddddd", linewidth=0.7, alpha=0.7)
         axis.legend(frameon=False, fontsize=8, loc="upper right")
     axes[0].set_ylabel(r"Absorptivity $\alpha$ / emissivity $e$")
-    figure.suptitle(r"Chen et al. (2024), Fig. 2 — TM, $\theta=60^\circ$")
+    figure.suptitle(r"Chen et al. (2024), Fig. 2 鈥?TM, $\theta=60^\circ$")
     plot_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(plot_path, dpi=figure_dpi)
     print(f"Saved {plot_path}.")
@@ -185,3 +185,5 @@ def main() -> dict[str, dict[float, dict[str, np.ndarray]]]:
 
 if __name__ == "__main__":
     main()
+
+

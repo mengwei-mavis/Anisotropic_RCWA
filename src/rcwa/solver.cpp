@@ -231,10 +231,6 @@ void RcwaSolver::clearLayers() {
     mState.layers.clear();
 }
 
-SpectrumResult RcwaSolver::solve() const {
-    return solveSpectrumOnly();
-}
-
 SpectrumResult RcwaSolver::solveSpectrumOnly() const {
     auto results = solveCurrentSpectra(mState, {mState.pol});
     if (results.empty()) {

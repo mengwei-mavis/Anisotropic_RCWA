@@ -1,4 +1,4 @@
-"""Reproduce Tsurimaki et al. (2020), Fig. 4(b), for WSM1.
+﻿"""Reproduce Tsurimaki et al. (2020), Fig. 4(b), for WSM1.
 
 Despite the historical filename, this script now calculates the paper's
 actual structure, not a WSM/Ag bilayer:
@@ -589,3 +589,4 @@ def main() -> dict[str, np.ndarray]:
 
 if __name__ == "__main__":
     main()
+

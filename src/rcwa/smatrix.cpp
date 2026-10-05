@@ -2446,7 +2446,22 @@ std::vector<DiffractionOutput<IncludeOrders>> computeStackEfficienciesImpl(
 
     const FluxWeights weights = makeFluxWeights(media, block);
     if (algorithm == StackingAlgorithm::EnhancedTransmittanceMatrix) {
-        DirectionalRT directional = enhancedTransmittanceDirectional(media, false);
+        DirectionalRT directional;
+        try {
+            directional = enhancedTransmittanceDirectional(media, false);
+        } catch (const std::runtime_error&) {
+            // The enhanced recurrence relies on an invertible forward modal
+            // block.  At exact TE/TM degeneracies (most visibly at normal
+            // incidence) that block can be singular even though the physical
+            // scattering problem is regular.  The Redheffer cascade solves
+            // the same stack without that basis inversion.
+            return computeStackEfficienciesImpl<IncludeOrders>(
+                media,
+                harmonicCount,
+                centerIdx,
+                polarizations,
+                StackingAlgorithm::ScatteringMatrix);
+        }
         for (IncidentChannelPlan& incident : plan.incidents) {
             for (std::size_t i = 0; i < incident.count; ++i) {
                 incident.columns[i] = incident.channels[i];
@@ -2788,7 +2803,11 @@ SMatrix computeStackSmatrix(const std::vector<LayerModes>& media,
     case StackingAlgorithm::ScatteringMatrix:
         return stackToFullSmatrix(media);
     case StackingAlgorithm::EnhancedTransmittanceMatrix:
-        return stackToEnhancedTransmittanceSmatrix(media);
+        try {
+            return stackToEnhancedTransmittanceSmatrix(media);
+        } catch (const std::runtime_error&) {
+            return stackToFullSmatrix(media);
+        }
     }
     throw std::invalid_argument("unsupported RCWA stacking algorithm");
 }
@@ -2811,7 +2830,24 @@ ZeroOrderAmplitudes computeZeroOrderAmplitudes(const std::vector<LayerModes>& me
     const std::size_t N = static_cast<std::size_t>(harmonicCount);
     const std::size_t te0 = static_cast<std::size_t>(centerIdx);
     const std::size_t tm0 = N + te0;
-    const DirectionalRT directional = enhancedTransmittanceDirectional(media, false);
+    DirectionalRT directional;
+    try {
+        directional = enhancedTransmittanceDirectional(media, false);
+    } catch (const std::runtime_error&) {
+        const SMatrix scattering = stackToFullSmatrix(media);
+        ZeroOrderAmplitudes out;
+        out.R = Matrix(2, 2);
+        out.T = Matrix(2, 2);
+        for (std::size_t row = 0; row < 2; ++row) {
+            const std::size_t sourceRow = row == 0 ? te0 : tm0;
+            for (std::size_t col = 0; col < 2; ++col) {
+                const std::size_t sourceCol = col == 0 ? te0 : tm0;
+                out.R(row, col) = scattering.S11(sourceRow, sourceCol);
+                out.T(row, col) = scattering.S21(sourceRow, sourceCol);
+            }
+        }
+        return out;
+    }
     ZeroOrderAmplitudes out;
     out.R = Matrix(2, 2);
     out.T = Matrix(2, 2);

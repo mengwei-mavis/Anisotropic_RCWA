@@ -1,4 +1,4 @@
-"""Reproduce Zou et al., Optical Materials 83 (2018) 28-33, Fig. 3.
+﻿"""Reproduce Zou et al., Optical Materials 83 (2018) 28-33, Fig. 3.
 
 Article: "Enhancement of absorption of molybdenum disulfide monolayer on
 low-index contrast dielectric grating in the visible regions".
@@ -262,3 +262,4 @@ def main() -> dict[str, dict[bool, np.ndarray]]:
 
 if __name__ == "__main__":
     main()
+

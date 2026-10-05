@@ -1,4 +1,4 @@
-"""Reproduce Wu et al., Int. J. Thermal Sciences 197 (2024), Fig. 3.
+﻿"""Reproduce Wu et al., Int. J. Thermal Sciences 197 (2024), Fig. 3.
 
 Article: "Spin-selective thermal radiation with near-perfect circular
 dichroism in twisted hyperbolic materials".
@@ -47,14 +47,14 @@ def angular_frequency_to_wavenumber_cm_inv(values: tuple[float, ...]) -> tuple[f
 
 
 moo3_parameters = {
-    "epsilon_inf": moo3_epsilon_inf,
-    "omega_lo_cm_inv": angular_frequency_to_wavenumber_cm_inv(
+    "eps_inf": moo3_epsilon_inf,
+    "wl_cm_inv": angular_frequency_to_wavenumber_cm_inv(
         moo3_omega_lo_rad_s
     ),
-    "omega_to_cm_inv": angular_frequency_to_wavenumber_cm_inv(
+    "wt_rad_s": angular_frequency_to_wavenumber_cm_inv(
         moo3_omega_to_rad_s
     ),
-    "damping_cm_inv": angular_frequency_to_wavenumber_cm_inv(
+    "gamma_rad_s": angular_frequency_to_wavenumber_cm_inv(
         moo3_damping_rad_s
     ),
 }
@@ -63,8 +63,8 @@ moo3_parameters = {
 # its coefficients.  This is the repository's standard mid-infrared Ag fit.
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 0.0
@@ -547,3 +547,4 @@ def main() -> dict[str, np.ndarray | float]:
 
 if __name__ == "__main__":
     main()
+

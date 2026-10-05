@@ -1,4 +1,4 @@
-"""Reproduce Wu and Qing, ICHMT 144 (2023) 106794, Fig. 2.
+﻿"""Reproduce Wu and Qing, ICHMT 144 (2023) 106794, Fig. 2.
 
 The paper demonstrates near-complete nonreciprocal radiation at a one-degree
 incidence angle. The unit cell is a conformally Al-coated InAs grating on a
@@ -33,16 +33,16 @@ sio2_refractive_index = 1.45
 # Air to SiO2. Preserving a right-handed frame maps the paper's +y bias to
 # solver -y. This sign reproduces the paper's alpha/e channel ordering.
 inas_parameters = {
-    "magnetic_field_t": -2.0,
+    "B_T": -2.0,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "plasma_frequency_rad_s": 2.24e16,
-    "damping_rate_rad_s": 1.24e14,
+    "wp_rad_s": 2.24e16,
+    "gamma_rad_s": 1.24e14,
 }
 
 theta_deg = 1.0
@@ -92,7 +92,7 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
     )
     sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Al", "Drude", al_parameters)
     sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     sim.SetSuperstrate("Air")
@@ -192,7 +192,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         "Wu and Qing (2023), Fig. 2 | "
-        rf"TM, $|B|={abs(inas_parameters['magnetic_field_t']):g}$ T, "
+        rf"TM, $|B|={abs(inas_parameters['b']):g}$ T, "
         rf"$theta={theta_deg:g}$ deg"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -219,3 +219,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

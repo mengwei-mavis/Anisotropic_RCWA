@@ -1,4 +1,4 @@
-"""Reproduce Peng and Wang, Appl. Phys. Lett. 126 (2025) 253907, Fig. 2.
+﻿"""Reproduce Peng and Wang, Appl. Phys. Lett. 126 (2025) 253907, Fig. 2.
 
 DOI: 10.1063/5.0273263. The square array contains one hollow silicon
 cylinder per cell above magnetized InAs and an opaque Ag reflector. The ring
@@ -36,16 +36,16 @@ ag_height_um = 0.40
 # added from Air toward solver +z, so paper +y maps to solver -y while paper x
 # remains solver x. The incidence plane is local x-z (phi=0 degrees).
 inas_parameters = {
-    "magnetic_field_t": -2.5,
+    "B_T": -2.5,
     "eps_inf": 12.37,
-    "carrier_density_cm3": 7.8e17,
-    "effective_mass_ratio": 0.033,
-    "damping_rate_rad_s": 1.55e11,
+    "n_cm3": 7.8e17,
+    "m_eff": 0.033,
+    "gamma_rad_s": 1.55e11,
 }
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 
 theta_deg = 5.9
@@ -101,7 +101,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.SetMaterialModel("Air", "Air")
     sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("InAs", "InAsMagneto", inas_parameters)
+    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
     sim.SetMaterialModel("Ag", "Drude", ag_parameters)
     sim.SetSuperstrate("Air")
     sim.SetSubstrate("Air")
@@ -239,3 +239,5 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
+

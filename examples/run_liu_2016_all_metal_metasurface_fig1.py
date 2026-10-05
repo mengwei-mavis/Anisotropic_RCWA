@@ -1,4 +1,4 @@
-"""Reproduce Liu et al., J. Phys. D 49 (2016) 445104, Fig. 1(b).
+﻿"""Reproduce Liu et al., J. Phys. D 49 (2016) 445104, Fig. 1(b).
 
 The model is the paper's all-gold paired-patch array on a 100-nm Au
 backplane.  Johnson-Christy optical constants are read from the repository's
@@ -258,3 +258,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+

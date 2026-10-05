@@ -1,4 +1,4 @@
-"""Reproduce Wu and Qing, Materials Today Physics 32 (2023) 101025, Fig. 2.
+﻿"""Reproduce Wu and Qing, Materials Today Physics 32 (2023) 101025, Fig. 2.
 
 The structure is a one-dimensional cascaded Ge grating / WSM grating above an
 opaque Ag reflector.  The script computes the TM absorptivity, directional
@@ -34,21 +34,21 @@ sio2_refractive_index = 1.45
 
 ag_parameters = {
     "eps_inf": 3.4,
-    "plasma_frequency_rad_s": 1.39e16,
-    "damping_rate_rad_s": 2.7e13,
+    "wp_rad_s": 1.39e16,
+    "gamma_rad_s": 2.7e13,
 }
 wsm_parameters = {
-    "node_separation_m_inv": 2.0e9,
+    "B_T": 2.0e9,
     # Paper x is periodic, paper y is the stack normal, and paper z is along
     # the grooves.  That maps the printed xz gyrotropic tensor to solver +y.
-    "node_separation_direction": (0.0, 1.0, 0.0),
-    "fermi_velocity_m_s": 0.83e5,
-    "cutoff_xi": 3.0,
-    "background_epsilon": 6.2,
-    "temperature_k": 300.0,
-    "degeneracy": 2.0,
+    "dir": (0.0, 1.0, 0.0),
+    "vf": 0.83e5,
+    "xi": 3.0,
+    "eps_b": 6.2,
+    "T_K": 300.0,
+    "g": 2.0,
     "tau_fs": 1000.0,
-    "fermi_energy_ev": 0.15,
+    "ef_ev": 0.15,
 }
 
 theta_deg = 1.0
@@ -333,3 +333,4 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
+
