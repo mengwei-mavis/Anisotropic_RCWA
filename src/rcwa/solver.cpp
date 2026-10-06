@@ -73,6 +73,10 @@ Real absorptivity(const SpectrumResult& result) {
     return Real{1.0} - result.rTotal - result.tTotal;
 }
 
+Real absorptivity(const SpectrumTotalsResult& result) {
+    return Real{1.0} - result.rTotal - result.tTotal;
+}
+
 std::vector<SpectrumResult> solveCurrentSpectra(
     const SolverState& state,
     const std::vector<Polarization>& polarizations) {
@@ -304,26 +308,28 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
             "absorptivity peak refinements must lie in [1, 10]");
     }
 
-    Real lower = wavelengthMinUm;
-    Real upper = wavelengthMaxUm;
+    // Refine the complete bracket at every level.  The former implementation
+    // refined only the three points around the current maximum; that is fast
+    // for broad, unimodal responses but can permanently miss a narrow peak if
+    // the initial grid happens to fall between its samples.  Keeping all
+    // sampled points in the cache makes the search deterministic and allows
+    // multiple resonances to compete at the final level.
     std::vector<Real> wavelengths;
-    std::vector<const SpectrumResult*> spectra;
-    std::map<Real, SpectrumResult> evaluated;
-    Real previousPeakWavelength{};
+    std::vector<const SpectrumTotalsResult*> spectra;
+    std::map<Real, SpectrumTotalsResult> evaluated;
     std::size_t peakIndex{};
     for (int refinement = 0; refinement < refinements; ++refinement) {
-        wavelengths.resize(static_cast<std::size_t>(gridPoints));
-        const Real step = (upper - lower) / static_cast<Real>(gridPoints - 1);
-        for (int point = 0; point < gridPoints; ++point) {
-            wavelengths[static_cast<std::size_t>(point)] =
-                lower + static_cast<Real>(point) * step;
+        const std::size_t pointCount = static_cast<std::size_t>(gridPoints - 1) *
+            (std::size_t{1} << refinement) + 1;
+        wavelengths.resize(pointCount);
+        const Real step = (wavelengthMaxUm - wavelengthMinUm) /
+            static_cast<Real>(pointCount - 1);
+        for (std::size_t point = 0; point < pointCount; ++point) {
+            wavelengths[point] = wavelengthMinUm +
+                static_cast<Real>(point) * step;
         }
-        wavelengths.front() = lower;
-        wavelengths.back() = upper;
-        if (refinement > 0 && gridPoints % 2 == 1) {
-            wavelengths[static_cast<std::size_t>(gridPoints / 2)] =
-                previousPeakWavelength;
-        }
+        wavelengths.front() = wavelengthMinUm;
+        wavelengths.back() = wavelengthMaxUm;
 
         std::vector<Real> missingWavelengths;
         missingWavelengths.reserve(wavelengths.size());
@@ -333,7 +339,7 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
             }
         }
         if (!missingWavelengths.empty()) {
-            auto missingSpectra = solveSpectrumBatchOnly(
+            auto missingSpectra = solveSpectrumBatchTotalsOnly(
                 missingWavelengths,
                 std::vector<Polarization>{polarization},
                 workers);
@@ -358,13 +364,17 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
                 peakIndex = index;
             }
         }
-        if (peakIndex == 0 || peakIndex + 1 == spectra.size()) {
-            throw std::runtime_error(
-                "absorptivity maximum lies on the wavelength bracket boundary");
-        }
-        lower = wavelengths[peakIndex - 1];
-        upper = wavelengths[peakIndex + 1];
-        previousPeakWavelength = wavelengths[peakIndex];
+    }
+
+    // A bracket boundary can be the true maximum when the requested interval
+    // clips a resonance.  Return the sampled boundary rather than throwing;
+    // callers can enlarge the bracket when an interior resonance is required.
+    Real peakWavelength = wavelengths[peakIndex];
+    if (peakIndex == 0 || peakIndex + 1 == spectra.size()) {
+        RcwaSolver peakSolver = *this;
+        peakSolver.setWavelength(peakWavelength);
+        peakSolver.setPolarization(polarization);
+        return peakSolver.solveSpectrumOnly();
     }
 
     const Real xMinus = wavelengths[peakIndex - 1];
@@ -375,7 +385,7 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
     const Real yPlus = absorptivity(*spectra[peakIndex + 1]);
     const Real leftSpacing = xZero - xMinus;
     const Real rightSpacing = xPlus - xZero;
-    Real peakWavelength = xZero;
+    peakWavelength = xZero;
     if (leftSpacing > Real{0.0} && rightSpacing > Real{0.0} &&
         std::isfinite(yMinus) && std::isfinite(yZero) && std::isfinite(yPlus)) {
         const Real leftSlope = (yZero - yMinus) / leftSpacing;
@@ -389,10 +399,6 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
                 peakWavelength = candidate;
             }
         }
-    }
-    const auto cachedPeak = evaluated.find(peakWavelength);
-    if (cachedPeak != evaluated.end()) {
-        return cachedPeak->second;
     }
     RcwaSolver peakSolver = *this;
     peakSolver.setWavelength(peakWavelength);

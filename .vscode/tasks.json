@@ -11,6 +11,7 @@
                 "-B",
                 "${workspaceFolder}\\build",
                 "-DRCWA_ENABLE_PYTHON_BINDINGS=ON",
+                "-DPython3_EXECUTABLE=${workspaceFolder}\\.venv\\Scripts\\python.exe",
                 "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
             ],
             "options": {

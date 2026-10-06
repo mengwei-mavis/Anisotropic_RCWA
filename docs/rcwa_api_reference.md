@@ -617,15 +617,25 @@ sim.SetMaterialModel("InSb", "LorentzDrude", {
     "wt_rad_s": 3.376e13, "gamma_rad_s": 2.017e12,
 })
 sim.SetMaterialModel("Graphene", "GrapheneKubo", {
-    "ef_ev": 0.3, "T_K": 300.0, "tau_ps": 1.0, "thickness_nm": 0.34,
+    "ef_ev": 0.3, "T_K": 300.0, "gamma_ev": 0.010, "thickness_nm": 0.34,
 })
 ```
+
+`gamma_ev` is the carrier-scattering energy used in the paper-style Kubo
+formula (`tau = hbar/gamma`). Use either `gamma_ev` or `tau_ps`, never both.
+The conversion uses the SI `hbar` value in eV ps.
+`GrapheneKubo` is currently inserted as a finite-thickness isotropic layer;
+`thickness_nm` therefore participates in the result. It is an effective-layer
+approximation and is not identical to a zero-thickness conductive-sheet
+boundary condition. For a paper that specifies a surface current jump, report
+the thickness sensitivity and do not label the result as an exact sheet-model
+reproduction.
 
 Parameter keys:
 
 | Model | Keys | Units |
 | --- | --- | --- |
-| `GrapheneKubo` | `ef_ev`, `T_K`, `tau_ps`, `thickness_nm` | eV, K, ps, nm |
+| `GrapheneKubo` | `ef_ev`, `T_K`, `tau_ps` or `gamma_ev`, `thickness_nm` | eV, K, ps or eV, nm |
 | `Drude` | `eps_inf`, `wp_rad_s`, `gamma_rad_s` | dimensionless, rad/s, rad/s |
 | `PhononPolariton` | `eps_inf`, `wt_cm_inv`, `wl_cm_inv`, `gamma_cm_inv`, `twist_deg` | triples in cm^-1 except `eps_inf` and `twist` |
 | `YIG` | `eps_inf`, `g`, `dir` | tensor values and normalized x/y/z direction |
@@ -828,7 +838,7 @@ post-processing.
 
 ### Python peak-search API
 
-For an independent RCWA peak in a narrow, single-maximum bracket, use:
+For an independent RCWA peak in a narrow bracket, use:
 
 ```python
 peak = sim.FindAbsorptivityPeak(
@@ -836,15 +846,21 @@ peak = sim.FindAbsorptivityPeak(
     "TE",
     Theta=-8.0,
     Phi=0.0,
-    GridPoints=13,
-    Refinements=3,
+    GridPoints=65,
+    Refinements=5,
     Workers=14,
 )
 ```
 
-The backend performs successively refined wavelength batches and returns the
-final `R`, `T`, `A`, and wavelength. A boundary maximum is rejected instead of
-being silently reported as an interior resonance.
+The backend refines the complete wavelength bracket at every level, so a peak
+between the initial samples is not discarded and multiple resonances compete
+at the final resolution. It returns the final `R`, `T`, `A`, and wavelength.
+If the maximum is on a bracket boundary, that sampled boundary result is
+returned; enlarge the bracket when an interior resonance is required. For a
+resonance with linewidth `Delta lambda`, choose a final grid spacing well below
+`Delta lambda` (for example `GridPoints=129, Refinements=6` over a bracket that
+is known to contain one peak), then repeat with a finer setting to verify the
+peak position and height are stable.
 
 ### Python S-Parameter API
 
@@ -1221,7 +1237,7 @@ Python 前端固定 RETICOLO `li=1` ordered-Li、无 Lanczos 平滑和内部几�
 | `GetSpectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 请求主序、波长次序；`Polarizations` 可为单字符串或与 `Angles` 等长。 |
 | `GetDiffractionOrdersForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 配对请求的逐级次版本。 |
 | `GetSpectrumAndDirectionalThermalChannelsForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 返回 `(spectrum, thermal)`，共享一次准备和完整散射级联。 |
-| `FindAbsorptivityPeak(WavelengthBracket, Polarization, Theta=None, Phi=None, GridPoints=17, Refinements=3, Workers=1)` | 返回峰值字典；每轮网格缩小，边界最大值会报错。 |
+| `FindAbsorptivityPeak(WavelengthBracket, Polarization, Theta=None, Phi=None, GridPoints=65, Refinements=5, Workers=1)` | 返回峰值字典；全区间逐级加密，边界最大值按边界采样点返回。 |
 | `GetSParameters(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素。 |
 | `GetSParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在 `(kx*ax/2pi, ky*ay/2pi)` 直接 Bloch 波矢处返回未功率归一化 S 矩阵。 |
 | `GetSParametersAnalyticContinuationAtGamma(Wavelength)` | 上一接口在 Gamma 点的便捷形式。 |

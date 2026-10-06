@@ -13,7 +13,8 @@
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "RCWA_ENABLE_PYTHON_BINDINGS": "ON"
+        "RCWA_ENABLE_PYTHON_BINDINGS": "ON",
+        "Python3_EXECUTABLE": "${sourceDir}/.venv/Scripts/python.exe"
       }
     },
     {
@@ -23,7 +24,8 @@
       "binaryDir": "${sourceDir}/build-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "RCWA_ENABLE_PYTHON_BINDINGS": "ON"
+        "RCWA_ENABLE_PYTHON_BINDINGS": "ON",
+        "Python3_EXECUTABLE": "${sourceDir}/.venv/Scripts/python.exe"
       }
     }
   ],
@@ -33,7 +35,9 @@
       "configurePreset": "release",
       "targets": [
         "rcwa_cpp",
-        "rcwaTests"
+        "_sRCWA",
+        "rcwaTests",
+        "solarCellOpticsTests"
       ]
     },
     {
@@ -41,7 +45,9 @@
       "configurePreset": "debug",
       "targets": [
         "rcwa_cpp",
-        "rcwaTests"
+        "_sRCWA",
+        "rcwaTests",
+        "solarCellOpticsTests"
       ]
     }
   ],

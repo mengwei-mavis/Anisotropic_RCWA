@@ -1268,6 +1268,25 @@ TEST_CASE("compiled absorptivity peak refinement returns an interior maximum") {
     REQUIRE(peakAbsorptivity >= Real{1.0} - right.rTotal - right.tTotal);
 }
 
+TEST_CASE("compiled absorptivity peak search reports a clipped boundary") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+
+    // With no finite layers the absorptivity is identically zero.  The
+    // bracket maximum is therefore on the lower boundary and must be
+    // returned as a boundary sample rather than rejected as a false interior
+    // resonance.
+    const SpectrumResult peak = solver.findAbsorptivityPeak(
+        0.8, 1.2, Polarization::TE, 9, 3, 1);
+    REQUIRE(peak.wavelengthUm == Catch::Approx(0.8).margin(1e-12));
+    REQUIRE(Real{1.0} - peak.rTotal - peak.tTotal ==
+            Catch::Approx(0.0).margin(1e-12));
+}
+
 TEST_CASE("RcwaSolver direct state preserves copy and move behavior") {
     using namespace rcwa;
 

@@ -161,11 +161,26 @@ void validateParameterKeys(const py::dict& dict,
 
 GrapheneModelParameters grapheneParametersFromDict(const std::string& model,
                                                       const py::dict& dict) {
-    validateParameterKeys(dict, "GrapheneKubo", {"ef_ev", "T_K", "tau_ps", "thickness_nm"});
+    validateParameterKeys(
+        dict,
+        "GrapheneKubo",
+        {"ef_ev", "T_K", "tau_ps", "gamma_ev", "thickness_nm"});
+    if (dict.contains(py::str("tau_ps")) && dict.contains(py::str("gamma_ev"))) {
+        throw std::invalid_argument(
+            "GrapheneKubo accepts either tau_ps or gamma_ev, not both");
+    }
     GrapheneModelParameters parameters = defaultGrapheneModelParameters(model);
     parameters.fermiEnergyEv = getReal(dict, "ef_ev", parameters.fermiEnergyEv);
     parameters.temperatureK = getReal(dict, "T_K", parameters.temperatureK);
     parameters.relaxationTimeS = getReal(dict, "tau_ps", parameters.relaxationTimeS * Real{1e12}) * Real{1e-12};
+    if (dict.contains(py::str("gamma_ev"))) {
+        constexpr Real hbarEvPs = Real{0.6582119569};
+        const Real gammaEv = getReal(dict, "gamma_ev", Real{0.0});
+        if (!(gammaEv > Real{0.0})) {
+            throw std::invalid_argument("gamma_ev must be positive");
+        }
+        parameters.relaxationTimeS = hbarEvPs / gammaEv * Real{1e-12};
+    }
     parameters.thicknessM = getReal(dict, "thickness_nm", parameters.thicknessM * Real{1e9}) * Real{1e-9};
     return parameters;
 }

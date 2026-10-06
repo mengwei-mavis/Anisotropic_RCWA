@@ -73,7 +73,7 @@ python examples\run_emlab_1d_grating_spectrum.py
 
 - CMake 3.20 或更高版本；
 - 支持 C++20 的编译器，预设使用 MinGW-w64；
-- Python 3.9 或更高版本；
+- Python 3.11（推荐使用 3.11.9）；
 - Intel oneAPI MKL，必须包含 LAPACKE、CBLAS 和 `mkl_rt`；
 - FFTW3。未检测到本地 FFTW3 时，CMake 会下载并静态构建 FFTW 3.3.11；
 - 首次配置时需要网络，以便在缺少本地依赖时获取 FFTW3 和 Catch2。

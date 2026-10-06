@@ -2636,8 +2636,8 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Polarization"),
              py::arg("Theta") = py::none(),
              py::arg("Phi") = py::none(),
-             py::arg("GridPoints") = 17,
-             py::arg("Refinements") = 3,
+             py::arg("GridPoints") = 65,
+             py::arg("Refinements") = 5,
              py::arg("Workers") = 1)
         .def("PrecomputeLayerCache",
              &Simulation::precomputeLayerCache,

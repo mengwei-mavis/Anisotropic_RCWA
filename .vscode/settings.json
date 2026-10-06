@@ -3,13 +3,14 @@
     "C_Cpp.default.intelliSenseMode": "windows-gcc-x64",
     "C_Cpp.default.cppStandard": "c++20",
     "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
     "C_Cpp.default.includePath": [
         "${workspaceFolder}/include",
         "${workspaceFolder}/src",
         "${workspaceFolder}/bindings",
-        "D:/Program Files/Python39/include",
-        "D:/Program Files/Python39/Lib/site-packages/pybind11/include",
-        "D:/Program Files/Python39/Lib/site-packages/numpy/_core/include",
+        "${workspaceFolder}/.venv/Include",
+        "${workspaceFolder}/.venv/Lib/site-packages/pybind11/include",
+        "${workspaceFolder}/.venv/Lib/site-packages/numpy/_core/include",
         "C:/Program Files (x86)/Intel/oneAPI/mkl/latest/include",
         "${workspaceFolder}"
     ],
@@ -25,7 +26,8 @@
     "cmake.buildDirectory": "${workspaceFolder}/build",
     "cmake.configureSettings": {
         "RCWA_ENABLE_PYTHON_BINDINGS": "ON",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "Python3_EXECUTABLE": "${workspaceFolder}/.venv/Scripts/python.exe"
     },
     "files.exclude": {
         "**/build-*": true

@@ -272,8 +272,8 @@ public:
         Real wavelengthMinUm,
         Real wavelengthMaxUm,
         Polarization polarization,
-        int gridPoints = 17,
-        int refinements = 3,
+        int gridPoints = 65,
+        int refinements = 5,
         int workers = 1) const;
     [[nodiscard]] ZeroOrderAmplitudeResult solveZeroOrderAmplitudes() const;
     [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
