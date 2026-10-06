@@ -2,13 +2,15 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug rcwa_tests",
-            "type": "cppvsdbg",
+            "name": "Debug rcwaTests (MinGW)",
+            "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}\\build\\Debug\\rcwa_tests.exe",
+            "program": "${workspaceFolder}\\build\\rcwaTests.exe",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "miDebuggerPath": "C:\\mingw64\\bin\\gdb.exe",
             "environment": [
                 {
                     "name": "Path",

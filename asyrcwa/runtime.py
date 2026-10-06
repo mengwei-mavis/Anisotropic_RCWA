@@ -55,7 +55,7 @@ _API_SOURCE_ROOTS = (
 )
 _API_SOURCE_PATHS = (
     ROOT / "CMakeLists.txt",
-    ROOT / "setup.py",
+    ROOT / "pyproject.toml",
 )
 
 
@@ -111,11 +111,19 @@ def build_directory() -> Path:
 
 
 def candidate_build_directories() -> list[Path]:
-    return [
-        DEFAULT_BUILD_DIR,
-        ROOT / "build-release",
-        ROOT / "build-debug",
-    ]
+    preferred = [DEFAULT_BUILD_DIR, ROOT / "build-debug"]
+    discovered = sorted(
+        (path for path in ROOT.glob("build-*") if path.is_dir()),
+        key=lambda path: path.name.casefold(),
+    )
+    candidates: list[Path] = []
+    seen: set[str] = set()
+    for path in [*preferred, *discovered]:
+        key = _path_key(path)
+        if key not in seen:
+            candidates.append(path)
+            seen.add(key)
+    return candidates
 
 
 def extension_directory_from(path: Path) -> Path | None:

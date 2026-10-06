@@ -6,13 +6,8 @@
             "type": "shell",
             "command": "cmake",
             "args": [
-                "-S",
-                "${workspaceFolder}",
-                "-B",
-                "${workspaceFolder}\\build",
-                "-DRCWA_ENABLE_PYTHON_BINDINGS=ON",
-                "-DPython3_EXECUTABLE=${workspaceFolder}\\.venv\\Scripts\\python.exe",
-                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                "--preset",
+                "release"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -25,12 +20,9 @@
             "command": "cmake",
             "args": [
                 "--build",
-                "${workspaceFolder}\\build",
-                "--target",
-                "rcwa_tests",
-                "rcwa_cpp",
-                "--config",
-                "Debug"
+                "--preset",
+                "release",
+                "--parallel"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -53,8 +45,6 @@
             "args": [
                 "--test-dir",
                 "${workspaceFolder}\\build",
-                "-C",
-                "Debug",
                 "--output-on-failure"
             ],
             "options": {

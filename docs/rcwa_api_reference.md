@@ -9,7 +9,7 @@
 JOSA A 12, 1077-1086 (1995) 中的增强透射矩阵递推。
 
 本文档是公开应用接口的维护位置：构建与启动步骤见 `../README.md`，Li Fourier
-分解推导见 `li_fourier_factorization.md`。`include/rcwa` 中供后端实现使用的矩阵、
+分解的实现约定见 `../include/rcwa/fourier.hpp` 与 `../include/rcwa/li_factorization.hpp`。`include/rcwa` 中供后端实现使用的矩阵、
 本征模和 Fourier 组装函数在文末按头文件索引；稳定的用户入口是 Python
 `asyrcwa.Simulation` 与 C++ `rcwa::RcwaSolver`。
 

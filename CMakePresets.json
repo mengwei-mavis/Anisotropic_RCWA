@@ -35,9 +35,7 @@
       "configurePreset": "release",
       "targets": [
         "rcwa_cpp",
-        "_sRCWA",
-        "rcwaTests",
-        "solarCellOpticsTests"
+        "rcwaTests"
       ]
     },
     {
@@ -45,9 +43,7 @@
       "configurePreset": "debug",
       "targets": [
         "rcwa_cpp",
-        "_sRCWA",
-        "rcwaTests",
-        "solarCellOpticsTests"
+        "rcwaTests"
       ]
     }
   ],

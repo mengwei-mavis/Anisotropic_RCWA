@@ -1,0 +1,58 @@
+name: Build and publish wheel
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  wheel:
+    # The solver currently requires Intel oneAPI MKL. Configure a self-hosted
+    # Windows runner with the labels below and MKLROOT in its environment.
+    runs-on: [self-hosted, windows, x64, rcwa-oneapi]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build and test native targets
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip pybind11 numpy
+          cmake --preset release
+          cmake --build --preset release --parallel
+          ctest --preset release --output-on-failure
+
+      - name: Build and validate wheel
+        run: .\tools\build_wheel.ps1 -OutputDirectory dist
+
+      - name: Install wheel smoke test
+        run: |
+          python -m venv wheel-smoke
+          .\wheel-smoke\Scripts\python.exe -m pip install --upgrade pip numpy
+          $wheel = Get-ChildItem dist\*.whl | Select-Object -First 1
+          .\wheel-smoke\Scripts\python.exe -m pip install $wheel.FullName --no-deps
+          .\wheel-smoke\Scripts\python.exe -c "import numpy as np, asyrcwa; s=asyrcwa.New(Lattice=1.0, Orders=(1,0)); s.SetMaterial('Air',1+0j); s.SetSuperstrate('Air'); s.SetSubstrate('Air'); s.AddLayer('slab',0.2,'Air'); s.SetExcitationPlanewave((0.0,0.0)); r=s.GetSpectrum(np.array([1.0]),('TE',),Workers=1); assert abs(float(r['R'][0]+r['T'][0])-1.0) < 1e-10; print('wheel smoke ok', asyrcwa.__version__)"
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: asyrcwa-wheel-${{ github.ref_name }}
+          path: dist/*.whl
+
+      - name: Attach wheel to GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.whl

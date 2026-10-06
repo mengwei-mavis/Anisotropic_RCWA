@@ -21,10 +21,6 @@ option(
     RCWA_BUILD_TESTING
     "Build RCWA tests (defaults to ON only for a top-level build)"
     ${_rcwa_top_level})
-option(
-    RCWA_BUILD_SOLAR_CASES
-    "Build reproducible solar-cell case executables"
-    ${_rcwa_top_level})
 set(RCWA_REQUIRE_FFTW ON)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake)
@@ -59,20 +55,9 @@ set(RCWA_SOLVER_SOURCES
     src/rcwa/scalar_stack.cpp
 )
 
-set(RCWA_SOLAR_CELL_SOURCES
-    solar_cell/src/solar_cell/photovoltaic.cpp
-    solar_cell/src/solar_cell/profile.cpp
-    solar_cell/src/solar_cell/spectrum.cpp
-)
-
-set(SOLAR_CELL_OPTICS_SOURCES
-    solar_cell/src/solar_cell/optics.cpp
-)
-
 set(RCWA_SOURCES
     ${RCWA_CORE_SOURCES}
     ${RCWA_SOLVER_SOURCES}
-    ${RCWA_SOLAR_CELL_SOURCES}
 )
 
 add_library(rcwa STATIC ${RCWA_SOURCES})
@@ -80,7 +65,6 @@ add_library(rcwa::rcwa ALIAS rcwa)
 target_compile_features(rcwa PUBLIC cxx_std_20)
 target_include_directories(rcwa PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/solar_cell/include>
 )
 set_target_properties(rcwa PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -102,18 +86,6 @@ function(rcwa_enable_release_ipo target_name)
 endfunction()
 
 rcwa_enable_release_ipo(rcwa)
-
-# Independent isotropic TMM/FMM optical backend for the solar-cell module.
-# Its numerical implementation does not call the existing rcwa solver.
-add_library(solar_cell_optics STATIC ${SOLAR_CELL_OPTICS_SOURCES})
-add_library(solar_cell::optics ALIAS solar_cell_optics)
-target_compile_features(solar_cell_optics PUBLIC cxx_std_20)
-target_include_directories(solar_cell_optics PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/solar_cell/include>
-)
-target_link_libraries(solar_cell_optics PRIVATE ${RCWA_LAPACKE_TARGET})
-set_target_properties(solar_cell_optics PROPERTIES POSITION_INDEPENDENT_CODE ON)
-rcwa_enable_release_ipo(solar_cell_optics)
 
 function(rcwa_collect_windows_runtime_dirs out_var)
     set(_runtime_dirs)
@@ -191,31 +163,9 @@ endif()
 if(RCWA_BUILD_TESTING)
     enable_testing()
 
-    add_executable(rcwaTests
-        tests/rcwaTests.cpp
-        solar_cell/tests/solarCellTests.cpp
-    )
+    add_executable(rcwaTests tests/rcwaTests.cpp)
     target_link_libraries(rcwaTests PRIVATE rcwa Catch2::Catch2WithMain)
     rcwa_add_test_with_runtime(rcwaTests rcwaTests)
-
-    add_executable(solarCellOpticsTests
-        solar_cell/tests/solarCellOpticsTests.cpp
-    )
-    target_link_libraries(solarCellOpticsTests PRIVATE solar_cell_optics Catch2::Catch2WithMain)
-    rcwa_add_test_with_runtime(solarCellOpticsTests solarCellOpticsTests)
-endif()
-
-# Reproducible solar-cell cases
-
-if(RCWA_BUILD_SOLAR_CASES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/solar_cell/cases/kim_sohn_2010/kim_sohn_2010.cpp")
-    add_executable(solarCellKimSohn2010
-        solar_cell/cases/kim_sohn_2010/kim_sohn_2010.cpp
-    )
-    target_link_libraries(solarCellKimSohn2010 PRIVATE rcwa)
-    target_compile_definitions(solarCellKimSohn2010 PRIVATE
-        RCWA_PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-    )
-    rcwa_enable_release_ipo(solarCellKimSohn2010)
 endif()
 
 # Python bindings
@@ -238,20 +188,10 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         bindings/rcwaSimulation.cpp
     )
 
-    pybind11_add_module(_sRCWA
-        solar_cell/python/sRCWA.cpp
-    )
-    rcwa_enable_release_ipo(_sRCWA)
-    target_link_libraries(_sRCWA PRIVATE solar_cell_optics Python3::NumPy)
     rcwa_enable_release_ipo(rcwa_cpp)
     target_link_libraries(rcwa_cpp PRIVATE rcwa Python3::NumPy)
     set(_rcwa_python_output_dir "${CMAKE_CURRENT_BINARY_DIR}/python")
     set_target_properties(rcwa_cpp PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${_rcwa_python_output_dir}"
-        RUNTIME_OUTPUT_DIRECTORY "${_rcwa_python_output_dir}"
-        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-    )
-    set_target_properties(_sRCWA PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${_rcwa_python_output_dir}"
         RUNTIME_OUTPUT_DIRECTORY "${_rcwa_python_output_dir}"
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
@@ -261,37 +201,12 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
             LIBRARY_OUTPUT_DIRECTORY_${_rcwa_config} "${_rcwa_python_output_dir}"
             RUNTIME_OUTPUT_DIRECTORY_${_rcwa_config} "${_rcwa_python_output_dir}"
         )
-        set_target_properties(_sRCWA PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY_${_rcwa_config} "${_rcwa_python_output_dir}"
-            RUNTIME_OUTPUT_DIRECTORY_${_rcwa_config} "${_rcwa_python_output_dir}"
-        )
     endforeach()
 
-    if(RCWA_BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtimeTests.py")
-        rcwa_collect_windows_runtime_dirs(_rcwa_python_runtime_dirs)
-        if(WIN32 AND _rcwa_python_runtime_dirs)
-            cmake_path(
-                CONVERT "${_rcwa_python_runtime_dirs}"
-                TO_NATIVE_PATH_LIST _rcwa_python_runtime_path
-                NORMALIZE)
-            string(REPLACE ";" "\;" _rcwa_python_runtime_path "${_rcwa_python_runtime_path}")
-            string(REPLACE ";" "\;" _rcwa_python_host_path "$ENV{PATH}")
-            add_test(
-                NAME rcwaPythonRuntimeTests
-                COMMAND "${CMAKE_COMMAND}" -E env
-                    "PATH=${_rcwa_python_runtime_path}\;${_rcwa_python_host_path}"
-                    "MKL_NUM_THREADS=1"
-                    "OMP_NUM_THREADS=1"
-                    "MKL_THREADING_LAYER=SEQUENTIAL"
-                    "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtimeTests.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}")
-        else()
-            add_test(
-                NAME rcwaPythonRuntimeTests
-                COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtimeTests.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}")
-        endif()
-    endif()
+    install(TARGETS rcwa_cpp
+        LIBRARY DESTINATION asyrcwa
+        RUNTIME DESTINATION asyrcwa
+        ARCHIVE DESTINATION asyrcwa
+    )
+
 endif()

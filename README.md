@@ -2,8 +2,8 @@
 
 ASYRCWA 是一个与 RETICOLO V9 约定校准的 RCWA 求解器。本文给出从源码构建、
 运行第一个光栅算例、选择数值精度和提交前验证的完整路径；公开 Python/C++ 方法的
-逐项签名请参阅 [完整接口文档](docs/rcwa_api_reference.md)，Li Fourier 数学约定请参阅
-[Li 分解说明](docs/li_fourier_factorization.md)。
+逐项签名请参阅 [完整接口文档](docs/rcwa_api_reference.md)；Li Fourier 数学约定和
+实现入口见 `include/rcwa/fourier.hpp` 与 `include/rcwa/li_factorization.hpp`。
 
 ASYRCWA 是一个面向周期光学结构与各向异性分层介质的高性能 RCWA
 （Rigorous Coupled-Wave Analysis，严格耦合波分析）求解器。项目以 C++20
@@ -30,7 +30,7 @@ RCWA 将周期介质及电磁场展开到 Fourier 谐波空间，并把 Maxwell 
 
 项目采用时间约定 `exp(-i*omega*t + i*k0*k.r)`，长度和波长接口默认使用
 微米。Li 分解的公式、适用范围和文献对应关系见
-[docs/li_fourier_factorization.md](docs/li_fourier_factorization.md)。Python 与 C++
+`include/rcwa/fourier.hpp` 与 `include/rcwa/li_factorization.hpp`。Python 与 C++
 的完整签名、参数约束、返回字段和高级诊断接口见
 [docs/rcwa_api_reference.md](docs/rcwa_api_reference.md)。
 
@@ -111,7 +111,7 @@ python -m asyrcwa
 自定义构建目录，可显式指定：
 
 ```powershell
-$env:RCWA_BUILD_DIR = (Resolve-Path .\build-release).Path
+$env:RCWA_BUILD_DIR = (Resolve-Path .\build-debug).Path
 python -m asyrcwa
 ```
 
@@ -125,6 +125,22 @@ cmake -S . -B build-cpp `
 cmake --build build-cpp --parallel
 ctest --test-dir build-cpp --output-on-failure
 ```
+
+### 构建 Wheel
+
+Wheel 构建使用 `pyproject.toml` 和 CMake，版本号唯一来源是
+`asyrcwa/_version.py`。Windows + oneAPI MKL 环境下执行：
+
+```powershell
+.\tools\build_wheel.ps1
+```
+
+脚本会生成 `dist/asyrcwa-<version>-<python>-<platform>.whl`，并运行
+`twine check`。wheel 内包含 `asyrcwa` Python 包和 `rcwa_cpp` 扩展；FFTW 的
+构建中间文件不会被打包。打 `v*` 标签或手动触发
+`.github/workflows/release.yml` 会先构建测试，再生成并上传 wheel。
+发布版本时先更新 `asyrcwa/_version.py`，提交后推送对应标签，例如
+`git tag v0.2.0; git push origin v0.2.0`。
 
 下游 CMake 项目可通过 `add_subdirectory` 引入本仓库，并链接目标 `rcwa::rcwa`。
 作为子项目时 Python 绑定与测试均默认关闭，不会查找 pybind11、下载 Catch2
@@ -271,5 +287,5 @@ ctest --preset release --output-on-failure
 ```
 
 新增公开接口时，同时更新 `docs/rcwa_api_reference.md`、最小可运行示例和相应回归
-测试；涉及 Fourier 或模态排序时，还应在 `docs/li_fourier_factorization.md` 中记录
+测试；涉及 Fourier 或模态排序时，还应在 `include/rcwa/fourier.hpp` 和对应回归测试中记录
 数学约定与 RETICOLO 对照依据。

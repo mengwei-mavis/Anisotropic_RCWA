@@ -1,6 +1,9 @@
 # Build directory
 build/
 build-*/
+dist/
+dist-*/
+wheel-smoke/
 
 # Compiled object and binary artifacts
 *.exe
