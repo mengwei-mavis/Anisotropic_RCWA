@@ -387,17 +387,17 @@ def plot_figure(
 
 
 def main() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"square lattice: eps={slab_epsilon:g}, d/a={slab_thickness_um / lattice_constant_um:g}, "
         f"r/a={hole_radius_um / lattice_constant_um:g}, reflection orders={reflection_orders}, "
         f"pole orders={pole_orders}"
     )
-    with asyrcwa.timed_step("solve Fig. 1(a) Gamma-X reflection map"):
+    with asyrcwa.timer("solve Fig. 1(a) Gamma-X reflection map"):
         map_kx, map_frequency, map_reflection = solve_reflection_map()
-    with asyrcwa.timed_step("solve Fig. 1(c) normal-incidence reflection"):
+    with asyrcwa.timer("solve Fig. 1(c) normal-incidence reflection"):
         normal_frequency, normal_reflection = solve_normal_reflection()
-    with asyrcwa.timed_step("solve Fig. 1(b) complex-frequency S determinant"):
+    with asyrcwa.timer("solve Fig. 1(b) complex-frequency S determinant"):
         _, pole_contrast = solve_pole_map()
     print_summary(normal_frequency, normal_reflection, pole_contrast)
     plot_figure(

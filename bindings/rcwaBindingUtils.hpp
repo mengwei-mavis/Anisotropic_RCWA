@@ -11,6 +11,7 @@
 #include <pybind11/pybind11.h>
 
 #include "rcwa/field.hpp"
+#include "rcwa/spectrum.hpp"
 #include "rcwa/material.hpp"
 #include "rcwa/types.hpp"
 
@@ -21,6 +22,8 @@ int normalizedWorkerCount(int requested, std::size_t jobCount);
 
 pybind11::dtype makeDtype(std::initializer_list<std::pair<const char*, const char*>> fields);
 pybind11::array makeStructuredArray(const pybind11::dtype& dtype, std::size_t rows);
+
+pybind11::array pairedSpectrumArray(const std::vector<rcwa::PairedSpectrumRow>& result);
 
 rcwa::Tensor3 tensorFromArray(pybind11::handle obj);
 rcwa::Material materialFromObject(pybind11::handle obj, std::string defaultName = "material");

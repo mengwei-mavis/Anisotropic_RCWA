@@ -395,7 +395,7 @@ def _solve_one_wavelength(
 
 
 def calculate() -> dict[str, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         "Tsurimaki Fig. 4(b): "
         f"Lambda={period_um:g} um, w={ridge_width_um:g} um, "

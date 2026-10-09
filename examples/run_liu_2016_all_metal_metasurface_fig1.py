@@ -241,17 +241,17 @@ def plot_spectrum(rows: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"P={period_um:g} um, l={patch_length_um:g} um, "
         f"W/w/d={large_patch_width_um:g}/{small_patch_width_um:g}/{gap_um:g} um, "
         f"Au patch/backplane={patch_height_um:g}/{backplane_height_um:g} um"
     )
-    with asyrcwa.timed_step("solve Liu et al. Fig. 1(b) TM spectrum"):
+    with asyrcwa.timer("solve Liu et al. Fig. 1(b) TM spectrum"):
         rows = solve_spectrum()
         print_comparison(rows)
         export_spectrum(rows)
-    with asyrcwa.timed_step("plot Liu et al. Fig. 1(b)"):
+    with asyrcwa.timer("plot Liu et al. Fig. 1(b)"):
         plot_spectrum(rows)
     return rows
 

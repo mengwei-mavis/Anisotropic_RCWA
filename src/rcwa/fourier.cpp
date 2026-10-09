@@ -710,6 +710,12 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
         : TensorFactorizationApplicability::NotApplicable;
     out.metadata.factorizationUsesSampledGeometry = !uniformMaterial;
     out.metadata.requiresJointConvergence = !uniformMaterial;
+    auto grid=std::make_shared<PiecewiseMaterialGrid>();
+    grid->x.resize(sampleCountX+1); grid->y.resize(sampleCountY+1);
+    for (int i=0;i<=sampleCountX;++i) grid->x[i]=Real(i)/sampleCountX-Real{.5};
+    for (int i=0;i<=sampleCountY;++i) grid->y[i]=Real(i)/sampleCountY-Real{.5};
+    grid->epsilon=epsSamples; grid->mu=muSamples; grid->midpointQuadrature=true;
+    out.fieldGrid=std::move(grid);
     return out;
 }
 std::size_t periodicIndex(int k, int size) {
@@ -1436,6 +1442,30 @@ bool HarmonicBasis::is1dX() const noexcept {
     return true;
 }
 
+HarmonicRanges harmonicRanges(const HarmonicBasis& basis) {
+    if(basis.orders.empty()) throw std::invalid_argument("empty harmonic basis");
+    HarmonicRanges r{basis.orders[0].m,basis.orders[0].m,basis.orders[0].n,basis.orders[0].n};
+    for(auto h:basis.orders) {
+        r.minX=std::min(r.minX,h.m);r.maxX=std::max(r.maxX,h.m);
+        r.minY=std::min(r.minY,h.n);r.maxY=std::max(r.maxY,h.n);
+    }
+    return r;
+}
+
+HarmonicBasis makeHarmonicBasisRanges(HarmonicRanges ranges) {
+    if(ranges.minX>0||ranges.maxX<0||ranges.minY>0||ranges.maxY<0)
+        throw std::invalid_argument("harmonic ranges must include order (0,0)");
+    const auto limit=(std::numeric_limits<int>::max()-1)/8;
+    for(int bound:{ranges.minX,ranges.maxX,ranges.minY,ranges.maxY})
+        if(bound < -limit || bound > limit) throw std::invalid_argument("harmonic range exceeds integer limits");
+    const auto nx=std::size_t(ranges.maxX-ranges.minX+1),ny=std::size_t(ranges.maxY-ranges.minY+1);
+    const auto size=checkedProduct(nx,ny,"harmonic ranges");
+    if(size>std::size_t(std::numeric_limits<int>::max())) throw std::invalid_argument("too many harmonics");
+    HarmonicBasis basis;basis.truncation=LatticeTruncation::Parallelogramic;basis.orders.reserve(size);
+    for(int n=ranges.minY;n<=ranges.maxY;++n) for(int m=ranges.minX;m<=ranges.maxX;++m) basis.orders.push_back({m,n});
+    updateBasisOrders(basis);return basis;
+}
+
 int HarmonicBasis::centerIndex() const {
     for (std::size_t i = 0; i < orders.size(); ++i) {
         if (orders[i].m == 0 && orders[i].n == 0) {
@@ -1632,7 +1662,7 @@ Matrix toeplitzConvMatrix(const std::vector<Complex>& coeffs, int retainedHarmon
     const int Nc = static_cast<int>(coeffs.size());
     const int Mc = halfOrder(Nc);
     const int N = retainedHarmonicCount;
-    halfOrder(N);
+    if(N<=0) throw std::invalid_argument("retained harmonic count must be positive");
     Matrix out(static_cast<std::size_t>(N), static_cast<std::size_t>(N));
     auto& dst = out.data();
     for (int r = 0; r < N; ++r) {
@@ -2123,8 +2153,8 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
 
 std::pair<DiagonalOperator, DiagonalOperator>
 makeTransverseWavevectorOperators(
-    Real kx0Normalized,
-    Real ky0Normalized,
+    Complex kx0Normalized,
+    Complex ky0Normalized,
     Real gxNormalized,
     Real gyNormalized,
     const HarmonicBasis& basis) {
@@ -2132,16 +2162,66 @@ makeTransverseWavevectorOperators(
     std::vector<Complex> ky(basis.orders.size());
     for (std::size_t i = 0; i < basis.orders.size(); ++i) {
         kx[i] = Complex{
-            kx0Normalized + basis.orders[i].m * gxNormalized,
-            0.0};
+            kx0Normalized + basis.orders[i].m * gxNormalized};
         ky[i] = Complex{
-            ky0Normalized + basis.orders[i].n * gyNormalized,
-            0.0};
+            ky0Normalized + basis.orders[i].n * gyNormalized};
     }
     return {
         DiagonalOperator(std::move(kx)),
         DiagonalOperator(std::move(ky)),
     };
+}
+
+namespace {
+
+Real normalizedSinc(Real x) {
+    return std::abs(x) < Real{1e-12} ? Real{1} - pi * pi * x * x / Real{6} : std::sin(pi * x) / (pi * x);
+}
+
+} // namespace
+
+Matrix piecewiseConvolution(const std::vector<Real> &boundaries, const std::vector<Complex> &values,
+                            int order, Real period) {
+    requirePositive(period, "period");
+    if (order < 0 || order > (std::numeric_limits<int>::max() - 1) / 4) {
+        throw std::invalid_argument("order must be a nonnegative integer");
+    }
+    if (boundaries.size() != values.size() + 1 || values.empty()) {
+        throw std::invalid_argument("one material value is required per interval");
+    }
+    if (!std::isfinite(boundaries.front()) || !std::isfinite(boundaries.back()) ||
+        std::abs(boundaries.back() - boundaries.front() - period) > Real{1e-12} * period) {
+        throw std::invalid_argument("boundaries must span exactly one period");
+    }
+    for (std::size_t i = 1; i < boundaries.size(); ++i) {
+        if (!std::isfinite(boundaries[i]) || !(boundaries[i] > boundaries[i - 1])) {
+            throw std::invalid_argument("boundaries must be finite and increasing");
+        }
+    }
+    for (Complex value : values)
+        requireFinite(value, "piecewise values");
+
+    const std::size_t count = static_cast<std::size_t>(2 * order + 1);
+    Matrix result(count, count);
+    std::vector<Complex> coefficients(static_cast<std::size_t>(4 * order + 1));
+    for (int difference = -2 * order; difference <= 2 * order; ++difference) {
+        Complex coefficient{};
+        for (std::size_t interval = 0; interval < values.size(); ++interval) {
+            const Real left = boundaries[interval] / period;
+            const Real right = boundaries[interval + 1] / period;
+            const Real width = right - left;
+            const Real center = (left + right) / Real{2};
+            const Real phase = -twoPi * static_cast<Real>(difference) * center;
+            coefficient += values[interval] *
+                           (width * normalizedSinc(static_cast<Real>(difference) * width)) *
+                           std::exp(Complex{0, phase});
+        }
+        coefficients[static_cast<std::size_t>(difference + 2 * order)] = coefficient;
+    }
+    for (std::size_t row = 0; row < count; ++row)
+        for (std::size_t col = 0; col < count; ++col)
+            result(row, col) = coefficients[row + count - 1 - col];
+    return result;
 }
 
 } // namespace rcwa

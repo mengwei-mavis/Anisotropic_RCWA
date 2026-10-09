@@ -1,3 +1,4 @@
+#include "rcwa/computation.hpp"
 #include "rcwaBindingUtils.hpp"
 
 #include <algorithm>
@@ -584,3 +585,34 @@ rcwa::FieldPlane parseFieldPlane(std::string_view text) {
 }
 
 } // namespace rcwa_py
+
+pybind11::array rcwaPy::pairedSpectrumArray(const std::vector<rcwa::PairedSpectrumRow>& result) {
+            auto dtype = rcwaPy::makeDtype({{"lambda_um", "f8"},
+                                            {"pol", "U4"},
+                                            {"theta_deg", "f8"},
+                                            {"phi_deg", "f8"},
+                                            {"harmonics", "i4"},
+                                            {"R", "f8"},
+                                            {"T", "f8"},
+                                            {"A", "f8"},
+                                            {"R_reverse", "f8"},
+                                            {"T_reverse", "f8"},
+                                            {"A_reverse", "f8"},
+                                            {"emissivity_same_channel", "f8"},
+                                            {"emissivity_reverse_channel", "f8"},
+                                            {"eta", "f8"},
+                                            {"conservation", "f8"},
+                                            {"reverse_conservation", "f8"}});
+            auto out = rcwaPy::makeStructuredArray(dtype, result.size());
+            for (std::size_t j = 0; j < result.size(); ++j) {
+                const auto &p = result[j];
+                out.attr("__setitem__")(
+                    j, py::make_tuple(p.forward.wavelength, p.forward.polarization, p.forward.theta,
+                                      p.forward.phi, p.forward.harmonics, p.forward.reflection,
+                                      p.forward.transmission, p.forward.absorption, p.reverse.reflection,
+                                      p.reverse.transmission, p.reverse.absorption, p.emissivitySame,
+                                      p.emissivityReverse, p.contrast, p.conservation,
+                                      p.reverseConservation));
+            }
+            return out;
+}

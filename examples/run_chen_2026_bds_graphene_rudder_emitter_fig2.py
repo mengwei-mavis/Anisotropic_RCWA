@@ -360,8 +360,8 @@ def plot_spectrum(rows: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Chen et al. (2026) Fig. 2(a)"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Chen et al. (2026) Fig. 2(a)"):
         rows = solve_spectrum()
     print_summary(rows)
     export_csv(rows)

@@ -375,17 +375,17 @@ def plot_spectrum(
 
 
 def main() -> dict[str, np.ndarray | float | tuple[float, float]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"period={period_um * 1000:.0f} nm, ridge/groove="
         f"{ridge_width_um * 1000:.0f}/{groove_width_um * 1000:.0f} nm, "
         f"height={grating_height_um * 1000:.0f} nm, "
         f"polarizations={'/'.join(polarizations)}, orders={orders}"
     )
-    with asyrcwa.timed_step("solve Mutlu et al. Figs. 3-4 Jones spectrum"):
+    with asyrcwa.timer("solve Mutlu et al. Figs. 3-4 Jones spectrum"):
         spectrum = solve_spectrum()
         print_paper_comparison(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

@@ -8,9 +8,7 @@ StackEngine::StackEngine(const SolverState& state)
     : mState(state), mBuilder(makeStackBuilder(state)) {}
 
 PreparedStack StackEngine::prepare() const {
-    return prepareStackFromState(
-        mState,
-        mBuilder,
+    return prepare(
         mState.wavelengthUm,
         mState.thetaDeg,
         mState.phiDeg);
@@ -21,8 +19,8 @@ PreparedStack StackEngine::prepare(Real wavelengthUm,
                                    Real phiDeg,
                                    const PeriodicTensorCache* cache,
                                    bool analyticContinuation,
-                                   Real blochKxReduced,
-                                   Real blochKyReduced) const {
+                                   Complex blochKxReduced,
+                                   Complex blochKyReduced) const {
     return prepareStackFromState(
         mState,
         mBuilder,
@@ -42,8 +40,7 @@ std::vector<DiffractionResult> StackEngine::efficiencies(
         stack.media,
         stack.totalHarmonics,
         stack.centerIdx,
-        polarizations,
-        mState.stackingAlgorithm);
+        polarizations);
 }
 
 std::optional<std::vector<DiffractionResult>> StackEngine::uniformScalarSpectra(
@@ -58,7 +55,7 @@ std::optional<std::vector<DiffractionResult>> StackEngine::uniformScalarSpectra(
 }
 
 SMatrix StackEngine::scattering(const PreparedStack& stack) const {
-    return computeStackSmatrix(stack.media, mState.stackingAlgorithm);
+    return computeStackSmatrix(stack.media);
 }
 
 } // namespace rcwa

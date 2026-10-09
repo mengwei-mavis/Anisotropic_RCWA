@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "rcwa/fourier.hpp"
+#include "rcwa/computation.hpp"
+#include "rcwa/conductor.hpp"
 #include "rcwa/layer.hpp"
 #include "rcwa/material.hpp"
 #include "rcwa/matrix.hpp"
@@ -95,7 +97,18 @@ using LayerSpec = std::variant<
     GratingLayer,
     PeriodicLayer2D,
     PatternedLayer2D,
+    ConductorLayer,
     PrecomputedPeriodicLayer2DPtr>;
+
+// Ideal-conductor interiors have no finite local constitutive tensor:
+// perfectBoundary is set and epsilon/mu are NaN there.
+struct MaterialSample {
+    Tensor3 epsilon, mu;
+    std::string material;
+    int layerIndex{};
+    Real zLocalUm{};
+    std::optional<PerfectBoundary> perfectBoundary;
+};
 
 // Shared x/y lattice inferred from every periodic layer in one finite stack.
 struct StackLattice {
@@ -115,14 +128,6 @@ struct PreparedStack {
     StackLattice lattice;
     std::size_t finiteLayerModalBasisBuilds{};
     std::size_t finiteLayerModalBasisReuses{};
-};
-
-// Solved modal amplitudes for reflected/transmitted waves and finite layers.
-struct StackAmplitudes {
-    Matrix reflected;
-    Matrix transmitted;
-    std::vector<Matrix> layerDownTop;
-    std::vector<Matrix> layerUpBottom;
 };
 
 struct LocatedDepth {
@@ -148,7 +153,10 @@ public:
                  int orderY,
                  bool harmonicCountMode,
                  LatticeTruncation truncation,
-                 const std::vector<LayerSpec>& layers);
+                 const std::vector<LayerSpec>& layers,
+                 std::optional<Vec2> periodUm = std::nullopt,
+                 ComputationOptions computation = {},
+                 std::optional<HarmonicRanges> ranges = std::nullopt);
 
     [[nodiscard]] const StackGeometry& geometry() const noexcept { return mGeometry; }
     [[nodiscard]] bool hasPeriodicLayers() const noexcept;
@@ -171,8 +179,8 @@ public:
                                         const PeriodicTensorCache* periodicCache = nullptr,
                                         bool analyticContinuation = false,
                                         const PreparedStack* xMirrorSource = nullptr,
-                                        Real blochKxReduced = 0.0,
-                                        Real blochKyReduced = 0.0) const;
+                                        Complex blochKxReduced = 0.0,
+                                        Complex blochKyReduced = 0.0) const;
 
 private:
     enum class PeriodicTensorPolicy : unsigned char {
@@ -182,6 +190,7 @@ private:
     };
 
     const std::vector<LayerSpec>& mLayers;
+    ComputationOptions mComputation;
     StackGeometry mGeometry;
     std::vector<PeriodicTensorPolicy> mPeriodicTensorPolicies;
     bool mHasPeriodicLayers{};
@@ -209,8 +218,8 @@ private:
     Real phiDeg,
     const PeriodicTensorCache* periodicCache = nullptr,
     bool analyticContinuation = false,
-    Real blochKxReduced = 0.0,
-    Real blochKyReduced = 0.0);
+    Complex blochKxReduced = 0.0,
+    Complex blochKyReduced = 0.0);
 [[nodiscard]] PreparedStack prepareStackFromState(const SolverState& s);
 
 [[nodiscard]] TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,
@@ -223,15 +232,9 @@ private:
     const HarmonicBasis& basis,
     Real wavelengthUm,
     const TensorFourierMatrices* cachedTensors = nullptr);
+// Copy a layer with a new finite, nonnegative thickness.
+[[nodiscard]] LayerSpec layerWithThickness(const LayerSpec& layer, Real thicknessUm);
 [[nodiscard]] std::vector<Real> finiteLayerThicknesses(const std::vector<LayerSpec>& layers);
 [[nodiscard]] LocatedDepth locateDepthInFiniteStack(const std::vector<Real>& thicknesses,
                                                         Real zUm);
-[[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
-                                                     Polarization pol);
-[[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
-                                                     const Matrix& incidentAmplitudes);
-[[nodiscard]] Matrix makeIncidentAmplitudes(std::size_t totalHarmonics,
-                                              int centerIdx,
-                                              Polarization pol);
-
 } // namespace rcwa

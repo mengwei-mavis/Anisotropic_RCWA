@@ -1,4 +1,7 @@
 #include "rcwa/smatrix.hpp"
+#include "rcwa/excitation.hpp"
+#include "rcwa/geometry.hpp"
+#include "rcwa/symmetry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,71 +9,13 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace rcwa {
 
 namespace {
 
-void setMatrixColumns(Matrix& target,
-                        std::size_t targetCol,
-                        const Matrix& source,
-                        std::size_t sourceCol,
-                        std::size_t columnCount,
-                        Complex scale = {1.0, 0.0}) {
-    if (target.rows() != source.rows() ||
-        targetCol > target.cols() || target.cols() - targetCol < columnCount ||
-        sourceCol > source.cols() || source.cols() - sourceCol < columnCount) {
-        throw std::invalid_argument("matrix column copy is outside bounds");
-    }
-    const std::size_t targetCols = target.cols();
-    const std::size_t sourceCols = source.cols();
-    const auto& src = source.data();
-    auto& dst = target.data();
-    for (std::size_t r = 0; r < source.rows(); ++r) {
-        const std::size_t targetBase = r * targetCols + targetCol;
-        const std::size_t sourceBase = r * sourceCols + sourceCol;
-        for (std::size_t c = 0; c < columnCount; ++c) {
-            dst[targetBase + c] = scale * src[sourceBase + c];
-        }
-    }
-}
-
-Matrix downModesMultiplyColumns(const LayerModes& modes,
-                                   const Matrix& first,
-                                   const Matrix& second) {
-    const std::size_t stateSize = layerStateSize(modes);
-    const std::size_t modeCount = stateSize / 2;
-    if (first.rows() != modeCount || second.rows() != modeCount) {
-        throw std::invalid_argument("down-mode projection expects matching row counts");
-    }
-
-    Matrix rhs(modeCount, first.cols() + second.cols());
-    rhs.setBlock(0, 0, first);
-    rhs.setBlock(0, first.cols(), second);
-    if (hasCompactUniformModes(modes)) {
-        const std::size_t N = layerHarmonicCount(modes);
-        Matrix out(stateSize, rhs.cols());
-        const auto& rhsData = rhs.data();
-        auto& outData = out.data();
-        const std::size_t rhsCols = rhs.cols();
-        for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
-            const auto& block = modes.uniformBlocks[harmonic].values;
-            for (std::size_t component = 0; component < 4; ++component) {
-                const std::size_t outBase =
-                    (component * N + harmonic) * rhsCols;
-                for (std::size_t c = 0; c < rhsCols; ++c) {
-                    outData[outBase + c] =
-                        block[component * 4] * rhsData[harmonic * rhsCols + c] +
-                        block[component * 4 + 1] *
-                            rhsData[(N + harmonic) * rhsCols + c];
-                }
-            }
-        }
-        return out;
-    }
-    return multiplyColumnBlock(modes.W, 0, modeCount, rhs);
-}
 
 void setModeBlock(Matrix& target,
                     std::size_t row,
@@ -144,50 +89,6 @@ void addModeBlock(Matrix& target,
         const std::size_t sourceBase = r * sourceCols + sourceOffset;
         for (std::size_t c = 0; c < modeCount; ++c) {
             dst[targetBase + c] += scale * source[sourceBase + c];
-        }
-    }
-}
-
-void setSelectedModeColumns(Matrix& target,
-                               std::size_t row,
-                               std::size_t col,
-                               const LayerModes& modes,
-                               bool down,
-                               const std::vector<std::size_t>& columns,
-                               Complex scale = {1.0, 0.0}) {
-    const std::size_t stateSize = layerStateSize(modes);
-    const std::size_t modeCount = stateSize / 2;
-    const std::size_t sourceOffset = down ? 0 : modeCount;
-    const std::size_t targetCols = target.cols();
-    auto& targetData = target.data();
-    if (hasCompactUniformModes(modes)) {
-        const std::size_t N = layerHarmonicCount(modes);
-        const std::size_t localOffset = down ? 0 : 2;
-        for (std::size_t c = 0; c < columns.size(); ++c) {
-            const std::size_t source = columns[c];
-            if (source >= modeCount) {
-                throw std::invalid_argument("selected mode column is out of range");
-            }
-            const std::size_t harmonic = source % N;
-            const std::size_t localColumn = localOffset + source / N;
-            const auto& block = modes.uniformBlocks[harmonic].values;
-            for (std::size_t component = 0; component < 4; ++component) {
-                targetData[(row + component * N + harmonic) * targetCols + col + c] =
-                    scale * block[component * 4 + localColumn];
-            }
-        }
-        return;
-    }
-    const std::size_t sourceCols = modes.W.cols();
-    const auto& sourceData = modes.W.data();
-    for (std::size_t c = 0; c < columns.size(); ++c) {
-        const std::size_t source = columns[c];
-        if (source >= modeCount) {
-            throw std::invalid_argument("selected mode column is out of range");
-        }
-        for (std::size_t r = 0; r < stateSize; ++r) {
-            targetData[(row + r) * targetCols + col + c] =
-                scale * sourceData[r * sourceCols + sourceOffset + source];
         }
     }
 }
@@ -449,70 +350,6 @@ bool isUniformTmm(const LayerModes& modes) {
     return modes.kind == LayerComputationKind::UniformTmm;
 }
 
-void requirePhaseRange(const LayerModes& layer, std::size_t offset, std::size_t count) {
-    if (offset + count > propagationPhase(layer).size()) {
-        throw std::invalid_argument("phase block is outside layer mode storage");
-    }
-}
-
-Matrix leftScaleRowsByPhase(const LayerModes& layer,
-                                std::size_t phaseOffset,
-                                const Matrix& m) {
-    requirePhaseRange(layer, phaseOffset, m.rows());
-    const auto& phase = propagationPhase(layer);
-    Matrix out(m.rows(), m.cols());
-    const auto& src = m.data();
-    auto& dst = out.data();
-    const std::size_t cols = m.cols();
-    for (std::size_t r = 0; r < m.rows(); ++r) {
-        const Complex scale = phase[phaseOffset + r];
-        const std::size_t base = r * cols;
-        for (std::size_t c = 0; c < cols; ++c) {
-            dst[base + c] = scale * src[base + c];
-        }
-    }
-    return out;
-}
-
-Matrix rightScaleColumnsByPhase(const LayerModes& layer,
-                                    std::size_t phaseOffset,
-                                    const Matrix& m) {
-    requirePhaseRange(layer, phaseOffset, m.cols());
-    const auto& phase = propagationPhase(layer);
-    Matrix out(m.rows(), m.cols());
-    const auto& src = m.data();
-    auto& dst = out.data();
-    const std::size_t cols = m.cols();
-    for (std::size_t r = 0; r < m.rows(); ++r) {
-        const std::size_t base = r * cols;
-        for (std::size_t c = 0; c < cols; ++c) {
-            dst[base + c] = src[base + c] * phase[phaseOffset + c];
-        }
-    }
-    return out;
-}
-
-Matrix scaleRowsAndColumnsByPhase(const LayerModes& layer,
-                                       std::size_t rowPhaseOffset,
-                                       std::size_t colPhaseOffset,
-                                       const Matrix& m) {
-    requirePhaseRange(layer, rowPhaseOffset, m.rows());
-    requirePhaseRange(layer, colPhaseOffset, m.cols());
-    const auto& phase = propagationPhase(layer);
-    Matrix out(m.rows(), m.cols());
-    const auto& src = m.data();
-    auto& dst = out.data();
-    const std::size_t cols = m.cols();
-    for (std::size_t r = 0; r < m.rows(); ++r) {
-        const Complex rowScale = phase[rowPhaseOffset + r];
-        const std::size_t base = r * cols;
-        for (std::size_t c = 0; c < cols; ++c) {
-            dst[base + c] = rowScale * src[base + c] * phase[colPhaseOffset + c];
-        }
-    }
-    return out;
-}
-
 using Block2 = std::array<Complex, 4>;
 
 struct LocalSMatrix {
@@ -692,7 +529,40 @@ SMatrix fullStarProduct2x2(const SMatrix& left, const SMatrix& right) {
         localStarProduct(localFromSmatrix(left), localFromSmatrix(right)));
 }
 
-SMatrix fullStarProduct(const SMatrix& left, const SMatrix& right) {
+// Common Redheffer elimination for square and selected rectangular ports.
+// Factor the smaller internal direction and solve both incident sides at once.
+SMatrix cascadePortBlocks(const SMatrix& left, const SMatrix& right,
+                         bool allowRedundantConstraints) {
+    const auto down = left.S21.rows(), up = left.S12.cols();
+    if (down == 0 || up == 0)
+        return {left.S11, left.S12 * right.S12, right.S21 * left.S21, right.S22};
+    const auto topInputs = left.S21.cols(), bottomInputs = right.S12.cols();
+    const auto solve = [&](const Matrix& a, const Matrix& b) {
+        return allowRedundantConstraints ? solveConsistentLinear(a, b) : solveLinear(a, b);
+    };
+    if (up <= down) {
+        Matrix rhs(up, topInputs + bottomInputs);
+        rhs.setBlock(0, 0, right.S11 * left.S21);
+        rhs.setBlock(0, topInputs, right.S12);
+        const auto x = solve(identityMinusProduct(right.S11, left.S22), rhs);
+        const auto a = x.block(0, 0, up, topInputs);
+        const auto b = x.block(0, topInputs, up, bottomInputs);
+        return {addProduct(left.S11, left.S12, a), left.S12 * b,
+                right.S21 * addProduct(left.S21, left.S22, a),
+                addProduct(right.S22, right.S21, left.S22 * b)};
+    }
+    Matrix rhs(down, topInputs + bottomInputs);
+    rhs.setBlock(0, 0, left.S21);
+    rhs.setBlock(0, topInputs, left.S22 * right.S12);
+    const auto x = solve(identityMinusProduct(left.S22, right.S11), rhs);
+    const auto a = x.block(0, 0, down, topInputs);
+    const auto b = x.block(0, topInputs, down, bottomInputs);
+    return {addProduct(left.S11, left.S12, right.S11 * a),
+            left.S12 * addProduct(right.S12, right.S11, b), right.S21 * a,
+            addProduct(right.S22, right.S21, b)};
+}
+
+SMatrix fullStarProduct(const SMatrix& left, const SMatrix& right, bool allowRedundantConstraints = false) {
     const std::size_t n = left.S11.rows();
     if (left.S11.cols() != n || left.S12.rows() != n || left.S12.cols() != n ||
         left.S21.rows() != n || left.S21.cols() != n ||
@@ -704,28 +574,11 @@ SMatrix fullStarProduct(const SMatrix& left, const SMatrix& right) {
         throw std::invalid_argument("full star_product expects matching square S-matrix blocks");
     }
 
-    if (n == 2) {
+    if (n == 2 && !allowRedundantConstraints) {
         return fullStarProduct2x2(left, right);
     }
 
-    const Matrix A1 = identityMinusProduct(right.S11, left.S22);
-
-    Matrix rhs1(n, 2 * n);
-    rhs1.setBlock(0, 0, right.S11 * left.S21);
-    rhs1.setBlock(0, n, right.S12);
-    const Matrix D1 = solveLinear(A1, rhs1);
-    const Matrix D1_R11_L21 = D1.block(0, 0, n, n);
-    const Matrix D1_R12 = D1.block(0, n, n, n);
-
-    const Matrix D2_L21 = addProduct(left.S21, left.S22, D1_R11_L21);
-    const Matrix D2_L22_R12 = left.S22 * D1_R12;
-
-    SMatrix S;
-    S.S11 = addProduct(left.S11, left.S12, D1_R11_L21);
-    S.S12 = left.S12 * D1_R12;
-    S.S21 = right.S21 * D2_L21;
-    S.S22 = addProduct(right.S22, right.S21, D2_L22_R12);
-    return S;
+    return cascadePortBlocks(left, right, allowRedundantConstraints);
 }
 
 std::array<std::size_t, 4> localStateRows(std::size_t harmonic, std::size_t N) {
@@ -862,19 +715,31 @@ LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
     };
 }
 
-LocalSMatrix localPropagationSmatrix(const LayerModes& layer, std::size_t harmonic) {
-    const std::size_t N = layerHarmonicCount(layer);
+LocalSMatrix localPropagationSmatrix(const LayerModes& layer, std::size_t harmonic,
+                                    std::size_t N) {
     const auto& phase = propagationPhase(layer);
     if (phase.size() < 4 * N) {
         throw std::invalid_argument("uniform layer propagation phase storage is incomplete");
     }
 
-    return {
+    const LocalSMatrix oneStep{
         zeroBlock(),
         diagonalBlock(phase[2 * N + harmonic], phase[3 * N + harmonic]),
         diagonalBlock(phase[harmonic], phase[N + harmonic]),
         zeroBlock(),
     };
+    if (layer.propagationSubsteps == 0) {
+        throw std::invalid_argument("layer propagation substep count must be positive");
+    }
+    LocalSMatrix result = identityLocalSmatrix();
+    for (std::size_t step = 0; step < layer.propagationSubsteps; ++step) {
+        result = localStarProduct(result, oneStep);
+    }
+    return result;
+}
+
+LocalSMatrix localPropagationSmatrix(const LayerModes& layer, std::size_t harmonic) {
+    return localPropagationSmatrix(layer, harmonic, layerHarmonicCount(layer));
 }
 
 void setGlobalBlock(Matrix& target,
@@ -888,36 +753,28 @@ void setGlobalBlock(Matrix& target,
     target(idx[1], idx[1]) = block[3];
 }
 
-SMatrix uniformPropagationSmatrix(const LayerModes& layer) {
-    const std::size_t stateSize = layerStateSize(layer);
-    if (stateSize % 4 != 0) {
-        throw std::invalid_argument("uniform propagation state size must be divisible by four");
+void appendModalPropagation(SMatrix& scattering,const LayerModes& layer) {
+    const auto n=scattering.S22.rows();
+    if (scattering.S22.cols()!=n || scattering.S12.cols()!=n || scattering.S21.rows()!=n)
+        throw std::invalid_argument("propagation requires matching internal modal ports");
+    if (layer.propagationSubsteps==0)
+        throw std::invalid_argument("layer propagation substep count must be positive");
+    const auto& phase=propagationPhase(layer);
+    if (phase.size()!=2*n) throw std::invalid_argument("incomplete modal propagation factors");
+    std::vector<Complex> full(2*n,Complex{1});
+    for (std::size_t i=0;i<2*n;++i) {
+        for (std::size_t step=0;step<layer.propagationSubsteps;++step) full[i]*=phase[i];
+        if (!isFinite(full[i])) throw std::overflow_error("modal propagation exceeds numeric range");
     }
-    const std::size_t N = stateSize / 4;
-    SMatrix S;
-    S.S11 = Matrix::zeros(2 * N, 2 * N);
-    S.S12 = Matrix::zeros(2 * N, 2 * N);
-    S.S21 = Matrix::zeros(2 * N, 2 * N);
-    S.S22 = Matrix::zeros(2 * N, 2 * N);
-    for (std::size_t h = 0; h < N; ++h) {
-        const LocalSMatrix local = localPropagationSmatrix(layer, h);
-        setGlobalBlock(S.S12, local.S12, h, N);
-        setGlobalBlock(S.S21, local.S21, h, N);
+    // Redheffer composition with a reflection-free diagonal propagation
+    // operator is just row/column scaling: no dense product or LU is needed.
+    for (std::size_t r=0;r<scattering.S12.rows();++r) for (std::size_t c=0;c<n;++c)
+        scattering.S12(r,c)*=full[n+c];
+    for (std::size_t r=0;r<n;++r) for (std::size_t c=0;c<scattering.S21.cols();++c)
+        scattering.S21(r,c)*=full[r];
+    for (std::size_t r=0;r<n;++r) for (std::size_t c=0;c<n;++c) {
+        scattering.S22(r,c)=full[r]*scattering.S22(r,c)*full[n+c];
     }
-    return S;
-}
-
-SMatrix propagationSmatrix(const LayerModes& layer) {
-    if (isUniformTmm(layer)) {
-        return uniformPropagationSmatrix(layer);
-    }
-    const std::size_t n = layerStateSize(layer) / 2;
-    SMatrix S;
-    S.S11 = Matrix::zeros(n, n);
-    S.S12 = propagationMatrixBlock(layer, n, n);
-    S.S21 = propagationMatrixBlock(layer, 0, n);
-    S.S22 = Matrix::zeros(n, n);
-    return S;
 }
 
 SMatrix denseInterfaceSmatrix(const LayerModes& left, const LayerModes& right) {
@@ -932,20 +789,18 @@ SMatrix denseInterfaceSmatrix(const LayerModes& left, const LayerModes& right) {
 
     Matrix X;
     if (hasCompactUniformModes(left)) {
-        auto reduced = solveInterfaceWithLeftCompact(
-            left,
-            Matrix{},
-            Matrix::identity(modeCount),
-            right,
-            true);
-        if (reduced) {
+        if (auto reduced = solveInterfaceWithLeftCompact(
+                left,
+                Matrix{},
+                Matrix::identity(modeCount),
+                right,
+                true)) {
             X = std::move(*reduced);
         }
     } else if (hasCompactUniformModes(right)) {
-        Matrix leftBlock = modeBlockMatrix(left, false);
-        auto reducedSolution = solveInterfaceWithRightCompact(leftBlock, right, B);
-        if (reducedSolution) {
-            X = std::move(*reducedSolution);
+        if (auto reduced = solveInterfaceWithRightCompact(
+                modeBlockMatrix(left, false), right, B)) {
+            X = std::move(*reduced);
         }
     }
     if (X.empty()) {
@@ -964,62 +819,6 @@ SMatrix denseInterfaceSmatrix(const LayerModes& left, const LayerModes& right) {
 
 SMatrix interfaceSmatrix(const LayerModes& left, const LayerModes& right) {
     return denseInterfaceSmatrix(left, right);
-}
-
-struct PartialSMatrix {
-    Matrix R;
-    Matrix T;
-    Matrix S12;
-    Matrix S22;
-    std::vector<std::size_t> outputRows;
-};
-
-[[nodiscard]] bool usesProjectedOutputs(const std::vector<std::size_t>& outputRows) {
-    return !outputRows.empty();
-}
-
-[[nodiscard]] std::size_t partialOutputRowCount(const PartialSMatrix& partial,
-                                                   std::size_t fullRows) {
-    return usesProjectedOutputs(partial.outputRows) ? partial.outputRows.size() : fullRows;
-}
-
-[[nodiscard]] Matrix selectMatrixRows(const Matrix& source,
-                                        const std::vector<std::size_t>& rows) {
-    if (!usesProjectedOutputs(rows)) {
-        return source;
-    }
-    Matrix out(rows.size(), source.cols());
-    const auto& src = source.data();
-    auto& dst = out.data();
-    const std::size_t sourceCols = source.cols();
-    const std::size_t outCols = out.cols();
-    for (std::size_t r = 0; r < rows.size(); ++r) {
-        const std::size_t sourceRow = rows[r];
-        if (sourceRow >= source.rows()) {
-            throw std::invalid_argument("selected output row is outside source matrix bounds");
-        }
-        for (std::size_t c = 0; c < sourceCols; ++c) {
-            dst[r * outCols + c] = src[sourceRow * sourceCols + c];
-        }
-    }
-    return out;
-}
-
-[[nodiscard]] std::vector<std::size_t> makeRowLookup(
-    std::size_t fullRows,
-    const std::vector<std::size_t>& outputRows) {
-    if (!usesProjectedOutputs(outputRows)) {
-        return {};
-    }
-    std::vector<std::size_t> lookup(fullRows, std::numeric_limits<std::size_t>::max());
-    for (std::size_t r = 0; r < outputRows.size(); ++r) {
-        const std::size_t sourceRow = outputRows[r];
-        if (sourceRow >= fullRows) {
-            throw std::invalid_argument("selected output row is outside the mode count");
-        }
-        lookup[sourceRow] = r;
-    }
-    return lookup;
 }
 
 struct LocalScatteringBlocks {
@@ -1054,77 +853,6 @@ void setLocalBlockDiagonal(Matrix& target,
         target(te, colOffset + tm) = b[1];
         target(tm, colOffset + te) = b[2];
         target(tm, colOffset + tm) = b[3];
-    }
-}
-
-[[nodiscard]] Matrix localResponseColumns(const std::vector<Block2>& blocks,
-                                            const std::vector<std::size_t>& channels,
-                                            const std::vector<std::size_t>& outputRows = {}) {
-    const std::size_t N = blocks.size();
-    const std::size_t n = 2 * N;
-    const std::vector<std::size_t> lookup = makeRowLookup(n, outputRows);
-    if (lookup.empty()) {
-        Matrix out(n, channels.size());
-        for (std::size_t c = 0; c < channels.size(); ++c) {
-            const std::size_t source = channels[c];
-            if (source >= n) {
-                throw std::invalid_argument(
-                    "selected incident channel is outside segment size");
-            }
-            const std::size_t h = source < N ? source : source - N;
-            const std::size_t localCol = source < N ? 0 : 1;
-            const std::size_t te = h;
-            const std::size_t tm = N + h;
-            out(te, c) = blocks[h][localCol];
-            out(tm, c) = blocks[h][2 + localCol];
-        }
-        return out;
-    }
-
-    Matrix out(outputRows.size(), channels.size());
-    for (std::size_t c = 0; c < channels.size(); ++c) {
-        const std::size_t source = channels[c];
-        if (source >= n) {
-            throw std::invalid_argument("selected incident channel is outside segment size");
-        }
-        const std::size_t h = source < N ? source : source - N;
-        const std::size_t localCol = source < N ? 0 : 1;
-        const std::size_t te = h;
-        const std::size_t tm = N + h;
-        const std::size_t teRow = lookup[te];
-        if (teRow != std::numeric_limits<std::size_t>::max()) {
-            out(teRow, c) = blocks[h][localCol];
-        }
-        const std::size_t tmRow = lookup[tm];
-        if (tmRow != std::numeric_limits<std::size_t>::max()) {
-            out(tmRow, c) = blocks[h][2 + localCol];
-        }
-    }
-    return out;
-}
-
-[[nodiscard]] Matrix localSquareRows(const std::vector<Block2>& blocks,
-                                       const std::vector<std::size_t>& outputRows = {}) {
-    const std::size_t n = 2 * blocks.size();
-    Matrix full = Matrix::zeros(n, n);
-    setLocalBlockDiagonal(full, 0, blocks);
-    return selectMatrixRows(full, outputRows);
-}
-
-void addLocalBlockDiagonal(Matrix& target, const std::vector<Block2>& blocks) {
-    const std::size_t N = blocks.size();
-    const std::size_t n = 2 * N;
-    if (target.rows() != n || target.cols() != n) {
-        throw std::invalid_argument("local block diagonal add expects a matching square matrix");
-    }
-    for (std::size_t h = 0; h < N; ++h) {
-        const Block2& b = blocks[h];
-        const std::size_t te = h;
-        const std::size_t tm = N + h;
-        target(te, te) += b[0];
-        target(te, tm) += b[1];
-        target(tm, te) += b[2];
-        target(tm, tm) += b[3];
     }
 }
 
@@ -1219,219 +947,9 @@ SMatrix uniformSegmentSmatrix(const std::vector<LayerModes>& media,
     return out;
 }
 
-Matrix leftMultiplyLocalBlocks(const std::vector<Block2>& blocks, const Matrix& m) {
-    const std::size_t N = blocks.size();
-    const std::size_t n = 2 * N;
-    if (m.rows() != n) {
-        throw std::invalid_argument("block-diagonal product row count must match segment size");
-    }
-    const std::size_t cols = m.cols();
-    Matrix out(n, cols);
-    const auto& src = m.data();
-    auto& dst = out.data();
-    for (std::size_t h = 0; h < N; ++h) {
-        const auto& b = blocks[h];
-        const std::size_t te = h;
-        const std::size_t tm = N + h;
-        const std::size_t teBase = te * cols;
-        const std::size_t tmBase = tm * cols;
-        for (std::size_t c = 0; c < cols; ++c) {
-            const Complex xTe = src[teBase + c];
-            const Complex xTm = src[tmBase + c];
-            dst[teBase + c] = b[0] * xTe + b[1] * xTm;
-            dst[tmBase + c] = b[2] * xTe + b[3] * xTm;
-        }
-    }
-    return out;
-}
-
-void identityMinusLeftMultiplyLocalBlocks(
-    Matrix& out,
-    const std::vector<Block2>& blocks,
-    const Matrix& m) {
-    const std::size_t N = blocks.size();
-    const std::size_t n = 2 * N;
-    if (m.rows() != n || m.cols() != n) {
-        throw std::invalid_argument("block-diagonal feedback product must be square");
-    }
-    out.resizeForOverwrite(n, n);
-    const auto& src = m.data();
-    auto& dst = out.data();
-    for (std::size_t h = 0; h < N; ++h) {
-        const auto& b = blocks[h];
-        const std::size_t te = h;
-        const std::size_t tm = N + h;
-        const std::size_t teBase = te * n;
-        const std::size_t tmBase = tm * n;
-        for (std::size_t c = 0; c < n; ++c) {
-            const Complex xTe = src[teBase + c];
-            const Complex xTm = src[tmBase + c];
-            dst[teBase + c] = -(b[0] * xTe + b[1] * xTm);
-            dst[tmBase + c] = -(b[2] * xTe + b[3] * xTm);
-        }
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-        dst[i * n + i] += Complex{1.0, 0.0};
-    }
-}
-
-struct UniformCascadeWorkspace {
-    Matrix feedbackOperator;
-    Matrix rhs;
-};
-
-thread_local UniformCascadeWorkspace uniformCascadeWorkspace;
-
-PartialSMatrix partialFromTerminalBlocks(
-    const LocalScatteringBlocks& segment,
-    const std::vector<std::size_t>& channels,
-    const std::vector<std::size_t>& bottomChannels,
-    const std::vector<std::size_t>& outputRows = {}) {
-    requireLocalSegmentBlocks(segment);
-    PartialSMatrix out;
-    out.R = localResponseColumns(segment.S11, channels, outputRows);
-    out.T = localResponseColumns(segment.S21, channels, outputRows);
-    out.S12 = localResponseColumns(segment.S12, bottomChannels, outputRows);
-    out.outputRows = outputRows;
-    return out;
-}
-
-PartialSMatrix partialFromUniformSegment(
-    const LocalScatteringBlocks& segment,
-    const std::vector<std::size_t>& channels,
-    const std::vector<std::size_t>& outputRows = {}) {
-    const std::size_t n = 2 * segment.harmonicCount;
-    PartialSMatrix out;
-    out.R = localResponseColumns(segment.S11, channels, outputRows);
-    out.T = localResponseColumns(segment.S21, channels);
-    out.S12 = localSquareRows(segment.S12, outputRows);
-    out.S22 = Matrix::zeros(n, n);
-    setLocalBlockDiagonal(out.S22, 0, segment.S22);
-    out.outputRows = outputRows;
-    return out;
-}
-
-void requirePartialForUniformSegment(const PartialSMatrix& partial,
-                                         const LocalScatteringBlocks& segment,
-                                         const char* op) {
-    requireLocalSegmentBlocks(segment);
-    const std::size_t n = 2 * segment.harmonicCount;
-    const std::size_t outputRows = partialOutputRowCount(partial, n);
-    if (partial.R.rows() != outputRows || partial.T.rows() != n ||
-        partial.S12.rows() != outputRows || partial.S12.cols() != n ||
-        partial.S22.rows() != n || partial.S22.cols() != n ||
-        partial.R.cols() != partial.T.cols()) {
-        throw std::invalid_argument(op);
-    }
-}
-
-void cascadeUniformSegment(PartialSMatrix& partial,
-                             bool& initialized,
-                             const LocalScatteringBlocks& segment,
-                             const std::vector<std::size_t>& channels,
-                             const std::vector<std::size_t>& outputRows = {}) {
-    if (!initialized) {
-        partial = partialFromUniformSegment(segment, channels, outputRows);
-        initialized = true;
-        return;
-    }
-    requirePartialForUniformSegment(
-        partial,
-        segment,
-        "uniform segment cascade expects matching dimensions");
-
-    const std::size_t n = 2 * segment.harmonicCount;
-    const std::size_t incidentCount = partial.T.cols();
-    auto& workspace = uniformCascadeWorkspace;
-    identityMinusLeftMultiplyLocalBlocks(
-        workspace.feedbackOperator, segment.S11, partial.S22);
-    workspace.rhs.reset(n, incidentCount + n);
-    workspace.rhs.setBlock(
-        0, 0, leftMultiplyLocalBlocks(segment.S11, partial.T));
-    setLocalBlockDiagonal(workspace.rhs, incidentCount, segment.S12);
-
-    const Matrix D1 = solveLinear(workspace.feedbackOperator, workspace.rhs);
-    const Matrix D1_R11_T = D1.block(0, 0, n, incidentCount);
-    const Matrix D1_R12 = D1.block(0, incidentCount, n, n);
-
-    const Matrix D2_T = addProduct(partial.T, partial.S22, D1_R11_T);
-    const Matrix D2_S22_R12 = partial.S22 * D1_R12;
-
-    PartialSMatrix out;
-    out.R = addProduct(partial.R, partial.S12, D1_R11_T);
-    out.T = leftMultiplyLocalBlocks(segment.S21, D2_T);
-    out.S12 = partial.S12 * D1_R12;
-    out.S22 = leftMultiplyLocalBlocks(segment.S21, D2_S22_R12);
-    addLocalBlockDiagonal(out.S22, segment.S22);
-    out.outputRows = partial.outputRows;
-    partial = std::move(out);
-}
-
-void cascadeTerminalUniformSegment(PartialSMatrix& partial,
-                                      bool& initialized,
-                                      const LocalScatteringBlocks& segment,
-                                      const std::vector<std::size_t>& channels,
-                                      const std::vector<std::size_t>& bottomChannels,
-                                      const std::vector<std::size_t>& outputRows = {}) {
-    if (!initialized) {
-        partial = partialFromTerminalBlocks(
-            segment,
-            channels,
-            bottomChannels,
-            outputRows);
-        initialized = true;
-        return;
-    }
-    requirePartialForUniformSegment(
-        partial,
-        segment,
-        "terminal uniform segment cascade expects matching dimensions");
-
-    auto& workspace = uniformCascadeWorkspace;
-    identityMinusLeftMultiplyLocalBlocks(
-        workspace.feedbackOperator, segment.S11, partial.S22);
-    workspace.rhs.reset(
-        workspace.feedbackOperator.rows(),
-        partial.T.cols() + bottomChannels.size());
-    workspace.rhs.setBlock(
-        0,
-        0,
-        leftMultiplyLocalBlocks(segment.S11, partial.T));
-    if (!bottomChannels.empty()) {
-        workspace.rhs.setBlock(
-            0,
-            partial.T.cols(),
-            localResponseColumns(segment.S12, bottomChannels));
-    }
-    const Matrix solved = solveLinear(
-        workspace.feedbackOperator, workspace.rhs);
-    const Matrix feedback = solved.block(
-        0,
-        0,
-        workspace.feedbackOperator.rows(),
-        partial.T.cols());
-
-    PartialSMatrix out;
-    const Matrix reflected = addProduct(partial.R, partial.S12, feedback);
-    const Matrix transmittedFeedback =
-        addProduct(partial.T, partial.S22, feedback);
-    const Matrix fullT = leftMultiplyLocalBlocks(
-        segment.S21,
-        transmittedFeedback);
-    out.R = partial.outputRows.empty() ? selectMatrixRows(reflected, outputRows) : reflected;
-    out.T = selectMatrixRows(fullT, outputRows);
-    if (!bottomChannels.empty()) {
-        out.S12 = partial.S12 * solved.block(
-            0,
-            partial.T.cols(),
-            workspace.feedbackOperator.rows(),
-            bottomChannels.size());
-    }
-    out.outputRows = partial.outputRows.empty() ? outputRows : partial.outputRows;
-    partial = std::move(out);
-}
-
-std::size_t uniformRunEnd(const std::vector<LayerModes>& media, std::size_t start) {
+[[nodiscard]] std::size_t uniformRunEnd(
+    const std::vector<LayerModes>& media,
+    std::size_t start) {
     std::size_t end = start;
     while (end + 1 < media.size() && isUniformTmm(media[end + 1])) {
         ++end;
@@ -1439,498 +957,27 @@ std::size_t uniformRunEnd(const std::vector<LayerModes>& media, std::size_t star
     return end;
 }
 
-PartialSMatrix partialFromDenseInterface(
-    const LayerModes& left,
-    const LayerModes& right,
-    const std::vector<std::size_t>& channels,
-    const std::vector<std::size_t>& outputRows = {},
-    bool terminalOutput = false,
-    const std::vector<std::size_t>& bottomChannels = {}) {
-    const std::size_t stateSize = layerStateSize(left);
-    if (layerStateSize(right) != stateSize) {
-        throw std::invalid_argument("interface media must have matching modal dimensions");
-    }
-    const std::size_t modeCount = stateSize / 2;
-    if (!terminalOutput && !outputRows.empty() && hasCompactUniformModes(left)) {
-        const auto rightDown =
-            transformModeBlockByCompactInverse(left, right, true);
-        const auto rightUp =
-            transformModeBlockByCompactInverse(left, right, false);
-        if (rightDown && rightUp) {
-            Matrix schur = rightDown->down;
-            for (Complex& value : schur.data()) {
-                value = -value;
-            }
-
-            Matrix reducedRhs(modeCount, channels.size() + modeCount);
-            for (std::size_t c = 0; c < channels.size(); ++c) {
-                const std::size_t source = channels[c];
-                if (source >= modeCount) {
-                    throw std::invalid_argument(
-                        "selected incident channel is outside interface size");
-                }
-                reducedRhs(source, c) = Complex{-1.0, 0.0};
-            }
-            reducedRhs.setBlock(0, channels.size(), rightUp->down);
-
-            if (auto second = trySolveLinearWellConditioned(
-                    schur,
-                    reducedRhs,
-                    schurMinimumReciprocalCondition)) {
-                Matrix projectedFirst =
-                    selectMatrixRows(rightDown->up, outputRows) * *second;
-                const std::size_t sourceCols = rightUp->up.cols();
-                auto& firstData = projectedFirst.data();
-                const auto& upData = rightUp->up.data();
-                const std::size_t firstCols = projectedFirst.cols();
-                for (std::size_t r = 0; r < outputRows.size(); ++r) {
-                    const std::size_t sourceRow = outputRows[r];
-                    if (sourceRow >= modeCount) {
-                        throw std::invalid_argument(
-                            "selected output row is outside interface size");
-                    }
-                    for (std::size_t c = 0; c < modeCount; ++c) {
-                        firstData[r * firstCols + channels.size() + c] +=
-                            upData[sourceRow * sourceCols + c];
-                    }
-                }
-
-                PartialSMatrix out;
-                out.R = projectedFirst.block(
-                    0, 0, outputRows.size(), channels.size());
-                out.T = second->block(
-                    0, 0, modeCount, channels.size());
-                out.S12 = projectedFirst.block(
-                    0, channels.size(), outputRows.size(), modeCount);
-                out.S22 = second->block(
-                    0, channels.size(), modeCount, modeCount);
-                out.outputRows = outputRows;
-                return out;
-            }
-        }
-    }
-    const std::size_t rightIncidentCount = terminalOutput
-        ? bottomChannels.size()
-        : modeCount;
-    Matrix rhs(stateSize, channels.size() + rightIncidentCount);
-    setSelectedModeColumns(rhs, 0, 0, left, true, channels, {-1.0, 0.0});
-    if (terminalOutput) {
-        setSelectedModeColumns(
-            rhs,
-            0,
-            channels.size(),
-            right,
-            false,
-            bottomChannels);
-    } else {
-        setModeBlock(rhs, 0, channels.size(), right, false);
-    }
-
-    Matrix X;
-    if (hasCompactUniformModes(left) &&
-        (!terminalOutput || bottomChannels.empty())) {
-        Matrix selected(modeCount, channels.size());
-        for (std::size_t c = 0; c < channels.size(); ++c) {
-            if (channels[c] >= modeCount) {
-                throw std::invalid_argument("selected incident channel is outside interface size");
-            }
-            selected(channels[c], c) = Complex{1.0, 0.0};
-        }
-        auto reduced = solveInterfaceWithLeftCompact(
-            left,
-            Matrix{},
-            selected,
-            right,
-            !terminalOutput);
-        if (reduced) {
-            X = std::move(*reduced);
-        }
-    } else if (hasCompactUniformModes(right)) {
-        auto reduced = solveInterfaceWithRightCompact(
-            modeBlockMatrix(left, false),
-            right,
-            rhs);
-        if (reduced) {
-            X = std::move(*reduced);
-        }
-    }
-    if (X.empty()) {
-        Matrix A(stateSize, stateSize);
-        setModeBlock(A, 0, 0, left, false);
-        setModeBlock(A, 0, modeCount, right, true, {-1.0, 0.0});
-        X = solveLinear(A, rhs);
-    }
-    PartialSMatrix out;
-    out.R = selectMatrixRows(
-        X.block(0, 0, modeCount, channels.size()),
-        outputRows);
-    const Matrix transmitted = X.block(modeCount, 0, modeCount, channels.size());
-    out.T = terminalOutput ? selectMatrixRows(transmitted, outputRows) : transmitted;
-    out.S12 = selectMatrixRows(
-        X.block(0, channels.size(), modeCount, rightIncidentCount),
-        outputRows);
-    if (!terminalOutput) {
-        out.S22 = X.block(modeCount, channels.size(), modeCount, modeCount);
-    }
-    out.outputRows = outputRows;
-    return out;
-}
-
-void cascadePropagation(PartialSMatrix& partial, const LayerModes& layer) {
-    const std::size_t stateSize = layerStateSize(layer);
-    const std::size_t n = stateSize / 2;
-    const std::size_t outputRows = partialOutputRowCount(partial, n);
-    if (partial.T.rows() != n ||
-        partial.S12.rows() != outputRows || partial.S12.cols() != n ||
-        partial.S22.rows() != n || partial.S22.cols() != n) {
-        throw std::invalid_argument("partial propagation cascade expects matching dimensions");
-    }
-
-    partial.T = leftScaleRowsByPhase(layer, 0, partial.T);
-    partial.S12 = rightScaleColumnsByPhase(layer, n, partial.S12);
-    partial.S22 = scaleRowsAndColumnsByPhase(layer, 0, n, partial.S22);
-}
-
-PartialSMatrix cascadeDenseInterface(const PartialSMatrix& left,
-                                       const LayerModes& interfaceLeft,
-                                       const LayerModes& interfaceRight) {
-    const std::size_t stateSize = layerStateSize(interfaceLeft);
-    if (layerStateSize(interfaceRight) != stateSize) {
-        throw std::invalid_argument("interface media must have matching modal dimensions");
-    }
-    const std::size_t modeCount = stateSize / 2;
-    const std::size_t outputRows = partialOutputRowCount(left, modeCount);
-    if (left.R.rows() != outputRows || left.T.rows() != modeCount ||
-        left.S12.rows() != outputRows || left.S12.cols() != modeCount ||
-        left.S22.rows() != modeCount || left.S22.cols() != modeCount ||
-        left.R.cols() != left.T.cols()) {
-        throw std::invalid_argument("partial interface cascade expects matching dimensions");
-    }
-
-    Matrix X;
-    if (hasCompactUniformModes(interfaceLeft)) {
-        auto reduced = solveInterfaceWithLeftCompact(
-            interfaceLeft,
-            left.S22,
-            left.T,
-            interfaceRight,
-            true);
-        if (reduced) {
-            X = std::move(*reduced);
-        }
-    }
-
-    Matrix projected;
-    Matrix leftBlock;
-    Matrix rhs;
-    if (X.empty()) {
-        projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
-        leftBlock = Matrix(stateSize, modeCount);
-        setMatrixColumns(leftBlock, 0, projected, 0, modeCount);
-        addModeBlock(leftBlock, 0, 0, interfaceLeft, false);
-
-        rhs = Matrix(stateSize, left.T.cols() + modeCount);
-        setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
-        setModeBlock(rhs, 0, left.T.cols(), interfaceRight, false);
-        if (hasCompactUniformModes(interfaceRight)) {
-            auto reduced = solveInterfaceWithRightCompact(
-                leftBlock,
-                interfaceRight,
-                rhs);
-            if (reduced) {
-                X = std::move(*reduced);
-            }
-        }
-    }
-    if (X.empty()) {
-        Matrix A(stateSize, stateSize);
-        A.setBlock(0, 0, leftBlock);
-        setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
-        X = solveLinear(A, rhs);
-    }
-    const Matrix reflectedFeedback = X.block(0, 0, modeCount, left.T.cols());
-    const Matrix rightFeedback = X.block(0, left.T.cols(), modeCount, modeCount);
-
-    PartialSMatrix out;
-    out.R = addProduct(left.R, left.S12, reflectedFeedback);
-    out.T = X.block(modeCount, 0, modeCount, left.T.cols());
-    out.S12 = left.S12 * rightFeedback;
-    out.S22 = X.block(modeCount, left.T.cols(), modeCount, modeCount);
-    out.outputRows = left.outputRows;
-    return out;
-}
-
-PartialSMatrix cascadeTerminalDenseInterface(const PartialSMatrix& left,
-                                                const LayerModes& interfaceLeft,
-                                                const LayerModes& interfaceRight,
-                                                const std::vector<std::size_t>& bottomChannels,
-                                                const std::vector<std::size_t>& outputRows = {}) {
-    const std::size_t stateSize = layerStateSize(interfaceLeft);
-    if (layerStateSize(interfaceRight) != stateSize) {
-        throw std::invalid_argument("interface media must have matching modal dimensions");
-    }
-    const std::size_t modeCount = stateSize / 2;
-    const std::size_t outputRowCount = partialOutputRowCount(left, modeCount);
-    if (left.R.rows() != outputRowCount || left.T.rows() != modeCount ||
-        left.S12.rows() != outputRowCount || left.S12.cols() != modeCount ||
-        left.S22.rows() != modeCount || left.S22.cols() != modeCount ||
-        left.R.cols() != left.T.cols()) {
-        throw std::invalid_argument(
-            "terminal partial interface cascade expects matching dimensions");
-    }
-
-    Matrix X;
-    if (hasCompactUniformModes(interfaceLeft) && bottomChannels.empty()) {
-        auto reduced = solveInterfaceWithLeftCompact(
-            interfaceLeft,
-            left.S22,
-            left.T,
-            interfaceRight,
-            false);
-        if (reduced) {
-            X = std::move(*reduced);
-        }
-    }
-
-    Matrix projected;
-    Matrix leftBlock;
-    Matrix rhs;
-    if (X.empty()) {
-        projected = downModesMultiplyColumns(interfaceLeft, left.S22, left.T);
-        leftBlock = Matrix(stateSize, modeCount);
-        setMatrixColumns(leftBlock, 0, projected, 0, modeCount);
-        addModeBlock(leftBlock, 0, 0, interfaceLeft, false);
-        rhs = Matrix(stateSize, left.T.cols() + bottomChannels.size());
-        setMatrixColumns(rhs, 0, projected, modeCount, left.T.cols(), {-1.0, 0.0});
-        setSelectedModeColumns(
-            rhs,
-            0,
-            left.T.cols(),
-            interfaceRight,
-            false,
-            bottomChannels);
-        if (hasCompactUniformModes(interfaceRight)) {
-            auto reduced = solveInterfaceWithRightCompact(
-                leftBlock,
-                interfaceRight,
-                rhs);
-            if (reduced) {
-                X = std::move(*reduced);
-            }
-        }
-    }
-    if (X.empty()) {
-        Matrix A(stateSize, stateSize);
-        A.setBlock(0, 0, leftBlock);
-        setModeBlock(A, 0, modeCount, interfaceRight, true, {-1.0, 0.0});
-        X = solveLinear(A, rhs);
-    }
-    const Matrix reflectedFeedback = X.block(0, 0, modeCount, left.T.cols());
-
-    PartialSMatrix out;
-    const Matrix reflected = addProduct(left.R, left.S12, reflectedFeedback);
-    const Matrix fullT = X.block(modeCount, 0, modeCount, left.T.cols());
-    out.R = left.outputRows.empty() ? selectMatrixRows(reflected, outputRows) : reflected;
-    out.T = selectMatrixRows(fullT, outputRows);
-    if (!bottomChannels.empty()) {
-        out.S12 = left.S12 * X.block(
-            0,
-            left.T.cols(),
-            modeCount,
-            bottomChannels.size());
-    }
-    out.outputRows = left.outputRows.empty() ? outputRows : left.outputRows;
-    return out;
-}
-
-bool cascadeTerminalUniformTailThroughDenseInterface(
-    PartialSMatrix& partial,
-    const LayerModes& interfaceLeft,
-    const LayerModes& interfaceRight,
-    const LocalScatteringBlocks& tail,
-    const std::vector<std::size_t>& bottomChannels,
-    const std::vector<std::size_t>& outputRows = {}) {
-    requireLocalSegmentBlocks(tail);
-    const std::size_t stateSize = layerStateSize(interfaceLeft);
-    if (layerStateSize(interfaceRight) != stateSize || stateSize % 2 != 0) {
-        throw std::invalid_argument(
-            "loaded terminal interface media must have matching modal dimensions");
-    }
-    const std::size_t modeCount = stateSize / 2;
-    const std::size_t outputRowCount = partialOutputRowCount(partial, modeCount);
-    if (tail.harmonicCount * 2 != modeCount ||
-        partial.R.rows() != outputRowCount || partial.T.rows() != modeCount ||
-        partial.S12.rows() != outputRowCount ||
-        partial.S12.cols() != modeCount ||
-        partial.S22.rows() != modeCount || partial.S22.cols() != modeCount ||
-        partial.R.cols() != partial.T.cols()) {
-        throw std::invalid_argument(
-            "loaded terminal interface blocks have incompatible dimensions");
-    }
-    if (!hasCompactUniformModes(interfaceRight)) {
-        return false;
-    }
-
-    // Let a/b denote down/up amplitudes at the patterned-side interface and
-    // c/d the corresponding amplitudes in the first uniform medium.  The
-    // uniform tail supplies d = G11*c + G12*b_bottom.  Transforming field
-    // continuity by W_uniform^-1 and eliminating c gives one Schur system for
-    // b.  This is algebraically the same Redheffer cascade as first forming a
-    // dense interface S matrix and then attaching the tail, but it requires
-    // only one modeCount factorization instead of two.
-    const auto transformedLeftDown =
-        transformModeBlockByCompactInverse(interfaceRight, interfaceLeft, true);
-    const auto transformedLeftUp =
-        transformModeBlockByCompactInverse(interfaceRight, interfaceLeft, false);
-    if (!transformedLeftDown || !transformedLeftUp) {
-        return false;
-    }
-
-    const Matrix& Xdown = transformedLeftDown->down;
-    const Matrix& Xup = transformedLeftDown->up;
-    const Matrix& Ydown = transformedLeftUp->down;
-    const Matrix& Yup = transformedLeftUp->up;
-
-    const Matrix downLoaded = addProduct(Ydown, Xdown, partial.S22);
-    const Matrix upLoaded = addProduct(Yup, Xup, partial.S22);
-    Matrix schur = upLoaded - leftMultiplyLocalBlocks(tail.S11, downLoaded);
-
-    Matrix topDriving = leftMultiplyLocalBlocks(tail.S11, Xdown) - Xup;
-    const std::size_t incidentCount = partial.T.cols();
-    Matrix rhs(modeCount, incidentCount + bottomChannels.size());
-    rhs.setBlock(0, 0, topDriving * partial.T);
-    if (!bottomChannels.empty()) {
-        rhs.setBlock(
-            0,
-            incidentCount,
-            localResponseColumns(tail.S12, bottomChannels));
-    }
-
-    auto solved = trySolveLinearWellConditioned(
-        schur,
-        rhs,
-        schurMinimumReciprocalCondition);
-    if (!solved) {
-        return false;
-    }
-    const Matrix feedback = solved->block(
-        0, 0, modeCount, incidentCount);
-
-    Matrix transmittedIntoTail = Xdown * partial.T;
-    multiplyAccumulate(transmittedIntoTail, downLoaded, feedback);
-
-    PartialSMatrix out;
-    const Matrix reflected = addProduct(
-        partial.R,
-        partial.S12,
-        feedback);
-    const Matrix transmitted = leftMultiplyLocalBlocks(
-        tail.S21,
-        transmittedIntoTail);
-    out.R = partial.outputRows.empty()
-        ? selectMatrixRows(reflected, outputRows)
-        : reflected;
-    out.T = selectMatrixRows(transmitted, outputRows);
-    if (!bottomChannels.empty()) {
-        out.S12 = partial.S12 * solved->block(
-            0,
-            incidentCount,
-            modeCount,
-            bottomChannels.size());
-    }
-    out.outputRows = partial.outputRows.empty()
-        ? outputRows
-        : partial.outputRows;
-    partial = std::move(out);
-    return true;
-}
-
-PartialSMatrix stackToPartialSmatrix(const std::vector<LayerModes>& media,
-                                        const std::vector<std::size_t>& channels,
-                                        const std::vector<std::size_t>& outputRows = {},
-                                        const std::vector<std::size_t>& bottomChannels = {}) {
-    if (media.size() < 2) {
-        throw std::invalid_argument("partial stack solve expects at least two media");
-    }
-    const std::size_t last = media.size() - 1;
-    PartialSMatrix S;
-    bool initialized = false;
+template <class Append, class Propagate>
+void visitScatteringSegments(const std::vector<LayerModes>& media,
+                            Append&& append, Propagate&& propagate) {
+    const auto last = media.size() - 1;
     std::size_t pos = 0;
     while (pos < last) {
         if (isUniformTmm(media[pos])) {
-            const std::size_t runEnd = uniformRunEnd(media, pos);
-            if (runEnd > pos) {
-                const bool includeStartPropagation = pos != 0;
-                const LocalScatteringBlocks segment =
-                    uniformSegmentBlocks(media, pos, runEnd, includeStartPropagation);
-                if (runEnd == last) {
-                    cascadeTerminalUniformSegment(
-                        S,
-                        initialized,
-                        segment,
-                        channels,
-                        bottomChannels,
-                        outputRows);
-                } else {
-                    cascadeUniformSegment(S, initialized, segment, channels, outputRows);
-                }
-                pos = runEnd;
+            const auto end = uniformRunEnd(media, pos);
+            if (end > pos) {
+                append(uniformSegmentSmatrix(media, pos, end, pos != 0), end == last);
+                pos = end;
                 continue;
             }
         }
-
         if (pos != 0) {
-            if (!initialized) {
-                throw std::logic_error("stack propagation encountered before first interface");
-            }
-            cascadePropagation(S, media[pos]);
+            if (media[pos].scattering) append(*media[pos].scattering, false);
+            else propagate(media[pos]);
         }
-        const bool terminal = pos + 1 == last;
-        if (initialized && !terminal && isUniformTmm(media[pos + 1])) {
-            const std::size_t tailEnd = uniformRunEnd(media, pos + 1);
-            if (tailEnd == last) {
-                const LocalScatteringBlocks tail = uniformSegmentBlocks(
-                    media,
-                    pos + 1,
-                    tailEnd,
-                    true);
-                if (cascadeTerminalUniformTailThroughDenseInterface(
-                        S,
-                        media[pos],
-                        media[pos + 1],
-                        tail,
-                        bottomChannels,
-                        outputRows)) {
-                    pos = last;
-                    continue;
-                }
-            }
-        }
-        if (initialized) {
-            S = terminal
-                ? cascadeTerminalDenseInterface(
-                    S,
-                    media[pos],
-                    media[pos + 1],
-                    bottomChannels,
-                    outputRows)
-                : cascadeDenseInterface(S, media[pos], media[pos + 1]);
-        } else {
-            S = partialFromDenseInterface(
-                media[pos],
-                media[pos + 1],
-                channels,
-                outputRows,
-                terminal,
-                bottomChannels);
-            initialized = true;
-        }
+        append(interfaceSmatrix(media[pos], media[pos + 1]), pos + 1 == last);
         ++pos;
     }
-    if (!initialized) {
-        throw std::logic_error("stack solve did not produce a scattering matrix");
-    }
-    return S;
 }
 
 SMatrix stackToFullSmatrix(const std::vector<LayerModes>& media) {
@@ -1938,286 +985,38 @@ SMatrix stackToFullSmatrix(const std::vector<LayerModes>& media) {
         throw std::invalid_argument("full stack S-parameter solve expects at least two media");
     }
 
+    if (std::all_of(media.begin(),media.end(),[](const auto& layer) { return bool(layer.mirrorPorts); })) {
+        std::vector<LayerModes> propagation(media.size()-2);
+        for (std::size_t i=1; i+1<media.size(); ++i) {
+            propagation[i-1].phase=media[i].phase;
+            propagation[i-1].propagationSubsteps=media[i].propagationSubsteps;
+        }
+        return MirrorScatteringPlan(media).evaluate(propagation).scattering;
+    }
     SMatrix S;
+    const bool conductorStack = std::any_of(media.begin(), media.end(),
+        [](const LayerModes& modes) { return static_cast<bool>(modes.conductor); });
     bool initialized = false;
-    const auto cascade = [&](const SMatrix& next) {
+    const auto cascade = [&](const SMatrix& next, bool) {
         if (initialized) {
-            S = fullStarProduct(S, next);
+            S = fullStarProduct(S, next, conductorStack);
         } else {
             S = next;
             initialized = true;
         }
     };
 
-    const std::size_t last = media.size() - 1;
-    std::size_t pos = 0;
-    while (pos < last) {
-        if (isUniformTmm(media[pos])) {
-            const std::size_t runEnd = uniformRunEnd(media, pos);
-            if (runEnd > pos) {
-                cascade(uniformSegmentSmatrix(media, pos, runEnd, pos != 0));
-                pos = runEnd;
-                continue;
-            }
-        }
-        if (pos != 0) {
-            cascade(propagationSmatrix(media[pos]));
-        }
-        cascade(interfaceSmatrix(media[pos], media[pos + 1]));
-        ++pos;
-    }
+    visitScatteringSegments(media, cascade,
+        [&](const LayerModes& layer) { appendModalPropagation(S, layer); });
     if (!initialized) {
         throw std::logic_error("full stack solve did not produce a scattering matrix");
     }
     return S;
 }
 
-struct DirectionalRT {
-    Matrix R;
-    Matrix T;
-};
-
-Matrix swapModeHalves(const Matrix& amplitudes) {
-    if (amplitudes.rows() % 2 != 0) {
-        throw std::invalid_argument("modal amplitudes must contain two equal direction blocks");
-    }
-    const std::size_t block = amplitudes.rows() / 2;
-    Matrix out(amplitudes.rows(), amplitudes.cols());
-    out.setBlock(0, 0, amplitudes.block(block, 0, block, amplitudes.cols()));
-    out.setBlock(block, 0, amplitudes.block(0, 0, block, amplitudes.cols()));
-    return out;
-}
-
-Matrix solveDirectionalModeBasis(const LayerModes& modes,
-                                 const Matrix& rhs,
-                                 bool reverse) {
-    const std::size_t stateSize = layerStateSize(modes);
-    if (stateSize == 0 || stateSize % 2 != 0 || rhs.rows() != stateSize) {
-        throw std::invalid_argument(
-            "enhanced T-matrix basis solve received incompatible modal dimensions");
-    }
-
-    Matrix amplitudes;
-    if (auto compact = applyCompactUniformInverse(modes, rhs)) {
-        amplitudes = std::move(*compact);
-    } else {
-        amplitudes = solveLinear(materializeModeMatrix(modes), rhs);
-    }
-    return reverse ? swapModeHalves(amplitudes) : amplitudes;
-}
-
-Matrix directionalModeBlock(const LayerModes& modes, bool forward, bool reverse) {
-    return modeBlockMatrix(modes, reverse ? !forward : forward);
-}
-
-Matrix directionalPropagationBlock(const LayerModes& modes,
-                                   bool forward,
-                                   bool reverse) {
-    const std::size_t modeCount = layerStateSize(modes) / 2;
-    const bool originalDown = reverse ? !forward : forward;
-    return propagationMatrixBlock(
-        modes,
-        originalDown ? std::size_t{0} : modeCount,
-        modeCount);
-}
-
-DirectionalRT enhancedTransmittanceDirectional(
-    const std::vector<LayerModes>& media,
-    bool reverse) {
-    if (media.size() < 2) {
-        throw std::invalid_argument(
-            "enhanced T-matrix stack solve expects at least two exterior media");
-    }
-    const std::size_t stateSize = layerStateSize(media.front());
-    if (stateSize == 0 || stateSize % 2 != 0) {
-        throw std::invalid_argument(
-            "enhanced T-matrix stack solve requires a nonempty even modal state");
-    }
-    for (const LayerModes& modes : media) {
-        if (layerStateSize(modes) != stateSize) {
-            throw std::invalid_argument(
-                "enhanced T-matrix stack media must have matching modal dimensions");
-        }
-    }
-
-    const std::size_t modeCount = stateSize / 2;
-    const std::size_t last = media.size() - 1;
-    const std::size_t incidentIndex = reverse ? last : 0;
-    const std::size_t exitIndex = reverse ? 0 : last;
-    Matrix effectiveField = directionalModeBlock(media[exitIndex], true, reverse);
-    Matrix transmissionMap = Matrix::identity(modeCount);
-
-    // Moharam et al., JOSA A 12, 1077-1086 (1995), Eqs. (28)-(32),
-    // doi:10.1364/JOSAA.12.001077.
-    // The factors X_l remain on solve right-hand sides, so no exponentially
-    // large X_l^-1 is ever formed. Separate forward/backward phase blocks make
-    // the recurrence valid for this backend's general 4N vector modal basis.
-    const auto loadLayer = [&](const LayerModes& layer) {
-        const Matrix matched = solveDirectionalModeBasis(layer, effectiveField, reverse);
-        const Matrix a = matched.block(0, 0, modeCount, modeCount);
-        const Matrix b = matched.block(modeCount, 0, modeCount, modeCount);
-        const Matrix forwardPhase =
-            directionalPropagationBlock(layer, true, reverse);
-        const Matrix backwardPhase =
-            directionalPropagationBlock(layer, false, reverse);
-        const Matrix normalizedTransmission = solveLinear(a, forwardPhase);
-        const Matrix loadedBackward =
-            backwardPhase * (b * normalizedTransmission);
-        effectiveField = addProduct(
-            directionalModeBlock(layer, true, reverse),
-            directionalModeBlock(layer, false, reverse),
-            loadedBackward);
-        transmissionMap = transmissionMap * normalizedTransmission;
-    };
-
-    if (reverse) {
-        for (std::size_t index = 1; index < last; ++index) {
-            loadLayer(media[index]);
-        }
-    } else {
-        for (std::size_t index = last; index-- > 1;) {
-            loadLayer(media[index]);
-        }
-    }
-
-    const Matrix exteriorMatched =
-        solveDirectionalModeBasis(media[incidentIndex], effectiveField, reverse);
-    const Matrix a = exteriorMatched.block(0, 0, modeCount, modeCount);
-    const Matrix b = exteriorMatched.block(modeCount, 0, modeCount, modeCount);
-    const Matrix normalizedTransmission = solveLinear(a, Matrix::identity(modeCount));
-    return {
-        b * normalizedTransmission,
-        transmissionMap * normalizedTransmission,
-    };
-}
-
-SMatrix stackToEnhancedTransmittanceSmatrix(const std::vector<LayerModes>& media) {
-    DirectionalRT top = enhancedTransmittanceDirectional(media, false);
-    DirectionalRT bottom = enhancedTransmittanceDirectional(media, true);
-    return {
-        std::move(top.R),
-        std::move(bottom.T),
-        std::move(top.T),
-        std::move(bottom.R),
-    };
-}
-
-ZeroOrderAmplitudes stackToZeroOrderAmplitudes(const std::vector<LayerModes>& media,
-                                                   int harmonicCount,
-                                                   int centerIdx) {
-    if (media.size() < 2) {
-        throw std::invalid_argument("zero-order amplitude solve expects at least two media");
-    }
-    if (harmonicCount <= 0 || centerIdx < 0 || centerIdx >= harmonicCount) {
-        throw std::invalid_argument("zero-order amplitude solve received invalid harmonic indices");
-    }
-
-    const std::size_t N = static_cast<std::size_t>(harmonicCount);
-    const std::size_t te0 = static_cast<std::size_t>(centerIdx);
-    const std::size_t tm0 = N + static_cast<std::size_t>(centerIdx);
-    const PartialSMatrix S = stackToPartialSmatrix(media, {te0, tm0});
-
-    ZeroOrderAmplitudes out;
-    out.R = Matrix(2, 2);
-    out.T = Matrix(2, 2);
-    out.R(0, 0) = S.R(te0, 0);
-    out.R(0, 1) = S.R(te0, 1);
-    out.R(1, 0) = S.R(tm0, 0);
-    out.R(1, 1) = S.R(tm0, 1);
-    out.T(0, 0) = S.T(te0, 0);
-    out.T(0, 1) = S.T(te0, 1);
-    out.T(1, 0) = S.T(tm0, 0);
-    out.T(1, 1) = S.T(tm0, 1);
-    return out;
-}
-
-template <bool IncludeOrders>
-using DiffractionOutput = std::conditional_t<IncludeOrders, DiffractionResult, DiffractionTotals>;
-
-struct IncidentChannelPlan {
-    std::array<std::size_t, 2> channels{};
-    std::array<std::size_t, 2> columns{};
-    std::array<Complex, 2> amplitudes{};
-    std::size_t count{};
-};
-
-struct SpectrumSolvePlan {
-    std::vector<std::size_t> channels;
-    std::vector<IncidentChannelPlan> incidents;
-};
-
-SpectrumSolvePlan makeSpectrumSolvePlan(const std::vector<Polarization>& polarizations,
-                                           std::size_t te0,
-                                           std::size_t tm0) {
-    SpectrumSolvePlan plan;
-    plan.channels.reserve(2);
-    bool needTe = false;
-    bool needTm = false;
-    for (Polarization pol : polarizations) {
-        const PolarizationAmplitudes amplitudes = polarizationAmplitudes(pol);
-        needTe = needTe || std::abs(amplitudes.te) > Real{0};
-        needTm = needTm || std::abs(amplitudes.tm) > Real{0};
-    }
-    std::size_t teColumn = 0;
-    std::size_t tmColumn = 0;
-    if (needTe) {
-        teColumn = plan.channels.size();
-        plan.channels.push_back(te0);
-    }
-    if (needTm) {
-        tmColumn = plan.channels.size();
-        plan.channels.push_back(tm0);
-    }
-    if (plan.channels.empty()) {
-        return plan;
-    }
-
-    plan.incidents.reserve(polarizations.size());
-    for (Polarization pol : polarizations) {
-        const PolarizationAmplitudes amplitudes = polarizationAmplitudes(pol);
-        IncidentChannelPlan incident;
-        if (std::abs(amplitudes.te) > Real{0} &&
-            std::abs(amplitudes.tm) > Real{0}) {
-            incident.channels = {te0, tm0};
-            incident.columns = {teColumn, tmColumn};
-            incident.amplitudes = {amplitudes.te, amplitudes.tm};
-            incident.count = 2;
-        } else if (std::abs(amplitudes.te) > Real{0}) {
-            incident.channels = {te0, 0};
-            incident.columns = {teColumn, 0};
-            incident.amplitudes = {amplitudes.te, {}};
-            incident.count = 1;
-        } else {
-            incident.channels = {tm0, 0};
-            incident.columns = {tmColumn, 0};
-            incident.amplitudes = {amplitudes.tm, {}};
-            incident.count = 1;
-        }
-        plan.incidents.push_back(incident);
-    }
-    return plan;
-}
-
-struct FluxWeights {
-    std::vector<Real> incident;
-    std::vector<Real> reflected;
-    std::vector<Real> transmitted;
-};
-
-FluxWeights makeFluxWeights(const std::vector<LayerModes>& media, std::size_t block) {
-    FluxWeights weights;
-    weights.incident.resize(block);
-    weights.reflected.resize(block);
-    weights.transmitted.resize(block);
-    for (std::size_t i = 0; i < block; ++i) {
-        weights.incident[i] = propagatingFluxWeight(media.front(), i);
-        weights.reflected[i] = propagatingFluxWeight(media.front(), block + i);
-        weights.transmitted[i] = propagatingFluxWeight(media.back(), i);
-    }
-    return weights;
-}
-
-Real radiativePortWeight(const LayerModes& modes, std::size_t channel) {
+[[nodiscard]] Real radiativePortWeight(
+    const LayerModes& modes,
+    std::size_t channel) {
     if (channel >= modes.gamma.size()) {
         throw std::invalid_argument(
             "directional thermal channel is outside exterior gamma storage");
@@ -2230,639 +1029,183 @@ Real radiativePortWeight(const LayerModes& modes, std::size_t channel) {
     return propagatingFluxWeight(modes, channel);
 }
 
-std::vector<std::size_t> makeObservedOutputRows(const FluxWeights& weights,
-                                                   std::size_t block) {
-    std::vector<std::size_t> rows;
-    rows.reserve(block);
-    for (std::size_t row = 0; row < block; ++row) {
-        if (weights.reflected[row] > Real{0.0} ||
-            weights.transmitted[row] > Real{0.0}) {
-            rows.push_back(row);
+Matrix multiplyLocalBlocks(const std::vector<Block2>& blocks, const Matrix& input) {
+    const auto n = blocks.size();
+    if (input.rows() != 2 * n)
+        throw std::invalid_argument("local scattering product requires two rows per harmonic");
+    Matrix out(input.rows(), input.cols());
+    for (std::size_t h = 0; h < n; ++h) {
+        for (std::size_t c = 0; c < input.cols(); ++c) {
+            out(h, c) = blocks[h][0] * input(h, c) + blocks[h][1] * input(n + h, c);
+            out(n + h, c) = blocks[h][2] * input(h, c) + blocks[h][3] * input(n + h, c);
         }
-    }
-    return rows.size() == block ? std::vector<std::size_t>{} : rows;
-}
-
-std::size_t checkedHarmonicCount(int harmonicCount, int centerIdx, const char* op) {
-    if (harmonicCount <= 0 || centerIdx < 0 || centerIdx >= harmonicCount) {
-        throw std::invalid_argument(op);
-    }
-    return static_cast<std::size_t>(harmonicCount);
-}
-
-Real incidentFluxFor(const IncidentChannelPlan& incident, const FluxWeights& weights) {
-    Real flux = 0.0;
-    for (std::size_t i = 0; i < incident.count; ++i) {
-        flux += std::norm(incident.amplitudes[i]) * weights.incident[incident.channels[i]];
-    }
-    return flux < 1e-14 ? Real{1.0} : flux;
-}
-
-struct DiffractionOrderPower {
-    Real R{};
-    Real T{};
-};
-
-struct ScatteringMatrixView {
-    const std::vector<Complex>& R;
-    const std::vector<Complex>& T;
-    const std::vector<std::size_t>& rowLookup;
-    std::size_t cols{};
-
-    [[nodiscard]] Complex valueAt(const std::vector<Complex>& values,
-                                   std::size_t row,
-                                   std::size_t col) const {
-        if (rowLookup.empty()) {
-            return values[row * cols + col];
-        }
-        const std::size_t projected = rowLookup[row];
-        return projected == std::numeric_limits<std::size_t>::max()
-            ? Complex{}
-            : values[projected * cols + col];
-    }
-
-    DiffractionOrderPower rowPower(const IncidentChannelPlan& incident,
-                                   const FluxWeights& weights,
-                                   std::size_t row,
-                                   Real incidentFlux) const {
-        Complex reflected{};
-        Complex transmitted{};
-        for (std::size_t i = 0; i < incident.count; ++i) {
-            const std::size_t col = incident.columns[i];
-            const Complex amplitude = incident.amplitudes[i];
-            reflected += valueAt(R, row, col) * amplitude;
-            transmitted += valueAt(T, row, col) * amplitude;
-        }
-        return {
-            std::norm(reflected) * weights.reflected[row] / incidentFlux,
-            std::norm(transmitted) * weights.transmitted[row] / incidentFlux,
-        };
-    }
-
-    DiffractionOrderPower orderPower(const IncidentChannelPlan& incident,
-                                      const FluxWeights& weights,
-                                      std::size_t te,
-                                      std::size_t tm,
-                                      Real incidentFlux) const {
-        Complex reflTe{};
-        Complex reflTm{};
-        Complex tranTe{};
-        Complex tranTm{};
-        if (incident.count == 1) {
-            const std::size_t col = incident.columns[0];
-            const Complex amplitude = incident.amplitudes[0];
-            reflTe = valueAt(R, te, col) * amplitude;
-            reflTm = valueAt(R, tm, col) * amplitude;
-            tranTe = valueAt(T, te, col) * amplitude;
-            tranTm = valueAt(T, tm, col) * amplitude;
-        } else {
-            const std::size_t col0 = incident.columns[0];
-            const std::size_t col1 = incident.columns[1];
-            const Complex amplitude0 = incident.amplitudes[0];
-            const Complex amplitude1 = incident.amplitudes[1];
-            reflTe = valueAt(R, te, col0) * amplitude0 +
-                valueAt(R, te, col1) * amplitude1;
-            reflTm = valueAt(R, tm, col0) * amplitude0 +
-                valueAt(R, tm, col1) * amplitude1;
-            tranTe = valueAt(T, te, col0) * amplitude0 +
-                valueAt(T, te, col1) * amplitude1;
-            tranTm = valueAt(T, tm, col0) * amplitude0 +
-                valueAt(T, tm, col1) * amplitude1;
-        }
-        return {
-            (std::norm(reflTe) * weights.reflected[te] +
-             std::norm(reflTm) * weights.reflected[tm]) /
-                incidentFlux,
-            (std::norm(tranTe) * weights.transmitted[te] +
-             std::norm(tranTm) * weights.transmitted[tm]) /
-                incidentFlux,
-        };
-    }
-};
-
-template <bool IncludeOrders>
-std::vector<DiffractionOutput<IncludeOrders>> efficienciesFromScattering(
-    std::size_t N,
-    int centerIdx,
-    const std::vector<Polarization>& polarizations,
-    SpectrumSolvePlan plan,
-    const ScatteringMatrixView& scattering,
-    const FluxWeights& weights,
-    const std::vector<std::size_t>& projectedOutputRows) {
-    const std::size_t center = static_cast<std::size_t>(centerIdx);
-    const std::size_t te0 = center;
-    const std::size_t tm0 = N + center;
-    std::vector<DiffractionOutput<IncludeOrders>> out;
-    out.reserve(polarizations.size());
-    for (const IncidentChannelPlan& incident : plan.incidents) {
-        const Real incidentFlux = incidentFluxFor(incident, weights);
-
-        DiffractionOutput<IncludeOrders> d;
-        if constexpr (IncludeOrders) {
-            d.R.resize(N);
-            d.T.resize(N);
-        }
-        Real Rtot = 0.0;
-        Real Ttot = 0.0;
-        Real R0 = 0.0;
-        Real T0 = 0.0;
-        if constexpr (IncludeOrders) {
-            for (std::size_t i = 0; i < N; ++i) {
-                const DiffractionOrderPower power = scattering.orderPower(
-                    incident,
-                    weights,
-                    i,
-                    N + i,
-                    incidentFlux);
-                d.R[i] = power.R;
-                d.T[i] = power.T;
-                if (i == center) {
-                    R0 = power.R;
-                    T0 = power.T;
-                }
-                Rtot += power.R;
-                Ttot += power.T;
-            }
-        } else if (!projectedOutputRows.empty()) {
-            for (const std::size_t row : projectedOutputRows) {
-                const DiffractionOrderPower power =
-                    scattering.rowPower(incident, weights, row, incidentFlux);
-                if (row == te0 || row == tm0) {
-                    R0 += power.R;
-                    T0 += power.T;
-                }
-                Rtot += power.R;
-                Ttot += power.T;
-            }
-        } else {
-            for (std::size_t i = 0; i < N; ++i) {
-                const DiffractionOrderPower power = scattering.orderPower(
-                    incident,
-                    weights,
-                    i,
-                    N + i,
-                    incidentFlux);
-                if (i == center) {
-                    R0 = power.R;
-                    T0 = power.T;
-                }
-                Rtot += power.R;
-                Ttot += power.T;
-            }
-        }
-
-        d.R0 = R0;
-        d.T0 = T0;
-        d.rTotal = Rtot;
-        d.tTotal = Ttot;
-        d.conservation = Rtot + Ttot;
-        out.push_back(std::move(d));
     }
     return out;
 }
 
-template <bool IncludeOrders>
-std::vector<DiffractionOutput<IncludeOrders>> computeStackEfficienciesImpl(
-    const std::vector<LayerModes>& media,
-    int harmonicCount,
-    int centerIdx,
-    const std::vector<Polarization>& polarizations,
-    StackingAlgorithm algorithm) {
-    if (media.size() < 2) {
-        throw std::invalid_argument("efficiency stack solve expects at least two media");
-    }
-    const std::size_t N = checkedHarmonicCount(
-        harmonicCount,
-        centerIdx,
-        "efficiency stack solve received invalid harmonic indices");
-    const std::size_t block = 2 * N;
-    const std::size_t te0 = static_cast<std::size_t>(centerIdx);
-    const std::size_t tm0 = N + static_cast<std::size_t>(centerIdx);
-
-    SpectrumSolvePlan plan = makeSpectrumSolvePlan(polarizations, te0, tm0);
-    if (plan.channels.empty()) {
-        return {};
-    }
-
-    const FluxWeights weights = makeFluxWeights(media, block);
-    if (algorithm == StackingAlgorithm::EnhancedTransmittanceMatrix) {
-        DirectionalRT directional;
-        try {
-            directional = enhancedTransmittanceDirectional(media, false);
-        } catch (const std::runtime_error&) {
-            // The enhanced recurrence relies on an invertible forward modal
-            // block.  At exact TE/TM degeneracies (most visibly at normal
-            // incidence) that block can be singular even though the physical
-            // scattering problem is regular.  The Redheffer cascade solves
-            // the same stack without that basis inversion.
-            return computeStackEfficienciesImpl<IncludeOrders>(
-                media,
-                harmonicCount,
-                centerIdx,
-                polarizations,
-                StackingAlgorithm::ScatteringMatrix);
-        }
-        for (IncidentChannelPlan& incident : plan.incidents) {
-            for (std::size_t i = 0; i < incident.count; ++i) {
-                incident.columns[i] = incident.channels[i];
-            }
-        }
-        const std::vector<std::size_t> noProjection;
-        const ScatteringMatrixView scattering{
-            directional.R.data(),
-            directional.T.data(),
-            noProjection,
-            block};
-        return efficienciesFromScattering<IncludeOrders>(
-            N,
-            centerIdx,
-            polarizations,
-            std::move(plan),
-            scattering,
-            weights,
-            noProjection);
-    }
-    if (algorithm != StackingAlgorithm::ScatteringMatrix) {
-        throw std::invalid_argument("unsupported RCWA stacking algorithm");
-    }
-    const std::vector<std::size_t> outputRows = makeObservedOutputRows(weights, block);
-    const PartialSMatrix S = stackToPartialSmatrix(media, plan.channels, outputRows);
-    const std::vector<std::size_t> rowLookup = makeRowLookup(block, S.outputRows);
-    const ScatteringMatrixView scattering{S.R.data(), S.T.data(), rowLookup, S.R.cols()};
-    return efficienciesFromScattering<IncludeOrders>(
-        N,
-        centerIdx,
-        polarizations,
-        plan,
-        scattering,
-        weights,
-        S.outputRows);
-}
-
-} // namespace
-
-std::vector<DiffractionResult> computeStackEfficienciesForPolarizations(
-    const std::vector<LayerModes>& media,
-    int harmonicCount,
-    int centerIdx,
-    const std::vector<Polarization>& polarizations,
-    StackingAlgorithm algorithm) {
-    return computeStackEfficienciesImpl<true>(
-        media,
-        harmonicCount,
-        centerIdx,
-        polarizations,
-        algorithm);
-}
-
-std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
-    const std::vector<LayerModes>& media,
-    int harmonicCount,
-    int centerIdx,
-    const std::vector<Polarization>& polarizations,
-    StackingAlgorithm algorithm) {
-    return computeStackEfficienciesImpl<false>(
-        media,
-        harmonicCount,
-        centerIdx,
-        polarizations,
-        algorithm);
-}
-
-std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
-    const std::vector<LayerModes>& media,
-    int harmonicCount,
-    int centerIdx,
-    const std::vector<Polarization>& polarizations,
-    const SMatrix& smatrix) {
-    if (media.size() < 2) {
-        throw std::invalid_argument("efficiency stack solve expects at least two media");
-    }
-    const std::size_t N = checkedHarmonicCount(
-        harmonicCount,
-        centerIdx,
-        "efficiency stack solve received invalid harmonic indices");
-    const std::size_t block = 2 * N;
-    if (smatrix.S11.rows() != block || smatrix.S11.cols() != block ||
-        smatrix.S21.rows() != block || smatrix.S21.cols() != block) {
-        throw std::invalid_argument(
-            "precomputed scattering matrix does not match the harmonic basis");
-    }
-
-    SpectrumSolvePlan plan = makeSpectrumSolvePlan(
-        polarizations,
-        static_cast<std::size_t>(centerIdx),
-        N + static_cast<std::size_t>(centerIdx));
-    for (IncidentChannelPlan& incident : plan.incidents) {
-        for (std::size_t i = 0; i < incident.count; ++i) {
-            incident.columns[i] = incident.channels[i];
+// Private observable-only response: columns not requested here are zero and
+// must never be exposed as a full S matrix. All internal Fourier modes remain.
+std::optional<SMatrix> singlePatternObservableScattering(
+    const std::vector<LayerModes>& media, std::size_t center, bool thermal) {
+    if (media.size() < 3) return std::nullopt;
+    std::size_t pattern = 0;
+    for (std::size_t i = 0; i < media.size(); ++i) {
+        if (media[i].conductor || media[i].scattering) return std::nullopt;
+        if (!isUniformTmm(media[i])) {
+            if (pattern != 0 || i == 0 || i + 1 == media.size()) return std::nullopt;
+            pattern = i;
         }
     }
-    const std::vector<std::size_t> noProjection;
-    const FluxWeights weights = makeFluxWeights(media, block);
-    const ScatteringMatrixView scattering{
-        smatrix.S11.data(),
-        smatrix.S21.data(),
-        noProjection,
-        block};
-    return efficienciesFromScattering<false>(
-        N,
-        centerIdx,
-        polarizations,
-        std::move(plan),
-        scattering,
-        weights,
-        noProjection);
-}
+    if (pattern == 0) return std::nullopt;
+    const auto n = layerHarmonicCount(media.front()), ports = 2 * n;
+    if (center >= n) return std::nullopt;
+    const auto topDown = transformModeBlockByCompactInverse(media[pattern - 1], media[pattern], true);
+    const auto topUp = transformModeBlockByCompactInverse(media[pattern - 1], media[pattern], false);
+    const auto bottomDown = transformModeBlockByCompactInverse(media[pattern + 1], media[pattern], true);
+    const auto bottomUp = transformModeBlockByCompactInverse(media[pattern + 1], media[pattern], false);
+    if (!topDown || !topUp || !bottomDown || !bottomUp) return std::nullopt;
 
-SpectrumThermalChannels computeStackTotalsAndTopDirectionalThermalChannels(
-    const std::vector<LayerModes>& media,
-    int harmonicCount,
-    int centerIdx,
-    const std::vector<Polarization>& polarizations,
-    StackingAlgorithm algorithm) {
-    if (media.size() < 2) {
-        throw std::invalid_argument(
-            "combined spectrum/thermal solve expects at least two media");
-    }
-    const std::size_t N = checkedHarmonicCount(
-        harmonicCount,
-        centerIdx,
-        "combined spectrum/thermal solve received invalid harmonic indices");
-    const std::size_t block = 2 * N;
-    const std::size_t center = static_cast<std::size_t>(centerIdx);
-    const std::size_t te0 = center;
-    const std::size_t tm0 = N + center;
-
-    if (algorithm == StackingAlgorithm::EnhancedTransmittanceMatrix) {
-        const SMatrix smatrix = stackToEnhancedTransmittanceSmatrix(media);
-        return {
-            computeStackTotalsForPolarizations(
-                media,
-                harmonicCount,
-                centerIdx,
-                polarizations,
-                smatrix),
-            computeTopDirectionalThermalChannels(media, smatrix),
-        };
-    }
-    if (algorithm != StackingAlgorithm::ScatteringMatrix) {
-        throw std::invalid_argument("unsupported RCWA stacking algorithm");
-    }
-
-    std::vector<std::size_t> topChannels;
-    std::vector<std::size_t> bottomChannels;
-    std::vector<Real> topIncidentWeights(block);
-    std::vector<Real> topOutgoingWeights(block);
-    std::vector<Real> bottomOutgoingWeights(block);
-    std::vector<Real> bottomIncidentWeights(block);
-    std::vector<std::size_t> topColumnByChannel(
-        block,
-        std::numeric_limits<std::size_t>::max());
-    topChannels.reserve(block);
-    bottomChannels.reserve(block);
-    for (std::size_t channel = 0; channel < block; ++channel) {
-        topIncidentWeights[channel] =
-            radiativePortWeight(media.front(), channel);
-        topOutgoingWeights[channel] =
-            radiativePortWeight(media.front(), block + channel);
-        bottomOutgoingWeights[channel] =
-            radiativePortWeight(media.back(), channel);
-        bottomIncidentWeights[channel] =
-            radiativePortWeight(media.back(), block + channel);
-        if (topIncidentWeights[channel] > Real{0.0}) {
-            topColumnByChannel[channel] = topChannels.size();
-            topChannels.push_back(channel);
+    LocalScatteringBlocks head{n}, tail{n};
+    for (std::size_t h = 0; h < n; ++h) {
+        auto a = identityLocalSmatrix();
+        for (std::size_t i = 0; i + 1 < pattern; ++i) {
+            a = localStarProduct(a, localInterfaceSmatrix(media[i], media[i + 1], h));
+            a = localStarProduct(a, localPropagationSmatrix(media[i + 1], h));
         }
-        if (bottomIncidentWeights[channel] > Real{0.0}) {
-            bottomChannels.push_back(channel);
+        auto b = pattern + 2 < media.size()
+            ? localPropagationSmatrix(media[pattern + 1], h) : identityLocalSmatrix();
+        for (std::size_t i = pattern + 1; i + 1 < media.size(); ++i) {
+            b = localStarProduct(b, localInterfaceSmatrix(media[i], media[i + 1], h));
+            if (i + 2 < media.size()) b = localStarProduct(b, localPropagationSmatrix(media[i + 1], h));
         }
+        head.S11.push_back(a.S11); head.S12.push_back(a.S12);
+        head.S21.push_back(a.S21); head.S22.push_back(a.S22);
+        tail.S11.push_back(b.S11); tail.S12.push_back(b.S12);
+        tail.S21.push_back(b.S21); tail.S22.push_back(b.S22);
     }
-
-    const FluxWeights spectrumWeights = makeFluxWeights(media, block);
-    std::vector<std::size_t> outputRows =
-        makeObservedOutputRows(spectrumWeights, block);
-    if (!outputRows.empty()) {
-        for (std::size_t row = 0; row < block; ++row) {
-            if (topOutgoingWeights[row] > Real{0.0} ||
-                bottomOutgoingWeights[row] > Real{0.0}) {
-                if (std::find(outputRows.begin(), outputRows.end(), row) ==
-                    outputRows.end()) {
-                    outputRows.push_back(row);
-                }
-            }
+    std::vector<std::size_t> topChannels, bottomChannels;
+    for (std::size_t c = 0; c < ports; ++c) {
+        if ((thermal && radiativePortWeight(media.front(), c) > 0) || c == center || c == n + center)
+            topChannels.push_back(c);
+        if (thermal && radiativePortWeight(media.back(), ports + c) > 0) bottomChannels.push_back(c);
+    }
+    const auto topCount = topChannels.size(), count = topCount + bottomChannels.size();
+    Matrix topIncident(ports, count), bottomIncident(ports, count);
+    for (std::size_t c = 0; c < topCount; ++c) topIncident(topChannels[c], c) = 1;
+    for (std::size_t c = 0; c < bottomChannels.size(); ++c)
+        bottomIncident(bottomChannels[c], topCount + c) = 1;
+    const auto& layer = media[pattern];
+    const auto& phase = propagationPhase(layer);
+    if (phase.size() != 2 * ports || layer.propagationSubsteps == 0) return std::nullopt;
+    std::vector<Complex> downPhase(ports, Complex{1}), upPhase(ports, Complex{1});
+    for (std::size_t c = 0; c < ports; ++c) {
+        for (std::size_t step = 0; step < layer.propagationSubsteps; ++step) {
+            downPhase[c] *= phase[c]; upPhase[c] *= phase[ports + c];
         }
-        std::sort(outputRows.begin(), outputRows.end());
+        if (!isFinite(downPhase[c]) || !isFinite(upPhase[c])) return std::nullopt;
     }
-
-    const PartialSMatrix S = stackToPartialSmatrix(
-        media,
-        topChannels,
-        outputRows,
-        bottomChannels);
-    const std::vector<std::size_t> rowLookup = makeRowLookup(block, S.outputRows);
-    const ScatteringMatrixView scattering{
-        S.R.data(),
-        S.T.data(),
-        rowLookup,
-        S.R.cols()};
-
-    SpectrumSolvePlan spectrumPlan = makeSpectrumSolvePlan(
-        polarizations,
-        te0,
-        tm0);
-    for (IncidentChannelPlan& incident : spectrumPlan.incidents) {
-        for (std::size_t i = 0; i < incident.count; ++i) {
-            const std::size_t column =
-                topColumnByChannel[incident.channels[i]];
-            if (column == std::numeric_limits<std::size_t>::max()) {
-                throw std::runtime_error(
-                    "requested incident polarization is not a radiative channel");
-            }
-            incident.columns[i] = column;
+    // Boundary continuity after eliminating the independent uniform tails:
+    // L*d + M*u = head21*a, N*d + P*u = tail12*b.
+    // d is referenced to the pattern top and u to its bottom, so every
+    // propagation factor decays in its physical direction.
+    const Matrix L = topDown->down - multiplyLocalBlocks(head.S22, topDown->up);
+    const Matrix M = rightScaleColumns(topUp->down - multiplyLocalBlocks(head.S22, topUp->up), upPhase);
+    const Matrix N = rightScaleColumns(bottomDown->up - multiplyLocalBlocks(tail.S11, bottomDown->down), downPhase);
+    const Matrix P = bottomUp->up - multiplyLocalBlocks(tail.S11, bottomUp->down);
+    Matrix rhs(ports, count + ports);
+    rhs.setBlock(0, 0, multiplyLocalBlocks(head.S21, topIncident));
+    rhs.setBlock(0, count, M);
+    auto first = trySolveLinearWellConditioned(L, rhs, schurMinimumReciprocalCondition);
+    if (!first) return std::nullopt;
+    const Matrix driven = first->block(0, 0, ports, count);
+    const Matrix feedback = first->block(0, count, ports, ports);
+    auto up = trySolveLinearWellConditioned(P - N * feedback,
+        multiplyLocalBlocks(tail.S12, bottomIncident) - N * driven,
+        schurMinimumReciprocalCondition);
+    if (!up) return std::nullopt;
+    const Matrix down = driven - feedback * *up;
+    const Matrix topOutgoing = multiplyLocalBlocks(head.S11, topIncident) +
+        multiplyLocalBlocks(head.S12, topDown->up * down + topUp->up * leftScaleRows(upPhase, *up));
+    const Matrix bottomOutgoing = multiplyLocalBlocks(tail.S22, bottomIncident) +
+        multiplyLocalBlocks(tail.S21, bottomDown->down * leftScaleRows(downPhase, down) + bottomUp->down * *up);
+    SMatrix out{Matrix(ports, ports), Matrix(ports, ports), Matrix(ports, ports), Matrix(ports, ports)};
+    for (std::size_t r = 0; r < ports; ++r) {
+        for (std::size_t c = 0; c < topCount; ++c) {
+            out.S11(r, topChannels[c]) = topOutgoing(r, c);
+            out.S21(r, topChannels[c]) = bottomOutgoing(r, c);
+        }
+        for (std::size_t c = 0; c < bottomChannels.size(); ++c) {
+            out.S12(r, bottomChannels[c]) = topOutgoing(r, topCount + c);
+            out.S22(r, bottomChannels[c]) = bottomOutgoing(r, topCount + c);
         }
     }
-
-    SpectrumThermalChannels out;
-    out.spectra = efficienciesFromScattering<false>(
-        N,
-        centerIdx,
-        polarizations,
-        std::move(spectrumPlan),
-        scattering,
-        spectrumWeights,
-        S.outputRows);
-
-    const Real nan = std::numeric_limits<Real>::quiet_NaN();
-    const Complex nanComplex{nan, nan};
-    out.thermal.absorptivity.assign(block, nan);
-    out.thermal.emissivity.assign(block, nan);
-    out.thermal.incidentScattering.assign(block, nan);
-    out.thermal.outgoingScattering.assign(block, nan);
-    out.thermal.teTmAbsorptivityCoherence.assign(N, nanComplex);
-    out.thermal.teTmEmissivityCoherence.assign(N, nanComplex);
-
-    const auto projectedRow = [&](std::size_t row) {
-        if (S.outputRows.empty()) {
-            return row;
-        }
-        const std::size_t projected = rowLookup[row];
-        if (projected == std::numeric_limits<std::size_t>::max()) {
-            throw std::logic_error(
-                "required thermal output row was not retained");
-        }
-        return projected;
-    };
-    const auto topColumn = [&](std::size_t channel) {
-        const std::size_t column = topColumnByChannel[channel];
-        if (column == std::numeric_limits<std::size_t>::max()) {
-            throw std::logic_error(
-                "required thermal incident channel was not retained");
-        }
-        return column;
-    };
-
-    const Real teIncidentWeight = topIncidentWeights[te0];
-    const Real tmIncidentWeight = topIncidentWeights[tm0];
-    const std::size_t teColumn = topColumn(te0);
-    const std::size_t tmColumn = topColumn(tm0);
-    Real teIncidentScattering = 0.0;
-    Real tmIncidentScattering = 0.0;
-    Complex absorptionCross{};
-    for (std::size_t row = 0; row < block; ++row) {
-        const Real topWeight = topOutgoingWeights[row];
-        const Real bottomWeight = bottomOutgoingWeights[row];
-        if (topWeight == Real{0.0} && bottomWeight == Real{0.0}) {
-            continue;
-        }
-        const std::size_t projected = projectedRow(row);
-        if (topWeight > Real{0.0}) {
-            const Complex te = S.R(projected, teColumn);
-            const Complex tm = S.R(projected, tmColumn);
-            teIncidentScattering +=
-                std::norm(te) * topWeight / teIncidentWeight;
-            tmIncidentScattering +=
-                std::norm(tm) * topWeight / tmIncidentWeight;
-            absorptionCross +=
-                std::conj(te) * tm * topWeight;
-        }
-        if (bottomWeight > Real{0.0}) {
-            const Complex te = S.T(projected, teColumn);
-            const Complex tm = S.T(projected, tmColumn);
-            teIncidentScattering +=
-                std::norm(te) * bottomWeight / teIncidentWeight;
-            tmIncidentScattering +=
-                std::norm(tm) * bottomWeight / tmIncidentWeight;
-            absorptionCross +=
-                std::conj(te) * tm * bottomWeight;
-        }
-    }
-    out.thermal.incidentScattering[te0] = teIncidentScattering;
-    out.thermal.absorptivity[te0] = Real{1.0} - teIncidentScattering;
-    out.thermal.incidentScattering[tm0] = tmIncidentScattering;
-    out.thermal.absorptivity[tm0] = Real{1.0} - tmIncidentScattering;
-    out.thermal.teTmAbsorptivityCoherence[center] =
-        -absorptionCross / std::sqrt(teIncidentWeight * tmIncidentWeight);
-
-    const Real teOutgoingWeight = topOutgoingWeights[te0];
-    const Real tmOutgoingWeight = topOutgoingWeights[tm0];
-    const Real outgoingNormalization =
-        std::sqrt(teOutgoingWeight * tmOutgoingWeight);
-    const std::size_t teRow = projectedRow(te0);
-    const std::size_t tmRow = projectedRow(tm0);
-    Real teOutgoingScattering = 0.0;
-    Real tmOutgoingScattering = 0.0;
-    Complex emissionCross{};
-    for (std::size_t col = 0; col < topChannels.size(); ++col) {
-        const Real weight = topIncidentWeights[topChannels[col]];
-        const Complex te = S.R(teRow, col);
-        const Complex tm = S.R(tmRow, col);
-        teOutgoingScattering += std::norm(te) * teOutgoingWeight / weight;
-        tmOutgoingScattering += std::norm(tm) * tmOutgoingWeight / weight;
-        emissionCross += te * std::conj(tm) * outgoingNormalization / weight;
-    }
-    for (std::size_t col = 0; col < bottomChannels.size(); ++col) {
-        const Real weight = bottomIncidentWeights[bottomChannels[col]];
-        const Complex te = S.S12(teRow, col);
-        const Complex tm = S.S12(tmRow, col);
-        teOutgoingScattering += std::norm(te) * teOutgoingWeight / weight;
-        tmOutgoingScattering += std::norm(tm) * tmOutgoingWeight / weight;
-        emissionCross += te * std::conj(tm) * outgoingNormalization / weight;
-    }
-    out.thermal.outgoingScattering[te0] = teOutgoingScattering;
-    out.thermal.emissivity[te0] = Real{1.0} - teOutgoingScattering;
-    out.thermal.outgoingScattering[tm0] = tmOutgoingScattering;
-    out.thermal.emissivity[tm0] = Real{1.0} - tmOutgoingScattering;
-    out.thermal.teTmEmissivityCoherence[center] = -emissionCross;
     return out;
 }
 
-SMatrix computeStackSmatrix(const std::vector<LayerModes>& media,
-                            StackingAlgorithm algorithm) {
-    switch (algorithm) {
-    case StackingAlgorithm::ScatteringMatrix:
+SMatrix observableScattering(const std::vector<LayerModes>& media,
+                            std::size_t center, bool thermal) {
+    if (media.size() < 2) throw std::invalid_argument("observable stack requires two exterior media");
+    if (auto single = singlePatternObservableScattering(media, center, thermal))
+        return std::move(*single);
+    // A rejected single-pattern Schur solve must go through the full path:
+    // discarded exterior columns can otherwise hide the large coefficients
+    // that trigger the established direct-continuity conditioning fallback.
+    const auto patterns = std::count_if(media.begin(), media.end(),
+        [](const auto& m) { return !isUniformTmm(m); });
+    if (patterns == 1 && std::none_of(media.begin(), media.end(),
+            [](const auto& m) { return bool(m.conductor) || bool(m.scattering); }))
         return stackToFullSmatrix(media);
-    case StackingAlgorithm::EnhancedTransmittanceMatrix:
-        try {
-            return stackToEnhancedTransmittanceSmatrix(media);
-        } catch (const std::runtime_error&) {
-            return stackToFullSmatrix(media);
-        }
+    // Keep parity-sector solves when explicitly prepared: their smaller
+    // internal systems are usually cheaper than a dense port projection.
+    if (std::all_of(media.begin(), media.end(), [](const auto& m) { return bool(m.mirrorPorts); }))
+        return stackToFullSmatrix(media);
+    const auto n = layerHarmonicCount(media.front()), ports = 2 * n;
+    std::vector<std::size_t> all, topIn, bottomIn, topOut, bottomOut;
+    for (std::size_t c = 0; c < ports; ++c) {
+        all.push_back(c);
+        const bool zeroOrder = c == center || c == n + center;
+        if (zeroOrder || (thermal && radiativePortWeight(media.front(), c) > 0)) topIn.push_back(c);
+        if (thermal && radiativePortWeight(media.back(), ports + c) > 0) bottomIn.push_back(c);
+        // Spectrum flux into lossy half-spaces can be nonzero even when a
+        // channel is not radiative. Retain it using the spectrum weights.
+        if (zeroOrder || propagatingFluxWeight(media.front(), ports + c) > 0) topOut.push_back(c);
+        if (zeroOrder || propagatingFluxWeight(media.back(), c) > 0) bottomOut.push_back(c);
     }
-    throw std::invalid_argument("unsupported RCWA stacking algorithm");
+    const bool redundant = std::any_of(media.begin(), media.end(),
+        [](const auto& m) { return bool(m.conductor); });
+    SMatrix selected;
+    bool initialized = false, unstable = false;
+    visitScatteringSegments(media, [&](const SMatrix& next, bool terminal) {
+        if (unstable) return;
+        if (requiresStackAmplitudeSolve(next)) { unstable = true; return; }
+        if (initialized && !terminal) {
+            selected = cascadePortBlocks(selected, next, redundant);
+            unstable = requiresStackAmplitudeSolve(selected);
+            return;
+        }
+        // Select only exterior sources/observations. All connected interior
+        // ports, including every evanescent mode, remain in the Schur solve.
+        auto projected = selectScatteringPorts(next, initialized ? all : topIn,
+            terminal ? bottomIn : all, initialized ? all : topOut,
+            terminal ? bottomOut : all);
+        selected = initialized ? cascadePortBlocks(selected, projected, redundant) : std::move(projected);
+        initialized = true;
+        unstable = requiresStackAmplitudeSolve(selected);
+    }, [&](const LayerModes& layer) { if (!unstable) appendModalPropagation(selected, layer); });
+    if (unstable) return stackToFullSmatrix(media);
+    SMatrix result{Matrix(ports, ports), Matrix(ports, ports), Matrix(ports, ports), Matrix(ports, ports)};
+    const auto restore = [](Matrix& target, const Matrix& block, const auto& rows, const auto& columns) {
+        for (std::size_t r = 0; r < rows.size(); ++r)
+            for (std::size_t c = 0; c < columns.size(); ++c) target(rows[r], columns[c]) = block(r, c);
+    };
+    restore(result.S11, selected.S11, topOut, topIn);
+    restore(result.S12, selected.S12, topOut, bottomIn);
+    restore(result.S21, selected.S21, bottomOut, topIn);
+    restore(result.S22, selected.S22, bottomOut, bottomIn);
+    return result;
 }
 
-ZeroOrderAmplitudes computeZeroOrderAmplitudes(const std::vector<LayerModes>& media,
-                                                   int harmonicCount,
-                                                   int centerIdx,
-                                                   StackingAlgorithm algorithm) {
-    if (algorithm == StackingAlgorithm::ScatteringMatrix) {
-        return stackToZeroOrderAmplitudes(media, harmonicCount, centerIdx);
-    }
-    if (algorithm != StackingAlgorithm::EnhancedTransmittanceMatrix) {
-        throw std::invalid_argument("unsupported RCWA stacking algorithm");
-    }
-    if (media.size() < 2 || harmonicCount <= 0 || centerIdx < 0 ||
-        centerIdx >= harmonicCount) {
-        throw std::invalid_argument(
-            "zero-order enhanced T-matrix solve received invalid stack dimensions");
-    }
-    const std::size_t N = static_cast<std::size_t>(harmonicCount);
-    const std::size_t te0 = static_cast<std::size_t>(centerIdx);
-    const std::size_t tm0 = N + te0;
-    DirectionalRT directional;
-    try {
-        directional = enhancedTransmittanceDirectional(media, false);
-    } catch (const std::runtime_error&) {
-        const SMatrix scattering = stackToFullSmatrix(media);
-        ZeroOrderAmplitudes out;
-        out.R = Matrix(2, 2);
-        out.T = Matrix(2, 2);
-        for (std::size_t row = 0; row < 2; ++row) {
-            const std::size_t sourceRow = row == 0 ? te0 : tm0;
-            for (std::size_t col = 0; col < 2; ++col) {
-                const std::size_t sourceCol = col == 0 ? te0 : tm0;
-                out.R(row, col) = scattering.S11(sourceRow, sourceCol);
-                out.T(row, col) = scattering.S21(sourceRow, sourceCol);
-            }
-        }
-        return out;
-    }
-    ZeroOrderAmplitudes out;
-    out.R = Matrix(2, 2);
-    out.T = Matrix(2, 2);
-    for (std::size_t row = 0; row < 2; ++row) {
-        const std::size_t sourceRow = row == 0 ? te0 : tm0;
-        for (std::size_t col = 0; col < 2; ++col) {
-            const std::size_t sourceCol = col == 0 ? te0 : tm0;
-            out.R(row, col) = directional.R(sourceRow, sourceCol);
-            out.T(row, col) = directional.T(sourceRow, sourceCol);
-        }
-    }
-    return out;
-}
-
-TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
+TopDirectionalThermalChannels computeTopDirectionalThermalChannelsImpl(
     const std::vector<LayerModes>& media,
     const SMatrix& S) {
     if (media.size() < 2) {
@@ -2889,8 +1232,15 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
     out.emissivity.resize(block);
     out.incidentScattering.resize(block);
     out.outgoingScattering.resize(block);
+    // Each port weight depends only on its modal column, not on the pair of
+    // incident/outgoing channels. Reuse it across powers and coherences.
+    std::vector<Real> topWeights(2*block),bottomWeights(2*block);
+    for (std::size_t i=0;i<2*block;++i) {
+        topWeights[i]=radiativePortWeight(media.front(),i);
+        bottomWeights[i]=radiativePortWeight(media.back(),i);
+    }
     for (std::size_t channel = 0; channel < block; ++channel) {
-        const Real incidentWeight = radiativePortWeight(media.front(), channel);
+        const Real incidentWeight = topWeights[channel];
         if (incidentWeight == Real{0.0}) {
             out.absorptivity[channel] = std::numeric_limits<Real>::quiet_NaN();
             out.incidentScattering[channel] = std::numeric_limits<Real>::quiet_NaN();
@@ -2898,13 +1248,13 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
             Real scattering = 0.0;
             for (std::size_t row = 0; row < block; ++row) {
                 const Real topOutgoingWeight =
-                    radiativePortWeight(media.front(), block + row);
+                    topWeights[block + row];
                 if (topOutgoingWeight > Real{0.0}) {
                     scattering += std::norm(S.S11(row, channel)) *
                         topOutgoingWeight / incidentWeight;
                 }
                 const Real bottomOutgoingWeight =
-                    radiativePortWeight(media.back(), row);
+                    bottomWeights[row];
                 if (bottomOutgoingWeight > Real{0.0}) {
                     scattering += std::norm(S.S21(row, channel)) *
                         bottomOutgoingWeight / incidentWeight;
@@ -2922,7 +1272,7 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
         }
 
         const std::size_t row = channel;
-        const Real outgoingWeight = radiativePortWeight(media.front(), block + row);
+        const Real outgoingWeight = topWeights[block + row];
         if (outgoingWeight == Real{0.0}) {
             out.emissivity[row] = std::numeric_limits<Real>::quiet_NaN();
             out.outgoingScattering[row] = std::numeric_limits<Real>::quiet_NaN();
@@ -2931,13 +1281,13 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
 
         Real scattering = 0.0;
         for (std::size_t col = 0; col < block; ++col) {
-            const Real topIncidentWeight = radiativePortWeight(media.front(), col);
+            const Real topIncidentWeight = topWeights[col];
             if (topIncidentWeight > Real{0.0}) {
                 scattering += std::norm(S.S11(row, col)) *
                     outgoingWeight / topIncidentWeight;
             }
             const Real bottomIncidentWeight =
-                radiativePortWeight(media.back(), block + col);
+                bottomWeights[block + col];
             if (bottomIncidentWeight > Real{0.0}) {
                 scattering += std::norm(S.S12(row, col)) *
                     outgoingWeight / bottomIncidentWeight;
@@ -2966,8 +1316,8 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
     for (std::size_t harmonic = 0; harmonic < harmonicCount; ++harmonic) {
         const std::size_t te = harmonic;
         const std::size_t tm = harmonicCount + harmonic;
-        const Real teIncidentWeight = radiativePortWeight(media.front(), te);
-        const Real tmIncidentWeight = radiativePortWeight(media.front(), tm);
+        const Real teIncidentWeight = topWeights[te];
+        const Real tmIncidentWeight = topWeights[tm];
         if (teIncidentWeight == Real{0.0} || tmIncidentWeight == Real{0.0}) {
             out.teTmAbsorptivityCoherence[harmonic] = nanComplex;
         } else {
@@ -2976,13 +1326,13 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
                 std::sqrt(teIncidentWeight * tmIncidentWeight);
             for (std::size_t row = 0; row < block; ++row) {
                 const Real topOutgoingWeight =
-                    radiativePortWeight(media.front(), block + row);
+                    topWeights[block + row];
                 if (topOutgoingWeight > Real{0.0}) {
                     scattering += std::conj(S.S11(row, te)) * S.S11(row, tm) *
                         topOutgoingWeight / incidentNormalization;
                 }
                 const Real bottomOutgoingWeight =
-                    radiativePortWeight(media.back(), row);
+                    bottomWeights[row];
                 if (bottomOutgoingWeight > Real{0.0}) {
                     scattering += std::conj(S.S21(row, te)) * S.S21(row, tm) *
                         bottomOutgoingWeight / incidentNormalization;
@@ -2992,9 +1342,9 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
         }
 
         const Real teOutgoingWeight =
-            radiativePortWeight(media.front(), block + te);
+            topWeights[block + te];
         const Real tmOutgoingWeight =
-            radiativePortWeight(media.front(), block + tm);
+            topWeights[block + tm];
         if (teOutgoingWeight == Real{0.0} || tmOutgoingWeight == Real{0.0}) {
             out.teTmEmissivityCoherence[harmonic] = nanComplex;
         } else {
@@ -3003,13 +1353,13 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
                 std::sqrt(teOutgoingWeight * tmOutgoingWeight);
             for (std::size_t col = 0; col < block; ++col) {
                 const Real topIncidentWeight =
-                    radiativePortWeight(media.front(), col);
+                    topWeights[col];
                 if (topIncidentWeight > Real{0.0}) {
                     scattering += S.S11(te, col) * std::conj(S.S11(tm, col)) *
                         outgoingNormalization / topIncidentWeight;
                 }
                 const Real bottomIncidentWeight =
-                    radiativePortWeight(media.back(), block + col);
+                    bottomWeights[block + col];
                 if (bottomIncidentWeight > Real{0.0}) {
                     scattering += S.S12(te, col) * std::conj(S.S12(tm, col)) *
                         outgoingNormalization / bottomIncidentWeight;
@@ -3019,6 +1369,1293 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
         }
     }
     return out;
+}
+
+template <bool IncludeOrders>
+using DiffractionOutput = std::conditional_t<IncludeOrders, DiffractionResult, DiffractionTotals>;
+
+struct IncidentChannelPlan {
+    std::array<std::size_t, 2> channels{};
+    std::array<Complex, 2> amplitudes{};
+    std::size_t count{};
+};
+
+struct SpectrumSolvePlan {
+    std::vector<IncidentChannelPlan> incidents;
+};
+
+struct FluxWeights {
+    std::vector<Real> incident;
+    std::vector<Real> reflected;
+    std::vector<Real> transmitted;
+};
+
+[[nodiscard]] std::size_t checkedHarmonicCount(
+    int harmonicCount,
+    int centerIdx,
+    const char* message) {
+    if (harmonicCount <= 0 || centerIdx < 0 || centerIdx >= harmonicCount) {
+        throw std::invalid_argument(message);
+    }
+    return static_cast<std::size_t>(harmonicCount);
+}
+
+[[nodiscard]] FluxWeights makeFluxWeights(
+    const std::vector<LayerModes>& media,
+    std::size_t block) {
+    FluxWeights out;
+    out.incident.resize(block);
+    out.reflected.resize(block);
+    out.transmitted.resize(block);
+    for (std::size_t i = 0; i < block; ++i) {
+        out.incident[i] = propagatingFluxWeight(media.front(), i);
+        out.reflected[i] = propagatingFluxWeight(media.front(), block + i);
+        out.transmitted[i] = propagatingFluxWeight(media.back(), i);
+    }
+    return out;
+}
+
+[[nodiscard]] SpectrumSolvePlan makeSpectrumSolvePlan(
+    const std::vector<Polarization>& polarizations,
+    std::size_t te0,
+    std::size_t tm0) {
+    SpectrumSolvePlan plan;
+    plan.incidents.reserve(polarizations.size());
+    for (const Polarization pol : polarizations) {
+        const PolarizationAmplitudes a = polarizationAmplitudes(pol);
+        IncidentChannelPlan incident;
+        if (std::abs(a.te) > Real{0} && std::abs(a.tm) > Real{0}) {
+            incident.channels = {te0, tm0};
+            incident.amplitudes = {a.te, a.tm};
+            incident.count = 2;
+        } else if (std::abs(a.te) > Real{0}) {
+            incident.channels = {te0, 0};
+            incident.amplitudes = {a.te, {}};
+            incident.count = 1;
+        } else if (std::abs(a.tm) > Real{0}) {
+            incident.channels = {tm0, 0};
+            incident.amplitudes = {a.tm, {}};
+            incident.count = 1;
+        }
+        plan.incidents.push_back(incident);
+    }
+    return plan;
+}
+
+struct DiffractionOrderPower { Real R{}; Real T{}; };
+
+struct ScatteringMatrixView {
+    const Matrix& R;
+    const Matrix& T;
+
+    [[nodiscard]] DiffractionOrderPower orderPower(
+        const IncidentChannelPlan& incident,
+        const FluxWeights& weights,
+        std::size_t te,
+        std::size_t tm,
+        Real incidentFlux) const {
+        Complex rTe{}, rTm{}, tTe{}, tTm{};
+        for (std::size_t i = 0; i < incident.count; ++i) {
+            const auto col = incident.channels[i];
+            const auto amp = incident.amplitudes[i];
+            rTe += R(te, col) * amp;
+            rTm += R(tm, col) * amp;
+            tTe += T(te, col) * amp;
+            tTm += T(tm, col) * amp;
+        }
+        return {
+            (std::norm(rTe) * weights.reflected[te] +
+             std::norm(rTm) * weights.reflected[tm]) / incidentFlux,
+            (std::norm(tTe) * weights.transmitted[te] +
+             std::norm(tTm) * weights.transmitted[tm]) / incidentFlux};
+    }
+};
+
+template <bool IncludeOrders>
+[[nodiscard]] std::vector<DiffractionOutput<IncludeOrders>> efficienciesFromScattering(
+    std::size_t N,
+    std::size_t center,
+    const std::vector<Polarization>& polarizations,
+    const SpectrumSolvePlan& plan,
+    const ScatteringMatrixView& scattering,
+    const FluxWeights& weights) {
+    std::vector<DiffractionOutput<IncludeOrders>> out;
+    out.reserve(polarizations.size());
+    for (const auto& incident : plan.incidents) {
+        Real incidentFlux = 0.0;
+        for (std::size_t i = 0; i < incident.count; ++i) {
+            incidentFlux += std::norm(incident.amplitudes[i]) *
+                weights.incident[incident.channels[i]];
+        }
+        if (!(incidentFlux > Real{1e-14})) {
+            incidentFlux = Real{1.0};
+        }
+        DiffractionOutput<IncludeOrders> result;
+        if constexpr (IncludeOrders) {
+            result.R.resize(N);
+            result.T.resize(N);
+        }
+        for (std::size_t order = 0; order < N; ++order) {
+            const auto power = scattering.orderPower(
+                incident, weights, order, N + order, incidentFlux);
+            if constexpr (IncludeOrders) {
+                result.R[order] = power.R;
+                result.T[order] = power.T;
+            }
+            result.rTotal += power.R;
+            result.tTotal += power.T;
+            if (order == center) {
+                result.R0 = power.R;
+                result.T0 = power.T;
+            }
+        }
+        result.conservation = result.rTotal + result.tTotal;
+        out.push_back(std::move(result));
+    }
+    return out;
+}
+
+template <bool IncludeOrders>
+[[nodiscard]] std::vector<DiffractionOutput<IncludeOrders>> computeStackEfficienciesImpl(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations,
+    const SMatrix* precomputed) {
+    if (media.size() < 2) {
+        throw std::invalid_argument("efficiency stack solve expects at least two media");
+    }
+    const std::size_t N = checkedHarmonicCount(
+        harmonicCount, centerIdx, "efficiency stack solve received invalid harmonic indices");
+    const std::size_t block = 2 * N;
+    const SMatrix owned = precomputed != nullptr ? SMatrix{}
+        : observableScattering(media, static_cast<std::size_t>(centerIdx), false);
+    const SMatrix& S = precomputed != nullptr ? *precomputed : owned;
+    if (S.S11.rows() != block || S.S11.cols() != block ||
+        S.S12.rows() != block || S.S12.cols() != block ||
+        S.S21.rows() != block || S.S21.cols() != block ||
+        S.S22.rows() != block || S.S22.cols() != block) {
+        throw std::invalid_argument("scattering matrix does not match the harmonic basis");
+    }
+    const FluxWeights weights = makeFluxWeights(media, block);
+    const SpectrumSolvePlan plan = makeSpectrumSolvePlan(
+        polarizations,
+        static_cast<std::size_t>(centerIdx),
+        N + static_cast<std::size_t>(centerIdx));
+    // A nearly defective modal basis can make an otherwise valid S block
+    // overflow during interface elimination.  Re-solve only the requested
+    // incident columns with the same continuity equations; this is a
+    // conditioning guard, not a second stack algorithm.
+    if (requiresStackAmplitudeSolve(S)) {
+        PreparedStack direct;
+        direct.media = media;
+        direct.totalHarmonics = static_cast<int>(N);
+        direct.centerIdx = centerIdx;
+        std::vector<DiffractionOutput<IncludeOrders>> stable;
+        stable.reserve(polarizations.size());
+        for (const Polarization pol : polarizations) {
+            const StackAmplitudes amplitudes = solveStackAmplitudes(direct, pol);
+            DiffractionOutput<IncludeOrders> result;
+            if constexpr (IncludeOrders) {
+                result.R.resize(N);
+                result.T.resize(N);
+            }
+            const PolarizationAmplitudes input = polarizationAmplitudes(pol);
+            Real incidentFlux =
+                std::norm(input.te) * weights.incident[static_cast<std::size_t>(centerIdx)] +
+                std::norm(input.tm) * weights.incident[N + static_cast<std::size_t>(centerIdx)];
+            if (!(incidentFlux > Real{1e-14})) {
+                incidentFlux = Real{1};
+            }
+            for (std::size_t order = 0; order < N; ++order) {
+                const Real R =
+                    (std::norm(amplitudes.reflected(order, 0)) * weights.reflected[order] +
+                     std::norm(amplitudes.reflected(N + order, 0)) * weights.reflected[N + order]) /
+                    incidentFlux;
+                const Real T =
+                    (std::norm(amplitudes.transmitted(order, 0)) * weights.transmitted[order] +
+                     std::norm(amplitudes.transmitted(N + order, 0)) * weights.transmitted[N + order]) /
+                    incidentFlux;
+                if constexpr (IncludeOrders) {
+                    result.R[order] = R;
+                    result.T[order] = T;
+                }
+                result.rTotal += R;
+                result.tTotal += T;
+                if (order == static_cast<std::size_t>(centerIdx)) {
+                    result.R0 = R;
+                    result.T0 = T;
+                }
+            }
+            result.conservation = result.rTotal + result.tTotal;
+            stable.push_back(std::move(result));
+        }
+        return stable;
+    }
+    return efficienciesFromScattering<IncludeOrders>(
+        N,
+        static_cast<std::size_t>(centerIdx),
+        polarizations,
+        plan,
+        ScatteringMatrixView{S.S11, S.S21},
+        weights);
+}
+
+} // namespace
+
+bool requiresStackAmplitudeSolve(const SMatrix& smatrix) {
+    for (const Matrix* block : {&smatrix.S11, &smatrix.S21}) {
+        for (const Complex value : block->data()) {
+            if (!isFinite(value) || std::abs(value) > Real{1e8}) return true;
+        }
+    }
+    return false;
+}
+
+SMatrix selectScatteringPorts(const SMatrix& s, const std::vector<std::size_t>& topIn,
+    const std::vector<std::size_t>& bottomIn, const std::vector<std::size_t>& topOut,
+    const std::vector<std::size_t>& bottomOut) {
+    const auto select = [](const Matrix& m, const auto& rows, const auto& cols) {
+        const auto check = [](const auto& ids, std::size_t size) {
+            std::vector<bool> used(size);
+            for (auto i : ids) {
+                if (i >= size || used[i]) throw std::invalid_argument("port indices must be distinct and in range");
+                used[i] = true;
+            }
+        };
+        check(rows,m.rows()); check(cols,m.cols());
+        Matrix out(rows.size(),cols.size());
+        for (std::size_t r=0;r<rows.size();++r) for (std::size_t c=0;c<cols.size();++c) out(r,c)=m(rows[r],cols[c]);
+        return out;
+    };
+    return {select(s.S11,topOut,topIn),select(s.S12,topOut,bottomIn),
+            select(s.S21,bottomOut,topIn),select(s.S22,bottomOut,bottomIn)};
+}
+
+SMatrix cascadeSelectedPorts(const SMatrix& a, const SMatrix& b) {
+    const auto down = a.S21.rows(), up = a.S12.cols();
+    if (a.S22.rows()!=down || a.S22.cols()!=up || b.S11.rows()!=up || b.S11.cols()!=down ||
+        b.S21.cols()!=down || b.S12.rows()!=up || a.S11.rows()!=a.S12.rows() ||
+        a.S11.cols()!=a.S21.cols() || b.S22.rows()!=b.S21.rows() || b.S22.cols()!=b.S12.cols())
+        throw std::invalid_argument("selected scattering ports have incompatible dimensions");
+    return cascadePortBlocks(a, b, false);
+}
+
+struct ThicknessScatteringPlan::Data {
+    struct Interface {
+        SMatrix dense;
+        std::vector<LocalSMatrix> local;
+    };
+    Real wavelengthUm{};
+    std::size_t harmonics{};
+    std::vector<LayerModes> propagation;
+    std::vector<Interface> interfaces;
+    std::unique_ptr<MirrorScatteringPlan> mirror;
+};
+
+ThicknessScatteringPlan::ThicknessScatteringPlan(
+    const std::vector<LayerModes>& media, Real wavelengthUm) {
+    requirePositive(wavelengthUm, "prepared stack wavelength");
+    if (media.size() < 2) {
+        throw std::invalid_argument("prepared stack requires two exterior media");
+    }
+    auto data = std::make_shared<Data>();
+    data->wavelengthUm = wavelengthUm;
+    data->harmonics = layerHarmonicCount(media.front());
+    for (const auto& layer : media) {
+        if (layer.conductor || layer.scattering) {
+            throw std::invalid_argument(
+                "prepared thickness solves do not support ideal-conductor aperture layers");
+        }
+        if (layerHarmonicCount(layer) != data->harmonics ||
+            layer.gamma.size() != 4 * data->harmonics) {
+            throw std::invalid_argument("prepared stack modal dimensions must match");
+        }
+    }
+    data->propagation.resize(media.size() - 2);
+    for (std::size_t i = 1; i + 1 < media.size(); ++i) {
+        data->propagation[i - 1].gamma = media[i].gamma;
+    }
+    if (std::all_of(media.begin(),media.end(),[](const auto& layer) { return bool(layer.mirrorPorts); })) {
+        data->mirror=std::make_unique<MirrorScatteringPlan>(media);
+        mData=std::move(data);
+        return;
+    }
+    data->interfaces.resize(media.size() - 1);
+    for (std::size_t i = 0; i + 1 < media.size(); ++i) {
+        auto& interface = data->interfaces[i];
+        if (isUniformTmm(media[i]) && isUniformTmm(media[i + 1])) {
+            interface.local.reserve(data->harmonics);
+            for (std::size_t h = 0; h < data->harmonics; ++h) {
+                interface.local.push_back(localInterfaceSmatrix(media[i], media[i + 1], h));
+            }
+        } else {
+            interface.dense = interfaceSmatrix(media[i], media[i + 1]);
+        }
+    }
+    mData = std::move(data);
+}
+
+std::size_t ThicknessScatteringPlan::layerCount() const noexcept {
+    return mData->propagation.size();
+}
+
+TruncatedScattering ThicknessScatteringPlan::evaluateTruncated(const std::vector<Real>& heights, Real cutoff) const {
+    const auto& data=*mData;
+    if (heights.size()!=layerCount() || !std::isfinite(cutoff) || cutoff<0 || cutoff>=1)
+        throw std::invalid_argument("truncation needs matching thicknesses and 0 <= cutoff < 1");
+    if (data.mirror) {
+        auto propagation=data.propagation;
+        for (std::size_t i=0; i<heights.size(); ++i) updateLayerPropagation(propagation[i],heights[i],data.wavelengthUm);
+        return data.mirror->evaluate(propagation,cutoff);
+    }
+    const auto n=2*data.harmonics, count=heights.size()+2;
+    std::vector<std::vector<std::size_t>> down(count),up(count);
+    std::vector<std::vector<Complex>> phases(count);
+    for(std::size_t i=0;i<count;++i) {
+        if(i>0 && i+1<count) {
+            if(!std::isfinite(heights[i-1]) || heights[i-1]<0) throw std::invalid_argument("invalid thickness");
+            phases[i].resize(2*n);
+            for(std::size_t j=0;j<2*n;++j) {
+                phases[i][j]=boundedExp(iu*twoPi/data.wavelengthUm*heights[i-1]*
+                    (j<n?data.propagation[i-1].gamma[j]:-data.propagation[i-1].gamma[j]));
+                if(cutoff==0 || std::abs(phases[i][j])>=cutoff) (j<n?down[i]:up[i]).push_back(j%n);
+            }
+        } else for(std::size_t j=0;j<n;++j) {down[i].push_back(j);up[i].push_back(j);}
+    }
+    TruncatedScattering out; out.cutoff=cutoff;
+    for(std::size_t i=1;i+1<count;++i) {out.retainedDown.push_back(down[i].size());out.retainedUp.push_back(up[i].size());}
+    for(std::size_t i=0;i+1<count;++i) {
+        const auto& entry=data.interfaces[i];
+        SMatrix dense=entry.dense;
+        if(!entry.local.empty()) {
+            dense={Matrix(n,n),Matrix(n,n),Matrix(n,n),Matrix(n,n)};
+            for(std::size_t h=0;h<data.harmonics;++h) {
+                setGlobalBlock(dense.S11,entry.local[h].S11,h,data.harmonics);
+                setGlobalBlock(dense.S12,entry.local[h].S12,h,data.harmonics);
+                setGlobalBlock(dense.S21,entry.local[h].S21,h,data.harmonics);
+                setGlobalBlock(dense.S22,entry.local[h].S22,h,data.harmonics);
+            }
+        }
+        auto next=selectScatteringPorts(dense,down[i],up[i+1],up[i],down[i+1]);
+        out.scattering=i==0?std::move(next):cascadeSelectedPorts(out.scattering,next);
+        if(i+2<count) {
+            auto& s=out.scattering;
+            for(std::size_t c=0;c<s.S12.cols();++c) for(std::size_t r=0;r<s.S12.rows();++r) s.S12(r,c)*=phases[i+1][n+up[i+1][c]];
+            for(std::size_t r=0;r<s.S21.rows();++r) for(std::size_t c=0;c<s.S21.cols();++c) s.S21(r,c)*=phases[i+1][down[i+1][r]];
+            for(std::size_t r=0;r<s.S22.rows();++r) for(std::size_t c=0;c<s.S22.cols();++c)
+                s.S22(r,c)*=phases[i+1][down[i+1][r]]*phases[i+1][n+up[i+1][c]];
+        }
+    }
+    return out;
+}
+
+SMatrix ThicknessScatteringPlan::evaluate(const std::vector<Real>& thicknessesUm) const {
+    std::vector<Complex> heights;
+    heights.reserve(thicknessesUm.size());
+    for (const Real h : thicknessesUm) {
+        if (!std::isfinite(h) || h < 0) throw std::invalid_argument("thickness must be finite and nonnegative");
+        heights.emplace_back(h);
+    }
+    return evaluateComplex(heights);
+}
+
+SMatrix ThicknessScatteringPlan::evaluateComplex(const std::vector<Complex>& thicknessesUm) const {
+    const auto& data = *mData;
+    if (thicknessesUm.size() != layerCount()) {
+        throw std::invalid_argument("thickness vector must match the prepared finite-layer count");
+    }
+    auto propagation = data.propagation; // gamma only, no dense eigenvector copies
+    for (std::size_t i = 0; i < propagation.size(); ++i) {
+        if (!isFinite(thicknessesUm[i])) throw std::invalid_argument("complex thickness must be finite");
+        for (auto& gamma : propagation[i].gamma) gamma *= thicknessesUm[i];
+        updateLayerPropagation(propagation[i], Real{1}, data.wavelengthUm);
+    }
+    if (data.mirror) return data.mirror->evaluate(propagation).scattering;
+    SMatrix result;
+    bool initialized = false;
+    const auto append = [&](const SMatrix& next) {
+        result = initialized ? fullStarProduct(result, next) : next;
+        initialized = true;
+    };
+    const std::size_t N = data.harmonics;
+    for (std::size_t pos = 0; pos < data.interfaces.size();) {
+        if (data.interfaces[pos].local.empty()) {
+            if (pos != 0) appendModalPropagation(result, propagation[pos - 1]);
+            append(data.interfaces[pos].dense);
+            ++pos;
+            continue;
+        }
+        std::size_t end = pos + 1;
+        while (end < data.interfaces.size() && !data.interfaces[end].local.empty()) ++end;
+        SMatrix segment{Matrix(2*N, 2*N), Matrix(2*N, 2*N),
+                        Matrix(2*N, 2*N), Matrix(2*N, 2*N)};
+        for (std::size_t h = 0; h < N; ++h) {
+            auto local = pos == 0 ? identityLocalSmatrix()
+                : localPropagationSmatrix(propagation[pos - 1], h, N);
+            for (std::size_t i = pos; i < end; ++i) {
+                local = localStarProduct(local, data.interfaces[i].local[h]);
+                if (i + 1 < end) {
+                    local = localStarProduct(local, localPropagationSmatrix(propagation[i], h, N));
+                }
+            }
+            setGlobalBlock(segment.S11, local.S11, h, N);
+            setGlobalBlock(segment.S12, local.S12, h, N);
+            setGlobalBlock(segment.S21, local.S21, h, N);
+            setGlobalBlock(segment.S22, local.S22, h, N);
+        }
+        append(segment);
+        pos = end;
+    }
+    return result;
+}
+
+SMatrix cascadeSMatrix(const SMatrix& upper, const SMatrix& lower) {
+    return fullStarProduct(upper, lower, true);
+}
+
+SMatrix repeatSMatrix(SMatrix cell, std::uint64_t repetitions) {
+    const auto n = cell.S11.rows();
+    for (const auto* block : {&cell.S11, &cell.S12, &cell.S21, &cell.S22}) {
+        if (n == 0 || block->rows() != n || block->cols() != n)
+            throw std::invalid_argument("repeated cell requires matching nonempty square S blocks");
+        for (const auto value : block->data()) requireFinite(value, "S matrix entry");
+    }
+    SMatrix result{Matrix(n,n), Matrix::identity(n), Matrix::identity(n), Matrix(n,n)};
+    bool initialized = false;
+    while (repetitions) {
+        if (repetitions & 1) {
+            result = initialized ? cascadeSMatrix(result, cell) : cell;
+            initialized = true;
+        }
+        repetitions >>= 1;
+        if (repetitions) cell = cascadeSMatrix(cell, cell);
+    }
+    return result;
+}
+
+GMatrix sMatrixToGMatrix(const SMatrix& smatrix) {
+    const std::size_t n3 = smatrix.S11.rows();
+    const std::size_t n1 = smatrix.S11.cols();
+    if (smatrix.S12.rows() != n3 || smatrix.S21.cols() != n1 ||
+        smatrix.S22.rows() != smatrix.S21.rows() ||
+        smatrix.S22.cols() != smatrix.S12.cols()) {
+        throw std::invalid_argument("S matrix block dimensions are inconsistent");
+    }
+    const std::size_t n2 = smatrix.S12.cols();
+    const std::size_t n4 = smatrix.S21.rows();
+    // retgs.m's G representation uses an ordinary square continuity solve.
+    // Consequently the bottom incident and bottom output spaces must have the
+    // same dimension (the normal RCWA case, including all V10 stack routes).
+    if (n2 != n4) {
+        throw std::invalid_argument(
+            "RETICOLO G conversion requires equal bottom input/output dimensions");
+    }
+
+    GMatrix out;
+    out.n1 = n1;
+    out.n2 = n2;
+    out.n3 = n3;
+    out.n4 = n4;
+    out.G1 = Matrix::zeros(n3 + n4, n1 + n4);
+    out.G2 = Matrix::zeros(n3 + n4, n3 + n2);
+    // G1 = [ S(:,1:n1), [0; -I] ]
+    out.G1.setBlock(0, 0, smatrix.S11);
+    out.G1.setBlock(n3, 0, smatrix.S21);
+    out.G1.setBlock(n3, n1, Matrix::scaledIdentity(n4, {-1.0, 0.0}));
+    // G2 = [ [I; 0], -S(:,n1+1:n1+n2) ]
+    out.G2.setBlock(0, 0, Matrix::scaledIdentity(n3, {1.0, 0.0}));
+    out.G2.setBlock(0, n3, scale({-1.0, 0.0}, smatrix.S12));
+    out.G2.setBlock(n3, n3, scale({-1.0, 0.0}, smatrix.S22));
+    return out;
+}
+
+SMatrix gMatrixToSMatrix(const GMatrix& gmatrix) {
+    const std::size_t n1 = gmatrix.n1;
+    const std::size_t n2 = gmatrix.n2;
+    const std::size_t n3 = gmatrix.n3;
+    const std::size_t n4 = gmatrix.n4;
+    if (n2 != n4) {
+        throw std::invalid_argument(
+            "RETICOLO G conversion requires equal bottom input/output dimensions");
+    }
+    const std::size_t rows = n3 + n4;
+    if (gmatrix.G1.rows() != rows || gmatrix.G2.rows() != rows ||
+        gmatrix.G1.cols() != n1 + n4 ||
+        gmatrix.G2.cols() != n3 + n2) {
+        throw std::invalid_argument("G matrix dimensions do not match metadata");
+    }
+    // retgs.m:
+    // S is obtained by solving the block system whose left side is
+    // [ G2(:,1:n3), -G1(:,n1+1:n1+n2) ] and right side is
+    // [ G1(:,1:n1), -G2(:,n3+1:n3+n4) ].
+    Matrix left(rows, n3 + n2);
+    left.setBlock(0, 0, gmatrix.G2.block(0, 0, rows, n3));
+    left.setBlock(
+        0,
+        n3,
+        scale({-1.0, 0.0}, gmatrix.G1.block(0, n1, rows, n2)));
+    Matrix right(rows, n1 + n4);
+    right.setBlock(0, 0, gmatrix.G1.block(0, 0, rows, n1));
+    right.setBlock(
+        0,
+        n1,
+        scale({-1.0, 0.0}, gmatrix.G2.block(0, n3, rows, n4)));
+    const Matrix full = solveLinear(left, right);
+    SMatrix out;
+    out.S11 = full.block(0, 0, n3, n1);
+    out.S12 = full.block(0, n1, n3, n2);
+    out.S21 = full.block(n3, 0, n4, n1);
+    out.S22 = full.block(n3, n1, n4, n2);
+    return out;
+}
+
+Matrix sMatrixToTransferMatrix(const SMatrix& smatrix) {
+    const std::size_t n = smatrix.S11.rows();
+    if (n == 0 || smatrix.S11.cols() != n ||
+        smatrix.S12.rows() != n || smatrix.S12.cols() != n ||
+        smatrix.S21.rows() != n || smatrix.S21.cols() != n ||
+        smatrix.S22.rows() != n || smatrix.S22.cols() != n) {
+        throw std::invalid_argument(
+            "S-to-transfer conversion requires non-empty square 2-port blocks");
+    }
+    // [a_bottom;b_bottom] = T [a_top;b_top]. Transmission S12,
+    // rather than reflection S22, is the required pivot.
+    const Matrix inverseTransmission=solveLinear(smatrix.S12,Matrix::identity(n));
+    const Matrix lowerLeft=-(inverseTransmission*smatrix.S11);
+    Matrix out(2*n,2*n);
+    out.setBlock(0,0,smatrix.S21+smatrix.S22*lowerLeft);
+    out.setBlock(0,n,smatrix.S22*inverseTransmission);
+    out.setBlock(n,0,lowerLeft);out.setBlock(n,n,inverseTransmission);
+    return out;
+}
+
+SMatrix transferMatrixToSMatrix(const Matrix& transfer) {
+    if (transfer.rows() == 0 || transfer.rows() != transfer.cols() ||
+        transfer.rows() % 2 != 0) {
+        throw std::invalid_argument(
+            "transfer-to-S conversion requires a non-empty even square matrix");
+    }
+    const std::size_t n = transfer.rows() / 2;
+    const Matrix inverse22=solveLinear(transfer.block(n,n,n,n),Matrix::identity(n));
+    const Matrix reflection=-(inverse22*transfer.block(n,0,n,n));
+    return {reflection,inverse22,
+        transfer.block(0,0,n,n)+transfer.block(0,n,n,n)*reflection,
+        transfer.block(0,n,n,n)*inverse22};
+}
+
+std::pair<Matrix,Matrix> blochPencil(const SMatrix& cell) {
+    const auto n=cell.S11.rows();
+    if(!n) throw std::invalid_argument("empty Bloch cell");
+    for(const Matrix* m:{&cell.S11,&cell.S12,&cell.S21,&cell.S22})
+        if(m->rows()!=n||m->cols()!=n) throw std::invalid_argument("inconsistent Bloch cell ports");
+    Matrix a(2*n,2*n),b(2*n,2*n);
+    a.setBlock(0,0,cell.S21);a.setBlock(n,0,-cell.S11);a.setBlock(n,n,Matrix::identity(n));
+    b.setBlock(0,0,Matrix::identity(n));b.setBlock(0,n,-cell.S22);b.setBlock(n,n,cell.S12);
+    return {std::move(a),std::move(b)};
+}
+BlochModeResult computeBlochModes(const SMatrix& cell,bool leftVectors) {
+    auto [a,b]=blochPencil(cell);const auto n=cell.S11.rows();
+    auto er=generalizedEig(a,b,leftVectors);
+    BlochModeResult out;out.vectors=std::move(er.vectors);out.alpha=std::move(er.alpha);out.beta=std::move(er.beta);
+    const Matrix av=a*out.vectors,bv=b*out.vectors;
+    const Real normA=maxAbs(a)*Real(2*n),normB=maxAbs(b)*Real(2*n);
+    for(std::size_t c=0;c<2*n;++c) {
+        Real norm=0,residual=0;
+        for(std::size_t r=0;r<2*n;++r) {
+            norm+=std::norm(out.vectors(r,c));
+            residual+=std::norm(out.beta[c]*av(r,c)-out.alpha[c]*bv(r,c));
+        }
+        const Real scale=(std::abs(out.beta[c])*normA+std::abs(out.alpha[c])*normB)*std::sqrt(norm);
+        out.residuals.push_back(scale>0?std::sqrt(residual)/scale:std::numeric_limits<Real>::infinity());
+        out.multipliers.push_back(out.beta[c]!=Complex{}?out.alpha[c]/out.beta[c]:Complex{std::numeric_limits<Real>::infinity(),0});
+    }
+    if(leftVectors) {
+        out.leftVectors=std::move(er.leftVectors);out.pencilA=std::move(a);out.pencilB=std::move(b);
+    }
+    return out;
+}
+
+Matrix computePerfectBoundaryReflection(const LayerModes& terminatingLayer,
+                                        PerfectBoundary boundary) {
+    const std::size_t stateSize = layerStateSize(terminatingLayer);
+    if (stateSize == 0 || stateSize % 2 != 0) {
+        throw std::invalid_argument(
+            "perfect-boundary termination requires an even nonzero state size");
+    }
+    const std::size_t modeCount = stateSize / 2;
+    const Matrix modes = materializeModeMatrix(terminatingLayer);
+    if (modes.rows() != stateSize || modes.cols() != stateSize) {
+        throw std::invalid_argument(
+            "terminating layer modal matrix has an incompatible shape");
+    }
+    std::size_t tangentialOffset{};
+    switch (boundary) {
+    case PerfectBoundary::PEC:
+        tangentialOffset = 0;
+        break;
+    case PerfectBoundary::PMC:
+        tangentialOffset = stateSize / 2;
+        break;
+    default:
+        throw std::invalid_argument("unsupported perfect boundary type");
+    }
+    const Matrix down = modes.block(tangentialOffset, 0, modeCount, modeCount);
+    const Matrix up = modes.block(
+        tangentialOffset, modeCount, modeCount, modeCount);
+    return solveLinear(up, scale({-1.0, 0.0}, down));
+}
+
+Matrix terminateSMatrixAtBottom(const SMatrix& smatrix,
+                                const Matrix& bottomReflection) {
+    const std::size_t n = smatrix.S11.rows();
+    if (n == 0 || smatrix.S11.cols() != n ||
+        smatrix.S12.rows() != n || smatrix.S12.cols() != n ||
+        smatrix.S21.rows() != n || smatrix.S21.cols() != n ||
+        smatrix.S22.rows() != n || smatrix.S22.cols() != n ||
+        bottomReflection.rows() != n || bottomReflection.cols() != n) {
+        throw std::invalid_argument(
+            "bottom termination requires matching square S-matrix ports");
+    }
+    // c = R (S21 a + S22 c), hence
+    // b = S11 a + S12 (I - R S22)^(-1) R S21 a.
+    const Matrix feedback = Matrix::identity(n) - bottomReflection * smatrix.S22;
+    const Matrix injected = bottomReflection * smatrix.S21;
+    const Matrix bottomResponse = solveLinear(feedback, injected);
+    return smatrix.S11 + smatrix.S12 * bottomResponse;
+}
+
+Matrix computeStackReflectionWithPerfectBoundary(
+    const std::vector<LayerModes>& media,
+    PerfectBoundary boundary) {
+    if (media.size() < 2) {
+        throw std::invalid_argument(
+            "perfect-boundary stack requires an incident and terminating medium");
+    }
+    const SMatrix smatrix = computeStackSmatrix(media);
+    const Matrix reflection = computePerfectBoundaryReflection(media.back(), boundary);
+    return terminateSMatrixAtBottom(smatrix, reflection);
+}
+
+SMatrix computeStackSmatrix(const std::vector<LayerModes>& media) {
+    return stackToFullSmatrix(media);
+}
+
+std::vector<DiffractionResult> computeStackEfficienciesForPolarizations(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations) {
+    return computeStackEfficienciesImpl<true>(
+        media, harmonicCount, centerIdx, polarizations, nullptr);
+}
+
+std::vector<DiffractionResult> computeStackEfficienciesForPolarizations(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations,
+    const SMatrix& smatrix) {
+    return computeStackEfficienciesImpl<true>(
+        media, harmonicCount, centerIdx, polarizations, &smatrix);
+}
+
+std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations) {
+    return computeStackEfficienciesImpl<false>(
+        media, harmonicCount, centerIdx, polarizations, nullptr);
+}
+
+std::vector<DiffractionTotals> computeStackTotalsForPolarizations(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations,
+    const SMatrix& smatrix) {
+    return computeStackEfficienciesImpl<false>(
+        media, harmonicCount, centerIdx, polarizations, &smatrix);
+}
+
+SpectrumThermalChannels computeStackTotalsAndTopDirectionalThermalChannels(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx,
+    const std::vector<Polarization>& polarizations) {
+    const auto harmonics = checkedHarmonicCount(harmonicCount, centerIdx,
+        "combined spectrum/thermal solve received invalid harmonic indices");
+    if (media.size() < 2 || layerHarmonicCount(media.front()) != harmonics)
+        throw std::invalid_argument("combined spectrum/thermal stack dimensions do not match harmonics");
+    const SMatrix smatrix = observableScattering(media, static_cast<std::size_t>(centerIdx), true);
+    return {
+        computeStackTotalsForPolarizations(
+            media, harmonicCount, centerIdx, polarizations, smatrix),
+        computeTopDirectionalThermalChannelsImpl(media, smatrix)};
+}
+
+ZeroOrderAmplitudes computeZeroOrderAmplitudes(
+    const std::vector<LayerModes>& media,
+    int harmonicCount,
+    int centerIdx) {
+    const std::size_t N = checkedHarmonicCount(
+        harmonicCount, centerIdx,
+        "zero-order amplitude solve received invalid harmonic indices");
+    const SMatrix S = observableScattering(media, static_cast<std::size_t>(centerIdx), false);
+    const std::size_t te0 = static_cast<std::size_t>(centerIdx);
+    const std::size_t tm0 = N + te0;
+    if (S.S11.rows() <= tm0 || S.S21.rows() <= tm0 ||
+        S.S11.cols() <= tm0 || S.S21.cols() <= tm0) {
+        throw std::invalid_argument("zero-order amplitude basis does not match the stack");
+    }
+    ZeroOrderAmplitudes out;
+    out.R = Matrix(2, 2);
+    out.T = Matrix(2, 2);
+    const std::array<std::size_t, 2> rows{te0, tm0};
+    for (std::size_t r = 0; r < 2; ++r) {
+        for (std::size_t c = 0; c < 2; ++c) {
+            out.R(r, c) = S.S11(rows[r], rows[c]);
+            out.T(r, c) = S.S21(rows[r], rows[c]);
+        }
+    }
+    return out;
+}
+
+TopDirectionalThermalChannels computeTopDirectionalThermalChannels(
+    const std::vector<LayerModes>& media,
+    const SMatrix& smatrix) {
+    return computeTopDirectionalThermalChannelsImpl(media, smatrix);
+}
+
+namespace {
+Matrix interpolateTable(const std::vector<Real> &x, const Matrix &v, const std::vector<Real> &points,
+                        const std::string &method) {
+    const auto n = x.size();
+    std::vector<Real> h(n - 1);
+    bool uniform = true;
+    for (std::size_t j = 0; j + 1 < n; ++j) {
+        h[j] = x[j + 1] - x[j];
+        if (std::abs(h[j] - h[0]) > Real{1e-12} * std::abs(h[0]))
+            uniform = false;
+    }
+    const bool cubic = method == "cubic" && uniform && n >= 3;
+    const bool spline = (method == "spline" || (method == "cubic" && !uniform)) && n >= 3;
+    const bool pchip = method == "pchip";
+    Matrix derivative;
+    if (spline) {
+        derivative = Matrix(n, v.cols());
+        if (n == 3) {
+            for (std::size_t c = 0; c < v.cols(); ++c) {
+                const auto second =
+                    Real{2} * ((v(2, c) - v(1, c)) / h[1] - (v(1, c) - v(0, c)) / h[0]) / (h[0] + h[1]);
+                for (std::size_t j = 0; j < n; ++j)
+                    derivative(j, c) = second;
+            }
+        } else {
+            BandMatrix system(n, 2, 2);
+            Matrix rhs(n, v.cols());
+            system(0, 0) = -h[1];
+            system(0, 1) = h[0] + h[1];
+            system(0, 2) = -h[0];
+            system(n - 1, n - 3) = -h[n - 2];
+            system(n - 1, n - 2) = h[n - 3] + h[n - 2];
+            system(n - 1, n - 1) = -h[n - 3];
+            for (std::size_t j = 1; j + 1 < n; ++j) {
+                system(j, j - 1) = h[j - 1];
+                system(j, j) = 2 * (h[j - 1] + h[j]);
+                system(j, j + 1) = h[j];
+                for (std::size_t c = 0; c < v.cols(); ++c)
+                    rhs(j, c) =
+                        Real{6} * ((v(j + 1, c) - v(j, c)) / h[j] - (v(j, c) - v(j - 1, c)) / h[j - 1]);
+            }
+            derivative = solveLinear(system, rhs);
+        }
+    } else if (pchip) {
+        derivative = Matrix(n, v.cols());
+        const auto endpoint = [](Real a, Real b, Real da, Real db) {
+            Real d = ((2 * a + b) * da - a * db) / (a + b);
+            if (d * da <= 0)
+                return Real{0};
+            if (da * db < 0 && std::abs(d) > 3 * std::abs(da))
+                return 3 * da;
+            return d;
+        };
+        for (std::size_t c = 0; c < v.cols(); ++c)
+            for (int part = 0; part < 2; ++part) {
+                std::vector<Real> slope(n - 1), d(n);
+                for (std::size_t j = 0; j + 1 < n; ++j) {
+                    auto z = (v(j + 1, c) - v(j, c)) / h[j];
+                    slope[j] = part ? z.imag() : z.real();
+                }
+                if (n == 2)
+                    d[0] = d[1] = slope[0];
+                else {
+                    d[0] = endpoint(h[0], h[1], slope[0], slope[1]);
+                    d[n - 1] = endpoint(h[n - 2], h[n - 3], slope[n - 2], slope[n - 3]);
+                    for (std::size_t j = 1; j + 1 < n; ++j) {
+                        if (slope[j - 1] * slope[j] <= 0)
+                            d[j] = 0;
+                        else {
+                            const Real w1 = 2 * h[j] + h[j - 1], w2 = h[j] + 2 * h[j - 1];
+                            d[j] = (w1 + w2) / (w1 / slope[j - 1] + w2 / slope[j]);
+                        }
+                    }
+                }
+                for (std::size_t j = 0; j < n; ++j)
+                    if (part)
+                        derivative(j, c).imag(d[j]);
+                    else
+                        derivative(j, c).real(d[j]);
+            }
+    }
+    Matrix out(points.size(), v.cols());
+    for (std::size_t p = 0; p < points.size(); ++p) {
+        const auto upper = std::upper_bound(x.begin(), x.end(), points[p]) - x.begin();
+        const auto j = std::min<std::size_t>(upper ? upper - 1 : 0, n - 2);
+        const Real t = (points[p] - x[j]) / h[j], u = 1 - t;
+        for (std::size_t c = 0; c < v.cols(); ++c) {
+            const auto y1 = v(j, c), y2 = v(j + 1, c);
+            Complex result;
+            if (cubic) {
+                const auto y0 = j ? v(j - 1, c) : Real{3} * v(0, c) - Real{3} * v(1, c) + v(2, c),
+                           y3 = j + 2 < n ? v(j + 2, c)
+                                          : Real{3} * v(n - 1, c) - Real{3} * v(n - 2, c) + v(n - 3, c);
+                result = Real{.5} * ((-y0 + Real{3} * y1 - Real{3} * y2 + y3) * t * t * t +
+                                     (Real{2} * y0 - Real{5} * y1 + Real{4} * y2 - y3) * t * t +
+                                     (-y0 + y2) * t + Real{2} * y1);
+            } else if (spline)
+                result = u * y1 + t * y2 +
+                         ((u * u * u - u) * derivative(j, c) + (t * t * t - t) * derivative(j + 1, c)) *
+                             h[j] * h[j] / Real{6};
+            else if (pchip)
+                result = (2 * t * t * t - 3 * t * t + 1) * y1 +
+                         (t * t * t - 2 * t * t + t) * h[j] * derivative(j, c) +
+                         (-2 * t * t * t + 3 * t * t) * y2 +
+                         (t * t * t - t * t) * h[j] * derivative(j + 1, c);
+            else if (method == "nearest" || method == "nearest-up")
+                result = (method == "nearest" ? t <= .5 : t < .5) ? y1 : y2;
+            else if (method == "previous" || method == "zero")
+                result = t == 1 ? y2 : y1;
+            else if (method == "next")
+                result = t == 0 ? y1 : y2;
+            else
+                result = u * y1 + t * y2;
+            out(p, c) = result;
+        }
+    }
+    return out;
+}
+} // namespace
+Matrix interpolateScattering(const std::vector<Real> &x, const Matrix &table,
+                             const std::vector<Real> &points, std::size_t rows, std::size_t columns,
+                             const std::string &method, const std::string &representation,
+                             std::optional<std::size_t> reference) {
+    if (x.size() < 2 || table.rows() != x.size() || !rows || !columns || !table.cols() ||
+        table.cols() % checkedProduct(rows, columns, "S dimensions"))
+        throw std::invalid_argument("invalid scattering interpolation table");
+    for (std::size_t j = 0; j < x.size(); ++j) {
+        requireFinite(x[j], "sample coordinate");
+        if (j && x[j] <= x[j - 1])
+            throw std::invalid_argument("sample coordinates must increase");
+    }
+    for (auto p : points) {
+        requireFinite(p, "interpolation point");
+        if (p < x.front() || p > x.back())
+            throw std::invalid_argument("interpolation points outside interval");
+    }
+    for (auto z : table.data())
+        requireFinite(z, "scattering table");
+    if (method != "linear" && method != "slinear" && method != "cubic" && method != "pchip" &&
+        method != "spline" && method != "nearest" && method != "nearest-up" && method != "previous" &&
+        method != "next" && method != "zero")
+        throw std::invalid_argument("unsupported interpolation method");
+    if (representation == "phase") {
+        Matrix amplitude = table, phase = table;
+        for (std::size_t c = 0; c < table.cols(); ++c) {
+            Real last = 0, unwrapped = 0;
+            for (std::size_t j = 0; j < x.size(); ++j) {
+                const Real angle = std::arg(table(j, c));
+                if (j) {
+                    Real step = std::remainder(angle - last, twoPi);
+                    if (step == -pi && angle - last > 0)
+                        step = pi;
+                    unwrapped += step;
+                } else
+                    unwrapped = angle;
+                last = angle;
+                amplitude(j, c) = std::abs(table(j, c));
+                phase(j, c) = unwrapped;
+            }
+        }
+        auto a = interpolateTable(x, amplitude, points, method),
+             p = interpolateTable(x, phase, points, method);
+        for (std::size_t j = 0; j < a.size(); ++j)
+            a.data()[j] *= std::exp(iu * p.data()[j]);
+        return a;
+    }
+    if (representation != "reciprocal" || rows != 2 || columns != 2)
+        throw std::invalid_argument("reciprocal interpolation requires 2x2 S");
+    const auto ref = reference.value_or(x.size() / 2);
+    if (ref >= x.size())
+        throw std::invalid_argument("reference index outside table");
+    const auto groups = table.cols() / 4;
+    Matrix transformed(x.size(), groups * 3);
+    for (std::size_t c = 0; c < groups; ++c) {
+        const auto t0 = table(ref, 4 * c + 2);
+        for (std::size_t j = 0; j < x.size(); ++j) {
+            const auto t = table(j, 4 * c + 2);
+            if (std::abs(t - table(j, 4 * c + 1)) > Real{1e-13} + Real{1e-10} * std::abs(t))
+                throw std::invalid_argument("reciprocal interpolation requires equal transmissions");
+            if (std::abs(t) < Real{1e-14})
+                throw std::invalid_argument("zero transmission in reciprocal interpolation");
+            transformed(j, 3 * c) = t0 / t;
+            transformed(j, 3 * c + 1) = t0 * table(j, 4 * c) / t;
+            transformed(j, 3 * c + 2) = t0 * table(j, 4 * c + 3) / t;
+        }
+    }
+    auto v = interpolateTable(x, transformed, points, method);
+    Matrix out(points.size(), table.cols());
+    for (std::size_t p = 0; p < points.size(); ++p)
+        for (std::size_t c = 0; c < groups; ++c) {
+            const auto denominator = v(p, 3 * c);
+            if (std::abs(denominator) < Real{1e-14})
+                throw std::invalid_argument("interpolated pole lies on requested point");
+            out(p, 4 * c + 1) = out(p, 4 * c + 2) = table(ref, 4 * c + 2) / denominator;
+            out(p, 4 * c) = v(p, 3 * c + 1) / denominator;
+            out(p, 4 * c + 3) = v(p, 3 * c + 2) / denominator;
+        }
+    return out;
+}
+
+namespace {
+
+class StackAmplitudeSolver {
+public:
+    explicit StackAmplitudeSolver(const PreparedStack& stack);
+
+    [[nodiscard]] StackAmplitudes solve(const Matrix& incidentAmplitudes,
+        const Matrix& bottom = {}, const std::vector<Matrix>& jumps = {}) const;
+    [[nodiscard]] StackAmplitudes solve(Polarization pol) const;
+
+private:
+    template <class MatrixType>
+    void setLayerFace(MatrixType& target, std::size_t row, std::size_t layerIndex,
+                      bool bottom, Complex scale = {1, 0}) const;
+    [[nodiscard]] Matrix modeBlockProduct(const LayerModes& modes,
+                                            bool down,
+                                            const Matrix& rhs,
+                                            Complex scale = {1.0, 0.0}) const;
+    [[nodiscard]] std::size_t layerDownOffset(std::size_t layerIndex) const;
+    [[nodiscard]] std::size_t layerUpOffset(std::size_t layerIndex) const;
+    template <class MatrixType>
+    void setModeBlock(MatrixType& target,
+                        std::size_t row,
+                        std::size_t col,
+                        const LayerModes& modes,
+                        bool down,
+                        Complex scale = {1.0, 0.0}) const;
+    template <class MatrixType>
+    void setPropagatedModeBlock(MatrixType& target,
+                                   std::size_t row,
+                                   std::size_t col,
+                                   const LayerModes& modes,
+                                   bool down,
+                                   Complex scale = {1.0, 0.0}) const;
+
+    const PreparedStack& mStack;
+    std::size_t mLayerCount{};
+    std::size_t mStateSize{};
+    std::size_t mModeCount{};
+};
+
+StackAmplitudeSolver::StackAmplitudeSolver(const PreparedStack& stack)
+    : mStack(stack) {
+    if (stack.media.size()<2) throw std::invalid_argument("stack amplitudes require two exterior media");
+    mLayerCount=stack.media.size()-2;
+    mStateSize=layerStateSize(stack.media.front());
+    if (mStateSize==0 || mStateSize%4!=0 ||
+        std::any_of(stack.media.begin(),stack.media.end(),[&](const LayerModes& modes) {
+            return layerStateSize(modes)!=mStateSize;
+        })) throw std::invalid_argument("stack modal dimensions must match");
+    mModeCount=mStateSize/2;
+}
+
+Matrix StackAmplitudeSolver::modeBlockProduct(const LayerModes& modes,
+                                                bool down,
+                                                const Matrix& rhs,
+                                                Complex scale) const {
+    if (rhs.rows() != mModeCount) {
+        throw std::invalid_argument("mode block product rhs row count must match mode count");
+    }
+    const std::size_t sourceOffset = down ? 0 : mModeCount;
+    if (!hasCompactUniformModes(modes))
+        return scale*multiplyColumnBlock(modes.W,sourceOffset,mModeCount,rhs);
+    Matrix out(mStateSize, rhs.cols());
+    const std::size_t n=mModeCount/2,offset=down?0:2;
+    for (std::size_t h=0;h<n;++h) {
+        const auto& values=modes.uniformBlocks[h].values;
+        for (std::size_t component=0;component<4;++component) {
+            for (std::size_t c=0;c<rhs.cols();++c) {
+                out(component*n+h,c)=scale*(values[4*component+offset]*rhs(h,c)+
+                    values[4*component+offset+1]*rhs(n+h,c));
+            }
+        }
+    }
+    return out;
+}
+
+std::size_t StackAmplitudeSolver::layerDownOffset(std::size_t layerIndex) const {
+    return mModeCount + 2 * layerIndex * mModeCount;
+}
+
+std::size_t StackAmplitudeSolver::layerUpOffset(std::size_t layerIndex) const {
+    return mModeCount + (2 * layerIndex + 1) * mModeCount;
+}
+
+template <class MatrixType>
+void StackAmplitudeSolver::setModeBlock(MatrixType& target,
+                                          std::size_t row,
+                                          std::size_t col,
+                                          const LayerModes& modes,
+                                          bool down,
+                                          Complex scale) const {
+    const std::size_t sourceOffset = down ? 0 : mModeCount;
+    for (std::size_t r = 0; r < mStateSize; ++r) {
+        for (std::size_t c = 0; c < mModeCount; ++c) {
+            target(row+r,col+c) =
+                scale * modeStateValue(modes, r, sourceOffset + c);
+        }
+    }
+}
+
+template <class MatrixType>
+void StackAmplitudeSolver::setPropagatedModeBlock(MatrixType& target,
+                                                     std::size_t row,
+                                                     std::size_t col,
+                                                     const LayerModes& modes,
+                                                     bool down,
+                                                     Complex scale) const {
+    const auto& phase = propagationPhase(modes);
+    const std::size_t sourceOffset = down ? 0 : mModeCount;
+    if (sourceOffset + mModeCount > phase.size()) {
+        throw std::invalid_argument("propagation phase block is outside layer mode storage");
+    }
+    if (modes.propagationSubsteps == 0) {
+        throw std::invalid_argument("layer propagation substep count must be positive");
+    }
+    std::vector<Complex> fullPhase(mModeCount, Complex{1.0, 0.0});
+    for (std::size_t c = 0; c < mModeCount; ++c) {
+        for (std::size_t step = 0; step < modes.propagationSubsteps; ++step) {
+            fullPhase[c] *= phase[sourceOffset + c];
+        }
+        if (!isFinite(fullPhase[c])) {
+            throw std::overflow_error(
+                "field reconstruction overflowed the full layer propagation phase");
+        }
+    }
+    for (std::size_t r = 0; r < mStateSize; ++r) {
+        for (std::size_t c = 0; c < mModeCount; ++c) {
+            target(row+r,col+c) =
+                scale * modeStateValue(modes, r, sourceOffset + c) *
+                fullPhase[c];
+        }
+    }
+}
+
+template <class MatrixType>
+void StackAmplitudeSolver::setLayerFace(MatrixType& target, std::size_t row,
+    std::size_t layerIndex, bool bottom, Complex scale) const {
+    const auto& modes = mStack.media[layerIndex + 1];
+    const std::size_t down = layerDownOffset(layerIndex), up = layerUpOffset(layerIndex);
+    if (!modes.scattering) {
+        if (bottom) {
+            setPropagatedModeBlock(target, row, down, modes, true, scale);
+            setModeBlock(target, row, up, modes, false, scale);
+        } else {
+            setModeBlock(target, row, down, modes, true, scale);
+            setPropagatedModeBlock(target, row, up, modes, false, scale);
+        }
+        return;
+    }
+    const auto& s = *modes.scattering;
+    const Matrix w = materializeModeMatrix(modes);
+    const Matrix wd = w.block(0, 0, mStateSize, mModeCount);
+    const Matrix wu = w.block(0, mModeCount, mStateSize, mModeCount);
+    target.setBlock(row, down, scale * (bottom ? wd * s.S21 : wd + wu * s.S11));
+    target.setBlock(row, up, scale * (bottom ? wd * s.S22 + wu : wu * s.S12));
+}
+
+StackAmplitudes StackAmplitudeSolver::solve(const Matrix& inc, const Matrix& bottom,
+                                           const std::vector<Matrix>& jumps) const {
+    if (inc.rows() != mModeCount || inc.cols() != 1) {
+        throw std::invalid_argument(
+            "incident amplitude vector size must match modal channel count");
+    }
+    const std::size_t equationCount = checkedProduct(mLayerCount+1,mStateSize,"stack equations");
+    const bool conductorStack = std::any_of(mStack.media.begin(), mStack.media.end(),
+        [](const LayerModes& modes) { return static_cast<bool>(modes.conductor); });
+    const auto assembleAndSolve = [&](auto A) {
+        Matrix rhs(equationCount, 1);
+
+        setModeBlock(A, 0, 0, mStack.media.front(), false);
+
+        if (mLayerCount == 0) {
+            setModeBlock(A, 0, mModeCount, mStack.media[1], true, {-1.0, 0.0});
+        } else {
+            setLayerFace(A, 0, 0, false, {-1, 0});
+        }
+        rhs.setBlock(0, 0, modeBlockProduct(mStack.media.front(), true, inc, {-1.0, 0.0}));
+
+        for (std::size_t layer = 0; layer + 1 < mLayerCount; ++layer) {
+            const std::size_t row = (layer + 1) * mStateSize;
+            setLayerFace(A, row, layer, true);
+            setLayerFace(A, row, layer + 1, false, {-1, 0});
+        }
+
+        if (mLayerCount > 0) {
+            const std::size_t row = mLayerCount * mStateSize;
+            const LayerModes& substrate = mStack.media.back();
+            const std::size_t tOffset = mModeCount + 2 * mLayerCount * mModeCount;
+            setLayerFace(A, row, mLayerCount - 1, true);
+            setModeBlock(A, row, tOffset, substrate, true, {-1.0, 0.0});
+        }
+
+        if (!bottom.empty()) {
+            if (bottom.rows()!=mModeCount || bottom.cols()!=1) { throw std::invalid_argument("bottom incident amplitudes have incorrect dimensions"); }
+            const auto row=mLayerCount*mStateSize;
+            rhs.setBlock(row,0,rhs.block(row,0,mStateSize,1)+modeBlockProduct(mStack.media.back(),false,bottom));
+        }
+        if (!jumps.empty()) {
+            if (jumps.size()!=mLayerCount+1) { throw std::invalid_argument("source jumps must match stack interfaces"); }
+            for (std::size_t i=0; i<jumps.size(); ++i) {
+                if (jumps[i].empty()) { continue; }
+                if (jumps[i].rows()!=mStateSize || jumps[i].cols()!=1) { throw std::invalid_argument("source jump has incorrect dimensions"); }
+                rhs.setBlock(i*mStateSize,0,rhs.block(i*mStateSize,0,mStateSize,1)-jumps[i]);
+            }
+        }
+        if constexpr (std::is_same_v<decltype(A),Matrix>) {
+            if (conductorStack) return solveConsistentLinear(A,rhs);
+        }
+        return solveLinear(A,rhs);
+    };
+    // Only adjacent layers couple. Preserve the exact continuity equations
+    // but factor their band in O(L*N^3), instead of a global O((L*N)^3) LU.
+    // Conductor groups retain the rank-aware dense consistency solve.
+    // Interface i occupies rows [2iM,2(i+1)M); adjacent layer columns span
+    // [(2i-1)M,(2i+3)M), clipped at the exterior ports. Half-band: 3M-1.
+    const std::size_t bandwidth=3*mModeCount-1;
+    const Matrix x = !conductorStack && mLayerCount>=4
+        ? assembleAndSolve(BandMatrix(equationCount,bandwidth,bandwidth))
+        : assembleAndSolve(Matrix(equationCount,equationCount));
+    StackAmplitudes out;
+    out.reflected = x.block(0, 0, mModeCount, 1);
+    const std::size_t tOffset = mModeCount + 2 * mLayerCount * mModeCount;
+    out.transmitted = x.block(tOffset, 0, mModeCount, 1);
+    out.layerDownTop.reserve(mLayerCount);
+    out.layerUpBottom.reserve(mLayerCount);
+    for (std::size_t layer = 0; layer < mLayerCount; ++layer) {
+        out.layerDownTop.push_back(
+            x.block(layerDownOffset(layer), 0, mModeCount, 1));
+        out.layerUpBottom.push_back(
+            x.block(layerUpOffset(layer), 0, mModeCount, 1));
+    }
+    return out;
+}
+
+StackAmplitudes StackAmplitudeSolver::solve(Polarization pol) const {
+    return solve(makeIncidentAmplitudes(
+        static_cast<std::size_t>(mStack.totalHarmonics),
+        mStack.centerIdx,
+        pol));
+}
+
+} // namespace
+
+StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
+                                       const Matrix& inc) {
+    return StackAmplitudeSolver(stack).solve(inc);
+}
+
+StackAmplitudes solveStackAmplitudes(const PreparedStack& stack, Polarization pol) {
+    return StackAmplitudeSolver(stack).solve(pol);
+}
+
+StackAmplitudes solveStackAmplitudes(const PreparedStack& stack, const Matrix& top,
+    const Matrix& bottom, const std::vector<Matrix>& jumps) {
+    return StackAmplitudeSolver(stack).solve(top,bottom,jumps);
+}
+
+namespace {
+Real clampThermalDeficit(Real value) {
+    if (value < Real{0.0} && value > Real{-1e-10}) {
+        return Real{0.0};
+    }
+    if (value > Real{1.0} && value < Real{1.0 + 1e-10}) {
+        return Real{1.0};
+    }
+    return value;
+}
+
+} // namespace
+
+std::array<ThermalChannelPower, 4> projectThermalChannels(
+    const TopDirectionalThermalChannels& channel, std::size_t harmonicCount,
+    std::size_t centerIndex) {
+    if (centerIndex >= harmonicCount)
+        throw std::invalid_argument("thermal center index outside harmonic basis");
+    const std::size_t N = harmonicCount;
+    const std::size_t te0 = centerIndex;
+    const std::size_t tm0 = N + te0;
+    if (tm0 >= channel.absorptivity.size() ||
+        channel.absorptivity.size() != channel.emissivity.size() ||
+        channel.emissivity.size() != channel.incidentScattering.size() ||
+        channel.emissivity.size() != channel.outgoingScattering.size() ||
+        channel.teTmAbsorptivityCoherence.size() != N ||
+        channel.teTmEmissivityCoherence.size() != N) {
+        throw std::logic_error(
+            "directional thermal-channel result does not match the retained harmonic basis");
+    }
+
+    // For a Jones vector (E_TE + s*i E_TM)/sqrt(2), the absorption power is
+    // 1/2*(A_TE+A_TM) + s*Im(C_TE,TM).  LCP uses s=-1 for the exp(-iwt)
+    // convention; RCP uses s=+1.  The same quadratic form applies to the
+    // emissivity row deficiency I-S*S^H.
+    const auto circularProjection = [](Real te,
+                                       Real tm,
+                                       Complex teTm,
+                                       bool lcp) {
+        const Real helicityTerm = std::imag(teTm);
+        return clampThermalDeficit(
+            Real{0.5} * (te + tm) + (lcp ? -helicityTerm : helicityTerm));
+    };
+    const Real lcpAbsorptivity = circularProjection(
+        channel.absorptivity[te0],
+        channel.absorptivity[tm0],
+        channel.teTmAbsorptivityCoherence[te0],
+        true);
+    const Real rcpAbsorptivity = circularProjection(
+        channel.absorptivity[te0],
+        channel.absorptivity[tm0],
+        channel.teTmAbsorptivityCoherence[te0],
+        false);
+    const Real lcpEmissivity = circularProjection(
+        channel.emissivity[te0],
+        channel.emissivity[tm0],
+        channel.teTmEmissivityCoherence[te0],
+        true);
+    const Real rcpEmissivity = circularProjection(
+        channel.emissivity[te0],
+        channel.emissivity[tm0],
+        channel.teTmEmissivityCoherence[te0],
+        false);
+
+    return {{{channel.absorptivity[te0], channel.emissivity[te0],
+               channel.incidentScattering[te0], channel.outgoingScattering[te0]},
+             {channel.absorptivity[tm0], channel.emissivity[tm0],
+               channel.incidentScattering[tm0], channel.outgoingScattering[tm0]},
+             {lcpAbsorptivity, lcpEmissivity, 1-lcpAbsorptivity, 1-lcpEmissivity},
+             {rcpAbsorptivity, rcpEmissivity, 1-rcpAbsorptivity, 1-rcpEmissivity}}};
 }
 
 } // namespace rcwa

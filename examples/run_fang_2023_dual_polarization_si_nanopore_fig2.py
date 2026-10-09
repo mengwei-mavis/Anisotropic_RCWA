@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Fang et al., Fig. 1, Eqs. (1)-(8), and Section 3.
@@ -199,7 +199,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr_axes(axes, spectrum, polarizations, markers=paper_markers)
+    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
@@ -214,12 +214,12 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"period={period_um:g} um, hole diameter={hole_diameter_um:g} um "
         f"(w/d={hole_diameter_ratio:g}), n(Si)={silicon_refractive_index:g}"
     )
-    with asyrcwa.timed_step("solve Fang et al. Fig. 2(a,b) spectrum"):
+    with asyrcwa.timer("solve Fang et al. Fig. 2(a,b) spectrum"):
         spectrum = solve_fr(
             rcwa=asyrcwa,
             build_simulation=build_simulation,
@@ -231,7 +231,7 @@ def main() -> np.ndarray:
         )
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

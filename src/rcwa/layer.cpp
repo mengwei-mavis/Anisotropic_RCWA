@@ -1,4 +1,5 @@
 #include "rcwa/layer.hpp"
+#include "rcwa/symmetry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -329,19 +330,56 @@ std::array<std::size_t, 4> fluxModeOrder4(
     return idx;
 }
 
-std::vector<Complex> makePropagationPhases(const std::vector<Complex>& gamma,
-                                             std::size_t forwardCount,
-                                             Real thicknessUm,
-                                             Real wavelengthUm) {
+constexpr Real propagationStepExponentLimit = Real{32};
+constexpr std::size_t propagationSubstepLimit = 1000000;
+
+std::size_t choosePropagationSubsteps(const std::vector<Complex>& gamma,
+                                      std::size_t forwardCount,
+                                      Real thicknessUm,
+                                      Real wavelengthUm) {
     if (forwardCount > gamma.size()) {
         throw std::invalid_argument("propagation phase forward block exceeds gamma storage");
     }
     const Real k0d = twoPi * thicknessUm / wavelengthUm;
-    if (k0d == Real{0}) {
-        return std::vector<Complex>(
-            gamma.size(),
-            Complex{1.0, 0.0});
+    if (!std::isfinite(k0d)) {
+        throw std::invalid_argument("propagation phase scale must be finite");
     }
+    Real maximumPositiveExponent{};
+    for (std::size_t i = 0; i < gamma.size(); ++i) {
+        const bool down = i < forwardCount;
+        const Complex exponent = iu * (down ? gamma[i] : -gamma[i]) * k0d;
+        if (!isFinite(exponent)) {
+            throw std::runtime_error(
+                "propagation phase received a non-finite modal exponent");
+        }
+        maximumPositiveExponent = std::max(
+            maximumPositiveExponent,
+            std::real(exponent));
+    }
+    if (maximumPositiveExponent <= propagationStepExponentLimit) {
+        return 1;
+    }
+    const Real required = std::ceil(
+        maximumPositiveExponent / propagationStepExponentLimit);
+    if (required > static_cast<Real>(propagationSubstepLimit)) {
+        throw std::overflow_error(
+            "propagation layer requires more than one million stable substeps");
+    }
+    return std::max<std::size_t>(
+        1,
+        static_cast<std::size_t>(required));
+}
+
+std::vector<Complex> makePropagationPhases(const std::vector<Complex>& gamma,
+                                             std::size_t forwardCount,
+                                             Real thicknessUm,
+                                             Real wavelengthUm,
+                                             std::size_t substeps = 1) {
+    if (forwardCount > gamma.size() || substeps == 0) {
+        throw std::invalid_argument("invalid propagation phase block or substep count");
+    }
+    const Real k0d = twoPi * thicknessUm / wavelengthUm /
+        static_cast<Real>(substeps);
     std::vector<Complex> phase(gamma.size());
     for (std::size_t i = 0; i < gamma.size(); ++i) {
         const bool down = i < forwardCount;
@@ -1270,8 +1308,14 @@ LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
         }
     }
 
-    std::vector<Complex> phase =
-        makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
+    const std::size_t propagationSubsteps = choosePropagationSubsteps(
+        gamma, modeCount, thicknessUm, wavelengthUm);
+    std::vector<Complex> phase = makePropagationPhases(
+        gamma,
+        modeCount,
+        thicknessUm,
+        wavelengthUm,
+        propagationSubsteps);
 
     return {
         std::move(W),
@@ -1281,6 +1325,7 @@ LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
         false,
         usedYMirrorSymmetrySplit,
         {},
+        propagationSubsteps,
     };
 }
 
@@ -1364,7 +1409,7 @@ std::optional<LayerModes> computePeriodicModesReduced(
         er = std::move(split->electric);
         magneticNumerator = std::move(split->magneticNumerator);
     } else {
-        er = eig(reducedOperator);
+        er = mirrorEigensystem(reducedOperator,Kx,Ky,wavelengthUm,computationOptions().symmetry);
         normalizeColumns(er.vectors);
         magneticNumerator = C * er.vectors;
     }
@@ -1426,7 +1471,7 @@ std::optional<LayerModes> computePeriodicModesInPlaneReduced(
         magneticNumerator = std::move(split->magneticNumerator);
     } else {
         const Matrix reducedOperator = Q * C;
-        er = eig(reducedOperator);
+        er = mirrorEigensystem(reducedOperator,Kx,Ky,wavelengthUm,computationOptions().symmetry);
         normalizeColumns(er.vectors);
         magneticNumerator = C * er.vectors;
     }
@@ -1439,7 +1484,75 @@ std::optional<LayerModes> computePeriodicModesInPlaneReduced(
         usedYMirrorSymmetrySplit);
 }
 
+std::optional<Eigensystem> offDiagonalStateEigensystem(
+    const Matrix& state, const DiagonalOperator& Kx, const DiagonalOperator& Ky,
+    Real wavelengthUm) {
+    const auto half = state.rows() / 2;
+    // The electric/magnetic split is exact only when both diagonal blocks
+    // vanish. In particular, retain arbitrarily small longitudinal coupling.
+    for (std::size_t row = 0; row < half; ++row) {
+        for (std::size_t column = 0; column < half; ++column) {
+            if (state(row, column) != Complex{} ||
+                state(half + row, half + column) != Complex{}) return std::nullopt;
+        }
+    }
+    const Matrix Q = state.block(0, half, half, half);
+    const Matrix C = state.block(half, 0, half, half);
+    // [0 Q; C 0] [E; H] = gamma [E; H], hence QC E = gamma^2 E.
+    auto electric = mirrorEigensystem(Q * C, Kx, Ky, wavelengthUm,
+        computationOptions().symmetry);
+    normalizeColumns(electric.vectors);
+    const Matrix magneticNumerator = C * electric.vectors;
+    Matrix magnetic(half, half);
+    std::vector<Complex> roots(half);
+    const Real scale = std::max(Real{1}, maxAbs(state));
+    const Real epsilon = std::numeric_limits<Real>::epsilon();
+    for (std::size_t column = 0; column < half; ++column) {
+        const auto gamma = std::sqrt(electric.values[column]);
+        // Recovering H divides by gamma. Near a cutoff use the original
+        // first-order eigensolver, which does not square that condition.
+        if (!isFinite(gamma) || std::abs(gamma) <= Real{64} * epsilon * scale)
+            return std::nullopt;
+        roots[column] = gamma;
+        for (std::size_t row = 0; row < half; ++row) {
+            magnetic(row, column) = magneticNumerator(row, column) / gamma;
+            if (!isFinite(magnetic(row, column))) return std::nullopt;
+        }
+    }
+    // Check the original first-order equation, not just the squared one.
+    const Matrix electricNumerator = Q * magnetic;
+    for (std::size_t column = 0; column < half; ++column) {
+        Real residual{}, vectorNorm{};
+        for (std::size_t row = 0; row < half; ++row) {
+            residual = std::max(residual, std::abs(electricNumerator(row, column) -
+                roots[column] * electric.vectors(row, column)));
+            residual = std::max(residual, std::abs(magneticNumerator(row, column) -
+                roots[column] * magnetic(row, column)));
+            vectorNorm = std::max({vectorNorm, std::abs(electric.vectors(row, column)),
+                std::abs(magnetic(row, column))});
+        }
+        const Real tolerance = Real{256} * epsilon *
+            (static_cast<Real>(half) * scale + std::abs(roots[column])) * vectorNorm;
+        if (!std::isfinite(residual) || residual > tolerance) return std::nullopt;
+    }
+    Eigensystem result;
+    result.values.resize(2 * half);
+    result.vectors = Matrix(2 * half, 2 * half);
+    for (std::size_t column = 0; column < half; ++column) {
+        result.values[column] = roots[column];
+        result.values[half + column] = -roots[column];
+        for (std::size_t row = 0; row < half; ++row) {
+            result.vectors(row, column) = electric.vectors(row, column);
+            result.vectors(row, half + column) = electric.vectors(row, column);
+            result.vectors(half + row, column) = magnetic(row, column);
+            result.vectors(half + row, half + column) = -magnetic(row, column);
+        }
+    }
+    return result;
+}
+
 LayerModes modesFromStateMatrix(const Matrix& A,
+                                   const DiagonalOperator& Kx, const DiagonalOperator& Ky,
                                    Real thicknessUm,
                                    Real wavelengthUm) {
     const std::size_t total = A.rows();
@@ -1449,14 +1562,22 @@ LayerModes modesFromStateMatrix(const Matrix& A,
     const std::size_t N = total / 4;
     const std::size_t modeCount = 2 * N;
 
-    Eigensystem er = eig(A);
+    auto reduced = offDiagonalStateEigensystem(A, Kx, Ky, wavelengthUm);
+    Eigensystem er = reduced ? std::move(*reduced)
+        : mirrorEigensystem(A,Kx,Ky,wavelengthUm,computationOptions().symmetry);
     normalizeColumns(er.vectors);
     auto order = fluxModeOrder(er.values, er.vectors, modeCount);
     Matrix W = selectColumnsWithFluxNormalization(er.vectors, order);
     std::vector<Complex> gamma = selectValues(er.values, order);
 
-    std::vector<Complex> phase =
-        makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
+    const std::size_t propagationSubsteps = choosePropagationSubsteps(
+        gamma, modeCount, thicknessUm, wavelengthUm);
+    std::vector<Complex> phase = makePropagationPhases(
+        gamma,
+        modeCount,
+        thicknessUm,
+        wavelengthUm,
+        propagationSubsteps);
 
     return {
         std::move(W),
@@ -1466,6 +1587,7 @@ LayerModes modesFromStateMatrix(const Matrix& A,
         false,
         false,
         {},
+        propagationSubsteps,
     };
 }
 
@@ -2134,8 +2256,14 @@ LayerModes tensorBerremanModes(const Tensor3& eps,
         }
     }
 
-    std::vector<Complex> phase =
-        makePropagationPhases(gamma, modeCount, thicknessUm, wavelengthUm);
+    const std::size_t propagationSubsteps = choosePropagationSubsteps(
+        gamma, modeCount, thicknessUm, wavelengthUm);
+    std::vector<Complex> phase = makePropagationPhases(
+        gamma,
+        modeCount,
+        thicknessUm,
+        wavelengthUm,
+        propagationSubsteps);
     return {
         Matrix{},
         std::move(phase),
@@ -2144,6 +2272,7 @@ LayerModes tensorBerremanModes(const Tensor3& eps,
         false,
         false,
         std::move(blocks),
+        propagationSubsteps,
     };
 }
 
@@ -2168,7 +2297,17 @@ LayerModes scalarBerremanModes(Complex epsR,
         const Complex ay = ky[i];
         const Real rho = std::sqrt(std::norm(ax) + std::norm(ay));
         Complex Ex{}, Ey{}, Hx{}, Hy{};
-        if (te) {
+        // TE/TM transverse vectors coalesce on the complex null cone
+        // ax^2+ay^2=0 even when (ax,ay) is nonzero. Cartesian electric
+        // polarizations remain independent there and satisfy Maxwell exactly.
+        const bool nullTransverse = rho > 0 &&
+            std::abs(ax * ax + ay * ay) <= Real{1e-8} * rho * rho;
+        if (nullTransverse) {
+            if (te) { Ey = 1; } else { Ex = 1; }
+            const Complex Ez = -(ax * Ex + ay * Ey) / gz;
+            Hx = (ay * Ez - gz * Ey) / muR;
+            Hy = (gz * Ex - ax * Ez) / muR;
+        } else if (te) {
             if (rho < 1e-14) {
                 Ey = {1.0, 0.0};
             } else {
@@ -2200,8 +2339,13 @@ LayerModes scalarBerremanModes(Complex epsR,
     };
 
     for (std::size_t i = 0; i < N; ++i) {
-        const Complex gz = isotropicLongitudinalWaveNumber(
-            epsR, muR, kx[i], ky[i]);
+        const bool complexBloch = kx[i].imag() != 0 || ky[i].imag() != 0;
+        // V10 retsqrt(...,-1): Maystre cut, arg(q) in (-pi/4,3*pi/4].
+        // Complex transverse continuation must not swap a propagating port
+        // merely because its longitudinal imaginary part crosses zero.
+        const Complex gz = complexBloch
+            ? modalContinuationSqrt(epsR * muR - kx[i] * kx[i] - ky[i] * ky[i])
+            : isotropicLongitudinalWaveNumber(epsR, muR, kx[i], ky[i]);
         std::array<Complex, 16> local{};
         fillState(local, 0, i, gz, true);
         fillState(local, 1, i, gz, false);
@@ -2209,6 +2353,7 @@ LayerModes scalarBerremanModes(Complex epsR,
         fillState(local, 3, i, -gz, false);
 
         const auto plusIsForward = [&](std::size_t plusColumn) {
+            if (complexBloch) { return true; }
             const Real eigenTolerance = Real{64} *
                 std::numeric_limits<Real>::epsilon() *
                 std::max(Real{1}, std::abs(gz));
@@ -2255,8 +2400,14 @@ LayerModes scalarBerremanModes(Complex epsR,
     }
     prepareUniformBlockInverses(blocks);
 
-    std::vector<Complex> phase =
-        makePropagationPhases(gamma, 2 * N, thicknessUm, wavelengthUm);
+    const std::size_t propagationSubsteps = choosePropagationSubsteps(
+        gamma, 2 * N, thicknessUm, wavelengthUm);
+    std::vector<Complex> phase = makePropagationPhases(
+        gamma,
+        2 * N,
+        thicknessUm,
+        wavelengthUm,
+        propagationSubsteps);
     return {
         Matrix{},
         std::move(phase),
@@ -2265,6 +2416,7 @@ LayerModes scalarBerremanModes(Complex epsR,
         true,
         false,
         std::move(blocks),
+        propagationSubsteps,
     };
 }
 
@@ -2357,6 +2509,7 @@ std::optional<LayerModes> tryMakeTransverseSymmetryPeriodicModes(
         false,
         source.usedYMirrorSymmetrySplit,
         {},
+        source.propagationSubsteps,
     };
 }
 
@@ -2530,18 +2683,40 @@ LayerModes layerModesWithThickness(const LayerModes& modalBasisSource,
         throw std::invalid_argument("layer thickness must be finite and non-negative");
     }
     requirePositive(wavelengthUm, "wavelength");
-    if (modalBasisSource.gamma.empty() || modalBasisSource.gamma.size() % 2 != 0) {
+    if (modalBasisSource.conductor) {
+        const auto& data = *modalBasisSource.conductor;
+        auto layer = data.layer;
+        layer.thicknessUm = thicknessUm;
+        return computeConductorModes(layer, data.basis, data.kx, data.ky, wavelengthUm);
+    }
+    LayerModes out = modalBasisSource;
+    updateLayerPropagation(out, thicknessUm, wavelengthUm);
+    return out;
+}
+
+void updateLayerPropagation(LayerModes& modes, Real thicknessUm, Real wavelengthUm) {
+    if (thicknessUm < Real{0} || !std::isfinite(thicknessUm)) {
+        throw std::invalid_argument("layer thickness must be finite and non-negative");
+    }
+    requirePositive(wavelengthUm, "wavelength");
+    if (modes.conductor || modes.scattering) {
+        throw std::invalid_argument("aperture scattering cannot be updated by modal propagation");
+    }
+    if (modes.gamma.empty() || modes.gamma.size() % 2 != 0) {
         throw std::invalid_argument(
             "modal basis gamma storage must contain equal forward and backward blocks");
     }
-
-    LayerModes out = modalBasisSource;
-    out.phase = makePropagationPhases(
-        out.gamma,
-        out.gamma.size() / 2,
+    modes.propagationSubsteps = choosePropagationSubsteps(
+        modes.gamma,
+        modes.gamma.size() / 2,
         thicknessUm,
         wavelengthUm);
-    return out;
+    modes.phase = makePropagationPhases(
+        modes.gamma,
+        modes.gamma.size() / 2,
+        thicknessUm,
+        wavelengthUm,
+        modes.propagationSubsteps);
 }
 
 bool hasCompactUniformModes(const LayerModes& modes) noexcept {
@@ -2692,6 +2867,8 @@ LayerModes computePeriodicModes(
     Real thicknessUm,
     Real wavelengthUm,
     bool allowYMirrorSymmetrySplit) {
+    const auto& symmetry=computationOptions().symmetry;
+    allowYMirrorSymmetrySplit=allowYMirrorSymmetrySplit && symmetry.automatic && !symmetry.xUm && !symmetry.yUm;
     const std::size_t N = Kx.rows();
     validateTensorBlockSize(tensors, N);
     const TensorFourierMatrices& effective = tensors;
@@ -2853,7 +3030,7 @@ static LayerModes computeAnisotropicTensorPeriodicModesImpl(
                             A10, A11, A12, A13,
                             A20, A21, A22, A23,
                             A30, A31, A32, A33);
-    return modesFromStateMatrix(A, thicknessUm, wavelengthUm);
+    return modesFromStateMatrix(A, Kx, Ky, thicknessUm, wavelengthUm);
 }
 
 Matrix berremanStateMatrix(const Tensor3& eps,

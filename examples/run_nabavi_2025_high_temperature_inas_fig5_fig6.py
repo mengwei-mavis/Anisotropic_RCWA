@@ -260,12 +260,12 @@ def print_summary(fig6_spectra: dict[str, dict[float, dict[str, np.ndarray]]]) -
 
 
 def main() -> tuple[dict[str, dict[float, dict[str, np.ndarray]]], dict[str, dict[str, np.ndarray]]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"InAs slab={sample_thickness_um:g} um, TM, theta=+/-{theta_deg:g} deg, "
         f"B={magnetic_field_t:g} T, temperatures={temperatures_k}"
     )
-    with asyrcwa.timed_step("solve Nabavi Figs. 5 and 6"):
+    with asyrcwa.timer("solve Nabavi Figs. 5 and 6"):
         fig6_spectra, fig5_spectra = solve_all()
     print_summary(fig6_spectra)
     plot_combined(fig5_spectra, fig6_spectra)

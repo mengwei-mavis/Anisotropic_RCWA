@@ -1,42 +1,59 @@
-#include "rcwa/solver.hpp"
+#include "rcwa/results.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
 
+#include "rcwa/geometry.hpp"
+
 namespace rcwa {
 
 namespace {
 
-Real clampThermalDeficit(Real value) {
-    if (value < Real{0.0} && value > Real{-1e-10}) {
-        return Real{0.0};
-    }
-    if (value > Real{1.0} && value < Real{1.0 + 1e-10}) {
-        return Real{1.0};
-    }
-    return value;
+template <typename Result>
+void setResultMetadata(Result& result,
+                       int centerIdx,
+                       int totalHarmonics,
+                       Real wavelengthUm,
+                       Real thetaDeg,
+                       Real phiDeg) {
+    result.centerIdx = centerIdx;
+    result.wavelengthUm = wavelengthUm;
+    result.thetaDeg = thetaDeg;
+    result.phiDeg = phiDeg;
+    result.N = totalHarmonics;
+}
+
+template <typename Result, typename Geometry>
+void setResultMetadata(Result& result,
+                       const Geometry& geometry,
+                       Real wavelengthUm,
+                       Real thetaDeg,
+                       Real phiDeg) {
+    setResultMetadata(
+        result,
+        geometry.centerIdx,
+        geometry.totalHarmonics,
+        wavelengthUm,
+        thetaDeg,
+        phiDeg);
 }
 
 } // namespace
 
-SParameterResult makeSParameterResult(const SolverState& state,
-                                      PreparedStack stack,
+SParameterResult makeSParameterResult(SMatrix scattering,
+                                      const StackGeometry& geometry,
+                                      Real wavelengthUm,
                                       Real thetaDeg,
                                       Real phiDeg) {
-    SMatrix smatrix = computeStackSmatrix(stack.media, state.stackingAlgorithm);
     SParameterResult result;
-    result.S11 = std::move(smatrix.S11);
-    result.S12 = std::move(smatrix.S12);
-    result.S21 = std::move(smatrix.S21);
-    result.S22 = std::move(smatrix.S22);
-    result.orders = stack.basis.orders;
-    result.centerIdx = stack.centerIdx;
-    result.wavelengthUm = state.wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = stack.totalHarmonics;
+    result.S11 = std::move(scattering.S11);
+    result.S12 = std::move(scattering.S12);
+    result.S21 = std::move(scattering.S21);
+    result.S22 = std::move(scattering.S22);
+    result.orders = geometry.basis.orders;
+    setResultMetadata(result, geometry, wavelengthUm, thetaDeg, phiDeg);
     return result;
 }
 
@@ -57,10 +74,8 @@ SpectrumResult makeSpectrumResultImpl(int centerIdx,
     result.rTotal = d.rTotal;
     result.tTotal = d.tTotal;
     result.conservation = d.conservation;
-    result.wavelengthUm = wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = totalHarmonics;
+    setResultMetadata(
+        result, centerIdx, totalHarmonics, wavelengthUm, thetaDeg, phiDeg);
     return result;
 }
 
@@ -156,83 +171,33 @@ ZeroOrderAmplitudeResult makeZeroOrderAmplitudeResult(
     ZeroOrderAmplitudeResult result;
     result.R = std::move(amplitudes.R);
     result.T = std::move(amplitudes.T);
-    result.centerIdx = stack.centerIdx;
-    result.wavelengthUm = wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = stack.totalHarmonics;
+    setResultMetadata(result, stack, wavelengthUm, thetaDeg, phiDeg);
     return result;
 }
 
 DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
-    const TopDirectionalThermalChannels& channel,
+    const std::array<ThermalChannelPower, 4>& powers,
     const PreparedStack& stack,
     Real wavelengthUm,
     Real thetaDeg,
     Real phiDeg) {
-    const std::size_t N = static_cast<std::size_t>(stack.totalHarmonics);
-    const std::size_t te0 = static_cast<std::size_t>(stack.centerIdx);
-    const std::size_t tm0 = N + te0;
-    if (tm0 >= channel.absorptivity.size() ||
-        channel.absorptivity.size() != channel.emissivity.size() ||
-        channel.emissivity.size() != channel.incidentScattering.size() ||
-        channel.emissivity.size() != channel.outgoingScattering.size() ||
-        channel.teTmAbsorptivityCoherence.size() != N ||
-        channel.teTmEmissivityCoherence.size() != N) {
-        throw std::logic_error(
-            "directional thermal-channel result does not match the retained harmonic basis");
-    }
-
-    // For a Jones vector (E_TE + s*i E_TM)/sqrt(2), the absorption power is
-    // 1/2*(A_TE+A_TM) + s*Im(C_TE,TM).  LCP uses s=-1 for the exp(-iwt)
-    // convention; RCP uses s=+1.  The same quadratic form applies to the
-    // emissivity row deficiency I-S*S^H.
-    const auto circularProjection = [](Real te,
-                                       Real tm,
-                                       Complex teTm,
-                                       bool lcp) {
-        const Real helicityTerm = std::imag(teTm);
-        return clampThermalDeficit(
-            Real{0.5} * (te + tm) + (lcp ? -helicityTerm : helicityTerm));
-    };
-    const Real lcpAbsorptivity = circularProjection(
-        channel.absorptivity[te0],
-        channel.absorptivity[tm0],
-        channel.teTmAbsorptivityCoherence[te0],
-        true);
-    const Real rcpAbsorptivity = circularProjection(
-        channel.absorptivity[te0],
-        channel.absorptivity[tm0],
-        channel.teTmAbsorptivityCoherence[te0],
-        false);
-    const Real lcpEmissivity = circularProjection(
-        channel.emissivity[te0],
-        channel.emissivity[tm0],
-        channel.teTmEmissivityCoherence[te0],
-        true);
-    const Real rcpEmissivity = circularProjection(
-        channel.emissivity[te0],
-        channel.emissivity[tm0],
-        channel.teTmEmissivityCoherence[te0],
-        false);
-
     return {
-        channel.absorptivity[te0],
-        channel.absorptivity[tm0],
-        channel.emissivity[te0],
-        channel.emissivity[tm0],
-        channel.incidentScattering[te0],
-        channel.incidentScattering[tm0],
-        channel.outgoingScattering[te0],
-        channel.outgoingScattering[tm0],
-        lcpAbsorptivity,
-        rcpAbsorptivity,
-        lcpEmissivity,
-        rcpEmissivity,
-        Real{1.0} - lcpAbsorptivity,
-        Real{1.0} - rcpAbsorptivity,
-        Real{1.0} - lcpEmissivity,
-        Real{1.0} - rcpEmissivity,
+        powers[0].absorption,
+        powers[1].absorption,
+        powers[0].emissivity,
+        powers[1].emissivity,
+        powers[0].incident,
+        powers[1].incident,
+        powers[0].outgoing,
+        powers[1].outgoing,
+        powers[2].absorption,
+        powers[3].absorption,
+        powers[2].emissivity,
+        powers[3].emissivity,
+        powers[2].incident,
+        powers[3].incident,
+        powers[2].outgoing,
+        powers[3].outgoing,
         stack.centerIdx,
         wavelengthUm,
         thetaDeg,

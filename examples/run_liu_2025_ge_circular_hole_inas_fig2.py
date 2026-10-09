@@ -10,7 +10,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Liu, Wang, and Xiao, Fig. 1 and Table 1. The table repeats h2; its 6.27 um
@@ -111,7 +111,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr_axes(axes, spectrum, polarizations, markers=paper_markers)
+    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(f"Ge square/circular-hole array / InAs / Al, orders={orders}")
@@ -122,8 +122,8 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Liu et al. Fig. 2 TE/TM spectrum"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Liu et al. Fig. 2 TE/TM spectrum"):
         spectrum = solve_fr(
             rcwa=asyrcwa,
             build_simulation=build_simulation,
@@ -141,7 +141,7 @@ def main() -> np.ndarray:
                 f"{pol}: eta({paper_peak_um[pol]:.3f} um)={row['eta']:.4f}; "
                 f"paper {paper_peak_eta[pol]:.4f}"
             )
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

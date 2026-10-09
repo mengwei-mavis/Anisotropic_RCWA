@@ -300,16 +300,16 @@ def plot_spectrum(spectrum: dict[str, np.ndarray | float]) -> None:
 
 
 def main() -> dict[str, np.ndarray | float]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"P={period_um / 1000:g} mm, FR-4={fr4_height_um / 1000:g} mm, "
         f"Cu top/back={top_copper_height_um:g}/{backplane_height_um:g} um, "
         f"orders={orders}"
     )
-    with asyrcwa.timed_step("solve Wang et al. Fig. 2 Jones spectrum"):
+    with asyrcwa.timer("solve Wang et al. Fig. 2 Jones spectrum"):
         spectrum = solve_spectrum()
         print_paper_comparison(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

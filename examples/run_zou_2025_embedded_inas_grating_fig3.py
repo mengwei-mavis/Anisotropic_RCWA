@@ -20,8 +20,8 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import (
-    plot_fr_axes,
+from asyrcwa import (
+    plot_fr,
     solve_fr,
     summarize_fr,
 )
@@ -219,7 +219,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         constrained_layout=True,
     )
     axes = np.asarray([axis])
-    plot_fr_axes(
+    plot_fr(
         axes,
         spectrum,
         polarizations,
@@ -236,13 +236,13 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"Orders={orders}, workers={workers}, "
         f"theta=+/-{theta_deg:g} deg, B_solver="
         f"{inas_parameters['b']:g} T."
     )
-    with asyrcwa.timed_step("solve forward/reverse spectrum"):
+    with asyrcwa.timer("solve forward/reverse spectrum"):
         spectrum = solve_fr(
             rcwa=asyrcwa,
             build_simulation=build_simulation,
@@ -254,7 +254,7 @@ def main() -> np.ndarray:
         )
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

@@ -10,7 +10,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Huang et al., Fig. 1, Fig. 2, and Section 3.1.
@@ -24,11 +24,11 @@ si_refractive_index = 3.48
 ge_refractive_index = 4.00
 
 wsm_parameters = {
-    "B_T": 2.0e9,
+    "b_m_inv": 2.0e9,
     # The paper uses +z out of the stack; this backend stacks layers along +z.
     # Keeping +x fixed in the right-handed coordinate transform maps +y to -y.
     "dir": (0.0, -1.0, 0.0),
-    "vf": 0.83e5,
+    "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": 300.0,
@@ -189,7 +189,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr_axes(axes, spectrum, polarizations, markers=paper_markers)
+    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
@@ -203,8 +203,8 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Huang et al. Fig. 2(c,d) spectrum"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Huang et al. Fig. 2(c,d) spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         for polarization in polarizations:
@@ -216,7 +216,7 @@ def main() -> np.ndarray:
                     f"{row['eta']:.4f}; paper {paper_eta:.4f}"
                 )
     export_tm_spectrum(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

@@ -169,7 +169,7 @@ def plot_spectra(spectra: dict[str, dict[float, dict[str, np.ndarray]]]) -> None
 
 
 def main() -> dict[str, dict[float, dict[str, np.ndarray]]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     spectra = {
         label: {
             field_t: solve_case(label == "with_defect", field_t)

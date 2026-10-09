@@ -257,7 +257,7 @@ def plot_fig2_spectrum(spectrum: dict[str, np.ndarray | float]) -> None:
 
 
 def main() -> dict[str, np.ndarray | float]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     spectrum = solve_fig2_spectrum()
     print_summary(spectrum)
     plot_fig2_spectrum(spectrum)

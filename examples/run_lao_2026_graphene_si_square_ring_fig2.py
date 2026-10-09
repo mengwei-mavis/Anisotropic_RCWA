@@ -10,7 +10,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 period_um = 5.04
@@ -139,7 +139,7 @@ def plot_spectra(spectra: list[np.ndarray]) -> None:
         constrained_layout=True,
     )
     for ax, spectrum, case in zip(axes, spectra, cases):
-        plot_fr_axes(
+        plot_fr(
             np.asarray([ax]),
             spectrum,
             polarizations,
@@ -155,9 +155,9 @@ def plot_spectra(spectra: list[np.ndarray]) -> None:
 
 
 def main() -> list[np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     spectra = []
-    with asyrcwa.timed_step("solve both Fig. 2 cases"):
+    with asyrcwa.timer("solve both Fig. 2 cases"):
         for case in cases:
             spectrum = solve_case(case)
             spectra.append(spectrum)
@@ -166,7 +166,7 @@ def main() -> list[np.ndarray]:
             for wavelength, paper_eta in zip(case["paper_peaks_um"], case["paper_eta"]):
                 row = spectrum[int(np.argmin(abs(spectrum["lambda_um"] - wavelength)))]
                 print(f"  eta({wavelength:.3f} um)={row['eta']:.4f}; paper {paper_eta:.2f}")
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectra(spectra)
     return spectra
 

@@ -16,7 +16,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Wu and Qing, Section 3 and Fig. 1. All dimensions are in micrometres.
@@ -188,7 +188,7 @@ def export_spectrum(spectrum: np.ndarray) -> None:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr_axes(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         "Wu and Qing (2023), Fig. 2 | "
@@ -202,17 +202,17 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"period={period_um:g} um, width={grating_width_um:g} um, "
         f"fill factor={grating_fill_factor:.6f}, TM theta=+/-{theta_deg:g} deg"
     )
-    with asyrcwa.timed_step("solve Wu and Qing Fig. 2 spectrum"):
+    with asyrcwa.timer("solve Wu and Qing Fig. 2 spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
     export_spectrum(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

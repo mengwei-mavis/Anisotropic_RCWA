@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr, summarize_fr
+from asyrcwa import solve_fr, summarize_fr
 
 
 # Fang et al., Fig. 1, Eq. (1), and Section 3.
@@ -288,14 +288,14 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"period={period_um:g} um, inner/outer widths="
         f"{ring_inner_width_um:g}/{ring_outer_width_um:g} um, "
         f"n(Si)={silicon_refractive_index:g}, "
         f"saturation magnetization={saturation_magnetization_oe:g} Oe"
     )
-    with asyrcwa.timed_step("solve Fang et al. Fig. 2(c,d) TE spectrum"):
+    with asyrcwa.timer("solve Fang et al. Fig. 2(c,d) TE spectrum"):
         spectrum = solve_fr(
             rcwa=asyrcwa,
             build_simulation=build_simulation,
@@ -307,7 +307,7 @@ def main() -> np.ndarray:
         )
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_peak_comparison(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

@@ -201,7 +201,7 @@ def print_comparison(conditions: dict[str, np.ndarray], field: np.ndarray) -> No
     phase_pc = conditions["phase_pc"][index]
     phase_hbn = conditions["phase_hbn"][index]
     phase_total = conditions["phase_total"][index]
-    epsilon = asyrcwa.MaterialModelTensors(
+    epsilon = asyrcwa.tensors(
         "PhononPolariton",
         resonance_wavelength_um,
         hbn_parameters,
@@ -339,14 +339,14 @@ def plot_figure(conditions: dict[str, np.ndarray], field: np.ndarray) -> None:
 
 
 def main() -> tuple[dict[str, np.ndarray], np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"(TiO2/SiO2)^{pc_pair_count}, dA={tio2_thickness_um:g} um, "
         f"dB={sio2_thickness_um:g} um, spacer={spacer_thickness_um:g} um"
     )
-    with asyrcwa.timed_step("solve reflection amplitude and phase"):
+    with asyrcwa.timer("solve reflection amplitude and phase"):
         conditions = solve_reflection_conditions()
-    with asyrcwa.timed_step("solve 7 um electric-field profile"):
+    with asyrcwa.timer("solve 7 um electric-field profile"):
         field = solve_field_profile()
     print_comparison(conditions, field)
     plot_figure(conditions, field)

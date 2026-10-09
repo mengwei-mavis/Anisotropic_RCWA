@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Wu and Qing, Fig. 1, Fig. 2, Eqs. (1)-(4), and Section 3.
@@ -28,12 +28,12 @@ silicon_epsilon = 11.9
 substrate_refractive_index = 1.45
 
 wsm_parameters = {
-    "B_T": 2.0e9,
+    "b_m_inv": 2.0e9,
     # Fig. 1 uses paper y as the stack normal and paper z along the grooves.
     # Paper z therefore maps to solver y; -y selects its high-e(+56 deg) branch
     # under the backend's exp(-i*omega*t) convention.
     "dir": (0.0, -1.0, 0.0),
-    "vf": 0.83e5,
+    "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": 300.0,
@@ -127,7 +127,7 @@ def solve_spectrum() -> np.ndarray:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr_axes(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         rf"TE polarization, $\theta={theta_deg:g}^\circ$, "
@@ -141,8 +141,8 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Wu and Qing 107254 Fig. 2 TE spectrum"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Wu and Qing 107254 Fig. 2 TE spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         peak = spectrum[int(np.argmax(spectrum["eta"]))]
@@ -154,7 +154,7 @@ def main() -> np.ndarray:
             f"A<{paper_absorptivity_upper_bound:.3f}, "
             f"e>{paper_emissivity_lower_bound:.3f}, eta~{paper_eta:.2f}"
         )
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

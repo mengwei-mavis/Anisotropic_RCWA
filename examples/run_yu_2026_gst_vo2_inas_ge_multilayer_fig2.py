@@ -23,7 +23,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr
+from asyrcwa import solve_fr
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +329,7 @@ def plot_spectra(spectra: dict[str, dict[str, np.ndarray]]) -> None:
 
 
 def main() -> dict[str, dict[str, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         "Top-to-bottom: GST/[InAs(h2)/Ge(h3)]^N1/"
         "Ge(h4)/VO2(h5)/Ge(h6)/[Ge(h7)/InAs(h8)]^N2/Al"
@@ -340,7 +340,7 @@ def main() -> dict[str, dict[str, np.ndarray]]:
     }
     for state in state_materials:
         for polarization in polarizations:
-            with asyrcwa.timed_step(f"solve {state}, {polarization}"):
+            with asyrcwa.timer(f"solve {state}, {polarization}"):
                 spectra[state][polarization] = solve_state(state, polarization)
     print_summary(spectra)
     export_csv(spectra)

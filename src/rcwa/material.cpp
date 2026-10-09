@@ -1,5 +1,5 @@
 #include "rcwa/material.hpp"
-#include "rcwa/wavevector.hpp"
+#include "rcwa/physics.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -114,6 +114,26 @@ void validateMaterialTensors(const std::pair<Tensor3, Tensor3>& tensors,
                              const std::string& materialName) {
     validateMaterialTensor(tensors.first, materialName, "epsilon");
     validateMaterialTensor(tensors.second, materialName, "mu");
+}
+
+std::pair<Tensor3, Tensor3> transformCoordinateTensors(
+    const std::pair<Tensor3, Tensor3>& tensors,
+    Complex determinant,
+    const std::array<Complex, 3>& stretches) {
+    Tensor3 transformedEpsilon;
+    Tensor3 transformedMu;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            // det(S) S^{-1} A S^{-1}; this is the diagonal-Jacobian
+            // transformation used by ret2ep.m and remains valid for the
+            // off-diagonal entries of an anisotropic tensor.
+            const Complex factor =
+                determinant / (stretches[row] * stretches[column]);
+            transformedEpsilon(row, column) = factor * tensors.first(row, column);
+            transformedMu(row, column) = factor * tensors.second(row, column);
+        }
+    }
+    return {std::move(transformedEpsilon), std::move(transformedMu)};
 }
 
 } // namespace
@@ -320,6 +340,48 @@ Material Material::anisotropicDispersive(std::string name, TensorDispersionFn fn
             "material '" + name + "' tensor dispersion callback must not be empty");
     }
     return Material(std::move(name), std::move(fn));
+}
+
+Material coordinateStretchMaterial(const Material& base,
+                                   Complex stretchX,
+                                   Complex stretchY,
+                                   Complex stretchZ,
+                                   std::string name) {
+    requireFinite(stretchX, "coordinate stretch x");
+    requireFinite(stretchY, "coordinate stretch y");
+    requireFinite(stretchZ, "coordinate stretch z");
+    if (std::abs(stretchX) == Real{0} || std::abs(stretchY) == Real{0} ||
+        std::abs(stretchZ) == Real{0}) {
+        throw std::invalid_argument(
+            "coordinate stretch factors must be nonzero");
+    }
+    if (name.empty()) {
+        name = base.name() + " coordinate stretch";
+    }
+    const Complex determinant = stretchX * stretchY * stretchZ;
+    const std::array<Complex, 3> stretches{
+        stretchX, stretchY, stretchZ};
+    if (!base.isDispersive()) {
+        const auto transformed = transformCoordinateTensors(
+            base.tensors(Real{1}), determinant, stretches);
+        return Material::anisotropic(
+            std::move(name), transformed.first, transformed.second);
+    }
+    return Material::anisotropicDispersive(
+        std::move(name),
+        [base, determinant, stretches](Real wavelengthUm) {
+            return transformCoordinateTensors(
+                base.tensors(wavelengthUm), determinant, stretches);
+        });
+}
+
+Material pmlMaterial(const Material& base,
+                     Complex stretchX,
+                     Complex stretchY,
+                     Complex stretchZ,
+                     std::string name) {
+    return coordinateStretchMaterial(
+        base, stretchX, stretchY, stretchZ, std::move(name));
 }
 
 Complex Material::epsilon(Real wavelengthUm) const {
@@ -1525,4 +1587,41 @@ rcwa::Material builtinMaterialModel(
         "LorentzDrude parameters can only be used with CdTe or InSb materials");
 }
 
+Tensor3 bismuthIronGarnetEpsilon(Real wavelength, const BismuthIronGarnetParameters &p) {
+    requirePositive(wavelength, "wavelength");
+    for (auto v : {p.refractiveIndexA, p.refractiveIndexBNm, p.extinctionANm, p.extinctionB,
+                   p.gyrationPrefactor, p.gyrationDecayPerNm, p.gyrationFloor, p.magnetizationSign})
+        requireFinite(v, "BIG parameter");
+    const Real nm = 1000 * wavelength, ratio = p.refractiveIndexBNm / nm;
+    const Real n = p.refractiveIndexA + ratio * ratio,
+               k = nm / (4 * pi) * std::exp(std::pow(p.extinctionANm / nm, 2) - p.extinctionB);
+    auto t = Tensor3::isotropic(Complex{n, k} * Complex{n, k});
+    const Real g = p.magnetizationSign *
+                   std::max(p.gyrationPrefactor * std::exp(-p.gyrationDecayPerNm * nm), p.gyrationFloor);
+    t(0, 1) = -iu * g;
+    t(1, 0) = iu * g;
+    for (auto v : t.v)
+        requireFinite(v, "BIG tensor");
+    return t;
+}
+std::vector<Real> materialTensorComponentRatio(const Material &material,
+                                               const std::vector<Real> &wavelengths,
+                                               std::array<int, 2> numerator,
+                                               std::array<int, 2> denominator) {
+    for (auto i : {numerator[0], numerator[1], denominator[0], denominator[1]})
+        if (i < 0 || i > 2)
+            throw std::invalid_argument("tensor index must lie in [0,2]");
+    std::vector<Real> out;
+    out.reserve(wavelengths.size());
+    for (auto wavelength : wavelengths) {
+        requirePositive(wavelength, "wavelength");
+        const auto epsilon = material.epsilonTensor(wavelength);
+        const Real a = std::abs(epsilon(numerator[0], numerator[1])),
+                   b = std::abs(epsilon(denominator[0], denominator[1]));
+        out.push_back(b == 0 ? (a == 0 ? std::numeric_limits<Real>::quiet_NaN()
+                                       : std::numeric_limits<Real>::infinity())
+                             : a / b);
+    }
+    return out;
+}
 } // namespace rcwa

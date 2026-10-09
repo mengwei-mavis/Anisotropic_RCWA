@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -11,6 +12,10 @@
 #include "rcwa/types.hpp"
 
 namespace rcwa {
+
+struct HarmonicRanges {
+    int minX{}, maxX{}, minY{}, maxY{};
+};
 
 struct HarmonicBasis {
     std::vector<HarmonicIndex> orders;
@@ -22,6 +27,9 @@ struct HarmonicBasis {
     [[nodiscard]] bool is1dX() const noexcept;
     [[nodiscard]] int centerIndex() const;
 };
+
+[[nodiscard]] HarmonicRanges harmonicRanges(const HarmonicBasis& basis);
+[[nodiscard]] HarmonicBasis makeHarmonicBasisRanges(HarmonicRanges ranges);
 
 // Optional convergence enhancements compatible with the formulations exposed
 // by the original S4 API.  The default keeps the existing analytic/Li route.
@@ -58,6 +66,10 @@ struct FourierConvergenceOptions {
     int lanczosPower{1};
     Real lanczosWidth{1.0};
     int resolution{8};
+    // Legacy exact-disk option for contained disjoint circles. Native ellipses,
+    // rings and polygons prefer exact direct coefficients via preferAnalytic;
+    // their default ordered-Li blocks still require geometric convergence.
+    bool analyticCircularGeometry{false};
 };
 
 [[nodiscard]] FourierFormulation effectiveFourierFormulation(
@@ -140,7 +152,16 @@ Matrix convMatrix2d(
     const HarmonicBasis& basis
 );
 
+// The exact piecewise geometry used by ordered Li factorization. Coordinates
+// span [-.5,.5]; material cells are y-major. Shared by modal and field routes.
+struct PiecewiseMaterialGrid {
+    std::vector<Real> x, y;
+    std::vector<Tensor3> epsilon, mu;
+    bool midpointQuadrature{false}; // raw sampled Fourier/Li discretization
+};
+
 struct TensorFourierMatrices {
+    std::shared_ptr<const PiecewiseMaterialGrid> fieldGrid;
     std::array<std::array<Matrix, 3>, 3> eps{};
     std::array<std::array<Matrix, 3>, 3> mu{};
 
@@ -169,6 +190,9 @@ struct TensorFourierMatrices {
         bool sequentialLiFactorization2d{false};
         TensorFactorizationApplicability tensorFactorizationApplicability{
             TensorFactorizationApplicability::Unknown};
+        // Direct epsilon/mu coefficients use exact shape integrals. This does
+        // not imply that the separate Li blocks are independent of sampling.
+        bool analyticDirectConvolution{false};
         bool factorizationUsesSampledGeometry{false};
         bool requiresJointConvergence{false};
         FourierFormulation formulation{FourierFormulation::Default};
@@ -268,8 +292,8 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
 
 [[nodiscard]] std::pair<DiagonalOperator, DiagonalOperator>
 makeTransverseWavevectorOperators(
-    Real kx0Normalized,
-    Real ky0Normalized,
+    Complex kx0Normalized,
+    Complex ky0Normalized,
     Real gxNormalized,
     Real gyNormalized,
     const HarmonicBasis& basis);
@@ -309,5 +333,12 @@ inline bool matrixIsScalarIdentity(const Matrix& matrix,
 }
 
 } // namespace detail
+
+// Exact Fourier convolution of a piecewise-constant one-dimensional profile.
+// The returned basis is ordered from -order through +order.  This is shared by
+// all scalar mapped-layer paths so callers do not duplicate the O(N^2 M)
+// coefficient assembly in a scripting language.
+[[nodiscard]] Matrix piecewiseConvolution(const std::vector<Real> &boundaries,
+                                          const std::vector<Complex> &values, int order, Real period);
 
 } // namespace rcwa

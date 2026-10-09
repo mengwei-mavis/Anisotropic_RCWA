@@ -190,7 +190,7 @@ def print_summary(spectrum: dict[str, np.ndarray]) -> None:
     nonreciprocity = spectrum["nonreciprocity"]
     peak_windows_um = ((5.10, 5.22), (5.32, 5.48))
 
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"orders={orders}, retained harmonics=81, points={len(wavelength)}, "
         f"TM theta=+/-{theta_deg:g} deg, B_solver=+3 T"

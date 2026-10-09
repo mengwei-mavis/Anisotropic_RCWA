@@ -46,6 +46,12 @@ enum class PatternRegionShape {
     Circle,
     Rectangle,
     Polygon,
+    Ellipse,
+    Ring,
+    RoundedRectangle,
+    Capsule,
+    Cross,
+    Trapezoid,
 };
 
 struct PatternRegion {
@@ -54,9 +60,18 @@ struct PatternRegion {
     Vec2 center{};
     Real angleDeg{};
     Real radiusUm{};
+    Real radiusXUm{};
+    Real radiusYUm{};
+    Real innerRadiusUm{};
+    Real cornerRadiusUm{};
+    Real lengthUm{};
+    Vec2 crossArmHalfwidthsUm{};
     Real halfwidthXUm{};
     Real halfwidthYUm{};
     int reticoloRectangleCount{10};
+    int boundaryVertices{64};
+    int verticesPerCorner{8};
+    int verticesPerCap{16};
     std::vector<Vec2> vertices;
 
     [[nodiscard]] static PatternRegion circle(Material material,
@@ -67,6 +82,38 @@ struct PatternRegion {
                                                  Vec2 center,
                                                  Real angleDeg,
                                                  Vec2 halfwidthsUm);
+    [[nodiscard]] static PatternRegion ellipse(Material material,
+                                               Vec2 center,
+                                               Real angleDeg,
+                                               Vec2 radiiUm,
+                                               int boundaryVertices = 64);
+    [[nodiscard]] static PatternRegion ring(Material material,
+                                             Vec2 center,
+                                             Real outerRadiusUm,
+                                             Real innerRadiusUm,
+                                             int boundaryVertices = 64);
+    [[nodiscard]] static PatternRegion roundedRectangle(
+        Material material,
+        Vec2 center,
+        Real angleDeg,
+        Vec2 halfwidthsUm,
+        Real cornerRadiusUm,
+        int verticesPerCorner = 8);
+    [[nodiscard]] static PatternRegion capsule(Material material,
+                                               Vec2 center,
+                                               Real angleDeg,
+                                               Real lengthUm,
+                                               Real radiusUm,
+                                               int verticesPerCap = 16);
+    [[nodiscard]] static PatternRegion cross(Material material,
+                                             Vec2 center,
+                                             Real angleDeg,
+                                             Vec2 halfwidthsUm,
+                                             Vec2 armHalfwidthsUm);
+    [[nodiscard]] static PatternRegion trapezoid(Material material,
+                                                 Vec2 center,
+                                                 Real angleDeg,
+                                                 std::vector<Vec2> vertices);
     [[nodiscard]] static PatternRegion polygon(Material material,
                                                Vec2 center,
                                                Real angleDeg,
@@ -86,13 +133,18 @@ struct PatternedLayer2D {
     // area-normalized nested rectangles, and arbitrary shapes use this grid.
     int sampleCountX{};
     int sampleCountY{};
-    bool preferAnalytic{true}; // Prefer exact RETICOLO rectangle partitions.
+    // Prefer exact cell partitions or analytic direct shape coefficients.
+    // Curved/oblique ordered-Li blocks still use a convergent sampled geometry.
+    bool preferAnalytic{true};
     FourierConvergenceOptions fourierOptions{};
     std::shared_ptr<const PatternedLayer2DGeometryCache> geometryCache;
 };
 
 using PrecomputedPeriodicLayer2DPtr = std::shared_ptr<const PrecomputedPeriodicLayer2D>;
 using PatternedLayer2DGeometryCachePtr = std::shared_ptr<const PatternedLayer2DGeometryCache>;
+
+// Exact region membership with periodic wrapping and last-region precedence.
+[[nodiscard]] const Material& patternedMaterialAt(const PatternedLayer2D& layer, Real x, Real y);
 
 [[nodiscard]] std::vector<Vec2> regularEllipseVertices(Real radiusXUm,
                                                          Real radiusYUm,

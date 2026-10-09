@@ -10,7 +10,7 @@ project_root = Path(__file__).resolve().parent
 import matplotlib
 import numpy as np
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr
+from asyrcwa import plot_fr, solve_fr
 
 
 # Air is the incident superstrate at z < 0. Finite layers start at z = 0
@@ -143,7 +143,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr_axes(axes, spectrum, polarizations)
+    plot_fr(axes, spectrum, polarizations)
     for ax, polarization in zip(axes, polarizations):
         ax.set_xlim(*plot_wavelength_limits_um[polarization])
     fig.suptitle(
@@ -157,7 +157,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     spectrum = solve_spectrum()
     export_spectrum(spectrum)
     plot_spectrum(spectrum)

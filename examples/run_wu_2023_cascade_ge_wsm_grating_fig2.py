@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr, summarize_fr
+from asyrcwa import solve_fr, summarize_fr
 
 
 # Wu and Qing, Fig. 1, Fig. 2, Eqs. (1)-(7), and Section 3.
@@ -38,11 +38,11 @@ ag_parameters = {
     "gamma_rad_s": 2.7e13,
 }
 wsm_parameters = {
-    "B_T": 2.0e9,
+    "b_m_inv": 2.0e9,
     # Paper x is periodic, paper y is the stack normal, and paper z is along
     # the grooves.  That maps the printed xz gyrotropic tensor to solver +y.
     "dir": (0.0, 1.0, 0.0),
-    "vf": 0.83e5,
+    "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": 300.0,
@@ -315,18 +315,18 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"d={period_um:g} um, w={ridge_width_um:g} um, "
         f"h_g={ge_grating_height_um:g} um, h={wsm_grating_height_um:g} um, "
         f"Ag={ag_height_um:g} um, Orders={orders}"
     )
-    with asyrcwa.timed_step("solve Wu and Qing Fig. 2 TM spectrum"):
+    with asyrcwa.timer("solve Wu and Qing Fig. 2 TM spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_comparison(spectrum)
         export_spectrum(spectrum)
-    with asyrcwa.timed_step("plot Wu and Qing Fig. 2"):
+    with asyrcwa.timer("plot Wu and Qing Fig. 2"):
         plot_spectrum(spectrum)
     return spectrum
 

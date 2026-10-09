@@ -143,7 +143,7 @@ def plot_spectrum(spectrum: dict[str, np.ndarray | float]) -> None:
 
 
 def main() -> dict[str, np.ndarray | float]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     spectrum = solve_spectrum()
     print(
         f"polarization={polarization}, harmonics={int(spectrum['harmonics'])}, "

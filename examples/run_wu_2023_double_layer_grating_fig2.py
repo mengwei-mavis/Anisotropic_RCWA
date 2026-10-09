@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Wu and Qing, Fig. 1, Fig. 2, and the baseline values in Fig. 6.
@@ -167,7 +167,7 @@ def print_paper_comparison(spectrum: np.ndarray) -> None:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr_axes(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         r"Wu and Qing (2023), Fig. 2: Al/InAs double grating, "
@@ -180,16 +180,16 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"coordinates: x periodic, y ridges/bias, z stack; period={period_um:g} um, "
         f"ridge width={ridge_width_um:g} um"
     )
-    with asyrcwa.timed_step("solve Wu and Qing Fig. 2 spectrum"):
+    with asyrcwa.timer("solve Wu and Qing Fig. 2 spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

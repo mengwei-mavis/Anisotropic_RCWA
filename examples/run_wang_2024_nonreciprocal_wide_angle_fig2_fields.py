@@ -264,16 +264,16 @@ def plot_fields(x_um: np.ndarray, y_um: np.ndarray, fields: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"P={period_um:g} um, a1={inas_width_um:g} um, "
         f"h1={inas_height_um:g} um, a2={sio2_slot_width_um:g} um, "
         f"h2={sio2_slot_height_um:g} um, orders={orders}"
     )
     simulation = build_simulation()
-    with asyrcwa.timed_step("solve Fig. 2(e-l) field maps"):
+    with asyrcwa.timer("solve Fig. 2(e-l) field maps"):
         x_um, y_um, fields = solve_fields(simulation)
-    with asyrcwa.timed_step("plot field maps"):
+    with asyrcwa.timer("plot field maps"):
         plot_fields(x_um, y_um, fields)
     return fields
 

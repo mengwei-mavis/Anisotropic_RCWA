@@ -221,14 +221,14 @@ def plot_spectra(spectra: dict[str, np.ndarray]) -> None:
 
 
 def main() -> dict[str, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"P={period_um:g} um, w={grating_width_um:g} um, "
         f"d1/d2={vo2_height_um:g}/{baf2_height_um:g} um, orders={orders}"
     )
     spectra: dict[str, np.ndarray] = {}
     for state in ("metallic", "insulating"):
-        with asyrcwa.timed_step(f"solve Fig. 2(a) {state} VO2"):
+        with asyrcwa.timer(f"solve Fig. 2(a) {state} VO2"):
             spectra[state] = solve_state(state)
         for polarization in polarizations:
             peak_summary(spectra[state], state, polarization)

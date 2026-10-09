@@ -31,38 +31,66 @@ if(RCWA_BUILD_TESTING)
     rcwa_add_catch2()
 endif()
 
-# Library sources
+# Sources grouped by responsibility; all groups form one native library.
+set(RCWA_SOURCES
+    # Numerical kernels and execution/storage resources.
+    src/rcwa/matrix.cpp
+    src/rcwa/sparse.cpp
+    src/rcwa/computation.cpp
+    src/rcwa/modal_cache.cpp
 
-set(RCWA_CORE_SOURCES
+    # Constitutive models and propagation conventions.
+    src/rcwa/material.cpp
+    src/rcwa/physics.cpp
+
+    # Geometric descriptions and Fourier material operators.
+    src/rcwa/pattern.cpp
+    src/rcwa/geometry.cpp
     src/rcwa/fourier.cpp
     src/rcwa/li_factorization.cpp
-    src/rcwa/material.cpp
-    src/rcwa/matrix.cpp
-    src/rcwa/physics.cpp
-    src/rcwa/wavevector.cpp
-)
 
-set(RCWA_SOLVER_SOURCES
-    src/rcwa/field.cpp
-    src/rcwa/geometry.cpp
-    src/rcwa/engine.cpp
+    # Layer/cell modes, conductor apertures, symmetry and band tracking.
     src/rcwa/layer.cpp
-    src/rcwa/pattern.cpp
-    src/rcwa/solver.cpp
-    src/rcwa/smatrix.cpp
-    src/rcwa/spectrum.cpp
-    src/rcwa/results.cpp
-    src/rcwa/scalar_stack.cpp
-)
+    src/rcwa/modes.cpp
+    src/rcwa/conductor.cpp
+    src/rcwa/symmetry.cpp
+    src/rcwa/bands.cpp
 
-set(RCWA_SOURCES
-    ${RCWA_CORE_SOURCES}
-    ${RCWA_SOLVER_SOURCES}
+    # Stack scattering and exact uniform-scalar specialization.
+    src/rcwa/smatrix.cpp
+    src/rcwa/scalar_stack.cpp
+
+    # Excitation, field observables and spectral scans/analysis.
+    src/rcwa/excitation.cpp
+    src/rcwa/field.cpp
+    src/rcwa/spectrum.cpp
+
+    # Public state, solve orchestration, prepared reuse and result assembly.
+    src/rcwa/solver.cpp
+    src/rcwa/engine.cpp
+    src/rcwa/prepared.cpp
+    src/rcwa/results.cpp
 )
 
 add_library(rcwa STATIC ${RCWA_SOURCES})
 add_library(rcwa::rcwa ALIAS rcwa)
 target_compile_features(rcwa PUBLIC cxx_std_20)
+# Persistent modes must be invalidated when any solver implementation changes,
+# including an incremental rebuild which does not recompile modal_cache.cpp.
+file(GLOB _rcwa_cache_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/rcwa/*.hpp")
+set(_rcwa_cache_inputs ${RCWA_SOURCES} ${_rcwa_cache_headers}
+    "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake")
+set(_rcwa_cache_signature "${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${CMAKE_CXX_FLAGS}:${CMAKE_CXX_FLAGS_RELEASE}:${RCWA_SINGLE_PRECISION}")
+foreach(_rcwa_cache_input IN LISTS _rcwa_cache_inputs)
+    get_filename_component(_rcwa_cache_input "${_rcwa_cache_input}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_rcwa_cache_input}")
+    file(SHA256 "${_rcwa_cache_input}" _rcwa_cache_digest)
+    string(APPEND _rcwa_cache_signature ":${_rcwa_cache_digest}")
+endforeach()
+string(SHA256 _rcwa_cache_build_id "${_rcwa_cache_signature}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/rcwa_cache_build_id.hpp"
+    CONTENT "#pragma once\n#define RCWA_CACHE_BUILD_ID \"${_rcwa_cache_build_id}\"\n" @ONLY)
+target_include_directories(rcwa PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(rcwa PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
@@ -163,7 +191,7 @@ endif()
 if(RCWA_BUILD_TESTING)
     enable_testing()
 
-    add_executable(rcwaTests tests/rcwaTests.cpp)
+    add_executable(rcwaTests tests/rcwaTests.cpp tests/conductorTests.cpp tests/excitationTests.cpp tests/bandTests.cpp tests/preparedTests.cpp tests/continuousTests.cpp)
     target_link_libraries(rcwaTests PRIVATE rcwa Catch2::Catch2WithMain)
     rcwa_add_test_with_runtime(rcwaTests rcwaTests)
 endif()
@@ -186,6 +214,9 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         bindings/rcwaCpp.cpp
         bindings/rcwaBindingUtils.cpp
         bindings/rcwaSimulation.cpp
+        bindings/rcwaSparse.cpp
+        bindings/rcwaModes.cpp
+        bindings/rcwaAnalysis.cpp
     )
 
     rcwa_enable_release_ipo(rcwa_cpp)

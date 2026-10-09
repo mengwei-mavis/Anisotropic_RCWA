@@ -44,8 +44,17 @@ asyrcwa/        Python 包与运行时加载逻辑
 examples/       论文结构复现和完整计算脚本
 materials/      材料数据
 tests/          C++ 回归与物理基准测试
-docs/           算法推导和技术说明
+docs/           Python / C++ API 文档（单一文件）
 ```
+
+通用数值功能在 C++ 静态库中按职责实现：`fourier` 管理傅里叶卷积，`modes` 管理坐标/模态，
+`field` 管理场重构与投影，`excitation` 管理激励与源反馈，`spectrum` 管理光谱与共振分析，
+`smatrix` 管理散射矩阵运算与插值，`physics` 管理波传播分支与物理参考解，
+`computation` 管理磁盘计算和断点存储；Python 只负责调用、数据编解码和展示。
+完整入口见 [公共 C++ 扩展](docs/rcwa_api_reference.md#公共原生扩展)。Python 公开函数统一使用短名，
+可直接从 `asyrcwa` 导入。加速条件由结构和算子性质决定，不包含特定算例判断。
+全部 24 个 C++ 实现文件的分类、职责边界与调用关系见
+[模块与头文件索引](docs/rcwa_api_reference.md#c-头文件索引)。
 
 ## 启动方式
 
@@ -153,7 +162,7 @@ Wheel 构建使用 `pyproject.toml` 和 CMake，版本号唯一来源是
 | `RCWA_ENABLE_PYTHON_BINDINGS` | 顶层 `ON`，子项目 `OFF` | 构建 `rcwa_cpp` Python 扩展 |
 | `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数/复数和 FFTW3f |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO |
-| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++/Python 回归测试 |
+| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++ 回归测试 |
 
 性能计算建议使用 `Release`，并保留 `RCWA_ENABLE_IPO=ON`。`RCWA_SINGLE_PRECISION=ON`
 可降低内存占用，但材料色散、峰值位置和能量守恒的误差容限会明显放宽；发表或与
@@ -162,6 +171,23 @@ RETICOLO 对照时应使用默认双精度。批量接口的 `Workers=0` 表示�
 `Workers` 都设置为机器满线程数，以免过度订阅。
 
 ## 实例
+
+### 简短导入
+
+```python
+from asyrcwa import New, wl_grid, root, big_eps
+
+sim = New()
+rows = sim.GetSpectrum(wl_grid(0.8, 1.2, 21), "TE")
+pole = root(lambda z: z - (2 - 0.01j), 1.9)
+epsilon = big_eps(0.7)
+```
+
+正反向光谱使用 `solve_fr`、`combine_fr`、`plot_fr`、`summarize_fr`；
+材料使用 `tensors`、`tensors_batch`、`eps_ratio`；场投影使用 `proj_field`、`proj_modes`。
+也可按模块导入，例如 `from asyrcwa.analysis import root, qfactor`。
+完整短名、参数和返回值见 [Python 导入约定](docs/rcwa_api_reference.md#python-导入约定)。
+本次统一替换原有长函数名，仓库中的调用已同步迁移；外部脚本也需更新导入和调用名。
 
 ### 最小一维光栅光谱
 
@@ -211,6 +237,31 @@ for row in spectrum[::25]:
 
 提高 `Orders` 会增加 Fourier 谐波数量和计算成本。正式计算应对谐波阶数、图案
 采样分辨率和可选 Fourier 公式进行联合收敛检查。
+
+### 固定纹理扫描厚度
+
+固定波长、入射角和横向结构时，可按 V10 的 `res1 → res2` 思路准备一次模态与
+界面散射矩阵，再反复更新各层传播厚度。接续上面的一层光栅示例：
+
+```python
+prepared = simulation.PrepareStack(Wavelength=1.0, Theta=0.0, Phi=0.0)
+heights_um = np.linspace(0.05, 0.8, 101)
+rows = prepared.GetSpectrumBatch(
+    ThicknessProfiles=[[h] for h in heights_um],
+    Polarizations=["TE", "TM"],
+    Workers=1,
+)
+reflectance = rows["R"].reshape(len(heights_um), 2)  # 每个厚度依次为 TE、TM
+```
+
+每个厚度向量按 `prepared.layer_names` 的顺序提供全部有限层厚度，单位为微米。
+准备对象独立于原仿真；改变波长、角度、材料、纹理或谐波需重新准备。已有纹理可用
+`WithProfile` 重排、用 `WithModules` 重复并求内部近场；只需重复结构 S 时使用
+`GetModuleSParameters` 的二进制重复。支持普通材料层（含有限介电常数金属），
+不接受理想导体孔层。接口说明见
+[厚度复用 API](docs/rcwa_api_reference.md#python-prepared-stack-api)。二维连续场、对称端口级联、内部截断、
+磁盘矩阵、复根/Q、源投影反馈、坐标映射与扫描恢复的用法及适用范围见
+[Python 扩展 API](docs/rcwa_api_reference.md#python-扩展-api)。
 
 ### 最小场分布调用
 
@@ -265,6 +316,9 @@ python examples\run_mutlu_2012_hcg_circular_polarizer_spectrum.py
 - 继续降低 Fourier 矩阵、本征模和层缓存的峰值内存占用。
 
 ## 验证与许可
+
+光谱调用方式和求解路径的适用范围见
+[光谱 API](docs/rcwa_api_reference.md#python-spectrum-api)。
 
 提交代码前建议运行：
 

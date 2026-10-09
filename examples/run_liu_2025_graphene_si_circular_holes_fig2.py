@@ -10,7 +10,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Liu et al., Fig. 1 and Table 1.
@@ -132,7 +132,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr_axes(axes, spectrum, polarizations, markers=paper_markers)
+    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
     for ax, pol in zip(axes, polarizations):
         ax.set_xlim(float(wavelengths_um[pol][0]), float(wavelengths_um[pol][-1]))
     fig.suptitle(f"Si circular-hole array / graphene / InAs / Al, orders={orders}")
@@ -143,8 +143,8 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Liu et al. Fig. 2 TE/TM spectrum"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Liu et al. Fig. 2 TE/TM spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         for pol in polarizations:
@@ -152,7 +152,7 @@ def main() -> np.ndarray:
             wavelength = paper_absorption_peak_um[pol]
             row = rows[int(np.argmin(abs(rows["lambda_um"] - wavelength)))]
             print(f"{pol}: eta({wavelength:.3f} um)={row['eta']:.4f}; paper {paper_peak_eta[pol]:.3f}")
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

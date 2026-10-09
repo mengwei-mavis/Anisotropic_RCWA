@@ -20,7 +20,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import measure_peak
+from asyrcwa import peak
 
 
 # Wu et al., Fig. 1, Fig. 3, and Section 3. Lengths are in micrometres.
@@ -261,12 +261,12 @@ def solve_fields(
 
 def print_comparison(spectrum: dict[str, np.ndarray | float]) -> None:
     cd = np.asarray(spectrum["CD"])
-    peak = measure_peak(
+    peak_result = peak(
         wavelengths_um,
         cd,
         window_um=(19.4, 20.6),
     )
-    peak_q = peak.wavelength_um / peak.fwhm_um
+    peak_q = peak_result.wavelength_um / peak_result.fwhm_um
     index = int(np.argmin(np.abs(wavelengths_um - paper_peak_wavelength_um)))
     print(
         f"At {wavelengths_um[index]:.3f} um: "
@@ -275,8 +275,8 @@ def print_comparison(spectrum: dict[str, np.ndarray | float]) -> None:
         f"CD={cd[index]:.6f}; paper CD={paper_cd_peak:.2f}"
     )
     print(
-        f"Computed CD peak={peak.value:.6f} at {peak.wavelength_um:.6f} um, "
-        f"FWHM={peak.fwhm_um:.6f} um, Q={peak_q:.3f}; paper "
+        f"Computed CD peak={peak_result.value:.6f} at {peak_result.wavelength_um:.6f} um, "
+        f"FWHM={peak_result.fwhm_um:.6f} um, Q={peak_q:.3f}; paper "
         f"FWHM={paper_fwhm_um:.2f} um, Q={paper_q_factor:.2f}"
     )
     print(
@@ -529,18 +529,18 @@ def plot_figure(
 
 
 def main() -> dict[str, np.ndarray | float]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         "Structure: alpha-MoO3(0.57 um, beta=9 deg) / SiO2(0.89 um) / "
         "alpha-MoO3(0.89 um) / Ag(0.20 um); normal incidence"
     )
     simulation = build_simulation()
-    with asyrcwa.timed_step("solve Fig. 3(a-c) spectrum and Jones channels"):
+    with asyrcwa.timer("solve Fig. 3(a-c) spectrum and Jones channels"):
         spectrum = solve_spectrum(simulation)
     print_comparison(spectrum)
-    with asyrcwa.timed_step("solve Fig. 3(d-i) electric-field maps"):
+    with asyrcwa.timer("solve Fig. 3(d-i) electric-field maps"):
         x_um, depth_um, fields = solve_fields(simulation)
-    with asyrcwa.timed_step("plot all Fig. 3 results in one figure"):
+    with asyrcwa.timer("plot all Fig. 3 results in one figure"):
         plot_figure(spectrum, x_um, depth_um, fields)
     return spectrum
 

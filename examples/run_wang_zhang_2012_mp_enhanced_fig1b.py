@@ -304,17 +304,17 @@ def plot_spectrum(rows: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"Lambda={period_um:g} um, f={grating_fill_factor:g}, "
         f"h/d={grating_height_um:g}/{sio2_spacer_height_um:g} um, "
         f"orders={orders}"
     )
-    with asyrcwa.timed_step("solve Wang/Zhang MP-enhanced TM spectrum"):
+    with asyrcwa.timer("solve Wang/Zhang MP-enhanced TM spectrum"):
         rows = solve_spectrum()
         print_comparison(rows)
         export_spectrum(rows)
-    with asyrcwa.timed_step("plot Wang/Zhang MP-enhanced spectrum"):
+    with asyrcwa.timer("plot Wang/Zhang MP-enhanced spectrum"):
         plot_spectrum(rows)
     return rows
 

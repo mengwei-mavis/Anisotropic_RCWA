@@ -18,7 +18,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr, summarize_fr
+from asyrcwa import solve_fr, summarize_fr
 
 
 # Liu et al., Fig. 1, Eqs. (1)-(4), and Section 3.
@@ -55,9 +55,9 @@ wavelengths_um = np.linspace(
 )
 
 paper_wsm_parameters = {
-    "B_T": 8.5e8,
+    "b_m_inv": 8.5e8,
     "dir": (0.0, 1.0, 0.0),
-    "vf": 0.85e5,
+    "vf_m_s": 0.85e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": temperature_k,
@@ -89,7 +89,7 @@ if wsm_parameter_mode == "gamma_calibrated":
         }
     )
 elif wsm_parameter_mode == "spectrum_calibrated":
-    wsm_parameters["vf"] = (
+    wsm_parameters["vf_m_s"] = (
         spectrum_calibrated_fermi_velocity_m_s
     )
 elif wsm_parameter_mode != "paper_stated":
@@ -218,7 +218,7 @@ def print_material_check() -> None:
     )
     gamma = np.empty(len(material_wavelengths_um), dtype=float)
     for index, wavelength_um in enumerate(material_wavelengths_um):
-        epsilon = asyrcwa.MaterialModelTensors(
+        epsilon = asyrcwa.tensors(
             "WSM",
             float(wavelength_um),
             wsm_parameters,
@@ -229,7 +229,7 @@ def print_material_check() -> None:
         f"WSM parameters: {wsm_parameter_label}; "
         f"E_F={wsm_parameters['ef']:.9f} eV, "
         f"tau={wsm_parameters['tau_fs']:.6f} fs, "
-        f"v_F={wsm_parameters['vf']:.6g} m/s\n"
+        f"v_F={wsm_parameters['vf_m_s']:.6g} m/s\n"
         "WSM gamma peak: "
         f"{gamma[peak_index]:.6f} at "
         f"{material_wavelengths_um[peak_index]:.6f} um; "
@@ -341,16 +341,16 @@ def plot_spectra(spectra: dict[str, np.ndarray]) -> None:
 
 
 def main() -> dict[str, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print_material_check()
     spectra: dict[str, np.ndarray] = {}
     for side in ("front", "back"):
-        with asyrcwa.timed_step(f"solve Liu et al. Fig. 3 {side} side"):
+        with asyrcwa.timer(f"solve Liu et al. Fig. 3 {side} side"):
             spectrum = solve_side_spectrum(side)
         spectra[side] = spectrum
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_comparison(side, spectrum)
-    with asyrcwa.timed_step("plot Liu et al. Fig. 3"):
+    with asyrcwa.timer("plot Liu et al. Fig. 3"):
         plot_spectra(spectra)
     return spectra
 

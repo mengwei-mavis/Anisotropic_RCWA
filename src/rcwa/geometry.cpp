@@ -1,4 +1,6 @@
 #include "rcwa/geometry.hpp"
+#include "rcwa/symmetry.hpp"
+#include "rcwa/modal_cache.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -382,6 +384,11 @@ LayerLatticeView latticeView(const PatternedLayer2D& layer) {
     return {layer.periodXUm, layer.periodYUm, "patterned layer"};
 }
 
+LayerLatticeView latticeView(const ConductorLayer& layer) {
+    validateConductorLayer(layer);
+    return {layer.periodXUm, layer.periodYUm, "conductor layer"};
+}
+
 LayerLatticeView latticeView(const PrecomputedPeriodicLayer2DPtr& layer) {
     if (!layer) {
         throw std::invalid_argument("precomputed 2D periodic layer pointer must not be null");
@@ -401,39 +408,6 @@ std::optional<LayerLatticeView> latticeView(const LayerSpec& layer) {
         },
     }, layer);
 }
-
-class StackAmplitudeSolver {
-public:
-    explicit StackAmplitudeSolver(const PreparedStack& stack);
-
-    [[nodiscard]] StackAmplitudes solve(const Matrix& incidentAmplitudes) const;
-    [[nodiscard]] StackAmplitudes solve(Polarization pol) const;
-
-private:
-    [[nodiscard]] Matrix modeBlockProduct(const LayerModes& modes,
-                                            bool down,
-                                            const Matrix& rhs,
-                                            Complex scale = {1.0, 0.0}) const;
-    [[nodiscard]] std::size_t layerDownOffset(std::size_t layerIndex) const;
-    [[nodiscard]] std::size_t layerUpOffset(std::size_t layerIndex) const;
-    void setModeBlock(Matrix& target,
-                        std::size_t row,
-                        std::size_t col,
-                        const LayerModes& modes,
-                        bool down,
-                        Complex scale = {1.0, 0.0}) const;
-    void setPropagatedModeBlock(Matrix& target,
-                                   std::size_t row,
-                                   std::size_t col,
-                                   const LayerModes& modes,
-                                   bool down,
-                                   Complex scale = {1.0, 0.0}) const;
-
-    const PreparedStack& mStack;
-    std::size_t mLayerCount{};
-    std::size_t mStateSize{};
-    std::size_t mModeCount{};
-};
 
 void mergeLattice(StackLattice& lattice, const LayerLatticeView& view) {
     if (!lattice.hasPeriodicLayer) {
@@ -534,6 +508,16 @@ bool tensorExactlyEqual(const Tensor3& a, const Tensor3& b) {
 
 using UniformTensorPair = std::pair<Tensor3, Tensor3>;
 
+bool sameTensorPair(const UniformTensorPair& first,
+                    const UniformTensorPair& second) {
+    return tensorExactlyEqual(first.first, second.first) &&
+        tensorExactlyEqual(first.second, second.second);
+}
+
+std::optional<UniformTensorPair> exactUniformTensors(const ConductorLayer&, Real) {
+    return std::nullopt;
+}
+
 std::optional<UniformTensorPair> exactUniformTensors(
     const UniformLayer& layer,
     Real wavelengthUm) {
@@ -548,8 +532,7 @@ std::optional<UniformTensorPair> exactUniformTensors(
     const auto [ridgeEps, ridgeMu] = layer.materialRidge.tensors(wavelengthUm);
     const auto [grooveEps, grooveMu] = layer.materialGroove.tensors(wavelengthUm);
     if (layer.fillFactor == Real{0.0} ||
-        (tensorExactlyEqual(ridgeEps, grooveEps) &&
-         tensorExactlyEqual(ridgeMu, grooveMu))) {
+        sameTensorPair({ridgeEps, ridgeMu}, {grooveEps, grooveMu})) {
         return UniformTensorPair{grooveEps, grooveMu};
     }
     if (layer.fillFactor == Real{1.0}) {
@@ -568,8 +551,7 @@ std::optional<UniformTensorPair> exactUniformTensors(
     const auto first = layer.cells.front().tensors(wavelengthUm);
     for (std::size_t i = 1; i < layer.cells.size(); ++i) {
         const auto current = layer.cells[i].tensors(wavelengthUm);
-        if (!tensorExactlyEqual(first.first, current.first) ||
-            !tensorExactlyEqual(first.second, current.second)) {
+        if (!sameTensorPair(first, current)) {
             return std::nullopt;
         }
     }
@@ -585,8 +567,7 @@ std::optional<UniformTensorPair> exactUniformTensors(
     const auto background = layer.background.tensors(wavelengthUm);
     for (const auto& region : layer.regions) {
         const auto regionTensors = region.material.tensors(wavelengthUm);
-        if (!tensorExactlyEqual(background.first, regionTensors.first) ||
-            !tensorExactlyEqual(background.second, regionTensors.second)) {
+        if (!sameTensorPair(background, regionTensors)) {
             return std::nullopt;
         }
     }
@@ -749,7 +730,9 @@ TensorFourierMatrices makeLayerTensorMatrices(
     Real wavelengthUm,
     bool reduceUniform) {
     using LayerType = std::decay_t<Layer>;
-    if constexpr (std::is_same_v<LayerType, PrecomputedPeriodicLayer2DPtr>) {
+    if constexpr (std::is_same_v<LayerType, ConductorLayer>) {
+        throw std::invalid_argument("ideal conductors use aperture mode matching, not finite material Fourier tensors");
+    } else if constexpr (std::is_same_v<LayerType, PrecomputedPeriodicLayer2DPtr>) {
         return requirePrecomputedLayer(layer).tensors;
     } else {
         if (reduceUniform) {
@@ -802,6 +785,20 @@ TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,
         spec);
 }
 
+LayerSpec layerWithThickness(const LayerSpec& spec, Real thickness) {
+    if (!std::isfinite(thickness) || thickness < 0) throw std::invalid_argument("profile thickness must be finite and nonnegative");
+    return std::visit([&](const auto& layer) -> LayerSpec {
+        if constexpr (std::is_same_v<std::decay_t<decltype(layer)>, PrecomputedPeriodicLayer2DPtr>) {
+            if (!layer) throw std::invalid_argument("precomputed layer must not be null");
+            auto copy = std::make_shared<PrecomputedPeriodicLayer2D>(*layer);
+            copy->thicknessUm = thickness;
+            return copy;
+        } else {
+            auto copy = layer; copy.thicknessUm = thickness; return copy;
+        }
+    }, spec);
+}
+
 Real layerThicknessUm(const LayerSpec& spec) {
     return std::visit(
         [](const auto& layer) {
@@ -822,7 +819,7 @@ std::shared_ptr<const TensorFourierMatrices> periodicTensorCacheForLayer(
     return std::visit(
         [&](const auto& layer) -> std::shared_ptr<const TensorFourierMatrices> {
             using LayerType = std::decay_t<decltype(layer)>;
-            if constexpr (std::is_same_v<LayerType, UniformLayer>) {
+            if constexpr (std::is_same_v<LayerType, UniformLayer> || std::is_same_v<LayerType, ConductorLayer>) {
                 return {};
             } else if constexpr (
                 std::is_same_v<LayerType, PrecomputedPeriodicLayer2DPtr>) {
@@ -858,39 +855,37 @@ LayerModes computeLayerModes(const LayerSpec& spec,
                                Real wavelengthUm,
                                const TensorFourierMatrices* cachedTensors) {
     const Real thicknessUm = layerThicknessUm(spec);
-    return std::visit(
-        [&](const auto& layer) -> LayerModes {
-            if (const auto uniform = exactUniformTensors(layer, wavelengthUm)) {
-                return computeUniformModes(
-                    uniform->first,
-                    uniform->second,
-                    Kx,
-                    Ky,
-                    thicknessUm,
-                    wavelengthUm);
-            }
-            if (cachedTensors != nullptr) {
-                return computePeriodicModes(
-                    *cachedTensors,
-                    Kx,
-                    Ky,
-                    thicknessUm,
-                    wavelengthUm);
-            }
-            TensorFourierMatrices tensors = makeLayerTensorMatrices(
-                layer,
-                basis,
-                wavelengthUm,
-                false);
-            annotateTensorFourierMetadata(tensors, basis.size());
-            return computePeriodicModes(
-                tensors,
-                Kx,
-                Ky,
-                thicknessUm,
-                wavelengthUm);
-        },
-        spec);
+    const auto& symmetry = computationOptions().symmetry;
+    if (const auto* conductor = std::get_if<ConductorLayer>(&spec)) {
+        validateMirrorConductor(*conductor, Kx, Ky, wavelengthUm, symmetry);
+        return computeConductorModes(*conductor, basis, Kx, Ky, wavelengthUm);
+    }
+    for (bool x : {true, false}) if (x ? symmetry.xUm.has_value() : symmetry.yUm.has_value()) {
+        if (!transverseSymmetryHarmonicMap(Kx, Ky, Kx, Ky, x ? -1 : 1, x ? 1 : -1))
+            throw std::invalid_argument("mirror plane requires an invariant Bloch wavevector and harmonic set");
+    }
+    if (const auto uniform = exactUniformTensors(spec, wavelengthUm)) {
+        validateMirrorMaterial(uniform->first, uniform->second, symmetry);
+        ModalCache cache(nullptr, &uniform->first, &uniform->second, Kx, Ky, wavelengthUm, thicknessUm);
+        if (auto hit = cache.load()) return std::move(*hit);
+        auto modes = computeUniformModes(uniform->first, uniform->second, Kx, Ky, thicknessUm, wavelengthUm);
+        cache.save(modes);
+        return modes;
+    }
+    TensorFourierMatrices owned;
+    if (!cachedTensors) {
+        owned = std::visit([&](const auto& layer) {
+            return makeLayerTensorMatrices(layer, basis, wavelengthUm, false);
+        }, spec);
+        annotateTensorFourierMetadata(owned, basis.size());
+        cachedTensors = &owned;
+    }
+    validateMirrorTensors(*cachedTensors, Kx, Ky, wavelengthUm, symmetry);
+    ModalCache cache(cachedTensors, nullptr, nullptr, Kx, Ky, wavelengthUm, thicknessUm);
+    if (auto hit = cache.load()) return std::move(*hit);
+    auto modes = computePeriodicModes(*cachedTensors, Kx, Ky, thicknessUm, wavelengthUm);
+    cache.save(modes);
+    return modes;
 }
 
 std::vector<Real> finiteLayerThicknesses(const std::vector<LayerSpec>& layers) {
@@ -936,7 +931,9 @@ bool layerTensorsStatic(const LayerSpec& layer) {
     return std::visit(
         [](const auto& concrete) {
             using LayerType = std::decay_t<decltype(concrete)>;
-            if constexpr (std::is_same_v<LayerType, UniformLayer>) {
+            if constexpr (std::is_same_v<LayerType, ConductorLayer>) {
+                return false;
+            } else if constexpr (std::is_same_v<LayerType, UniformLayer>) {
                 return false;
             } else if constexpr (std::is_same_v<LayerType, GratingLayer>) {
                 return !concrete.materialRidge.isDispersive() &&
@@ -966,7 +963,10 @@ bool layerHasDispersiveMaterial(const LayerSpec& layer) {
     return std::visit(
         [](const auto& concrete) {
             using LayerType = std::decay_t<decltype(concrete)>;
-            if constexpr (std::is_same_v<LayerType, UniformLayer>) {
+            if constexpr (std::is_same_v<LayerType, ConductorLayer>) {
+                return std::any_of(concrete.apertures.begin(), concrete.apertures.end(),
+                    [](const ConductorAperture& aperture) { return aperture.material.isDispersive(); });
+            } else if constexpr (std::is_same_v<LayerType, UniformLayer>) {
                 return concrete.material.isDispersive();
             } else if constexpr (std::is_same_v<LayerType, GratingLayer>) {
                 return concrete.materialRidge.isDispersive() ||
@@ -1044,7 +1044,11 @@ void validatePassiveLayer(
     std::visit(
         [&](const auto& concrete) {
             using LayerType = std::decay_t<decltype(concrete)>;
-            if constexpr (std::is_same_v<LayerType, UniformLayer>) {
+            if constexpr (std::is_same_v<LayerType, ConductorLayer>) {
+                for (const auto& aperture : concrete.apertures) {
+                    validateMaterial(aperture.material, "conductor aperture");
+                }
+            } else if constexpr (std::is_same_v<LayerType, UniformLayer>) {
                 validateMaterial(concrete.material, "uniform layer");
             } else if constexpr (std::is_same_v<LayerType, GratingLayer>) {
                 validateMaterial(concrete.materialRidge, "grating ridge");
@@ -1083,10 +1087,11 @@ StackGeometry makeStackGeometry(int harmonicCount,
                                   int orderY,
                                   bool harmonicCountMode,
                                   LatticeTruncation truncation,
-                                  const std::vector<LayerSpec>& layers) {
+                                  const std::vector<LayerSpec>& layers,
+                                  std::optional<HarmonicRanges> ranges) {
     StackGeometry geometry;
     geometry.lattice = inferStackLattice(layers);
-    geometry.basis = harmonicCountMode
+    geometry.basis = ranges ? makeHarmonicBasisRanges(*ranges) : harmonicCountMode
         ? makeHarmonicBasisCount(
             harmonicCount,
             truncation,
@@ -1110,15 +1115,29 @@ StackBuilder::StackBuilder(int harmonicCount,
                            int orderY,
                            bool harmonicCountMode,
                            LatticeTruncation truncation,
-                           const std::vector<LayerSpec>& layers)
+                           const std::vector<LayerSpec>& layers,
+                           std::optional<Vec2> periodUm,
+                           ComputationOptions computation,
+                           std::optional<HarmonicRanges> ranges)
     : mLayers(layers),
+      mComputation(std::move(computation)),
       mGeometry(makeStackGeometry(
           harmonicCount,
           orderX,
           orderY,
           harmonicCountMode,
           truncation,
-          layers)) {
+          layers, ranges)) {
+    if (periodUm) {
+        requirePositive(periodUm->x,"period_x"); requirePositive(periodUm->y,"period_y");
+        if (mGeometry.lattice.hasPeriodicLayer) {
+            requireNearlyEqual(mGeometry.lattice.periodXUm,periodUm->x,"excitation period_x");
+            requireNearlyEqual(mGeometry.lattice.periodYUm,periodUm->y,"excitation period_y");
+        } else {
+            mGeometry.lattice.periodXUm=periodUm->x;
+            mGeometry.lattice.periodYUm=periodUm->y;
+        }
+    }
     mPeriodicTensorPolicies.reserve(mLayers.size());
     for (const LayerSpec& layer : mLayers) {
         if (!latticeView(layer).has_value()) {
@@ -1222,8 +1241,9 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
                                     const PeriodicTensorCache* periodicCache,
                                     bool analyticContinuation,
                                     const PreparedStack* xMirrorSource,
-                                    Real blochKxReduced,
-                                    Real blochKyReduced) const {
+                                    Complex blochKxReduced,
+                                    Complex blochKyReduced) const {
+    const ComputationScope computation(mComputation);
     requirePositive(wavelengthUm, "wavelength");
     requireFinite(thetaDeg, "theta_deg");
     requireFinite(phiDeg, "phi_deg");
@@ -1242,8 +1262,8 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
         effectivePeriodicCache = &ownedPeriodicCache;
     }
 
-    Real kx0{};
-    Real ky0{};
+    Complex kx0{};
+    Complex ky0{};
     if (analyticContinuation) {
         requireFinite(blochKxReduced, "bloch_kx_reduced");
         requireFinite(blochKyReduced, "bloch_ky_reduced");
@@ -1289,12 +1309,22 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
         mGeometry.basis);
     out.Kx = std::move(wavevectors.first);
     out.Ky = std::move(wavevectors.second);
+    for(bool x:{true,false}) if(x?mComputation.symmetry.xUm.has_value():mComputation.symmetry.yUm.has_value()) {
+        if(!transverseSymmetryHarmonicMap(out.Kx,out.Ky,out.Kx,out.Ky,x?-1:1,x?1:-1))
+            throw std::invalid_argument("mirror plane requires an invariant Bloch wavevector and harmonic set");
+    }
+    if (mComputation.symmetry.xUm || mComputation.symmetry.yUm)
+    for(const Material* exterior:{&superstrate,&substrate}) {
+        const auto [eps,mu]=exterior->tensors(wavelengthUm);
+        validateMirrorMaterial(eps,mu,mComputation.symmetry);
+    }
     out.media.reserve(mLayers.size() + 2);
     out.media.push_back(modesForMaterial(
         superstrate, out.Kx, out.Ky, mGeometry.totalHarmonics, 0.0, wavelengthUm));
     std::optional<std::vector<std::size_t>> xMirrorMap;
     const bool canReuseMirroredModes =
-        xMirrorSource != nullptr &&
+        mComputation.symmetry.automatic && !mComputation.symmetry.xUm &&
+        !mComputation.symmetry.yUm && xMirrorSource != nullptr &&
         xMirrorSource->media.size() == mLayers.size() + 2;
     if (canReuseMirroredModes) {
         xMirrorMap = transverseSymmetryHarmonicMap(
@@ -1424,6 +1454,8 @@ PreparedStack StackBuilder::prepare(Real wavelengthUm,
     }
     out.media.push_back(modesForMaterial(
         substrate, out.Kx, out.Ky, mGeometry.totalHarmonics, 0.0, wavelengthUm));
+    connectConductorLayers(out.media);
+    prepareMirrorPorts(out.media,out.Kx,out.Ky,wavelengthUm,computationOptions().symmetry);
     return out;
 }
 
@@ -1460,7 +1492,7 @@ StackBuilder makeStackBuilder(const SolverState& s) {
         s.orderY,
         s.harmonicCountMode,
         s.truncation,
-        s.layers);
+        s.layers, s.periodUm, s.computation, s.harmonicRanges);
 }
 
 PreparedStack prepareStackFromState(const SolverState& s,
@@ -1470,8 +1502,8 @@ PreparedStack prepareStackFromState(const SolverState& s,
                                        Real phiDeg,
                                        const PeriodicTensorCache* periodicCache,
                                        bool analyticContinuation,
-                                       Real blochKxReduced,
-                                       Real blochKyReduced) {
+                                       Complex blochKxReduced,
+                                       Complex blochKyReduced) {
     return builder.prepare(
         wavelengthUm,
         thetaDeg,
@@ -1493,174 +1525,6 @@ PreparedStack prepareStackFromState(const SolverState& s) {
         s.wavelengthUm,
         s.thetaDeg,
         s.phiDeg);
-}
-
-StackAmplitudeSolver::StackAmplitudeSolver(const PreparedStack& stack)
-    : mStack(stack),
-      mLayerCount(stack.media.size() - 2),
-      mStateSize(layerStateSize(stack.media.front())),
-      mModeCount(mStateSize / 2) {}
-
-Matrix makeIncidentAmplitudes(std::size_t totalHarmonics,
-                                int centerIdx,
-                                Polarization pol) {
-    Matrix inc(2 * totalHarmonics, 1);
-    const std::size_t te0 = static_cast<std::size_t>(centerIdx);
-    const std::size_t tm0 = totalHarmonics + static_cast<std::size_t>(centerIdx);
-    const PolarizationAmplitudes amplitudes = polarizationAmplitudes(pol);
-    inc(te0, 0) = amplitudes.te;
-    inc(tm0, 0) = amplitudes.tm;
-    return inc;
-}
-
-Matrix StackAmplitudeSolver::modeBlockProduct(const LayerModes& modes,
-                                                bool down,
-                                                const Matrix& rhs,
-                                                Complex scale) const {
-    if (rhs.rows() != mModeCount) {
-        throw std::invalid_argument("mode block product rhs row count must match mode count");
-    }
-    const std::size_t sourceOffset = down ? 0 : mModeCount;
-    Matrix out(mStateSize, rhs.cols());
-    const auto& rhsData = rhs.data();
-    auto& outData = out.data();
-    const std::size_t rhsCols = rhs.cols();
-    for (std::size_t r = 0; r < mStateSize; ++r) {
-        const std::size_t outBase = r * rhsCols;
-        for (std::size_t c = 0; c < rhsCols; ++c) {
-            Complex sum{};
-            for (std::size_t k = 0; k < mModeCount; ++k) {
-                sum += modeStateValue(modes, r, sourceOffset + k) *
-                    rhsData[k * rhsCols + c];
-            }
-            outData[outBase + c] = scale * sum;
-        }
-    }
-    return out;
-}
-
-std::size_t StackAmplitudeSolver::layerDownOffset(std::size_t layerIndex) const {
-    return mModeCount + 2 * layerIndex * mModeCount;
-}
-
-std::size_t StackAmplitudeSolver::layerUpOffset(std::size_t layerIndex) const {
-    return mModeCount + (2 * layerIndex + 1) * mModeCount;
-}
-
-void StackAmplitudeSolver::setModeBlock(Matrix& target,
-                                          std::size_t row,
-                                          std::size_t col,
-                                          const LayerModes& modes,
-                                          bool down,
-                                          Complex scale) const {
-    const std::size_t sourceOffset = down ? 0 : mModeCount;
-    const std::size_t targetCols = target.cols();
-    auto& dst = target.data();
-    for (std::size_t r = 0; r < mStateSize; ++r) {
-        const std::size_t targetBase = (row + r) * targetCols + col;
-        for (std::size_t c = 0; c < mModeCount; ++c) {
-            dst[targetBase + c] =
-                scale * modeStateValue(modes, r, sourceOffset + c);
-        }
-    }
-}
-
-void StackAmplitudeSolver::setPropagatedModeBlock(Matrix& target,
-                                                     std::size_t row,
-                                                     std::size_t col,
-                                                     const LayerModes& modes,
-                                                     bool down,
-                                                     Complex scale) const {
-    const auto& phase = propagationPhase(modes);
-    const std::size_t sourceOffset = down ? 0 : mModeCount;
-    if (sourceOffset + mModeCount > phase.size()) {
-        throw std::invalid_argument("propagation phase block is outside layer mode storage");
-    }
-    const std::size_t targetCols = target.cols();
-    auto& dst = target.data();
-    for (std::size_t r = 0; r < mStateSize; ++r) {
-        const std::size_t targetBase = (row + r) * targetCols + col;
-        for (std::size_t c = 0; c < mModeCount; ++c) {
-            dst[targetBase + c] =
-                scale * modeStateValue(modes, r, sourceOffset + c) *
-                phase[sourceOffset + c];
-        }
-    }
-}
-
-StackAmplitudes StackAmplitudeSolver::solve(const Matrix& inc) const {
-    if (inc.rows() != mModeCount || inc.cols() != 1) {
-        throw std::invalid_argument(
-            "incident amplitude vector size must match modal channel count");
-    }
-    const std::size_t unknownCount = (2 * mLayerCount + 2) * mModeCount;
-    const std::size_t equationCount = (mLayerCount + 1) * mStateSize;
-
-    Matrix A(equationCount, unknownCount);
-    Matrix rhs(equationCount, 1);
-
-    setModeBlock(A, 0, 0, mStack.media.front(), false);
-
-    if (mLayerCount == 0) {
-        setModeBlock(A, 0, mModeCount, mStack.media[1], true, {-1.0, 0.0});
-    } else {
-        setModeBlock(A, 0, layerDownOffset(0), mStack.media[1], true, {-1.0, 0.0});
-        setPropagatedModeBlock(
-            A, 0, layerUpOffset(0), mStack.media[1], false, {-1.0, 0.0});
-    }
-    rhs.setBlock(0, 0, modeBlockProduct(mStack.media.front(), true, inc, {-1.0, 0.0}));
-
-    for (std::size_t layer = 0; layer + 1 < mLayerCount; ++layer) {
-        const std::size_t row = (layer + 1) * mStateSize;
-        const LayerModes& left = mStack.media[layer + 1];
-        const LayerModes& right = mStack.media[layer + 2];
-        setPropagatedModeBlock(A, row, layerDownOffset(layer), left, true);
-        setModeBlock(A, row, layerUpOffset(layer), left, false);
-        setModeBlock(A, row, layerDownOffset(layer + 1), right, true, {-1.0, 0.0});
-        setPropagatedModeBlock(
-            A, row, layerUpOffset(layer + 1), right, false, {-1.0, 0.0});
-    }
-
-    if (mLayerCount > 0) {
-        const std::size_t row = mLayerCount * mStateSize;
-        const LayerModes& lastLayer = mStack.media[mLayerCount];
-        const LayerModes& substrate = mStack.media.back();
-        const std::size_t tOffset = mModeCount + 2 * mLayerCount * mModeCount;
-        setPropagatedModeBlock(A, row, layerDownOffset(mLayerCount - 1), lastLayer, true);
-        setModeBlock(A, row, layerUpOffset(mLayerCount - 1), lastLayer, false);
-        setModeBlock(A, row, tOffset, substrate, true, {-1.0, 0.0});
-    }
-
-    const Matrix x = solveLinear(A, rhs);
-    StackAmplitudes out;
-    out.reflected = x.block(0, 0, mModeCount, 1);
-    const std::size_t tOffset = mModeCount + 2 * mLayerCount * mModeCount;
-    out.transmitted = x.block(tOffset, 0, mModeCount, 1);
-    out.layerDownTop.reserve(mLayerCount);
-    out.layerUpBottom.reserve(mLayerCount);
-    for (std::size_t layer = 0; layer < mLayerCount; ++layer) {
-        out.layerDownTop.push_back(
-            x.block(layerDownOffset(layer), 0, mModeCount, 1));
-        out.layerUpBottom.push_back(
-            x.block(layerUpOffset(layer), 0, mModeCount, 1));
-    }
-    return out;
-}
-
-StackAmplitudes StackAmplitudeSolver::solve(Polarization pol) const {
-    return solve(makeIncidentAmplitudes(
-        static_cast<std::size_t>(mStack.totalHarmonics),
-        mStack.centerIdx,
-        pol));
-}
-
-StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
-                                       const Matrix& inc) {
-    return StackAmplitudeSolver(stack).solve(inc);
-}
-
-StackAmplitudes solveStackAmplitudes(const PreparedStack& stack, Polarization pol) {
-    return StackAmplitudeSolver(stack).solve(pol);
 }
 
 } // namespace rcwa

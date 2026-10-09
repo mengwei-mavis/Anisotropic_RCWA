@@ -4,9 +4,12 @@
 
 #include "rcwa/material.hpp"
 #include "rcwa/types.hpp"
-#include "rcwa/wavevector.hpp"
 
 namespace rcwa {
+
+// V10's default Maystre sheet for complex transverse continuation:
+// arg(q) in (-pi/4, 3*pi/4], with the cut at arg(q^2) = -pi/2.
+[[nodiscard]] Complex modalContinuationSqrt(Complex squaredWaveNumber);
 
 // Normalized longitudinal wave number q = kz/k0 for an isotropic medium:
 // q^2 = epsilon*mu - kx^2 - ky^2.
@@ -74,5 +77,9 @@ struct IsotropicFilm {
     Complex kyNormalized,
     Real wavelengthUm,
     Polarization polarization);
+
+// Outgoing square-root branch for exp(-i omega t): Im(q)>=0, with Re(q)>=0
+// for the remaining lossless propagating case.
+[[nodiscard]] Complex outgoingSqrt(Complex qSquared);
 
 } // namespace rcwa

@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Wu and Qing, Fig. 1, Fig. 2, and Section 3.
@@ -34,9 +34,9 @@ substrate_refractive_index = 1.45
 # paper-reproduction examples. The backend uses exp(-i*omega*t), so -y selects
 # the paper's high-emissivity +41-degree branch under its unspecified convention.
 wsm_parameters = {
-    "B_T": 2.0e9,
+    "b_m_inv": 2.0e9,
     "dir": (0.0, -1.0, 0.0),
-    "vf": 0.83e5,
+    "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": 300.0,
@@ -124,7 +124,7 @@ def solve_spectrum() -> np.ndarray:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr_axes(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         rf"TE polarization, $\theta={theta_deg:g}^\circ$, "
@@ -138,8 +138,8 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Wu and Qing Fig. 2 TE spectrum"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Wu and Qing Fig. 2 TE spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         peak = spectrum[int(np.argmax(spectrum["eta"]))]
@@ -151,7 +151,7 @@ def main() -> np.ndarray:
             f"A<{paper_absorptivity_upper_bound:.3f}, "
             f"e={paper_emissivity:.3f}, eta>{paper_eta_lower_bound:.2f}"
         )
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

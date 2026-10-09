@@ -39,6 +39,10 @@ Real polygonSignedArea(const std::vector<Vec2>& vertices) {
 }
 
 void validateRegion(const PatternRegion& region) {
+    if (!std::isfinite(region.center.x) || !std::isfinite(region.center.y) ||
+        !std::isfinite(region.angleDeg)) {
+        throw std::invalid_argument("pattern region position and angle must be finite");
+    }
     switch (region.shape) {
     case PatternRegionShape::Circle:
         if (!(region.radiusUm >= 0.0) || !std::isfinite(region.radiusUm)) {
@@ -56,6 +60,58 @@ void validateRegion(const PatternRegion& region) {
             throw std::invalid_argument("pattern rectangle halfwidths must be finite and non-negative");
         }
         break;
+    case PatternRegionShape::Ellipse:
+        if (!(region.radiusXUm > Real{0.0}) || !(region.radiusYUm > Real{0.0}) ||
+            !std::isfinite(region.radiusXUm) || !std::isfinite(region.radiusYUm)) {
+            throw std::invalid_argument("pattern ellipse radii must be finite and positive");
+        }
+        checkedVertexCount(region.boundaryVertices);
+        break;
+    case PatternRegionShape::Ring:
+        if (!(region.radiusUm > Real{0.0}) || !(region.innerRadiusUm >= Real{0.0}) ||
+            !(region.innerRadiusUm < region.radiusUm) ||
+            !std::isfinite(region.radiusUm) || !std::isfinite(region.innerRadiusUm)) {
+            throw std::invalid_argument(
+                "pattern ring radii must be finite, with 0 <= inner < outer");
+        }
+        checkedVertexCount(region.boundaryVertices);
+        break;
+    case PatternRegionShape::RoundedRectangle:
+        if (!(region.halfwidthXUm > Real{0.0}) || !(region.halfwidthYUm > Real{0.0}) ||
+            !(region.cornerRadiusUm >= Real{0.0}) ||
+            region.cornerRadiusUm > std::min(region.halfwidthXUm, region.halfwidthYUm) ||
+            !std::isfinite(region.halfwidthXUm) || !std::isfinite(region.halfwidthYUm) ||
+            !std::isfinite(region.cornerRadiusUm)) {
+            throw std::invalid_argument("pattern rounded rectangle dimensions are invalid");
+        }
+        checkedVertexCount(region.verticesPerCorner, 4);
+        break;
+    case PatternRegionShape::Capsule:
+        if (!(region.lengthUm >= Real{2.0} * region.radiusUm) ||
+            !(region.lengthUm > Real{0.0}) || !(region.radiusUm > Real{0.0}) ||
+            !std::isfinite(region.lengthUm) || !std::isfinite(region.radiusUm)) {
+            throw std::invalid_argument(
+                "pattern capsule requires finite length >= 2 * radius");
+        }
+        checkedVertexCount(region.verticesPerCap, 2);
+        break;
+    case PatternRegionShape::Cross:
+        if (!(region.halfwidthXUm > Real{0.0}) || !(region.halfwidthYUm > Real{0.0}) ||
+            !(region.crossArmHalfwidthsUm.x > Real{0.0}) ||
+            !(region.crossArmHalfwidthsUm.y > Real{0.0}) ||
+            region.crossArmHalfwidthsUm.x > region.halfwidthXUm ||
+            region.crossArmHalfwidthsUm.y > region.halfwidthYUm ||
+            !std::isfinite(region.halfwidthXUm) || !std::isfinite(region.halfwidthYUm) ||
+            !std::isfinite(region.crossArmHalfwidthsUm.x) ||
+            !std::isfinite(region.crossArmHalfwidthsUm.y)) {
+            throw std::invalid_argument("pattern cross dimensions are invalid");
+        }
+        break;
+    case PatternRegionShape::Trapezoid:
+        if (region.vertices.size() != 4) {
+            throw std::invalid_argument("pattern trapezoid must contain four vertices");
+        }
+        [[fallthrough]];
     case PatternRegionShape::Polygon:
         if (region.vertices.size() < 3) {
             throw std::invalid_argument("pattern polygon must contain at least three vertices");
@@ -232,9 +288,19 @@ std::uint64_t patternGeometryFingerprint(const PatternedLayer2D& layer,
         fingerprint.append(region.center.y);
         fingerprint.append(region.angleDeg);
         fingerprint.append(region.radiusUm);
+        fingerprint.append(region.radiusXUm);
+        fingerprint.append(region.radiusYUm);
+        fingerprint.append(region.innerRadiusUm);
+        fingerprint.append(region.cornerRadiusUm);
+        fingerprint.append(region.lengthUm);
+        fingerprint.append(region.crossArmHalfwidthsUm.x);
+        fingerprint.append(region.crossArmHalfwidthsUm.y);
         fingerprint.append(region.halfwidthXUm);
         fingerprint.append(region.halfwidthYUm);
         fingerprint.append(static_cast<std::uint64_t>(region.reticoloRectangleCount));
+        fingerprint.append(static_cast<std::uint64_t>(region.boundaryVertices));
+        fingerprint.append(static_cast<std::uint64_t>(region.verticesPerCorner));
+        fingerprint.append(static_cast<std::uint64_t>(region.verticesPerCap));
         fingerprint.append(static_cast<std::uint64_t>(region.vertices.size()));
         for (const auto& vertex : region.vertices) {
             fingerprint.append(vertex.x);
@@ -324,13 +390,113 @@ Real pointSegmentDistance(Vec2 a, Vec2 b, Vec2 p) {
 }
 
 std::vector<Vec2> regionBoundaryVertices(const PatternRegion& region) {
-    if (region.shape == PatternRegionShape::Rectangle) {
+    std::vector<Vec2> local;
+    switch (region.shape) {
+    case PatternRegionShape::Rectangle:
         return rectangleVertices(region);
-    }
-    if (region.shape == PatternRegionShape::Polygon) {
+    case PatternRegionShape::Polygon:
+    case PatternRegionShape::Trapezoid:
         return region.vertices;
+    case PatternRegionShape::Ellipse:
+        local = regularEllipseVertices(
+            region.radiusXUm, region.radiusYUm, region.boundaryVertices);
+        break;
+    case PatternRegionShape::Ring:
+        local = regularEllipseVertices(
+            region.radiusUm, region.radiusUm, region.boundaryVertices);
+        break;
+    case PatternRegionShape::RoundedRectangle:
+        local = roundedRectangleVertices(
+            region.halfwidthXUm,
+            region.halfwidthYUm,
+            region.cornerRadiusUm,
+            region.verticesPerCorner);
+        break;
+    case PatternRegionShape::Capsule:
+        local = capsuleVertices(
+            region.lengthUm, region.radiusUm, region.verticesPerCap);
+        break;
+    case PatternRegionShape::Cross: {
+        const Real hx = region.halfwidthXUm;
+        const Real hy = region.halfwidthYUm;
+        const Real ax = region.crossArmHalfwidthsUm.x;
+        const Real ay = region.crossArmHalfwidthsUm.y;
+        if (ax == hx || ay == hy) {
+            return rectangleVertices(region);
+        }
+        local = {
+            {-ax, hy}, {ax, hy}, {ax, ay}, {hx, ay},
+            {hx, -ay}, {ax, -ay}, {ax, -hy}, {-ax, -hy},
+            {-ax, -ay}, {-hx, -ay}, {-hx, ay}, {-ax, ay},
+        };
+        break;
     }
-    return {};
+    case PatternRegionShape::Circle:
+        return {};
+    }
+
+    const Real theta = degToRad(region.angleDeg);
+    const Real cosine = std::cos(theta);
+    const Real sine = std::sin(theta);
+    for (Vec2& vertex : local) {
+        const Real x = vertex.x;
+        vertex.x = region.center.x + x * cosine - vertex.y * sine;
+        vertex.y = region.center.y + x * sine + vertex.y * cosine;
+    }
+    return local;
+}
+
+Vec2 toRegionLocal(const PatternRegion& region, Real x, Real y) {
+    const Real theta = -degToRad(region.angleDeg);
+    const Real dx = x - region.center.x;
+    const Real dy = y - region.center.y;
+    return {
+        dx * std::cos(theta) - dy * std::sin(theta),
+        dx * std::sin(theta) + dy * std::cos(theta),
+    };
+}
+
+bool insideEllipse(const PatternRegion& region, Real x, Real y) {
+    const Vec2 local = toRegionLocal(region, x, y);
+    const Real nx = local.x / region.radiusXUm;
+    const Real ny = local.y / region.radiusYUm;
+    return nx * nx + ny * ny <= Real{1.0};
+}
+
+bool insideRing(const PatternRegion& region, Real x, Real y) {
+    const Vec2 local = toRegionLocal(region, x, y);
+    const Real radiusSquared = local.x * local.x + local.y * local.y;
+    return radiusSquared <= region.radiusUm * region.radiusUm &&
+           radiusSquared >= region.innerRadiusUm * region.innerRadiusUm;
+}
+
+bool insideRoundedRectangle(const PatternRegion& region, Real x, Real y) {
+    const Vec2 local = toRegionLocal(region, x, y);
+    const Real dx = std::max(std::abs(local.x) -
+                                 (region.halfwidthXUm - region.cornerRadiusUm),
+                             Real{0.0});
+    const Real dy = std::max(std::abs(local.y) -
+                                 (region.halfwidthYUm - region.cornerRadiusUm),
+                             Real{0.0});
+    return dx * dx + dy * dy <= region.cornerRadiusUm * region.cornerRadiusUm;
+}
+
+bool insideCapsule(const PatternRegion& region, Real x, Real y) {
+    const Vec2 local = toRegionLocal(region, x, y);
+    const Real halfSegment = Real{0.5} * region.lengthUm - region.radiusUm;
+    const Real dx = std::max(std::abs(local.x) - halfSegment, Real{0.0});
+    return dx * dx + local.y * local.y <= region.radiusUm * region.radiusUm;
+}
+
+bool insideCross(const PatternRegion& region, Real x, Real y) {
+    const Vec2 local = toRegionLocal(region, x, y);
+    const Real ax = region.crossArmHalfwidthsUm.x;
+    const Real ay = region.crossArmHalfwidthsUm.y;
+    const bool vertical = std::abs(local.x) <= ax &&
+        std::abs(local.y) <= region.halfwidthYUm;
+    const bool horizontal = std::abs(local.x) <= region.halfwidthXUm &&
+        std::abs(local.y) <= ay;
+    return vertical || horizontal;
 }
 
 bool circleHasInteriorOverlapWithPolygon(const PatternRegion& circle,
@@ -517,7 +683,7 @@ bool regionContainsRegion(const PatternRegion& inner, const PatternRegion& outer
         return verticesAreInsideRectangle(regionBoundaryVertices(inner), outer);
     }
 
-    const std::vector<Vec2>& outerVertices = outer.vertices;
+    const std::vector<Vec2> outerVertices = regionBoundaryVertices(outer);
     if (inner.shape == PatternRegionShape::Circle) {
         return circleIsInsidePolygon(inner, outerVertices);
     }
@@ -829,6 +995,12 @@ TensorFactorizationApplicability patternedTensorFactorizationApplicability(
         if (region.shape == PatternRegionShape::Circle) {
             return TensorFactorizationApplicability::CurvedOrOblique;
         }
+        if (region.shape != PatternRegionShape::Rectangle &&
+            region.shape != PatternRegionShape::Polygon &&
+            region.shape != PatternRegionShape::Trapezoid &&
+            region.shape != PatternRegionShape::Cross) {
+            return TensorFactorizationApplicability::CurvedOrOblique;
+        }
         const Real angle = degToRad(std::remainder(region.angleDeg, Real{360}));
         const Real cosine = std::cos(angle);
         const Real sine = std::sin(angle);
@@ -844,13 +1016,12 @@ TensorFactorizationApplicability patternedTensorFactorizationApplicability(
             continue;
         }
 
-        for (std::size_t index = 0; index < region.vertices.size(); ++index) {
-            const Vec2& first = region.vertices[index];
-            const Vec2& second = region.vertices[(index + 1) % region.vertices.size()];
-            const Real localDx = second.x - first.x;
-            const Real localDy = second.y - first.y;
-            const Real globalDx = cosine * localDx - sine * localDy;
-            const Real globalDy = sine * localDx + cosine * localDy;
+        const auto vertices = regionBoundaryVertices(region);
+        for (std::size_t index = 0; index < vertices.size(); ++index) {
+            const Vec2& first = vertices[index];
+            const Vec2& second = vertices[(index + 1) % vertices.size()];
+            const Real globalDx = second.x - first.x;
+            const Real globalDy = second.y - first.y;
             if (!edgeIsCoordinateAligned(globalDx, globalDy)) {
                 return TensorFactorizationApplicability::CurvedOrOblique;
             }
@@ -996,6 +1167,125 @@ PatternRegion PatternRegion::rectangle(Material material,
     return out;
 }
 
+PatternRegion PatternRegion::ellipse(Material material,
+                                     Vec2 center,
+                                     Real angleDeg,
+                                     Vec2 radiiUm,
+                                     int boundaryVertices) {
+    PatternRegion out;
+    out.shape = PatternRegionShape::Ellipse;
+    out.material = std::move(material);
+    out.center = center;
+    out.angleDeg = angleDeg;
+    out.radiusXUm = radiiUm.x;
+    out.radiusYUm = radiiUm.y;
+    out.boundaryVertices = boundaryVertices;
+    validateRegion(out);
+    return out;
+}
+
+PatternRegion PatternRegion::ring(Material material,
+                                   Vec2 center,
+                                   Real outerRadiusUm,
+                                   Real innerRadiusUm,
+                                   int boundaryVertices) {
+    PatternRegion out;
+    out.shape = PatternRegionShape::Ring;
+    out.material = std::move(material);
+    out.center = center;
+    out.radiusUm = outerRadiusUm;
+    out.innerRadiusUm = innerRadiusUm;
+    out.boundaryVertices = boundaryVertices;
+    validateRegion(out);
+    return out;
+}
+
+PatternRegion PatternRegion::roundedRectangle(Material material,
+                                              Vec2 center,
+                                              Real angleDeg,
+                                              Vec2 halfwidthsUm,
+                                              Real cornerRadiusUm,
+                                              int verticesPerCorner) {
+    PatternRegion out;
+    out.shape = PatternRegionShape::RoundedRectangle;
+    out.material = std::move(material);
+    out.center = center;
+    out.angleDeg = angleDeg;
+    out.halfwidthXUm = halfwidthsUm.x;
+    out.halfwidthYUm = halfwidthsUm.y;
+    out.cornerRadiusUm = cornerRadiusUm;
+    out.verticesPerCorner = verticesPerCorner;
+    validateRegion(out);
+    return out;
+}
+
+PatternRegion PatternRegion::capsule(Material material,
+                                     Vec2 center,
+                                     Real angleDeg,
+                                     Real lengthUm,
+                                     Real radiusUm,
+                                     int verticesPerCap) {
+    PatternRegion out;
+    out.shape = PatternRegionShape::Capsule;
+    out.material = std::move(material);
+    out.center = center;
+    out.angleDeg = angleDeg;
+    out.lengthUm = lengthUm;
+    out.radiusUm = radiusUm;
+    out.verticesPerCap = verticesPerCap;
+    validateRegion(out);
+    return out;
+}
+
+PatternRegion PatternRegion::cross(Material material,
+                                   Vec2 center,
+                                   Real angleDeg,
+                                   Vec2 halfwidthsUm,
+                                   Vec2 armHalfwidthsUm) {
+    PatternRegion out;
+    out.shape = PatternRegionShape::Cross;
+    out.material = std::move(material);
+    out.center = center;
+    out.angleDeg = angleDeg;
+    out.halfwidthXUm = halfwidthsUm.x;
+    out.halfwidthYUm = halfwidthsUm.y;
+    out.crossArmHalfwidthsUm = armHalfwidthsUm;
+    validateRegion(out);
+    return out;
+}
+
+PatternRegion PatternRegion::trapezoid(Material material,
+                                       Vec2 center,
+                                       Real angleDeg,
+                                       std::vector<Vec2> vertices) {
+    if (vertices.size() != 4) {
+        throw std::invalid_argument("pattern trapezoid must contain four vertices");
+    }
+    PatternRegion out = polygon(std::move(material), center, angleDeg, std::move(vertices));
+    const auto& v = out.vertices;
+    Real orientation{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const Real turn = rcwa::cross(v[i], v[(i + 1) % 4], v[(i + 2) % 4]);
+        if (turn == Real{0} || (i > 0 && ((turn > Real{0}) != (orientation > Real{0})))) {
+            throw std::invalid_argument("pattern trapezoid must be strictly convex");
+        }
+        orientation = turn;
+    }
+    const auto parallel = [&](std::size_t i) {
+        const Vec2 a{v[(i + 1) % 4].x - v[i].x, v[(i + 1) % 4].y - v[i].y};
+        const Vec2 b{v[(i + 3) % 4].x - v[(i + 2) % 4].x,
+                     v[(i + 3) % 4].y - v[(i + 2) % 4].y};
+        return std::abs(a.x * b.y - a.y * b.x) <=
+            Real{128} * std::numeric_limits<Real>::epsilon() *
+                std::hypot(a.x, a.y) * std::hypot(b.x, b.y);
+    };
+    if (!parallel(0) && !parallel(1)) {
+        throw std::invalid_argument("pattern trapezoid requires parallel opposite sides");
+    }
+    out.shape = PatternRegionShape::Trapezoid;
+    return out;
+}
+
 PatternRegion PatternRegion::polygon(Material material,
                                      Vec2 center,
                                      Real angleDeg,
@@ -1022,6 +1312,18 @@ bool pointInsideRegion(const PatternRegion& region, Real xUm, Real yUm) {
         return insideCircle(region, xUm, yUm);
     case PatternRegionShape::Rectangle:
         return insideRectangle(region, xUm, yUm);
+    case PatternRegionShape::Ellipse:
+        return insideEllipse(region, xUm, yUm);
+    case PatternRegionShape::Ring:
+        return insideRing(region, xUm, yUm);
+    case PatternRegionShape::RoundedRectangle:
+        return insideRoundedRectangle(region, xUm, yUm);
+    case PatternRegionShape::Capsule:
+        return insideCapsule(region, xUm, yUm);
+    case PatternRegionShape::Cross:
+        return insideCross(region, xUm, yUm);
+    case PatternRegionShape::Trapezoid:
+        return insidePolygon(region, xUm, yUm);
     case PatternRegionShape::Polygon:
         return insidePolygon(region, xUm, yUm);
     }
@@ -1249,6 +1551,20 @@ bool reticoloRegionRectangles(const PatternRegion& region,
     if (coordinateAlignedRectangleBounds(
             region, periodXUm, periodYUm, &rectangle)) {
         unwrapped = {rectangle};
+    } else if (region.shape == PatternRegionShape::Cross) {
+        PatternRegion arm = region;
+        arm.shape = PatternRegionShape::Rectangle;
+        arm.halfwidthYUm = region.crossArmHalfwidthsUm.y;
+        if (!coordinateAlignedRectangleBounds(arm, periodXUm, periodYUm, &rectangle)) {
+            return false;
+        }
+        unwrapped.push_back(rectangle);
+        arm.halfwidthXUm = region.crossArmHalfwidthsUm.x;
+        arm.halfwidthYUm = region.halfwidthYUm;
+        if (!coordinateAlignedRectangleBounds(arm, periodXUm, periodYUm, &rectangle)) {
+            return false;
+        }
+        unwrapped.push_back(rectangle);
     } else if (!reticoloCircleRectangles(region, &unwrapped)) {
         return false;
     }
@@ -1412,7 +1728,389 @@ TensorFourierMatrices reticoloCellTensors(
         basis.orderX > 0 && basis.orderY > 0;
     out.metadata.factorizationUsesSampledGeometry = approximatedGeometry;
     out.metadata.requiresJointConvergence = approximatedGeometry;
+    out.fieldGrid = std::make_shared<PiecewiseMaterialGrid>(
+        PiecewiseMaterialGrid{normalizedX, normalizedY, epsCells, muCells});
     return out;
+}
+
+std::array<std::array<Matrix, 3>, 3> analyticCircleConvolution(
+    const PatternedLayer2D& layer,
+    const std::vector<Tensor3>& slotTensors,
+    const HarmonicBasis& basis) {
+    if (slotTensors.size() != layer.regions.size() + 1) {
+        throw std::invalid_argument("analytic circle tensor slots are inconsistent");
+    }
+    const int coefficientCountX = 4 * basis.orderX + 1;
+    const int coefficientCountY = 4 * basis.orderY + 1;
+    const std::size_t coefficientCount = static_cast<std::size_t>(
+        coefficientCountX * coefficientCountY);
+    std::array<std::array<std::vector<Complex>, 3>, 3> coefficients;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            coefficients[row][column].assign(coefficientCount, {});
+            coefficients[row][column][localCoeffIndex2d(
+                0, 0, coefficientCountX, coefficientCountY)] =
+                slotTensors.front()(row, column);
+        }
+    }
+
+    for (std::size_t regionIndex = 0;
+         regionIndex < layer.regions.size();
+         ++regionIndex) {
+        const PatternRegion& region = layer.regions[regionIndex];
+        if (region.shape != PatternRegionShape::Circle) {
+            throw std::invalid_argument(
+                "analytic circle convolution received a non-circular region");
+        }
+        const Real areaFraction = pi * region.radiusUm * region.radiusUm /
+            (layer.periodXUm * layer.periodYUm);
+        Tensor3 delta;
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t column = 0; column < 3; ++column) {
+                delta(row, column) =
+                    slotTensors[regionIndex + 1](row, column) -
+                    slotTensors.front()(row, column);
+            }
+        }
+        for (int orderY = -2 * basis.orderY;
+             orderY <= 2 * basis.orderY;
+             ++orderY) {
+            for (int orderX = -2 * basis.orderX;
+                 orderX <= 2 * basis.orderX;
+                 ++orderX) {
+                const Real qx = twoPi * static_cast<Real>(orderX) /
+                    layer.periodXUm;
+                const Real qy = twoPi * static_cast<Real>(orderY) /
+                    layer.periodYUm;
+                const Real q = std::hypot(qx, qy);
+                const Real qr = q * region.radiusUm;
+                const Real diskFactor = qr < Real{1e-12}
+                    ? areaFraction
+                    : areaFraction * Real{2} * std::cyl_bessel_j(1, qr) / qr;
+                const Complex phase = std::exp(Complex{0.0,
+                    -(qx * region.center.x + qy * region.center.y)});
+                const Complex weight = diskFactor * phase;
+                const std::size_t index = localCoeffIndex2d(
+                    orderX, orderY, coefficientCountX, coefficientCountY);
+                for (std::size_t row = 0; row < 3; ++row) {
+                    for (std::size_t column = 0; column < 3; ++column) {
+                        coefficients[row][column][index] +=
+                            delta(row, column) * weight;
+                    }
+                }
+            }
+        }
+    }
+
+    std::array<std::array<Matrix, 3>, 3> out;
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            out[row][column] = convMatrix2d(
+                coefficients[row][column],
+                coefficientCountX,
+                coefficientCountY,
+                basis);
+        }
+    }
+    return out;
+}
+
+bool analyticCircleGeometryApplicable(const PatternedLayer2D& layer) {
+    if (layer.regions.empty() ||
+        layer.periodXUm <= Real{0.0} ||
+        layer.periodYUm <= Real{0.0}) {
+        return false;
+    }
+    for (const PatternRegion& region : layer.regions) {
+        if (region.shape != PatternRegionShape::Circle ||
+            !(region.radiusUm > Real{0.0}) ||
+            std::abs(region.center.x) + region.radiusUm >
+                Real{0.5} * layer.periodXUm ||
+            std::abs(region.center.y) + region.radiusUm >
+                Real{0.5} * layer.periodYUm) {
+            return false;
+        }
+    }
+    for (std::size_t first = 0; first < layer.regions.size(); ++first) {
+        for (std::size_t second = first + 1;
+             second < layer.regions.size();
+             ++second) {
+            const auto& a = layer.regions[first];
+            const auto& b = layer.regions[second];
+            if (std::hypot(a.center.x - b.center.x,
+                           a.center.y - b.center.y) <
+                a.radiusUm + b.radiusUm) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Exact transforms are additive only for disjoint supports. Bounding boxes
+// conservatively reject overlaps (including holes/nesting) and cell crossings;
+// those cases retain the ordered material override semantics of the grid path.
+struct AnalyticRegion {
+    const PatternRegion* region{};
+    std::vector<Vec2> vertices;
+    std::array<Real, 4> bounds{};
+};
+
+std::vector<AnalyticRegion> analyticRegionPlan(const PatternedLayer2D& layer) {
+    std::vector<AnalyticRegion> plan;
+    plan.reserve(layer.regions.size());
+    for (const auto& region : layer.regions) {
+        AnalyticRegion item;
+        item.region = &region;
+        Real hx{}, hy{};
+        switch (region.shape) {
+        case PatternRegionShape::Circle:
+        case PatternRegionShape::Ring:
+            hx = hy = region.radiusUm;
+            break;
+        case PatternRegionShape::Ellipse: {
+            const Real angle = degToRad(region.angleDeg);
+            hx = std::hypot(region.radiusXUm * std::cos(angle),
+                            region.radiusYUm * std::sin(angle));
+            hy = std::hypot(region.radiusXUm * std::sin(angle),
+                            region.radiusYUm * std::cos(angle));
+            break;
+        }
+        case PatternRegionShape::RoundedRectangle:
+        case PatternRegionShape::Capsule: {
+            const bool capsule = region.shape == PatternRegionShape::Capsule;
+            const Real radius = capsule ? region.radiusUm : region.cornerRadiusUm;
+            const Real a = (capsule ? region.lengthUm / Real{2} : region.halfwidthXUm) - radius;
+            const Real b = capsule ? Real{0} : region.halfwidthYUm - radius;
+            const Real angle = degToRad(region.angleDeg);
+            const Real c = std::abs(std::cos(angle)), s = std::abs(std::sin(angle));
+            hx = a * c + b * s + radius;
+            hy = a * s + b * c + radius;
+            break;
+        }
+        case PatternRegionShape::Rectangle:
+        case PatternRegionShape::Cross:
+        case PatternRegionShape::Trapezoid:
+        case PatternRegionShape::Polygon:
+            item.vertices = regionBoundaryVertices(region);
+            break;
+        default:
+            return {};
+        }
+        item.bounds = {region.center.x - hx, region.center.x + hx,
+                       region.center.y - hy, region.center.y + hy};
+        if (!item.vertices.empty()) {
+            item.bounds = {item.vertices.front().x, item.vertices.front().x,
+                           item.vertices.front().y, item.vertices.front().y};
+            for (const auto v : item.vertices) {
+                item.bounds[0] = std::min(item.bounds[0], v.x);
+                item.bounds[1] = std::max(item.bounds[1], v.x);
+                item.bounds[2] = std::min(item.bounds[2], v.y);
+                item.bounds[3] = std::max(item.bounds[3], v.y);
+            }
+        }
+        const auto& box = item.bounds;
+        if (box[0] < -layer.periodXUm / Real{2} || box[1] > layer.periodXUm / Real{2} ||
+            box[2] < -layer.periodYUm / Real{2} || box[3] > layer.periodYUm / Real{2}) {
+            return {};
+        }
+        for (const auto& previous : plan) {
+            const auto& a = region;
+            const auto& b = *previous.region;
+            const auto inRingHole = [](const PatternRegion& disk, const PatternRegion& ring) {
+                return ring.shape == PatternRegionShape::Ring &&
+                    disk.shape == PatternRegionShape::Circle &&
+                    std::hypot(disk.center.x - ring.center.x, disk.center.y - ring.center.y) +
+                        disk.radiusUm <= ring.innerRadiusUm;
+            };
+            if (inRingHole(a, b) || inRingHole(b, a)) { continue; }
+            const auto& other = previous.bounds;
+            if (box[0] < other[1] && other[0] < box[1] &&
+                box[2] < other[3] && other[2] < box[3]) {
+                return {};
+            }
+        }
+        plan.push_back(std::move(item));
+    }
+    return plan;
+}
+
+Real analyticSinc(Real x) {
+    if (std::abs(x) < Real{1e-4}) {
+        const Real x2 = x * x;
+        return Real{1} - x2 / Real{6} + x2 * x2 / Real{120};
+    }
+    return std::sin(x) / x;
+}
+
+Real diskTransform(Real radiusX, Real radiusY, Real qx, Real qy) {
+    const Real t = std::hypot(radiusX * qx, radiusY * qy);
+    const Real t2 = t * t;
+    const Real jinc = t < Real{1e-4}
+        ? Real{1} - t2 / Real{8} + t2 * t2 / Real{192}
+        : Real{2} * std::cyl_bessel_j(1, t) / t;
+    return pi * radiusX * radiusY * jinc;
+}
+
+Complex polygonTransform(const std::vector<Vec2>& vertices, Real qx, Real qy) {
+    const Real signedArea = polygonSignedArea(vertices);
+    if (qx == Real{0} && qy == Real{0}) {
+        return {std::abs(signedArea), Real{0}};
+    }
+    // Divergence theorem: integral exp(-i q.r) dA =
+    // i/|q|^2 sum_edges (qx*dy-qy*dx) exp(-i q.mid) sinc(q.edge/2).
+    // Subtract one from each edge exponential; the constant edge sum is zero.
+    // This avoids cancellation for objects small relative to the wavelength.
+    Complex sum{};
+    const Vec2 origin = vertices.front();
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const Vec2 a{vertices[i].x - origin.x, vertices[i].y - origin.y};
+        const auto& next = vertices[(i + 1) % vertices.size()];
+        const Vec2 b{next.x - origin.x, next.y - origin.y};
+        const Real halfEdge = (qx * (b.x - a.x) + qy * (b.y - a.y)) / Real{2};
+        const Real phase = (qx * (a.x + b.x) + qy * (a.y + b.y)) / Real{2};
+        const Real sinc = analyticSinc(halfEdge);
+        const Real sincMinusOne = std::abs(halfEdge) < Real{1e-4}
+            ? -halfEdge * halfEdge / Real{6} + std::pow(halfEdge, 4) / Real{120}
+            : sinc - Real{1};
+        const Complex edge{sincMinusOne - Real{2} * sinc *
+                               std::pow(std::sin(phase / Real{2}), 2),
+                           -sinc * std::sin(phase)};
+        sum += (qx * (b.y - a.y) - qy * (b.x - a.x)) * edge;
+    }
+    const Real orientation = signedArea < Real{0} ? Real{-1} : Real{1};
+    return orientation * iu * sum / (qx * qx + qy * qy) *
+        std::exp(-iu * (qx * origin.x + qy * origin.y));
+}
+
+// Boundary integral for a rectangle dilated by a disk of radius r. Opposite
+// edges/arcs are paired before division by |q|^2 to avoid small-q cancellation.
+// The circular arcs use the Jacobi-Anger expansion, integrated term by term.
+Real roundedRectangleTransform(Real hx, Real hy, Real radius, Real qx, Real qy) {
+    if (radius == Real{0}) {
+        return Real{4} * hx * hy * analyticSinc(qx * hx) * analyticSinc(qy * hy);
+    }
+    const Real a = hx - radius, b = hy - radius;
+    if (a == Real{0} && b == Real{0}) {
+        return diskTransform(radius, radius, qx, qy);
+    }
+    const Real q = std::hypot(qx, qy);
+    if (q == Real{0}) {
+        return Real{4} * hx * hy - (Real{4} - pi) * radius * radius;
+    }
+    const Real q2 = q * q, t = q * radius;
+    const Real phi = std::atan2(qy, qx);
+    const Real mid1 = pi / Real{4} - phi, mid2 = Real{3} * pi / Real{4} - phi;
+    const auto angularIntegral = [](int order, Real midpoint) {
+        // Integral of cos(order * u) over an arc of angular width pi/2.
+        return pi / Real{2} * analyticSinc(order * pi / Real{4}) *
+            std::cos(order * midpoint);
+    };
+    const Real j0 = std::cyl_bessel_j(0, t);
+    Complex arc1{j0 * angularIntegral(1, mid1), 0};
+    Complex arc2{j0 * angularIntegral(1, mid2), 0};
+    Complex phase{1, 0};
+    // Beyond order > t the Bessel terms decay monotonically. The ratio bound
+    // t/(k+1) bounds the remaining tail; include its angular factor (<= pi).
+    for (int k = 1; ; ++k) {
+        phase *= -iu;
+        const Real jk = std::cyl_bessel_j(k, t);
+        arc1 += phase * jk * (angularIntegral(k - 1, mid1) + angularIntegral(k + 1, mid1));
+        arc2 += phase * jk * (angularIntegral(k - 1, mid2) + angularIntegral(k + 1, mid2));
+        if (k > t) {
+            const Real ratio = t / (k + Real{1});
+            if (pi * std::abs(jk) * ratio / (Real{1} - ratio) <=
+                std::numeric_limits<Real>::epsilon() * std::min(t, Real{1}) / Real{8}) {
+                break;
+            }
+        }
+    }
+    const auto pairedArc = [&](Complex arc, Real centerPhase) {
+        return Real{2} * t * (std::sin(centerPhase) * arc.real() -
+                             std::cos(centerPhase) * arc.imag());
+    };
+    const Real straight = Real{4} * (
+        a * qy * std::sin(qy * hy) * analyticSinc(qx * a) +
+        b * qx * std::sin(qx * hx) * analyticSinc(qy * b));
+    return (straight + pairedArc(arc1, qx * a + qy * b) +
+                       pairedArc(arc2, -qx * a + qy * b)) / q2;
+}
+
+Complex analyticRegionTransform(const AnalyticRegion& item, Real qx, Real qy) {
+    if (!item.vertices.empty()) {
+        return polygonTransform(item.vertices, qx, qy);
+    }
+    const auto& region = *item.region;
+    Real integral{};
+    if (region.shape == PatternRegionShape::Ellipse ||
+        region.shape == PatternRegionShape::RoundedRectangle ||
+        region.shape == PatternRegionShape::Capsule) {
+        const Real angle = degToRad(region.angleDeg);
+        const Real u = qx * std::cos(angle) + qy * std::sin(angle);
+        const Real v = -qx * std::sin(angle) + qy * std::cos(angle);
+        if (region.shape == PatternRegionShape::Ellipse) {
+            integral = diskTransform(region.radiusXUm, region.radiusYUm, u, v);
+        } else if (region.shape == PatternRegionShape::Capsule) {
+            integral = roundedRectangleTransform(region.lengthUm / Real{2},
+                                                  region.radiusUm, region.radiusUm, u, v);
+        } else {
+            integral = roundedRectangleTransform(region.halfwidthXUm,
+                region.halfwidthYUm, region.cornerRadiusUm, u, v);
+        }
+    } else {
+        integral = diskTransform(region.radiusUm, region.radiusUm, qx, qy);
+        if (region.shape == PatternRegionShape::Ring) {
+            integral -= diskTransform(region.innerRadiusUm, region.innerRadiusUm, qx, qy);
+        }
+    }
+    return integral * std::exp(-iu * (qx * region.center.x + qy * region.center.y));
+}
+
+void applyAnalyticConvolutions(const PatternedLayer2D& layer,
+                               const HarmonicBasis& basis,
+                               Real wavelengthUm,
+                               const std::vector<AnalyticRegion>& plan,
+                               TensorFourierMatrices& out) {
+    const auto [eps, mu] = patternedSlotTensors(layer, wavelengthUm);
+    const int countX = patternedCoeffCountX(basis);
+    const int countY = patternedCoeffCountY(basis);
+    const auto count = checkedGridSize(countX, countY, "analytic Fourier coefficients");
+    const Real cellArea = layer.periodXUm * layer.periodYUm;
+    // Geometry transforms are shared by all 18 epsilon/mu tensor components.
+    std::vector<std::vector<Complex>> weights(plan.size(), std::vector<Complex>(count));
+    for (std::size_t r = 0; r < plan.size(); ++r) {
+        for (int n = 0; n <= 2 * basis.orderY; ++n) {
+            for (int m = n == 0 ? 0 : -2 * basis.orderX; m <= 2 * basis.orderX; ++m) {
+                const Complex weight =
+                    analyticRegionTransform(plan[r], twoPi * m / layer.periodXUm,
+                                             twoPi * n / layer.periodYUm) / cellArea;
+                weights[r][localCoeffIndex2d(m, n, countX, countY)] = weight;
+                weights[r][localCoeffIndex2d(-m, -n, countX, countY)] = std::conj(weight);
+            }
+        }
+    }
+    const auto build = [&](const std::vector<Tensor3>& slots, auto& blocks) {
+        std::vector<Complex> coefficients(count);
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t col = 0; col < 3; ++col) {
+                std::fill(coefficients.begin(), coefficients.end(), Complex{});
+                coefficients[localCoeffIndex2d(0, 0, countX, countY)] = slots[0](row, col);
+                for (std::size_t r = 0; r < plan.size(); ++r) {
+                    const Complex contrast = slots[r + 1](row, col) - slots[0](row, col);
+                    if (contrast == Complex{}) { continue; }
+                    for (std::size_t k = 0; k < count; ++k) {
+                        coefficients[k] += contrast * weights[r][k];
+                    }
+                }
+                blocks[row][col] = convMatrix2d(coefficients, countX, countY, basis);
+            }
+        }
+    };
+    build(eps, out.eps);
+    build(mu, out.mu);
+    out.metadata.analyticDirectConvolution = true;
+    // Ordered Li blocks still use the piecewise-constant geometry. Analytic
+    // direct coefficients alone do not remove that convergence requirement.
 }
 
 bool tryRectilinearReticolo(
@@ -1488,6 +2186,21 @@ bool tryRectilinearReticolo(
 
     *out = reticoloCellTensors(
         epsCells, muCells, normalizedX, normalizedY, basis, false);
+    out->metadata.analyticDirectConvolution = std::all_of(
+        layer.regions.begin(), layer.regions.end(), [](const PatternRegion& region) {
+            return region.shape == PatternRegionShape::Rectangle ||
+                   region.shape == PatternRegionShape::Cross;
+        });
+    if (layer.fourierOptions.analyticCircularGeometry &&
+        analyticCircleGeometryApplicable(layer)) {
+        out->eps = analyticCircleConvolution(layer, epsBySlot, basis);
+        out->mu = analyticCircleConvolution(layer, muBySlot, basis);
+        out->metadata.analyticDirectConvolution = true;
+        out->metadata.factorizationUsesSampledGeometry = true;
+        out->metadata.requiresJointConvergence = true;
+        out->metadata.tensorFactorizationApplicability =
+            TensorFactorizationApplicability::CurvedOrOblique;
+    }
     return true;
 }
 
@@ -1707,11 +2420,15 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2dDefault(
         }
     }
 
-    return rectilinearPatternApproximationTensors(
-        layer,
-        basis,
-        wavelengthUm,
-        layer.geometryCache.get());
+    auto out = rectilinearPatternApproximationTensors(
+        layer, basis, wavelengthUm, layer.geometryCache.get());
+    if (layer.preferAnalytic) {
+        const auto plan = analyticRegionPlan(layer);
+        if (!plan.empty()) {
+            applyAnalyticConvolutions(layer, basis, wavelengthUm, plan, out);
+        }
+    }
+    return out;
 }
 
 namespace {
@@ -1846,6 +2563,12 @@ bool makeReciprocalScalarPattern(const PatternedLayer2D& layer,
     *reciprocal = layer;
     reciprocal->geometryCache.reset();
     reciprocal->fourierOptions = {};
+    // The reciprocal pattern is assembled through the same scalar geometry
+    // route. Preserve exact curved-shape transforms so ordered-Li uses matching
+    // direct and reciprocal Fourier coefficients; keep the other convergence
+    // transforms disabled to avoid recursively applying the outer formulation.
+    reciprocal->fourierOptions.analyticCircularGeometry =
+        layer.fourierOptions.analyticCircularGeometry;
     if (!reciprocalMaterial(
             layer.background, "__reciprocal_background", &reciprocal->background)) {
         return false;
@@ -1890,6 +2613,16 @@ TangentConstraint regionTangentConstraint(const PatternRegion& region,
                                            Vec2 start,
                                            Vec2 delta,
                                            bool xComponent) {
+    if (region.shape == PatternRegionShape::Ring) {
+        PatternRegion circle = region;
+        circle.shape = PatternRegionShape::Circle;
+        auto outer = regionTangentConstraint(circle, start, delta, xComponent);
+        circle.radiusUm = region.innerRadiusUm;
+        const auto inner = regionTangentConstraint(circle, start, delta, xComponent);
+        outer.value -= inner.value;
+        outer.intersections += inner.intersections;
+        return outer;
+    }
     TangentConstraint out;
     const Real segmentLength = std::hypot(delta.x, delta.y);
     if (segmentLength <= Real{0.0}) {
@@ -2697,7 +3430,30 @@ Real regionArea(const PatternRegion& region) {
     if (region.shape == PatternRegionShape::Rectangle) {
         return Real{4.0} * region.halfwidthXUm * region.halfwidthYUm;
     }
-    return std::abs(polygonSignedArea(region.vertices));
+    if (region.shape == PatternRegionShape::Ellipse) {
+        return pi * region.radiusXUm * region.radiusYUm;
+    }
+    if (region.shape == PatternRegionShape::Ring) {
+        return pi * (region.radiusUm * region.radiusUm -
+                     region.innerRadiusUm * region.innerRadiusUm);
+    }
+    if (region.shape == PatternRegionShape::RoundedRectangle) {
+        const Real corner = region.cornerRadiusUm;
+        return Real{4.0} * region.halfwidthXUm * region.halfwidthYUm -
+            (Real{4.0} - pi) * corner * corner;
+    }
+    if (region.shape == PatternRegionShape::Capsule) {
+        return Real{2.0} * region.radiusUm *
+            (region.lengthUm - Real{2.0} * region.radiusUm) +
+            pi * region.radiusUm * region.radiusUm;
+    }
+    if (region.shape == PatternRegionShape::Cross) {
+        const Real ax = region.crossArmHalfwidthsUm.x;
+        const Real ay = region.crossArmHalfwidthsUm.y;
+        return Real{4.0} * region.halfwidthXUm * ay +
+            Real{4.0} * ax * region.halfwidthYUm - Real{4.0} * ax * ay;
+    }
+    return std::abs(polygonSignedArea(regionBoundaryVertices(region)));
 }
 
 struct RegionCoveragePlan {
@@ -2710,10 +3466,20 @@ RegionCoveragePlan makeRegionCoveragePlan(const PatternedLayer2D& layer) {
     RegionCoveragePlan plan;
     plan.parent.assign(layer.regions.size(), -1);
     plan.polygonTriangles.resize(layer.regions.size());
+    for (const auto& region : layer.regions) {
+        if (region.shape == PatternRegionShape::Ellipse ||
+            region.shape == PatternRegionShape::Ring ||
+            region.shape == PatternRegionShape::RoundedRectangle ||
+            region.shape == PatternRegionShape::Capsule) {
+            plan.exactIntersections = false;
+            return plan;
+        }
+    }
     for (std::size_t index = 0; index < layer.regions.size(); ++index) {
-        if (layer.regions[index].shape == PatternRegionShape::Polygon) {
+        if (layer.regions[index].shape != PatternRegionShape::Circle &&
+            layer.regions[index].shape != PatternRegionShape::Rectangle) {
             plan.polygonTriangles[index] =
-                triangulateSimplePolygon(layer.regions[index].vertices);
+                triangulateSimplePolygon(regionBoundaryVertices(layer.regions[index]));
         }
     }
     for (std::size_t inner = 0; inner < layer.regions.size(); ++inner) {
@@ -2806,7 +3572,8 @@ std::vector<Real> pixelMaterialFractions(const PatternedLayer2D& layer,
             for (int shiftX = -1; shiftX <= 1; ++shiftX) {
                 area += regionPixelIntersectionArea(
                     layer.regions[regionIndex],
-                    layer.regions[regionIndex].shape == PatternRegionShape::Polygon
+                    layer.regions[regionIndex].shape != PatternRegionShape::Circle &&
+                        layer.regions[regionIndex].shape != PatternRegionShape::Rectangle
                         ? &plan.polygonTriangles[regionIndex]
                         : nullptr,
                     minX + shiftX * layer.periodXUm,
@@ -2957,8 +3724,12 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
     annotateApplicability(out);
     out.metadata.formulation = formulation;
     out.metadata.formulationResolution = layer.fourierOptions.resolution;
+    const bool analyticCirclePath =
+        layer.preferAnalytic && layer.fourierOptions.analyticCircularGeometry &&
+        analyticCircleGeometryApplicable(layer);
     if (!layer.fourierOptions.lanczosSmoothing &&
-        !layer.fourierOptions.polarizationDecomposition) {
+        !layer.fourierOptions.polarizationDecomposition &&
+        !analyticCirclePath) {
         return out;
     }
 
@@ -2975,7 +3746,7 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
         smoothBlocks(out.liMuQ, basis, layer);
         out.liEpsQZzInverse = inverse(out.liEpsQ[2][2]);
         out.liMuQZzInverse = inverse(out.liMuQ[2][2]);
-        out.metadata.lanczosSmoothingApplied = true;
+        out.metadata.lanczosSmoothingApplied = layer.fourierOptions.lanczosSmoothing;
         return out;
     }
 
@@ -3041,6 +3812,10 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
             muDependsY && !muDependsX);
         out.metadata.sequentialLiFactorization2d = false;
     }
+    if (analyticCirclePath && !layer.fourierOptions.polarizationDecomposition) {
+        out.metadata.factorizationUsesSampledGeometry = false;
+        out.metadata.requiresJointConvergence = false;
+    }
     out.metadata.lanczosSmoothingApplied = layer.fourierOptions.lanczosSmoothing;
     return out;
 }
@@ -3059,6 +3834,10 @@ PrecomputedPeriodicLayer2D precomputePatternedLayer2d(const PatternedLayer2D& la
     out.periodYUm = layer.periodYUm;
     out.thicknessUm = layer.thicknessUm;
     return out;
+}
+
+const Material& patternedMaterialAt(const PatternedLayer2D& layer, Real x, Real y) {
+    return patternedMaterialForSlot(layer, patternedMaterialSlotAt(layer, x, y));
 }
 
 } // namespace rcwa

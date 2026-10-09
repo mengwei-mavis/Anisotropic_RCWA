@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr
+from asyrcwa import solve_fr
 
 
 # Tang and Fan, Fig. 2, Fig. 3(b), and Eqs. (3)-(8).
@@ -227,17 +227,17 @@ def plot_spectra(spectra: dict[float, np.ndarray]) -> None:
 
 
 def main() -> dict[float, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         "coordinates: x periodic, y grating/bias direction, z stack; "
         f"theta=+/-{theta_deg:g} deg, phi={phi_deg:g} deg"
     )
     spectra: dict[float, np.ndarray] = {}
     for magnetic_field_t in paper_magnetic_fields_t:
-        with asyrcwa.timed_step(f"solve B={magnetic_field_t:g} T"):
+        with asyrcwa.timer(f"solve B={magnetic_field_t:g} T"):
             spectra[magnetic_field_t] = solve_case(magnetic_field_t)
     print_comparison(spectra)
-    with asyrcwa.timed_step("plot Tang and Fan Fig. 3(b)"):
+    with asyrcwa.timer("plot Tang and Fan Fig. 3(b)"):
         plot_spectra(spectra)
     return spectra
 

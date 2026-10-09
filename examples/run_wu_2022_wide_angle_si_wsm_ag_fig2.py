@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr, summarize_fr
+from asyrcwa import solve_fr, summarize_fr
 
 
 # Wu et al., Fig. 1, Fig. 2, Eqs. (1)-(3), and Section 3.
@@ -37,9 +37,9 @@ external_magnetic_field_t = 0.0
 # Thus the paper x-y incidence plane is solver x-z (phi=0), and its Weyl-node
 # separation along paper +z maps to the local groove direction +y.
 wsm_parameters = {
-    "B_T": 2.0e9,
+    "b_m_inv": 2.0e9,
     "dir": (0.0, 1.0, 0.0),
-    "vf": 0.83e5,
+    "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": 300.0,
@@ -263,18 +263,18 @@ def print_comparison(spectrum: np.ndarray, angle_rows: np.ndarray) -> None:
 
 
 def main() -> tuple[np.ndarray, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         "coordinate map: paper (x periodic, y normal, z grooves) -> "
         "solver (x, z, y); phi=0 deg, grating/WSM direction=+y"
     )
-    with asyrcwa.timed_step("solve Wu et al. Fig. 2(a) spectrum"):
+    with asyrcwa.timer("solve Wu et al. Fig. 2(a) spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
-    with asyrcwa.timed_step("solve Wu et al. Fig. 2(b) angular sweep"):
+    with asyrcwa.timer("solve Wu et al. Fig. 2(b) angular sweep"):
         angle_rows = solve_angle_sweep()
         print_comparison(spectrum, angle_rows)
-    with asyrcwa.timed_step("plot Fig. 2"):
+    with asyrcwa.timer("plot Fig. 2"):
         plot_figure(spectrum, angle_rows)
     return spectrum, angle_rows
 

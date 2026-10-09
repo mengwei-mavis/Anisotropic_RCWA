@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr
+from asyrcwa import solve_fr
 
 
 # Wu et al., Fig. 1, Eqs. (1)-(4), and the optimized dimensions below Fig. 2.
@@ -39,9 +39,9 @@ ag_parameters = {
 # Nano Lett. 20 (2020) 1923-1927, DOI 10.1021/acs.nanolett.9b05179.
 # Paper +y node separation gives epsilon_xz=+i*epsilon_a in local coordinates.
 wsm_parameters = {
-    "B_T": 2.0e9,
+    "b_m_inv": 2.0e9,
     "dir": (0.0, 1.0, 0.0),
-    "vf": 0.83e5,
+    "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": 300.0,
@@ -360,20 +360,20 @@ def plot_combined_figure(
 
 
 def main() -> tuple[np.ndarray, dict[float, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"Air/[WSM({wsm_thickness_um:g} um)/SiO2({sio2_thickness_um:g} um)]^"
         f"{pair_count}/Ag({ag_thickness_um:g} um)/substrate"
     )
-    with asyrcwa.timed_step("solve Wu et al. Fig. 2(d) spectrum"):
+    with asyrcwa.timer("solve Wu et al. Fig. 2(d) spectrum"):
         spectrum = solve_spectrum()
-    with asyrcwa.timed_step("solve Wu et al. Fig. 3 Hy profiles"):
+    with asyrcwa.timer("solve Wu et al. Fig. 3 Hy profiles"):
         field_profiles = {
             angle: solve_field_profile(angle)
             for angle in angles_deg
         }
     print_summary(spectrum, field_profiles)
-    with asyrcwa.timed_step("plot combined spectrum and Hy figure"):
+    with asyrcwa.timer("plot combined spectrum and Hy figure"):
         plot_combined_figure(spectrum, field_profiles)
     return spectrum, field_profiles
 

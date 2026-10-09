@@ -760,24 +760,24 @@ def save_data(
 
 
 def main() -> dict[str, object]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"a={period_um:g} um, b={slot_length_um:g} um, "
         f"c={slot_width_um:g} um, h1={patterned_znse_thickness_um:g} um, "
         f"h2={unmodulated_znse_thickness_um:g} um, t_Si3N4={sin_thickness_um:g} um"
     )
-    with asyrcwa.timed_step("layer 3/6: normal spectrum and thermal channels"):
+    with asyrcwa.timer("layer 3/6: normal spectrum and thermal channels"):
         normal = solve_normal_spectrum()
     print_comparison(normal)
-    with asyrcwa.timed_step("layer 4/6: Gamma-M/Gamma-X momentum DCP"):
+    with asyrcwa.timer("layer 4/6: Gamma-M/Gamma-X momentum DCP"):
         momentum = solve_momentum_dcp()
-    with asyrcwa.timed_step("layer 4/6: h1-h2 thickness DCP"):
+    with asyrcwa.timer("layer 4/6: h1-h2 thickness DCP"):
         thickness_dcp = solve_thickness_dcp()
-    with asyrcwa.timed_step("layer 5/6: angular emission"):
+    with asyrcwa.timer("layer 5/6: angular emission"):
         direction = solve_directionality()
-    with asyrcwa.timed_step("layer 5/6: resonantly driven field maps"):
+    with asyrcwa.timer("layer 5/6: resonantly driven field maps"):
         fields = solve_driven_fields(normal)
-    with asyrcwa.timed_step("layer 6/6: save data and summary figure"):
+    with asyrcwa.timer("layer 6/6: save data and summary figure"):
         save_data(normal, momentum, thickness_dcp, direction, fields)
         plot_summary(normal, momentum, thickness_dcp, direction, fields)
     return {

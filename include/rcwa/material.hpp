@@ -153,6 +153,27 @@ private:
     bool mTensorMaterial{false};
 };
 
+// Transformation-optics material used by RETICOLO's ret2ep/retcaoo PML
+// route.  The stretch factors are derivatives of the complex coordinate map
+// (s=1 means no transform).  For a diagonal stretch S, every tensor element
+// is transformed as det(S)/(S_r*S_c), so a z-only stretch gives
+// eps' = diag(sz,sz,1/sz) eps for an isotropic material, exactly as V10.
+[[nodiscard]] Material coordinateStretchMaterial(
+    const Material& base,
+    Complex stretchX = {1.0, 0.0},
+    Complex stretchY = {1.0, 0.0},
+    Complex stretchZ = {1.0, 0.0},
+    std::string name = {});
+
+// Explicit alias for PML construction; retained separately so callers can
+// state intent while sharing the same coordinate-transform implementation.
+[[nodiscard]] Material pmlMaterial(
+    const Material& base,
+    Complex stretchX = {1.0, 0.0},
+    Complex stretchY = {1.0, 0.0},
+    Complex stretchZ = {1.0, 0.0},
+    std::string name = {});
+
 struct GrapheneModelParameters {
     Real fermiEnergyEv = std::numeric_limits<Real>::quiet_NaN();
     Real temperatureK = 300.0;
@@ -312,4 +333,14 @@ Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const LorentzDrudeModelParameters& parameters);
 
+struct BismuthIronGarnetParameters {
+    Real refractiveIndexA{2.36}, refractiveIndexBNm{413}, extinctionANm{1660}, extinctionB{15.2};
+    Real gyrationPrefactor{100}, gyrationDecayPerNm{.011}, gyrationFloor{}, magnetizationSign{1};
+};
+[[nodiscard]] Tensor3 bismuthIronGarnetEpsilon(Real wavelengthUm,
+                                               const BismuthIronGarnetParameters &parameters = {});
+[[nodiscard]] std::vector<Real> materialTensorComponentRatio(const Material &material,
+                                                             const std::vector<Real> &wavelengths,
+                                                             std::array<int, 2> numerator = {0, 2},
+                                                             std::array<int, 2> denominator = {0, 0});
 } // namespace rcwa

@@ -21,7 +21,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr, summarize_fr
+from asyrcwa import solve_fr, summarize_fr
 
 
 # Paper Fig. 1, Fig. 2, Table 1, and Eqs. (1)-(7).
@@ -252,18 +252,18 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"Orders={orders}, workers={workers}, theta=+/-{theta_deg:g} deg, "
         f"phi={phi_deg:g} deg, B_solver="
         f"{inas_parameters['b']:g} T."
     )
-    with asyrcwa.timed_step("solve Zou et al. Fig. 2 spectrum"):
+    with asyrcwa.timer("solve Zou et al. Fig. 2 spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
     export_spectrum(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

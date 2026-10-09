@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 # Shi et al., Table 1 and Fig. 1.
@@ -185,7 +185,7 @@ def print_paper_comparison(spectrum: np.ndarray) -> None:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr_axes(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_ylabel("Intensity")
     ax.set_title(
@@ -199,12 +199,12 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"period={period_um:g} um, cross width={cross_arm_width_um:g} um, "
         f"h1/h2/h3={si_cross_height_um:g}/{inas_height_um:g}/{al_height_um:g} um"
     )
-    with asyrcwa.timed_step("solve Shi et al. Fig. 2 TE spectrum"):
+    with asyrcwa.timer("solve Shi et al. Fig. 2 TE spectrum"):
         spectrum = solve_fr(
             rcwa=asyrcwa,
             build_simulation=build_simulation,
@@ -216,7 +216,7 @@ def main() -> np.ndarray:
         )
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

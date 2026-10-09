@@ -25,8 +25,8 @@ public:
         Real phiDeg,
         const PeriodicTensorCache* cache = nullptr,
         bool analyticContinuation = false,
-        Real blochKxReduced = 0.0,
-        Real blochKyReduced = 0.0) const;
+        Complex blochKxReduced = 0.0,
+        Complex blochKyReduced = 0.0) const;
 
     [[nodiscard]] std::vector<DiffractionResult> efficiencies(
         const PreparedStack& stack,

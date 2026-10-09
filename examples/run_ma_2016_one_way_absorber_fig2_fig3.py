@@ -375,12 +375,12 @@ def print_fig3_comparison(
 
 
 def main() -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[int, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"(AB)^{period_count}DCD(AB)^{period_count}, theta=+/-{theta_deg:g} deg, "
         f"wp={metal_plasma_frequency_rad_s:.3e} rad/s (inferred)"
     )
-    with asyrcwa.timed_step("solve Fig. 2 lossless/lossy spectra"):
+    with asyrcwa.timer("solve Fig. 2 lossless/lossy spectra"):
         lossless = solve_spectrum(
             fig2_wavelengths_um,
             metal_lossless_damping_rad_s,
@@ -393,7 +393,7 @@ def main() -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[int, 
         )
     print_fig2_comparison(lossless, lossy)
 
-    with asyrcwa.timed_step("solve Fig. 3 metal-thickness sweep"):
+    with asyrcwa.timer("solve Fig. 3 metal-thickness sweep"):
         fig3_angle_spectra = {
             thickness_nm: solve_spectrum(
                 fig3_wavelengths_um,
@@ -407,7 +407,7 @@ def main() -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[int, 
             for thickness_nm, angle_spectra in fig3_angle_spectra.items()
         }
     print_fig3_comparison(fig3_spectra, fig3_angle_spectra[134][-theta_deg])
-    with asyrcwa.timed_step("solve field profiles at the one-way wavelength"):
+    with asyrcwa.timer("solve field profiles at the one-way wavelength"):
         field_profiles = {
             angle: solve_field_profile(angle)
             for angle in angles_deg

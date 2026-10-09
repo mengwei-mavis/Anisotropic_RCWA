@@ -17,7 +17,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.material_response import bismuth_iron_garnet_epsilon_tensor
+from asyrcwa import big_eps
 
 
 # Yan et al., Figs. 1 and 3 and the paragraph below Fig. 3.
@@ -172,7 +172,7 @@ def build_simulation(
             Orders=orders,
         )
 
-    big_tensor = bismuth_iron_garnet_epsilon_tensor(
+    big_tensor = big_eps(
         wavelength_um,
         refractive_index_a=big_refractive_index_a,
         refractive_index_b_nm=big_refractive_index_b_nm,
@@ -335,7 +335,7 @@ def plot_figure(spectra: dict[str, dict[str, np.ndarray]]) -> None:
 
 
 def main() -> dict[str, dict[str, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         f"period={period_um:g} um, R={ring_outer_radius_um:g} um, "
         f"r={ring_inner_radius_um:g} um, opening={opening_angle_deg:g} deg, "
@@ -343,7 +343,7 @@ def main() -> dict[str, dict[str, np.ndarray]]:
     )
     spectra: dict[str, dict[str, np.ndarray]] = {}
     for structure in structure_names:
-        with asyrcwa.timed_step(f"solve Fig. 3 {structure}"):
+        with asyrcwa.timer(f"solve Fig. 3 {structure}"):
             spectra[structure] = solve_structure(structure)
     print_summary(spectra)
     plot_figure(spectra)

@@ -326,7 +326,7 @@ def plot_spectra(
 
 
 def main() -> dict[float, dict[str, dict[str, np.ndarray]]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     spectra = {
         magnetic_field_t: solve_case(magnetic_field_t)
         for magnetic_field_t in paper_magnetic_fields_t

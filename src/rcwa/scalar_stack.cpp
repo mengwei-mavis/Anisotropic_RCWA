@@ -91,6 +91,10 @@ std::optional<ScalarStackInput> makeScalarStackInput(
         incidentIndex * std::sin(theta) * std::cos(phi), Real{0}};
     input.kyNormalized = {
         incidentIndex * std::sin(theta) * std::sin(phi), Real{0}};
+    const Real mirrorTolerance=128*std::numeric_limits<Real>::epsilon()*std::max(Real{1},incidentIndex);
+    if ((state.computation.symmetry.xUm && std::abs(input.kxNormalized)>mirrorTolerance) ||
+        (state.computation.symmetry.yUm && std::abs(input.kyNormalized)>mirrorTolerance))
+        throw std::invalid_argument("mirror plane requires an invariant Bloch wavevector");
     return input;
 }
 

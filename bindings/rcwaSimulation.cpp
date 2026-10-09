@@ -1,3 +1,4 @@
+#include "rcwa/computation.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -26,6 +28,10 @@
 
 #include "rcwaBindingUtils.hpp"
 #include "rcwaSimulation.hpp"
+#include "rcwaAnalysis.hpp"
+#include "rcwaSparse.hpp"
+#include "rcwaModes.hpp"
+#include "rcwa/bands.hpp"
 
 #include "rcwa/fourier.hpp"
 #include "rcwa/geometry.hpp"
@@ -58,6 +64,33 @@ using rcwa::SpectrumAnglePolarization;
 using rcwa::ZeroOrderAmplitudeResult;
 
 using namespace rcwaPy;
+
+py::array_t<std::complex<double>> tensorToArray(const rcwa::Tensor3& tensor);
+
+// One coordinate layout for material and power-density grids.
+struct SamplingPlane {
+    py::array_t<Real> u, v;
+    std::vector<rcwa::Vec3> positions;
+
+    explicit SamplingPlane(const FieldPlaneRequest& request):u(request.uPoints),v(request.vPoints) {
+        const auto axis=[](Real lo,Real hi,int n,int i) {return n==1?lo:lo+(hi-lo)*i/(n-1);};
+        positions.reserve(checkedProduct(request.uPoints,request.vPoints,"sampling plane"));
+        for(int i=0;i<request.uPoints;++i) u.mutable_data()[i]=axis(request.uMinUm,request.uMaxUm,request.uPoints,i);
+        for(int j=0;j<request.vPoints;++j) {
+            v.mutable_data()[j]=axis(request.vMinUm,request.vMaxUm,request.vPoints,j);
+            for(int i=0;i<request.uPoints;++i) {
+                const Real x=u.data()[i],y=v.data()[j];
+                positions.push_back(request.plane==FieldPlane::XY?rcwa::Vec3{x,y,request.fixedUm}:
+                    request.plane==FieldPlane::XZ?rcwa::Vec3{x,request.fixedUm,y}:rcwa::Vec3{request.fixedUm,x,y});
+            }
+        }
+    }
+    py::dict metadata(const FieldPlaneRequest& request) const {
+        py::dict out;out["u_um"]=u;out["v_um"]=v;
+        out["plane"]=rcwa::fieldPlaneName(request.plane);out["fixed_um"]=request.fixedUm;
+        return out;
+    }
+};
 
 template <typename T>
 void writeUnaligned(char* row, std::size_t offset, const T& value) {
@@ -134,6 +167,7 @@ struct Region {
         Circle,
         Rectangle,
         Polygon,
+        Native,
     };
 
     Shape shape{Shape::Circle};
@@ -146,9 +180,16 @@ struct Region {
     Real halfwidthY{};
     int reticoloRectangleCount{10};
     std::vector<rcwa::Vec2> vertices;
+    std::optional<rcwa::PatternRegion> native;
 };
 
 struct Layer {
+    struct Aperture {
+        std::string material;
+        rcwa::ConductorAperture geometry;
+    };
+    std::optional<rcwa::PerfectBoundary> conductorBoundary;
+    std::vector<Aperture> apertures;
     std::string name;
     Real thicknessUm{};
     std::string background;
@@ -164,7 +205,7 @@ struct Layer {
         : name(std::move(layerName)), thicknessUm(thickness), background(std::move(material)) {}
 
     Layer(const Layer& other)
-        : name(other.name),
+        : conductorBoundary(other.conductorBoundary), apertures(other.apertures), name(other.name),
           thicknessUm(other.thicknessUm),
           background(other.background),
           regions(other.regions) {
@@ -180,6 +221,8 @@ struct Layer {
         }
         std::scoped_lock lock(cacheMutex, other.cacheMutex);
         name = other.name;
+        conductorBoundary = other.conductorBoundary;
+        apertures = other.apertures;
         thicknessUm = other.thicknessUm;
         background = other.background;
         regions = other.regions;
@@ -190,7 +233,7 @@ struct Layer {
     }
 
     Layer(Layer&& other) noexcept
-        : name(std::move(other.name)),
+        : conductorBoundary(other.conductorBoundary), apertures(std::move(other.apertures)), name(std::move(other.name)),
           thicknessUm(other.thicknessUm),
           background(std::move(other.background)),
           regions(std::move(other.regions)) {
@@ -206,6 +249,8 @@ struct Layer {
         }
         std::scoped_lock lock(cacheMutex, other.cacheMutex);
         name = std::move(other.name);
+        conductorBoundary = other.conductorBoundary;
+        apertures = std::move(other.apertures);
         thicknessUm = other.thicknessUm;
         background = std::move(other.background);
         regions = std::move(other.regions);
@@ -216,8 +261,68 @@ struct Layer {
     }
 };
 
+struct PreparedSimulation {
+    rcwa::PreparedStackSolver solver;
+    std::vector<std::string> layerNames;
+    Polarization polarization;
+};
+
 class Simulation {
 public:
+    static void bindPreparedStack(py::module_& m);
+
+    PreparedSimulation prepareStack(py::object wavelength, py::object theta, py::object phi) const {
+        auto solver = makeSolver(wavelength.is_none() ? mWavelengthUm : wavelength.cast<Real>(), mPolarization);
+        solver.setIncidence(theta.is_none() ? mThetaDeg : theta.cast<Real>(),
+                            phi.is_none() ? mPhiDeg : phi.cast<Real>());
+        std::vector<std::string> names;
+        names.reserve(mLayers.size());
+        for (const auto& layer : mLayers) names.push_back(layer.name);
+        py::gil_scoped_release release;
+        return {solver.prepareStackSolver(), std::move(names), mPolarization};
+    }
+
+    void setFieldReconstruction(const std::string& method) {
+        if (method == "Fourier") mFieldReconstruction = rcwa::FieldReconstruction::Fourier;
+        else if (method == "Continuous") mFieldReconstruction = rcwa::FieldReconstruction::Continuous;
+        else throw std::invalid_argument("Field reconstruction must be Fourier or Continuous");
+    }
+    void setSymmetry(std::optional<Real> x, std::optional<Real> y,
+                     std::optional<std::string> polarization, bool automatic) {
+        if(x) rcwa::requireFinite(*x, "mirror X");
+        if(y) rcwa::requireFinite(*y, "mirror Y");
+        if(polarization) {
+            const auto pol = parsePolarization(*polarization);
+            if(pol != Polarization::TE && pol != Polarization::TM)
+                throw std::invalid_argument("Symmetry Polarization must be TE or TM");
+            mPolarization=pol;
+            mExcitation.sAmplitude=pol==Polarization::TE?Complex{1}:Complex{};
+            mExcitation.pAmplitude=pol==Polarization::TM?Complex{1}:Complex{};
+        }
+        mComputation.symmetry={automatic,x,y};
+    }
+    void setCache(const std::filesystem::path& directory, bool readOnly) {
+        mComputation.cacheDirectory=directory;
+        mComputation.cacheReadOnly=readOnly;
+    }
+    void setSparseProducts(bool enabled) {mComputation.sparseProducts=enabled;}
+    py::dict getComputationInfo() const {
+        py::dict out;
+        const auto& s=*mComputation.statistics;
+        out["cache_hits"]=s.cacheHits.load(); out["cache_misses"]=s.cacheMisses.load();
+        out["cache_writes"]=s.cacheWrites.load(); out["cache_rejected"]=s.cacheRejected.load();
+        out["sparse_products"]=s.sparseProducts.load(); out["symmetry_blocks"]=s.symmetryBlocks.load();
+        out["symmetry_interfaces"]=s.symmetryInterfaces.load(); out["symmetry_cascades"]=s.symmetryCascades.load();
+        out["symmetry_max_port"]=s.symmetryMaxPort.load();
+        out["cache_directory"]=mComputation.cacheDirectory.string();
+        out["cache_read_only"]=mComputation.cacheReadOnly;
+        out["sparse_products_enabled"]=mComputation.sparseProducts;
+        out["automatic_symmetry"]=mComputation.symmetry.automatic;
+        out["mirror_x_um"]=mComputation.symmetry.xUm;
+        out["mirror_y_um"]=mComputation.symmetry.yUm;
+        return out;
+    }
+
     Simulation(py::object lattice, py::object orders) {
         setLattice(lattice);
         configureOrders(std::move(orders));
@@ -250,6 +355,17 @@ public:
                           const std::string& model,
                           py::handle parameters) {
         assignMaterial(name, builtinMaterialModelFromObject(name, model, parameters));
+    }
+
+    void setPmlMaterial(const std::string& name,
+                        const std::string& baseMaterial,
+                        Complex stretchX,
+                        Complex stretchY,
+                        Complex stretchZ) {
+        assignMaterial(
+            name,
+            rcwa::pmlMaterial(
+                requireMaterial(baseMaterial), stretchX, stretchY, stretchZ, name));
     }
 
     void setMaterialNk(const std::string& name,
@@ -292,19 +408,40 @@ public:
         mSubstrateName = material;
     }
 
-    void setStackingAlgorithm(rcwa::StackingAlgorithm algorithm) {
-        switch (algorithm) {
-        case rcwa::StackingAlgorithm::ScatteringMatrix:
-        case rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix:
-            mStackingAlgorithm = algorithm;
-            return;
-        }
-        throw std::invalid_argument("unsupported RCWA stacking algorithm");
-    }
-
     void addLayer(const std::string& name, Real thicknessUm, const std::string& material) {
         requireMaterial(material);
         mLayers.emplace_back(name, thicknessUm, material);
+    }
+
+    void addConductorLayer(const std::string& name, Real thicknessUm, const std::string& boundary) {
+        if (boundary != "PEC" && boundary != "PMC") {
+            throw std::invalid_argument("Boundary must be PEC or PMC");
+        }
+        rcwa::ConductorLayer geometry;
+        geometry.periodXUm = mPeriodXUm;
+        geometry.periodYUm = mPeriodYUm;
+        geometry.thicknessUm = thicknessUm;
+        rcwa::validateConductorLayer(geometry);
+        Layer layer(name, thicknessUm, "");
+        layer.conductorBoundary = boundary == "PEC" ? rcwa::PerfectBoundary::PEC : rcwa::PerfectBoundary::PMC;
+        mLayers.push_back(std::move(layer));
+    }
+
+    void addConductorAperture(const std::string& name, const std::string& material,
+                              py::object center, py::object widths, std::pair<int, int> orders) {
+        auto& layer = layerByName(name);
+        if (!layer.conductorBoundary) {
+            throw std::invalid_argument("AddConductorAperture requires a conductor layer");
+        }
+        const auto c = pairFromObject(center, "Center");
+        // Widths allow +infinity for a slit; ordinary geometry pairs are finite.
+        const auto w = widths.cast<std::pair<Real, Real>>();
+        rcwa::ConductorAperture aperture{requireMaterial(material), {c.first, c.second},
+            {w.first, w.second}, orders.first, orders.second};
+        auto geometry = conductorLayer(layer);
+        geometry.apertures.push_back(aperture);
+        rcwa::validateConductorLayer(geometry);
+        layer.apertures.push_back({material, std::move(aperture)});
     }
 
     void setRegionCircle(const std::string& layer,
@@ -405,19 +542,24 @@ public:
         invalidateLayerCache(target);
     }
 
-    void setRegionEllipse(const std::string& layer,
-                          const std::string& material,
-                          py::object center,
-                          Real angle,
-                          py::object radii,
+    void addNativeRegion(const std::string& layer, const std::string& material,
+                         rcwa::PatternRegion pattern) {
+        auto& target = layerByName(layer);
+        Region region;
+        region.shape = Region::Shape::Native;
+        region.material = material;
+        region.native = std::move(pattern);
+        target.regions.push_back(std::move(region));
+        invalidateLayerCache(target);
+    }
+
+    void setRegionEllipse(const std::string& layer, const std::string& material,
+                          py::object center, Real angle, py::object radii,
                           int vertices = 96) {
         const auto c = pairFromObject(center, "Center");
         const auto r = pairFromObject(radii, "Radii");
-        addPolygonRegion(
-            layer,
-            material,
-            rcwa::regularEllipseVertices(r.first, r.second, vertices));
-        rotateLastRegionAbout(layer, c.first, c.second, angle);
+        addNativeRegion(layer, material, rcwa::PatternRegion::ellipse(
+            requireMaterial(material), {c.first, c.second}, angle, {r.first, r.second}, vertices));
     }
 
     void setRegionRegularPolygon(const std::string& layer,
@@ -442,76 +584,58 @@ public:
         setRegionRegularPolygon(layer, material, center, angle, 3, radius);
     }
 
-    void setRegionCross(const std::string& layer,
-                        const std::string& material,
-                        py::object center,
-                        Real angle,
-                        Real armLength,
-                        Real armWidth) {
-        rcwa::requirePositive(armLength, "cross arm_length");
-        rcwa::requirePositive(armWidth, "cross arm_width");
-        if (armWidth > armLength) {
-            throw std::invalid_argument("cross arm_width must be <= arm_length");
-        }
-        const Real h = Real{0.5} * armLength;
-        const Real w = Real{0.5} * armWidth;
-        const std::vector<rcwa::Vec2> vertices = {
-            {-w, -h}, {w, -h}, {w, -w}, {h, -w},
-            {h, w}, {w, w}, {w, h}, {-w, h},
-            {-w, w}, {-h, w}, {-h, -w}, {-w, -w},
-        };
+    void setRegionCross(const std::string& layer, const std::string& material,
+                        py::object center, Real angle, Real armLength, Real armWidth) {
         const auto c = pairFromObject(center, "Center");
-        addPolygonRegion(layer, material, vertices);
-        rotateLastRegionAbout(layer, c.first, c.second, angle);
+        addNativeRegion(layer, material, rcwa::PatternRegion::cross(
+            requireMaterial(material), {c.first, c.second}, angle,
+            {armLength / Real{2}, armLength / Real{2}},
+            {armWidth / Real{2}, armWidth / Real{2}}));
     }
 
-    void setRegionRing(const std::string& layer,
-                       const std::string& material,
-                       const std::string& holeMaterial,
-                       py::object center,
-                       Real outerRadius,
-                       Real innerRadius) {
-        requireMaterial(holeMaterial);
-        if (!(outerRadius > innerRadius) || !(innerRadius >= Real{0.0})) {
-            throw std::invalid_argument("ring requires outer_radius > inner_radius >= 0");
+    void setRegionRing(const std::string& layer, const std::string& material,
+                       const std::string& holeMaterial, py::object center,
+                       Real outerRadius, Real innerRadius) {
+        const auto c = pairFromObject(center, "Center");
+        const auto& hole = requireMaterial(holeMaterial);
+        auto ring = rcwa::PatternRegion::ring(
+            requireMaterial(material), {c.first, c.second}, outerRadius, innerRadius);
+        auto disk = rcwa::PatternRegion::circle(hole, {c.first, c.second}, innerRadius);
+        addNativeRegion(layer, material, std::move(ring));
+        if (innerRadius > Real{0}) {
+            addNativeRegion(layer, holeMaterial, std::move(disk));
         }
-        setRegionCircle(layer, material, center, outerRadius);
-        setRegionCircle(layer, holeMaterial, center, innerRadius);
     }
 
-    void setRegionRoundedRectangle(const std::string& layer,
-                                   const std::string& material,
-                                   py::object center,
-                                   Real angle,
-                                   py::object halfwidths,
-                                   Real cornerRadius,
-                                   int verticesPerCorner = 16) {
+    void setRegionRoundedRectangle(const std::string& layer, const std::string& material,
+                                   py::object center, Real angle, py::object halfwidths,
+                                   Real cornerRadius, int verticesPerCorner = 16) {
         const auto c = pairFromObject(center, "Center");
         const auto hw = pairFromObject(halfwidths, "Halfwidths");
-        addPolygonRegion(
-            layer,
-            material,
-            rcwa::roundedRectangleVertices(
-                hw.first,
-                hw.second,
-                cornerRadius,
-                verticesPerCorner));
-        rotateLastRegionAbout(layer, c.first, c.second, angle);
+        addNativeRegion(layer, material, rcwa::PatternRegion::roundedRectangle(
+            requireMaterial(material), {c.first, c.second}, angle,
+            {hw.first, hw.second}, cornerRadius, verticesPerCorner));
     }
 
-    void setRegionCapsule(const std::string& layer,
-                          const std::string& material,
-                          py::object center,
-                          Real angle,
-                          Real length,
-                          Real radius,
+    void setRegionCapsule(const std::string& layer, const std::string& material,
+                          py::object center, Real angle, Real length, Real radius,
                           int verticesPerCap = 32) {
         const auto c = pairFromObject(center, "Center");
-        addPolygonRegion(
-            layer,
-            material,
-            rcwa::capsuleVertices(length, radius, verticesPerCap));
-        rotateLastRegionAbout(layer, c.first, c.second, angle);
+        addNativeRegion(layer, material, rcwa::PatternRegion::capsule(
+            requireMaterial(material), {c.first, c.second}, angle, length, radius, verticesPerCap));
+    }
+
+    void setRegionTrapezoid(const std::string& layer, const std::string& material,
+                           py::object center, Real angle, Real bottomWidth,
+                           Real topWidth, Real height) {
+        rcwa::requirePositive(bottomWidth, "trapezoid bottom width");
+        rcwa::requirePositive(topWidth, "trapezoid top width");
+        rcwa::requirePositive(height, "trapezoid height");
+        const auto c = pairFromObject(center, "Center");
+        const Real b = bottomWidth / Real{2}, t = topWidth / Real{2}, h = height / Real{2};
+        addNativeRegion(layer, material, rcwa::PatternRegion::trapezoid(
+            requireMaterial(material), {c.first, c.second}, angle,
+            {{-b, -h}, {b, -h}, {t, h}, {-t, h}}));
     }
 
     void setRegionStripe(const std::string& layer,
@@ -532,11 +656,20 @@ public:
     void setExcitationPlanewave(py::object angles,
                                 Complex sAmplitude,
                                 Complex pAmplitude,
-                                int order) {
-        if (order != 0) {
-            throw std::invalid_argument("only zero-order incident planewaves are supported");
-        }
+                                py::object order, bool fromBottom) {
+        const auto indices = py::isinstance<py::int_>(order)
+            ? std::array<int,2>{order.cast<int>(),0} : order.cast<std::array<int,2>>();
+        const auto basis = harmonicBasis();
+        if (std::none_of(basis.orders.begin(),basis.orders.end(),[&](auto h) {
+                return h.m==indices[0] && h.n==indices[1]; }))
+            throw std::invalid_argument("incident order is not in the retained harmonic basis");
         const auto pair = pairFromObject(angles, "Angles");
+        rcwa::requireFinite(pair.first,"incident theta");
+        rcwa::requireFinite(pair.second,"incident phi");
+        if (!rcwa::isFinite(sAmplitude) || !rcwa::isFinite(pAmplitude)) {
+            throw std::invalid_argument("planewave amplitudes must be finite");
+        }
+        mExcitation = {sAmplitude,pAmplitude,fromBottom,{indices[0],indices[1]}};
         mThetaDeg = pair.first;
         mPhiDeg = pair.second;
         if (isCircularAmplitudePair(sAmplitude, pAmplitude, {0.0, 1.0})) {
@@ -566,12 +699,115 @@ public:
         mWavelengthUm = wavelengthUm;
     }
 
+    rcwa::ModeSolution getBlochModes(std::array<Complex,2> bloch,py::object wavelength,int branch) const {
+        const Real w=optionalReal(wavelength,mWavelengthUm);
+        auto solver=makeSolverImpl(w,mPolarization,false,true);
+        return solver.getBlochModes({mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],branch);
+    }
+    py::dict trackBands(py::object wavelengths,const std::vector<std::array<Complex,2>>& blochs,
+                        int branch,bool track,bool unwrap,Real degeneracyTolerance,Real minimumOverlap,const std::string& axis) const {
+        const auto ws=realVectorFromObject(wavelengths,"Wavelengths",true);
+        if(ws.empty()||blochs.empty()) throw std::invalid_argument("band scan requires wavelengths and Bloch vectors");
+        if(axis!="Wavelength"&&axis!="BlochVector") throw std::invalid_argument("TrackingAxis must be Wavelength or BlochVector");
+        if(track && axis=="Wavelength") for(std::size_t i=1;i<ws.size();++i)
+            if(ws[i]==ws[i-1] || (i>1 && (ws[i]-ws[i-1])*(ws[1]-ws[0])<=0))
+                throw std::invalid_argument("tracked wavelength scans must be strictly monotonic");
+        rcwa::BandTrackingOptions options{track,unwrap,degeneracyTolerance,minimumOverlap};
+        const auto count=4*harmonicBasis().size();
+        py::array_t<Complex> values({py::ssize_t(ws.size()),py::ssize_t(blochs.size()),py::ssize_t(count)});
+        py::array_t<Real> overlap({py::ssize_t(ws.size()),py::ssize_t(blochs.size()),py::ssize_t(count)});
+        py::array_t<Real> residual({py::ssize_t(ws.size()),py::ssize_t(blochs.size()),py::ssize_t(count)});
+        py::array_t<bool> resolved({py::ssize_t(ws.size()),py::ssize_t(blochs.size()),py::ssize_t(count)});
+        auto v=values.mutable_unchecked<3>();auto o=overlap.mutable_unchecked<3>();auto r=residual.mutable_unchecked<3>();auto q=resolved.mutable_unchecked<3>();
+        py::array_t<long long> indices({py::ssize_t(ws.size()),py::ssize_t(blochs.size()),py::ssize_t(count)});
+        py::array_t<int> clusters({py::ssize_t(ws.size()),py::ssize_t(blochs.size()),py::ssize_t(count)});
+        py::array_t<int> sizes({py::ssize_t(ws.size()),py::ssize_t(blochs.size()),py::ssize_t(count)});
+        auto ix=indices.mutable_unchecked<3>();auto cl=clusters.mutable_unchecked<3>();auto sz=sizes.mutable_unchecked<3>();
+        const bool alongW=axis=="Wavelength";
+        for(std::size_t line=0;line<(alongW?blochs.size():ws.size());++line) {
+            std::optional<rcwa::BandFrame> previous;
+            for(std::size_t point=0;point<(alongW?ws.size():blochs.size());++point) {
+                const auto w=alongW?point:line,k=alongW?line:point;
+                auto solver=makeSolverImpl(ws[w],mPolarization,false,true);
+                auto mode=solver.getBlochModes({mPeriodXUm,mPeriodYUm},blochs[k][0],blochs[k][1],branch,false);
+                auto frame=rcwa::trackBandFrame(mode,options,previous?&*previous:nullptr);
+                for(std::size_t c=0;c<count;++c) {
+                    v(w,k,c)=frame.kz[c]*ws[w]/rcwa::twoPi;o(w,k,c)=frame.overlaps[c];r(w,k,c)=frame.residuals[c];q(w,k,c)=frame.resolved[c];
+                    ix(w,k,c)=frame.modeIndices[c];cl(w,k,c)=frame.clusterIds[c];sz(w,k,c)=static_cast<int>(frame.clusterSizes[c]);
+                }
+                previous=std::move(frame);
+            }
+        }
+        py::dict out;out["effective_indices"]=values;out["overlaps"]=overlap;out["residuals"]=residual;out["resolved"]=resolved;
+        out["mode_indices"]=indices;out["cluster_ids"]=clusters;out["cluster_sizes"]=sizes;
+        out["wavelengths_um"]=ws;out["bloch_vectors"]=blochs;out["tracking"]=track;out["unwrap"]=track&&unwrap;out["branch"]=branch;out["tracking_axis"]=axis;
+        out["ordering"]=track?"subspace continuation; labels are local to each scan line":"independent real/imaginary sorting";
+        return out;
+    }
+    py::dict groupVelocity(std::array<Complex,2> bloch,py::object wavelength,Real step,Real tolerance) const {
+        const Real w=optionalReal(wavelength,mWavelengthUm);auto solver=makeSolverImpl(w,mPolarization,false,true);
+        auto center=solver.getBlochModes({mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],0,false,true);
+        rcwa::GroupVelocityResult result;
+        {
+            py::gil_scoped_release release;
+            result=rcwa::cellGroupVelocity(solver.state(),{mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],center,{step,tolerance});
+        }
+        py::dict out;out["dispersion_velocity_over_c"]=matrixToArray(result.dispersionVelocityOverC);out["group_velocity_over_c"]=matrixToArray(result.groupVelocityOverC);out["kz_derivatives"]=matrixToArray(result.kzDerivatives);out["estimated_error"]=result.estimatedError;out["derivative_valid"]=result.derivativeValid;out["propagating"]=result.propagating;out["status"]=result.status;out["effective_indices"]=center.effectiveIndices;out["mode_vectors"]=matrixToArray(result.modeVectors);out["wavelength_um"]=w;out["bloch_vector"]=bloch;return out;
+    }
+    rcwa::ModeSolution getLayerEigenmodes(const std::string& layer,std::array<Complex,2> bloch,py::object wavelength) const {
+        const Real w=optionalReal(wavelength,mWavelengthUm);
+        std::size_t index=0;
+        while(index<mLayers.size() && mLayers[index].name!=layer) ++index;
+        if(index==mLayers.size()) throw std::invalid_argument("unknown layer");
+        auto solver=makeSolverImpl(w,mPolarization,false,true);
+        return solver.getLayerEigenmodes(index,{mPeriodXUm,mPeriodYUm},bloch[0],bloch[1]);
+    }
+    void setHarmonicRanges(std::array<int,2> x, std::array<int,2> y) {
+        const rcwa::HarmonicRanges ranges{x[0],x[1],y[0],y[1]};
+        (void)rcwa::makeHarmonicBasisRanges(ranges);
+        mHarmonicRanges=ranges;
+        clearCachedLayers();
+    }
     void setHarmonicOrders(int orderX, int orderY) {
         if (orderX < 0 || orderY < 0) {
             throw std::invalid_argument("harmonic orders must be non-negative");
         }
+        mHarmonicRanges.reset();
         mOrderX = orderX;
         mOrderY = orderY;
+        clearCachedLayers();
+    }
+
+    void setFourierConvergenceOptions(
+        bool polarizationDecomposition,
+        std::string polarizationBasis,
+        bool subpixelSmoothing,
+        bool lanczosSmoothing,
+        int lanczosPower,
+        Real lanczosWidth,
+        int resolution,
+        bool analyticCircularGeometry) {
+        rcwa::FourierConvergenceOptions options;
+        options.polarizationDecomposition = polarizationDecomposition;
+        polarizationBasis = lowercase(std::move(polarizationBasis));
+        if (polarizationBasis == "vectorfield" || polarizationBasis == "vl") {
+            options.polarizationBasis = rcwa::PolarizationBasis::VectorField;
+        } else if (polarizationBasis == "normal" || polarizationBasis == "nv") {
+            options.polarizationBasis = rcwa::PolarizationBasis::Normal;
+        } else if (polarizationBasis == "jones") {
+            options.polarizationBasis = rcwa::PolarizationBasis::Jones;
+        } else {
+            throw std::invalid_argument(
+                "PolarizationBasis must be 'VectorField', 'Normal', or 'Jones'");
+        }
+        options.subpixelSmoothing = subpixelSmoothing;
+        options.lanczosSmoothing = lanczosSmoothing;
+        options.lanczosPower = lanczosPower;
+        options.lanczosWidth = lanczosWidth;
+        options.resolution = resolution;
+        options.analyticCircularGeometry = analyticCircularGeometry;
+        rcwa::validateFourierConvergenceOptions(options);
+        mFourierOptions = options;
         clearCachedLayers();
     }
 
@@ -648,6 +884,16 @@ public:
         out[py::str("W")] = matrixToArray(rcwa::materializeModeMatrix(modes));
         out[py::str("gamma")] = complexVectorToArray(modes.gamma);
         out[py::str("phase")] = complexVectorToArray(modes.phase);
+        if (modes.conductor) {
+            out[py::str("port_basis")] = "HomogeneousReference";
+            std::vector<Complex> apertureGamma;
+            for (const auto& mode : modes.conductor->modes) { apertureGamma.push_back(mode.gamma); }
+            out[py::str("aperture_gamma")] = complexVectorToArray(apertureGamma);
+            out[py::str("S11")] = matrixToArray(modes.scattering->S11);
+            out[py::str("S12")] = matrixToArray(modes.scattering->S12);
+            out[py::str("S21")] = matrixToArray(modes.scattering->S21);
+            out[py::str("S22")] = matrixToArray(modes.scattering->S22);
+        }
         return out;
     }
 
@@ -706,6 +952,44 @@ public:
         return layerCacheInfoList(layerName);
     }
 
+    static py::dict excitationDict(const rcwa::PlaneWaveExcitation& excitation) {
+        py::dict out;
+        out["sAmplitude"]=excitation.sAmplitude;
+        out["pAmplitude"]=excitation.pAmplitude;
+        out["FromBottom"]=excitation.fromBottom;
+        out["Order"]=py::make_tuple(excitation.order.m,excitation.order.n);
+        return out;
+    }
+
+    py::dict getIncidentSpectrum(py::object wavelengths, int workers) const {
+        const auto values=vectorFromArray(wavelengths);
+        const int workerCount=normalizedWorkerCount(workers,values.size());
+        std::vector<SpectrumResult> results(values.size());
+        if (!values.empty()) {
+            auto configured=makeBatchSolver(values.front(),mPolarization);
+            py::gil_scoped_release release;
+            rcwa::runIndexedJobs(values.size(),workerCount,[&](std::size_t i) {
+                auto solver=configured;
+                solver.setWavelength(values[i]);
+                results[i]=solver.solveIncidentSpectrum(mExcitation);
+            });
+        }
+        py::dict out;
+        const auto column=[&](const char* name,auto value) {
+            py::array_t<Real> data(results.size());
+            for (std::size_t i=0;i<results.size();++i) data.mutable_data()[i]=value(results[i]);
+            out[name]=std::move(data);
+        };
+        column("lambda_um",[](const auto& r) {return r.wavelengthUm;});
+        column("R0",[](const auto& r) {return r.R0;});
+        column("T0",[](const auto& r) {return r.T0;});
+        column("R",[](const auto& r) {return r.rTotal;});
+        column("T",[](const auto& r) {return r.tTotal;});
+        column("A",[](const auto& r) {return 1-r.conservation;});
+        out["excitation"]=excitationDict(mExcitation);
+        return out;
+    }
+
     py::array getSpectrum(py::object wavelengths, py::object polarizations, int workers) const {
         const auto wavelengthValues = vectorFromArray(wavelengths);
         const auto pols = polarizationsFromObject(polarizations, mPolarization);
@@ -725,6 +1009,25 @@ public:
         }
 
         return spectrumTotalsArray(results, pols);
+    }
+
+    py::array getSpectrumWithPerfectBoundary(
+        Real wavelengthUm,
+        rcwa::PerfectBoundary boundary,
+        py::object theta,
+        py::object phi) const {
+        const Real thetaDeg = theta.is_none() ? mThetaDeg : theta.cast<Real>();
+        const Real phiDeg = phi.is_none() ? mPhiDeg : phi.cast<Real>();
+        auto solver = makeSolver(wavelengthUm, mPolarization);
+        solver.setIncidence(thetaDeg, phiDeg);
+        SpectrumResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveSpectrumWithPerfectBoundary(boundary);
+        }
+        return spectrumArrayImpl(
+            std::vector<SpectrumResult>{std::move(result)},
+            std::vector<Polarization>{mPolarization});
     }
 
     py::array getDiffractionOrders(py::object wavelengths,
@@ -748,6 +1051,26 @@ public:
         }
 
         return diffractionOrdersArray(results, pols, harmonicBasis().orders);
+    }
+
+    py::array getDiffractionOrdersWithPerfectBoundary(
+        Real wavelengthUm,
+        rcwa::PerfectBoundary boundary,
+        py::object theta,
+        py::object phi) const {
+        const Real thetaDeg = theta.is_none() ? mThetaDeg : theta.cast<Real>();
+        const Real phiDeg = phi.is_none() ? mPhiDeg : phi.cast<Real>();
+        auto solver = makeSolver(wavelengthUm, mPolarization);
+        solver.setIncidence(thetaDeg, phiDeg);
+        SpectrumResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveSpectrumWithPerfectBoundary(boundary);
+        }
+        return diffractionOrdersArray(
+            std::vector<SpectrumResult>{std::move(result)},
+            std::vector<Polarization>{mPolarization},
+            harmonicBasis().orders);
     }
 
     py::array getSpectrumForAngles(py::object wavelengths,
@@ -941,6 +1264,23 @@ public:
         return sparameterArray(result);
     }
 
+    py::array getSParametersWithPerfectBoundary(
+        Real wavelengthUm,
+        rcwa::PerfectBoundary boundary,
+        py::object theta,
+        py::object phi) const {
+        const Real thetaDeg = theta.is_none() ? mThetaDeg : theta.cast<Real>();
+        const Real phiDeg = phi.is_none() ? mPhiDeg : phi.cast<Real>();
+        auto solver = makeSolver(wavelengthUm, mPolarization);
+        solver.setIncidence(thetaDeg, phiDeg);
+        SParameterResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveSParametersWithPerfectBoundary(boundary);
+        }
+        return sparameterArray(result);
+    }
+
     py::array getSParametersAnalyticContinuationAtGamma(Real wavelengthUm) const {
         auto solver = makeSolver(wavelengthUm, mPolarization);
         solver.setIncidence(0.0, 0.0);
@@ -956,14 +1296,15 @@ public:
         Real wavelengthUm,
         py::object blochWavevector) const {
         const auto [blochKxReduced, blochKyReduced] =
-            pairFromObject(std::move(blochWavevector), "BlochWavevector");
+            blochWavevector.cast<std::pair<Complex, Complex>>();
         auto solver = makeSolver(wavelengthUm, mPolarization);
         SParameterResult result;
         {
             py::gil_scoped_release release;
             result = solver.solveSParametersAnalyticContinuation(
                 blochKxReduced,
-                blochKyReduced);
+                blochKyReduced,
+                rcwa::Vec2{mPeriodXUm, mPeriodYUm});
         }
         return sparameterArray(result);
     }
@@ -1044,9 +1385,9 @@ public:
         FieldPlaneResult result;
         {
             py::gil_scoped_release release;
-            result = solver.solveFieldPlane(solver.makeFieldPlaneRequest(automatic.options));
+            result = solver.solveFieldPlane(solver.makeFieldPlaneRequest(automatic.options),automatic.excitation);
         }
-        return fieldPlaneArray(polarizationName(automatic.polarization), result);
+        return fieldPlaneArray(automatic.configuredExcitation?"User":polarizationName(automatic.polarization), result);
     }
 
     py::dict getFieldGridAutomatic(py::object wavelength,
@@ -1077,19 +1418,60 @@ public:
         FieldGridResult result;
         {
             py::gil_scoped_release release;
-            result = solver.solveFieldGrid(solver.makeFieldPlaneRequest(automatic.options));
+            result = solver.solveFieldGrid(solver.makeFieldPlaneRequest(automatic.options),automatic.excitation);
         }
         py::dict out = fieldGridDict(
-            polarizationName(automatic.polarization), std::move(result));
+            automatic.configuredExcitation?"Coherent":polarizationName(automatic.polarization), std::move(result));
         addFieldStructureMetadata(out);
+        out["excitation"] = excitationDict(automatic.excitation);
+        return out;
+    }
+
+    py::dict getExcitedFieldGrid(py::dict specification, py::object wavelength,
+        py::object components, py::object plane, py::object bounds, py::object points,
+        py::object fixedUm, int workers, py::object samplePoints=py::none()) const {
+        auto excitation = parseFieldExcitation(specification);
+        const auto automatic=makeAutomaticFieldRequest(wavelength,components,plane,bounds,points,fixedUm,
+            py::none(),py::none(),py::none(),py::none(),workers);
+        auto solver=makeSolver(automatic.wavelengthUm,automatic.polarization);
+        auto request=solver.makeFieldPlaneRequest(automatic.options);
+        if (!samplePoints.is_none()) {
+            for (const auto p : samplePoints.cast<std::vector<std::array<Real,3>>>()) request.samplePoints.push_back({p[0],p[1],p[2]});
+            if (request.samplePoints.empty() || request.samplePoints.size()>static_cast<std::size_t>(std::numeric_limits<int>::max()))
+                throw std::invalid_argument("Points must contain a nonempty, representable list of positions");
+            request.plane=FieldPlane::XZ;request.uPoints=1;request.vPoints=static_cast<int>(request.samplePoints.size());
+        }
+        rcwa::FieldGridResult result;
+        {
+            py::gil_scoped_release release;
+            result=solver.solveExcitedFieldGrid(request,excitation);
+        }
+        auto out=fieldGridDict("Coherent",std::move(result));
+        addFieldStructureMetadata(out);
+        out["theta_deg"]=py::none(); out["phi_deg"]=py::none();
+        out["source_representation"]=excitation.sources.empty() ? "None" :
+            excitation.sourceBlochPointsX>0 ? "BrillouinZoneQuadrature" : "BlochPeriodic";
         return out;
     }
 
     py::array getPowerFlux(py::object layer, Real zOffset) const {
-        (void)layer;
-        (void)zOffset;
-        const auto result = solveOne(mPolarization == Polarization::Both
-            ? Polarization::TE : mPolarization);
+        if (!layer.is_none()) {
+            auto solver=makeAnalysisSolver(mWavelengthUm);
+            rcwa::PowerFluxResult flux;
+            const int index=analysisLayerIndex(layer);
+            { py::gil_scoped_release release;
+              flux=solver.solvePowerFlux(index,zOffset,mExcitation); }
+            if (!std::isfinite(flux.forward) || !std::isfinite(flux.backward)) {
+                throw std::domain_error("directional conductor flux is undefined at exact aperture cutoff; net absorption remains available");
+            }
+            py::array_t<Real> out(2);
+            out.mutable_data()[0]=flux.forward;out.mutable_data()[1]=flux.backward;
+            return out;
+        }
+        if(zOffset!=0) throw std::invalid_argument("zOffset requires an explicit Layer");
+        auto solver=makeSolver(mWavelengthUm,mPolarization);
+        rcwa::SpectrumResult result;
+        { py::gil_scoped_release release; result=solver.solveIncidentSpectrum(mExcitation); }
         py::array_t<Real> out(2);
         auto view = out.mutable_unchecked<1>();
         view(0) = result.rTotal;
@@ -1097,13 +1479,317 @@ public:
         return out;
     }
 
+    py::list getDiffractionAmplitudes(py::object wavelength) const {
+        auto solver=makeAnalysisSolver(wavelength.is_none()?mWavelengthUm:wavelength.cast<Real>());
+        std::vector<rcwa::DiffractionAmplitude> values;
+        {py::gil_scoped_release release;values=solver.solveDiffractionAmplitudes(mExcitation);}
+        py::list out;
+        for(const auto& r:values) {
+            py::dict row;
+            row["order"]=py::make_tuple(r.m,r.n);row["side"]=r.reflected?"reflection":"transmission";
+            row["k"]=py::cast(r.kNormalized);row["E"]=py::cast(r.electric);row["H"]=py::cast(r.magnetic);
+            row["Jones"]=py::cast(r.jones);row["propagating"]=r.propagating;
+            row["theta_deg"]=r.thetaDeg;row["phi_deg"]=r.phiDeg;row["efficiency"]=r.efficiency;
+            out.append(row);
+        }
+        return out;
+    }
+
+    py::array getRepeatedSParameters(std::uint64_t repetitions, py::object wavelength) const {
+        auto solver = makeAnalysisSolver(optionalReal(wavelength, mWavelengthUm));
+        SParameterResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveRepeatedSParameters(repetitions);
+        }
+        return sparameterArray(result);
+    }
+
+    py::list getDiffractionJones(py::object wavelength, bool fromBottom,
+                                 std::array<int,2> incidentOrder) const {
+        auto solver = makeAnalysisSolver(optionalReal(wavelength, mWavelengthUm));
+        std::vector<rcwa::DiffractionJonesResult> values;
+        {
+            py::gil_scoped_release release;
+            values = solver.solveDiffractionJones(fromBottom, {incidentOrder[0], incidentOrder[1]});
+        }
+        const auto array = [](const std::array<Complex,4>& values) {
+            py::array_t<Complex> out({2,2});
+            std::copy(values.begin(), values.end(), out.mutable_data());
+            return out;
+        };
+        py::list out;
+        for (const auto& r : values) {
+            py::dict row;
+            row["order"] = py::make_tuple(r.order.m, r.order.n);
+            row["side"] = r.reflected ? "reflection" : "transmission";
+            row["k"] = py::cast(r.kNormalized);
+            row["Jones"] = array(r.jones); row["power_Jones"] = array(r.powerJones);
+            row["propagating"] = r.propagating;
+            row["theta_deg"] = r.thetaDeg; row["phi_deg"] = r.phiDeg;
+            out.append(std::move(row));
+        }
+        return out;
+    }
+
+    py::dict getPowerFluxByOrder(py::object layer,Real zOffset) const {
+        auto solver=makeAnalysisSolver(mWavelengthUm);
+        const int index=analysisLayerIndex(layer);
+        rcwa::PowerFluxResult f;
+        {py::gil_scoped_release release;f=solver.solvePowerFlux(index,zOffset,mExcitation);}
+        if(f.forwardOrders.empty()) throw std::invalid_argument("conductor aperture modes are not diffraction orders; use GetPowerFlux or GetLayerAbsorption");
+        py::dict out;py::list orders;
+        for(const auto& h:harmonicBasis().orders) orders.append(py::make_tuple(h.m,h.n));
+        out["orders"]=orders;out["forward"]=py::cast(f.forwardOrders);out["backward"]=py::cast(f.backwardOrders);
+        out["net"]=f.net;out["incident"]=f.incident;
+        return out;
+    }
+
+    py::dict getPowerDensity(py::object position,py::object wavelength) const {
+        const auto p=position.cast<std::array<Real,3>>();
+        auto solver=makeAnalysisSolver(wavelength.is_none()?mWavelengthUm:wavelength.cast<Real>());
+        std::vector<rcwa::PowerDensity> values;
+        {py::gil_scoped_release release;values=solver.solvePowerDensity({{p[0],p[1],p[2]}},mExcitation);}
+        py::dict out;out["Poynting"]=py::cast(values[0].poynting);
+        out["electric_loss"]=values[0].electricLoss;out["magnetic_loss"]=values[0].magneticLoss;
+        out["loss"]=values[0].electricLoss+values[0].magneticLoss;return out;
+    }
+
+    py::dict getPowerDensityGrid(py::object wavelength,py::object plane,py::object bounds,
+                                py::object points,py::object fixedUm) const {
+        const auto automatic=makeAutomaticFieldRequest(wavelength,py::str("E"),plane,bounds,points,fixedUm,
+            py::none(),py::none(),py::none(),py::none(),py::int_(1));
+        auto solver=makeAnalysisSolver(automatic.wavelengthUm);
+        const auto request=solver.makeFieldPlaneRequest(automatic.options);
+        const SamplingPlane grid(request);
+        std::vector<rcwa::PowerDensity> values;
+        {py::gil_scoped_release release;values=solver.solvePowerDensity(grid.positions,mExcitation);}
+        py::array_t<Real> poynting({request.vPoints,request.uPoints,3}),electric({request.vPoints,request.uPoints}),
+            magnetic({request.vPoints,request.uPoints}),loss({request.vPoints,request.uPoints});
+        for(std::size_t i=0;i<values.size();++i) {
+            for(int j=0;j<3;++j) poynting.mutable_data()[3*i+j]=values[i].poynting[j];
+            electric.mutable_data()[i]=values[i].electricLoss;magnetic.mutable_data()[i]=values[i].magneticLoss;
+            loss.mutable_data()[i]=values[i].electricLoss+values[i].magneticLoss;
+        }
+        auto out=grid.metadata(request);
+        out["Poynting"]=poynting;out["electric_loss"]=electric;
+        out["magnetic_loss"]=magnetic;out["loss"]=loss;return out;
+    }
+
+    py::dict getMaterialAt(std::array<Real,3> position,py::object wavelength) const {
+        const Real w=optionalReal(wavelength,mWavelengthUm);
+        auto solver=makeMaterialSolver(w);
+        std::vector<rcwa::MaterialSample> values;
+        {py::gil_scoped_release release;values=solver.sampleMaterials({{position[0],position[1],position[2]}});}
+        const auto& sample=values.front();
+        py::dict out;
+        out["epsilon"]=tensorToArray(sample.epsilon);out["mu"]=tensorToArray(sample.mu);
+        out["material"]=sample.perfectBoundary?py::none():py::cast(sample.material);
+        out["perfect_boundary"]=sample.perfectBoundary?
+            py::cast(*sample.perfectBoundary==rcwa::PerfectBoundary::PEC?"PEC":"PMC"):py::none();
+        out["layer_index"]=sample.layerIndex;out["z_local_um"]=sample.zLocalUm;
+        out["lambda_um"]=w;
+        return out;
+    }
+
+    py::dict getMaterialGrid(py::object wavelength,py::object plane,py::object bounds,
+                             py::object points,py::object fixedUm) const {
+        const auto automatic=makeAutomaticFieldRequest(wavelength,py::str("E"),plane,bounds,points,fixedUm,
+            py::none(),py::none(),py::none(),py::none(),1);
+        auto solver=makeMaterialSolver(automatic.wavelengthUm);
+        const auto request=solver.makeFieldPlaneRequest(automatic.options);
+        const SamplingPlane grid(request);
+        std::vector<rcwa::MaterialSample> values;
+        {py::gil_scoped_release release;values=solver.sampleMaterials(grid.positions);}
+        py::array_t<Complex> eps({request.vPoints,request.uPoints,3,3}),mu({request.vPoints,request.uPoints,3,3});
+        py::array_t<int> ids({request.vPoints,request.uPoints}),layers({request.vPoints,request.uPoints}),
+            boundary({request.vPoints,request.uPoints});
+        std::map<std::string,int> materialIds;
+        py::list names;
+        for (std::size_t i=0;i<values.size();++i) {
+            const auto& sample=values[i];
+            std::copy(sample.epsilon.v.begin(),sample.epsilon.v.end(),eps.mutable_data()+9*i);
+            std::copy(sample.mu.v.begin(),sample.mu.v.end(),mu.mutable_data()+9*i);
+            layers.mutable_data()[i]=sample.layerIndex;
+            boundary.mutable_data()[i]=sample.perfectBoundary?
+                (*sample.perfectBoundary==rcwa::PerfectBoundary::PEC?1:2):0;
+            int id=-1;
+            if (!sample.perfectBoundary) {
+                const auto [found,inserted]=materialIds.try_emplace(sample.material,static_cast<int>(materialIds.size()));
+                if(inserted) names.append(sample.material);
+                id=found->second;
+            }
+            ids.mutable_data()[i]=id;
+        }
+        auto out=grid.metadata(request);
+        out["epsilon"]=eps;out["mu"]=mu;out["material_id"]=ids;out["materials"]=names;
+        out["layer_index"]=layers;out["perfect_boundary"]=boundary;out["lambda_um"]=automatic.wavelengthUm;
+        return out;
+    }
+
+    py::list getLayerAbsorption(py::object wavelength,std::array<int,3> quadrature) const {
+        auto solver=makeAnalysisSolver(wavelength.is_none()?mWavelengthUm:wavelength.cast<Real>());
+        std::vector<rcwa::LayerAbsorption> values;
+        {py::gil_scoped_release release;values=solver.solveLayerAbsorption(quadrature[0],quadrature[1],quadrature[2],mExcitation,
+            rcwa::Vec2{mPeriodXUm,mPeriodYUm});}
+        py::list out;
+        for(std::size_t i=0;i<values.size();++i) {
+            const auto& v=values[i];py::dict row;
+            row["Layer"]=mLayers[i].name;row["top_flux"]=v.topFlux;row["bottom_flux"]=v.bottomFlux;
+            row["absorbed"]=v.absorbed;row["fraction"]=v.fraction;row["volume_integral"]=v.volumeIntegral;
+            row["integration_residual"]=v.integrationResidual;row["z_um"]=py::cast(v.zUm);
+            py::dict materials;
+            for (const auto& material:v.byMaterial) {
+                py::dict loss;
+                loss["electric"]=material.electric;loss["magnetic"]=material.magnetic;
+                loss["volume_integral"]=material.volumeIntegral;loss["fraction"]=material.fraction;
+                materials[py::str(material.material)]=std::move(loss);
+            }
+            row["by_material"]=std::move(materials);
+            row["z_weights_um"]=py::cast(v.zWeightsUm);row["loss_by_z"]=py::cast(v.lossByZ);
+            row["x_um"]=py::cast(v.xUm);row["y_um"]=py::cast(v.yUm);
+            row["x_weights_um"]=py::cast(v.xWeightsUm);row["y_weights_um"]=py::cast(v.yWeightsUm);
+            py::array_t<Real> zx({static_cast<py::ssize_t>(v.zUm.size()),static_cast<py::ssize_t>(v.xUm.size())});
+            py::array_t<Real> zy({static_cast<py::ssize_t>(v.zUm.size()),static_cast<py::ssize_t>(v.yUm.size())});
+            std::copy(v.lossByZX.begin(),v.lossByZX.end(),zx.mutable_data());
+            std::copy(v.lossByZY.begin(),v.lossByZY.end(),zy.mutable_data());
+            row["loss_by_zx"]=zx;row["loss_by_zy"]=zy;out.append(row);
+        }
+        return out;
+    }
+
+    py::array forwardReverseSpectrum(const std::vector<Real>& wavelengths,
+        const std::vector<std::string>& polarizations, const std::vector<Real>& angles,
+        Real phi, int workers) const {
+        std::vector<Polarization> pols;
+        for (const auto& name : polarizations) pols.push_back(parsePolarization(name));
+        auto solver = makeBatchSolver(wavelengths.empty() ? mWavelengthUm : wavelengths.front(), mPolarization);
+        std::vector<rcwa::PairedSpectrumRow> result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveForwardReverseSpectrum(wavelengths, pols, angles, phi, workers);
+        }
+        return pairedSpectrumArray(result);
+    }
+
+    rcwa::Matrix sourceResponse(py::list sources, Real wavelength, Real offset,
+        int quadrature, std::array<Complex, 2> bloch, std::array<int, 2> blochPoints,
+        int workers) const {
+        py::dict specification;
+        specification["Sources"] = sources;
+        const auto excitation = parseFieldExcitation(specification);
+        auto solver = makeSolver(wavelength, mPolarization);
+        solver.setPeriod({mPeriodXUm, mPeriodYUm});
+        py::gil_scoped_release release;
+        return solver.solveSourceResponse(excitation.sources, offset, quadrature,
+                                           bloch, blochPoints, workers);
+    }
+
 private:
+    rcwa::FieldExcitation parseFieldExcitation(const py::dict& specification) const {
+        rcwa::FieldExcitation excitation;
+        excitation.periodUm=rcwa::Vec2{mPeriodXUm,mPeriodYUm};
+        const auto profile=[](const std::string& name) {
+            if (name=="Point") return rcwa::SourceProfile::Point;
+            if (name=="Gaussian") return rcwa::SourceProfile::Gaussian;
+            if (name=="Rectangle") return rcwa::SourceProfile::Rectangle;
+            throw std::invalid_argument("Profile must be Point, Gaussian or Rectangle");
+        };
+        const auto vec2=[](py::handle value) { auto v=py::cast<std::array<Real,2>>(value); return rcwa::Vec2{v[0],v[1]}; };
+        const auto vec3=[](py::handle value) { auto v=py::cast<std::array<Real,3>>(value); return rcwa::Vec3{v[0],v[1],v[2]}; };
+        const auto check=[](const py::dict& d, std::initializer_list<const char*> keys) {
+            for (const auto& item : d) {
+                const auto key=py::cast<std::string>(item.first);
+                bool known=false; for (const auto* allowed : keys) { known |= key==allowed; }
+                if (!known) throw std::invalid_argument("unknown excitation key: "+key);
+            }
+        };
+        check(specification,{"Waves","Beams","Sources","SourceBloch","SourceBlochPoints","FourierFields"});
+        if (specification.contains("FourierFields")) for (py::handle item : specification["FourierFields"]) {
+            const auto d=py::cast<py::dict>(item);
+            check(d,{"Orders","Electric","BlochReduced","ReferenceZ","FromBottom"});
+            rcwa::FourierIncidentField input;
+            for (const auto order : d["Orders"].cast<std::vector<std::array<int,2>>>()) input.orders.push_back({order[0],order[1]});
+            input.electric=d["Electric"].cast<std::vector<std::array<Complex,2>>>();
+            if (d.contains("BlochReduced")) input.blochReduced=d["BlochReduced"].cast<std::array<Complex,2>>();
+            if (d.contains("ReferenceZ")) input.referenceZUm=d["ReferenceZ"].cast<Real>();
+            if (d.contains("FromBottom")) input.fromBottom=d["FromBottom"].cast<bool>();
+            excitation.fourierFields.push_back(std::move(input));
+        }
+        if (specification.contains("SourceBloch")) excitation.sourceBlochReduced=specification["SourceBloch"].cast<std::array<Complex,2>>();
+        if (specification.contains("SourceBlochPoints")) {
+            const auto p=specification["SourceBlochPoints"].cast<std::array<int,2>>();
+            excitation.sourceBlochPointsX=p[0]; excitation.sourceBlochPointsY=p[1];
+        }
+        if (specification.contains("Waves")) for (py::handle item : specification["Waves"]) {
+            const auto d=py::cast<py::dict>(item);
+            check(d,{"KParallel","Electric","ReferenceZ","FromBottom"});
+            const auto k=d["KParallel"].cast<std::array<Complex,2>>();
+            const auto e=d["Electric"].cast<std::array<Complex,2>>();
+            rcwa::IncidentWave wave{k[0],k[1],0,e[0],e[1],false};
+            if (d.contains("ReferenceZ")) wave.referenceZUm=d["ReferenceZ"].cast<Real>();
+            if (d.contains("FromBottom")) wave.fromBottom=d["FromBottom"].cast<bool>();
+            excitation.waves.push_back(wave);
+        }
+        if (specification.contains("Beams")) for (py::handle item : specification["Beams"]) {
+            const auto d=py::cast<py::dict>(item);
+            check(d,{"Profile","Widths","Center","KParallel","Electric","FromBottom","NA","Quadrature"});
+            rcwa::BeamExcitation beam;
+            if (d.contains("Profile")) beam.profile=profile(d["Profile"].cast<std::string>());
+            if (d.contains("Widths")) beam.widthsUm=vec2(d["Widths"]);
+            if (d.contains("Center")) beam.centerUm=vec3(d["Center"]);
+            if (d.contains("KParallel")) beam.carrierNormalized=vec2(d["KParallel"]);
+            if (d.contains("Electric")) { auto e=d["Electric"].cast<std::array<Complex,2>>(); beam.ex=e[0]; beam.ey=e[1]; }
+            if (d.contains("FromBottom")) beam.fromBottom=d["FromBottom"].cast<bool>();
+            if (d.contains("NA")) beam.numericalAperture=d["NA"].cast<Real>();
+            if (d.contains("Quadrature")) { auto q=d["Quadrature"].cast<std::array<int,2>>(); beam.radialPoints=q[0]; beam.azimuthalPoints=q[1]; }
+            excitation.beams.push_back(beam);
+        }
+        if (specification.contains("Sources")) for (py::handle item : specification["Sources"]) {
+            const auto d=py::cast<py::dict>(item);
+            check(d,{"Position","Electric","Magnetic","Profile","Widths","Host"});
+            rcwa::CurrentSource source;
+            source.positionUm=vec3(d["Position"]);
+            if (d.contains("Electric")) source.electric=d["Electric"].cast<std::array<Complex,3>>();
+            if (d.contains("Magnetic")) source.magnetic=d["Magnetic"].cast<std::array<Complex,3>>();
+            if (d.contains("Profile")) source.profile=profile(d["Profile"].cast<std::string>());
+            if (d.contains("Widths")) source.widthsUm=vec2(d["Widths"]);
+            if (d.contains("Host")) source.host=requireMaterial(d["Host"].cast<std::string>());
+            excitation.sources.push_back(std::move(source));
+        }
+        return excitation;
+    }
+
+    rcwa::RcwaSolver makeMaterialSolver(Real wavelength) const {
+        rcwa::RcwaSolver solver;
+        solver.setWavelength(wavelength);solver.setPeriod({mPeriodXUm,mPeriodYUm});
+        solver.setIncidence(mThetaDeg,mPhiDeg);
+        solver.setHarmonicOrders(mOrderX,mOrderY,LatticeTruncation::Parallelogramic);
+        if(mHarmonicRanges) solver.setHarmonicRanges(*mHarmonicRanges);
+        solver.setSuperstrate(requireMaterial(mSuperstrateName));solver.setSubstrate(requireMaterial(mSubstrateName));
+        for(const auto& layer:mLayers) solver.addLayer(layerSpecForAnalysis(layer,wavelength,false));
+        return solver;
+    }
+
+    int analysisLayerIndex(py::object layer) const {
+        if(py::isinstance<py::int_>(layer)) return layer.cast<int>();
+        const auto name=layer.cast<std::string>();
+        for(std::size_t i=0;i<mLayers.size();++i) if(mLayers[i].name==name) return static_cast<int>(i);
+        if(name=="Superstrate") return -1;
+        if(name=="Substrate") return static_cast<int>(mLayers.size());
+        throw std::invalid_argument("unknown Layer; use a finite layer name, Superstrate, Substrate, or an integer index");
+    }
+    rcwa::RcwaSolver makeAnalysisSolver(Real wavelength) const {
+        return makeSolverImpl(wavelength,mPolarization,false,true);
+    }
     struct AutomaticFieldRequest {
         FieldSamplingOptions options;
         Real wavelengthUm{};
         Real thetaDeg{};
         Real phiDeg{};
         Polarization polarization{Polarization::TE};
+        rcwa::PlaneWaveExcitation excitation;
+        bool configuredExcitation{};
     };
 
     [[nodiscard]] std::vector<FieldComponent> fieldComponentsFromObject(
@@ -1178,6 +1864,13 @@ private:
             ? mPolarization
             : parsePolarization(polarization.cast<std::string>());
 
+        out.configuredExcitation = polarization.is_none();
+        out.excitation = mExcitation;
+        if (!out.configuredExcitation) {
+            const auto amplitudes = rcwa::planeWavePolarization(out.polarization);
+            out.excitation.sAmplitude = amplitudes.sAmplitude;
+            out.excitation.pAmplitude = amplitudes.pAmplitude;
+        }
         out.options.components = fieldComponentsFromObject(std::move(components));
         out.options.periodXUm = mPeriodXUm;
         out.options.periodYUm = mPeriodYUm;
@@ -1239,6 +1932,7 @@ private:
     }
 
     rcwa::HarmonicBasis harmonicBasis() const {
+        if(mHarmonicRanges) return rcwa::makeHarmonicBasisRanges(*mHarmonicRanges);
         return rcwa::makeHarmonicBasisOrders(
             mOrderX,
             mOrderY,
@@ -1410,6 +2104,7 @@ private:
         out[py::str("tensor_factorization_applicability")] =
             tensorFactorizationApplicabilityName(
                 metadata.tensorFactorizationApplicability);
+        out[py::str("analytic_direct_convolution")] = metadata.analyticDirectConvolution;
         out[py::str("factorization_uses_sampled_geometry")] =
             metadata.factorizationUsesSampledGeometry;
         out[py::str("requires_joint_convergence")] =
@@ -1428,6 +2123,8 @@ private:
             return "UniformTMM";
         case rcwa::LayerComputationKind::PatternedRcwa:
             return "PatternedRcwa";
+        case rcwa::LayerComputationKind::Conductor:
+            return "Conductor";
         }
         return "Unknown";
     }
@@ -2092,6 +2789,10 @@ private:
     }
 
     bool layerDependsOnDispersiveMaterial(const Layer& layer) const {
+        if (layer.conductorBoundary) {
+            return std::any_of(layer.apertures.begin(), layer.apertures.end(),
+                [&](const Layer::Aperture& aperture) { return materialIsDispersive(aperture.material); });
+        }
         if (materialIsDispersive(layer.background)) {
             return true;
         }
@@ -2136,10 +2837,30 @@ private:
         }
     }
 
+    rcwa::ConductorLayer conductorLayer(const Layer& layer) const {
+        rcwa::ConductorLayer result;
+        result.periodXUm = mPeriodXUm;
+        result.periodYUm = mPeriodYUm;
+        result.thicknessUm = layer.thicknessUm;
+        result.boundary = *layer.conductorBoundary;
+        for (const auto& aperture : layer.apertures) {
+            auto resolved = aperture.geometry;
+            resolved.material = requireMaterial(aperture.material);
+            result.apertures.push_back(std::move(resolved));
+        }
+        return result;
+    }
+
     rcwa::LayerSpec layerSpecForAnalysis(
         const Layer& layer,
         Real wavelengthUm,
         bool useCachedPatternGeometry) const {
+        if (layer.conductorBoundary) {
+            if (!layer.regions.empty()) {
+                throw std::invalid_argument("conductor layers use AddConductorAperture, not SetRegion shapes");
+            }
+            return conductorLayer(layer);
+        }
         if (layer.regions.empty()) {
             return rcwa::UniformLayer{requireMaterial(layer.background), layer.thicknessUm};
         }
@@ -2166,6 +2887,7 @@ private:
                                  const rcwa::DiagonalOperator& Kx,
                                  const rcwa::DiagonalOperator& Ky,
                                  const rcwa::HarmonicBasis& basis) const {
+        const rcwa::ComputationScope scope(mComputation);
         return rcwa::computeLayerModes(
             layerSpecForAnalysis(layer, wavelengthUm, true),
             Kx,
@@ -2175,6 +2897,7 @@ private:
     }
 
     void warmLayerCache(const Layer& layer, Real wavelengthUm) const {
+        if (layer.conductorBoundary) { return; }
         if (layer.regions.empty()) {
             return;
         }
@@ -2190,7 +2913,8 @@ private:
         std::lock_guard<std::mutex> lock(layer.cacheMutex);
         py::dict out;
         out[py::str("layer")] = layer.name;
-        out[py::str("kind")] = layer.regions.empty() ? "Uniform" : "Patterned";
+        out[py::str("kind")] = layer.conductorBoundary ? "Conductor" : (layer.regions.empty() ? "Uniform" : "Patterned");
+        out[py::str("aperture_count")] = layer.apertures.size();
         out[py::str("region_count")] = static_cast<int>(layer.regions.size());
         out[py::str("has_precomputed_tensor_cache")] =
             static_cast<bool>(layer.cachedPrecomputed);
@@ -2225,6 +2949,12 @@ private:
 
     rcwa::PatternRegion patternRegionFromRegion(const Region& region) const {
         switch (region.shape) {
+        case Region::Shape::Native: {
+            auto out = *region.native;
+            // Resolve by name so SetMaterial and dispersive updates remain live.
+            out.material = requireMaterial(region.material);
+            return out;
+        }
         case Region::Shape::Circle:
             return rcwa::PatternRegion::circle(
                 requireMaterial(region.material),
@@ -2328,21 +3058,29 @@ private:
     rcwa::RcwaSolver makeSolverImpl(
         Real wavelengthUm,
         Polarization pol,
-        bool deferDispersivePatternedLayers) const {
+        bool deferDispersivePatternedLayers,
+        bool retainMaterialGeometry = false) const {
         rcwa::RcwaSolver solver;
+        solver.setPeriod({mPeriodXUm,mPeriodYUm});
+        solver.setComputationOptions(mComputation);
         solver.setWavelength(wavelengthUm);
         solver.setIncidence(mThetaDeg, mPhiDeg);
         solver.setHarmonicOrders(
             mOrderX,
             mOrderY,
             LatticeTruncation::Parallelogramic);
+        if(mHarmonicRanges) solver.setHarmonicRanges(*mHarmonicRanges);
         solver.setPolarization(pol);
-        solver.setStackingAlgorithm(mStackingAlgorithm);
         solver.setFourierConvergenceOptions(mFourierOptions);
+        solver.setFieldReconstruction(mFieldReconstruction);
         solver.setSuperstrate(requireMaterial(mSuperstrateName));
         solver.setSubstrate(requireMaterial(mSubstrateName));
         for (const auto& layer : mLayers) {
-            if (layer.regions.empty()) {
+            if (retainMaterialGeometry || mFieldReconstruction == rcwa::FieldReconstruction::Continuous) {
+                solver.addLayer(layerSpecForAnalysis(layer,wavelengthUm,true));
+            } else if (layer.conductorBoundary) {
+                solver.addLayer(layerSpecForAnalysis(layer, wavelengthUm, false));
+            } else if (layer.regions.empty()) {
                 solver.addUniformLayer(requireMaterial(layer.background), layer.thicknessUm);
             } else if (deferDispersivePatternedLayers &&
                        layerDependsOnDispersiveMaterial(layer)) {
@@ -2361,15 +3099,17 @@ private:
 
     Real mPeriodXUm{1.0};
     Real mPeriodYUm{1.0};
+    std::optional<rcwa::HarmonicRanges> mHarmonicRanges;
     int mOrderX{0};
     int mOrderY{0};
     Real mWavelengthUm{1.0};
     Real mThetaDeg{0.0};
     Real mPhiDeg{0.0};
     Polarization mPolarization{Polarization::TE};
-    rcwa::StackingAlgorithm mStackingAlgorithm{
-        rcwa::StackingAlgorithm::ScatteringMatrix};
+    rcwa::PlaneWaveExcitation mExcitation;
     rcwa::FourierConvergenceOptions mFourierOptions{};
+    rcwa::FieldReconstruction mFieldReconstruction{rcwa::FieldReconstruction::Fourier};
+    rcwa::ComputationOptions mComputation{.statistics=std::make_shared<rcwa::ComputationStatistics>()};
     std::map<std::string, rcwa::Material> mMaterials{
         {"Air", rcwa::Material::air()},
         {"Vacuum", rcwa::Material::vacuum()},
@@ -2477,6 +3217,154 @@ py::dict materialModelTensorsBatch(const std::string& model,
     return out;
 }
 
+py::array_t<Real> materialTensorComponentRatio(const std::string& model,
+                                               py::object wavelengths,
+                                               py::object parameters,
+                                               std::array<int, 2> numerator,
+                                               std::array<int, 2> denominator) {
+    const auto wavelengthValues = realVectorFromObject(wavelengths, "wavelengths_um", true);
+    const rcwa::Material material = builtinMaterialModelFromObject("material", model, parameters);
+    std::vector<Real> values;
+    { py::gil_scoped_release release;
+      values = rcwa::materialTensorComponentRatio(material, wavelengthValues, numerator, denominator); }
+    py::array_t<Real> result(values.size());
+    std::copy(values.begin(), values.end(), result.mutable_data());
+    return result;
+}
+
+void Simulation::bindPreparedStack(py::module_& m) {
+    const auto heights = [](const PreparedSimulation& self, py::object values) {
+        return values.is_none() ? self.solver.thicknesses()
+            : realVectorFromObject(values, "Thicknesses");
+    };
+    const auto modulesFromObject = [](py::iterable values) {
+        std::vector<rcwa::ProfileModule> modules;
+        for (py::handle item : values) {
+            const auto d = py::cast<py::dict>(item);
+            for (auto entry : d) {
+                const auto key = py::cast<std::string>(entry.first);
+                if (key != "Textures" && key != "Thicknesses" && key != "Repetitions")
+                    throw std::invalid_argument("unknown profile module key: " + key);
+            }
+            modules.push_back({d["Textures"].cast<std::vector<std::size_t>>(),
+                realVectorFromObject(d["Thicknesses"], "Thicknesses"),
+                d.contains("Repetitions") ? d["Repetitions"].cast<std::uint64_t>() : 1});
+        }
+        return modules;
+    };
+    py::class_<PreparedSimulation>(m, "PreparedStack")
+        .def_property_readonly("layer_names", [](const PreparedSimulation& self) { return self.layerNames; })
+        .def_property_readonly("thicknesses_um", [](const PreparedSimulation& self) { return self.solver.thicknesses(); })
+        .def_property_readonly("modal_basis_builds", [](const PreparedSimulation& self) { return self.solver.modalBasisBuilds(); })
+        .def("WithProfile", [](const PreparedSimulation& self, const std::vector<std::size_t>& textures,
+                               const std::vector<Real>& thicknesses) {
+            std::vector<std::string> names;
+            for (const auto i : textures) names.push_back(self.layerNames.at(i));
+            py::gil_scoped_release release;
+            return PreparedSimulation{self.solver.withProfile(textures, thicknesses), std::move(names), self.polarization};
+        }, py::arg("Textures"), py::arg("Thicknesses"))
+        .def("WithModules", [modulesFromObject](const PreparedSimulation& self, py::iterable values) {
+            const auto modules = modulesFromObject(values);
+            std::vector<std::string> names;
+            for (const auto& module : modules) {
+                if (module.textures.empty()) continue;
+                const auto count=rcwa::checkedProduct(module.textures.size(),module.repetitions,"expanded profile names");
+                if (count>names.max_size()-names.size()) throw std::length_error("expanded profile names too large");
+                for (std::uint64_t r=0;r<module.repetitions;++r)
+                    for (const auto i : module.textures) names.push_back(self.layerNames.at(i));
+            }
+            py::gil_scoped_release release;
+            return PreparedSimulation{self.solver.withModules(modules), std::move(names), self.polarization};
+        }, py::arg("Modules"))
+        .def("GetModuleSParameters", [modulesFromObject](const PreparedSimulation& self, py::iterable values) {
+            const auto modules = modulesFromObject(values);
+            SParameterResult result;
+            { py::gil_scoped_release release; result = self.solver.solveModules(modules); }
+            return sparameterArray(result);
+        }, py::arg("Modules"))
+        .def("GetFieldGrid", [heights](const PreparedSimulation& self, py::object values,
+                const std::string& plane, const std::array<std::array<Real,2>,2>& bounds,
+                const std::array<int,2>& points, Real fixed, py::object components,
+                py::object polarization, int workers) {
+            const auto thicknesses = heights(self, values);
+            const auto pols = polarizationsFromObject(polarization, self.polarization);
+            if (pols.size() != 1) throw std::invalid_argument("prepared field requires one polarization");
+            rcwa::FieldPlaneRequest request;
+            request.plane = parseFieldPlane(plane);
+            request.uMinUm = bounds[0][0]; request.uMaxUm = bounds[0][1];
+            request.vMinUm = bounds[1][0]; request.vMaxUm = bounds[1][1];
+            request.uPoints = points[0]; request.vPoints = points[1];
+            request.fixedUm = fixed; request.workers = workers; request.components.clear();
+            if (py::isinstance<py::str>(components)) request.components.push_back(parseFieldComponent(components.cast<std::string>()));
+            else for (py::handle c : components) request.components.push_back(parseFieldComponent(py::cast<std::string>(c)));
+            FieldGridResult result;
+            { py::gil_scoped_release release;
+              result = self.solver.solveFieldGrid(thicknesses, request, rcwa::planeWavePolarization(pols[0])); }
+            auto out = fieldGridDict(polarizationName(pols[0]), std::move(result));
+            out["layer_names"] = self.layerNames; out["layer_thickness_um"] = thicknesses;
+            return out;
+        }, py::arg("Thicknesses") = py::none(), py::kw_only(), py::arg("Plane"), py::arg("Bounds"),
+           py::arg("Points"), py::arg("fixed_um"), py::arg("Components") = py::str("E"),
+           py::arg("Polarization") = py::none(), py::arg("Workers") = 1)
+        .def("GetSpectrum", [heights](const PreparedSimulation& self, py::object values, py::object polarizations) {
+            const auto thicknesses = heights(self, values);
+            const auto pols = polarizationsFromObject(polarizations, self.polarization);
+            std::vector<SpectrumResult> results;
+            { py::gil_scoped_release release; results = self.solver.solveSpectrum(thicknesses, pols); }
+            return spectrumArrayImpl(results, pols);
+        }, py::arg("Thicknesses") = py::none(), py::arg("Polarizations") = py::none())
+        .def("GetDiffractionOrders", [heights](const PreparedSimulation& self, py::object values, py::object polarizations) {
+            const auto thicknesses = heights(self, values);
+            const auto pols = polarizationsFromObject(polarizations, self.polarization);
+            std::vector<SpectrumResult> results;
+            { py::gil_scoped_release release; results = self.solver.solveSpectrum(thicknesses, pols); }
+            return diffractionOrdersArrayWith(results, self.solver.geometry().basis.orders,
+                [&](std::size_t i) { return pols.at(i); });
+        }, py::arg("Thicknesses") = py::none(), py::arg("Polarizations") = py::none())
+        .def("GetSParameters", [heights](const PreparedSimulation& self, py::object values) {
+            const auto thicknesses = heights(self, values);
+            SParameterResult result;
+            { py::gil_scoped_release release; result = self.solver.solveSParameters(thicknesses); }
+            return sparameterArray(result);
+        }, py::arg("Thicknesses") = py::none())
+        .def("GetSParametersComplexThickness", [](const PreparedSimulation& self, const std::vector<Complex>& values) {
+            SParameterResult result;
+            { py::gil_scoped_release release; result = self.solver.solveComplexThickness(values); }
+            return sparameterArray(result);
+        }, py::arg("Thicknesses"))
+        .def("GetScattering", [heights](const PreparedSimulation& self, py::object values, Real cutoff,
+                py::object topIn, py::object bottomIn, py::object topOut, py::object bottomOut) {
+            const auto thicknesses=heights(self,values);
+            const auto indices=[&](py::object ids) {
+                if(!ids.is_none()) return ids.cast<std::vector<std::size_t>>();
+                std::vector<std::size_t> all(2*self.solver.geometry().totalHarmonics);
+                std::iota(all.begin(),all.end(),0);return all;
+            };
+            const auto ti=indices(topIn),bi=indices(bottomIn),to=indices(topOut),bo=indices(bottomOut);
+            rcwa::TruncatedScattering result;
+            { py::gil_scoped_release release;
+              result=self.solver.solveTruncated(thicknesses,cutoff);
+              result.scattering=rcwa::selectScatteringPorts(result.scattering,ti,bi,to,bo); }
+            py::dict out;
+            out["S11"]=matrixToArray(result.scattering.S11);out["S12"]=matrixToArray(result.scattering.S12);
+            out["S21"]=matrixToArray(result.scattering.S21);out["S22"]=matrixToArray(result.scattering.S22);
+            out["top_in"]=ti;out["bottom_in"]=bi;out["top_out"]=to;out["bottom_out"]=bo;
+            out["retained_down"]=result.retainedDown;out["retained_up"]=result.retainedUp;out["cutoff"]=cutoff;
+            return out;
+        },py::arg("Thicknesses")=py::none(),py::kw_only(),py::arg("Cutoff")=0,
+          py::arg("TopIn")=py::none(),py::arg("BottomIn")=py::none(),
+          py::arg("TopOut")=py::none(),py::arg("BottomOut")=py::none())
+        .def("GetSpectrumBatch", [](const PreparedSimulation& self, py::iterable profiles,
+                                     py::object polarizations, int workers) {
+            std::vector<std::vector<Real>> thicknesses;
+            for (py::handle values : profiles) thicknesses.push_back(realVectorFromObject(values, "Thicknesses"));
+            const auto pols = polarizationsFromObject(polarizations, self.polarization);
+            std::vector<SpectrumResult> results;
+            { py::gil_scoped_release release; results = self.solver.solveSpectrumBatch(thicknesses, pols, workers); }
+            return spectrumArrayImpl(results, pols);
+        }, py::arg("ThicknessProfiles"), py::arg("Polarizations") = py::none(), py::arg("Workers") = 1);
+}
+
 Simulation newSimulation(py::object lattice, py::object orders) {
     return Simulation(std::move(lattice), std::move(orders));
 }
@@ -2484,7 +3372,13 @@ Simulation newSimulation(py::object lattice, py::object orders) {
 } // namespace
 
 void bindRcwaCpp(py::module_& m) {
+    bindRcwaSparse(m);
+    bindRcwaModes(m);
+    bindRcwaAnalysis(m);
+    Simulation::bindPreparedStack(m);
     py::class_<Simulation>(m, "Simulation")
+        .def("PrepareStack", &Simulation::prepareStack,
+             py::arg("Wavelength") = py::none(), py::arg("Theta") = py::none(), py::arg("Phi") = py::none())
         .def("SetMaterial",
              &Simulation::setMaterial,
              py::arg("Name"),
@@ -2500,6 +3394,13 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Name"),
              py::arg("Model"),
              py::arg("Parameters") = py::none())
+        .def("SetPMLMaterial",
+             &Simulation::setPmlMaterial,
+             py::arg("Name"),
+             py::arg("BaseMaterial"),
+             py::arg("StretchX") = Complex{1.0, 0.0},
+             py::arg("StretchY") = Complex{1.0, 0.0},
+             py::arg("StretchZ") = Complex{1.0, 0.0})
         .def("SetMaterialNK",
              &Simulation::setMaterialNk,
              py::arg("Name"),
@@ -2508,14 +3409,16 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Extrapolation") = "error")
         .def("SetSuperstrate", &Simulation::setSuperstrate, py::arg("Material"))
         .def("SetSubstrate", &Simulation::setSubstrate, py::arg("Material"))
-        .def("SetStackingAlgorithm",
-             &Simulation::setStackingAlgorithm,
-             py::arg("Algorithm"))
         .def("AddLayer",
              &Simulation::addLayer,
              py::arg("Name"),
              py::arg("Thickness"),
              py::arg("Material"))
+        .def("AddConductorLayer", &Simulation::addConductorLayer,
+             py::arg("Name"), py::arg("Thickness"), py::arg("Boundary") = "PEC")
+        .def("AddConductorAperture", &Simulation::addConductorAperture,
+             py::arg("Layer"), py::arg("Material"), py::arg("Center"), py::arg("Widths"),
+             py::arg("ModeOrders") = std::pair<int, int>{0, 0})
         .def("SetRegionCircle",
              &Simulation::setRegionCircle,
              py::arg("Layer"),
@@ -2594,6 +3497,10 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Length"),
              py::arg("Radius"),
              py::arg("VerticesPerCap") = 32)
+        .def("SetRegionTrapezoid", &Simulation::setRegionTrapezoid,
+             py::arg("Layer"), py::arg("Material"), py::arg("Center"),
+             py::arg("Angle"), py::arg("BottomWidth"), py::arg("TopWidth"),
+             py::arg("Height"))
         .def("SetRegionStripe",
              &Simulation::setRegionStripe,
              py::arg("Layer"),
@@ -2606,13 +3513,38 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Angles"),
              py::arg("sAmplitude") = Complex{1.0, 0.0},
              py::arg("pAmplitude") = Complex{0.0, 0.0},
-             py::arg("Order") = 0)
+             py::arg("Order") = 0, py::kw_only(), py::arg("FromBottom") = false)
+        .def("SetFieldReconstruction", &Simulation::setFieldReconstruction, py::arg("Method"))
+        .def("SetSymmetry", &Simulation::setSymmetry,
+             py::arg("X")=py::none(), py::arg("Y")=py::none(),
+             py::arg("Polarization")=py::none(), py::arg("Automatic")=true)
+        .def("SetCache", &Simulation::setCache, py::arg("Directory")="", py::arg("ReadOnly")=false)
+        .def("SetSparseProducts", &Simulation::setSparseProducts, py::arg("Enabled")=true)
+        .def("GetComputationInfo", &Simulation::getComputationInfo)
         .def("SetFrequency", &Simulation::setFrequency, py::arg("Frequency"))
         .def("SetWavelength", &Simulation::setWavelength, py::arg("Wavelength"))
+        .def("GetBlochModes", &Simulation::getBlochModes, py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none(), py::arg("Branch")=0)
+        .def("GetLayerEigenmodes", &Simulation::getLayerEigenmodes, py::arg("Layer"), py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none())
+        .def("GetBandStructure", &Simulation::trackBands, py::arg("Wavelengths"), py::arg("BlochVectors"), py::arg("Branch")=0, py::arg("Track")=true, py::arg("Unwrap")=true, py::arg("DegeneracyTolerance")=1e-7, py::arg("MinimumOverlap")=.5, py::arg("TrackingAxis")="Wavelength")
+        .def("GetGroupVelocity", &Simulation::groupVelocity, py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none(), py::arg("RelativeStep")=1e-4, py::arg("Tolerance")=1e-4)
+        .def("SetHarmonicRanges", &Simulation::setHarmonicRanges, py::arg("X"), py::arg("Y")=std::array<int,2>{0,0})
         .def("SetHarmonicOrders",
              &Simulation::setHarmonicOrders,
              py::arg("OrderX"),
              py::arg("OrderY"))
+        .def("SetFourierConvergenceOptions",
+             &Simulation::setFourierConvergenceOptions,
+             py::arg("PolarizationDecomposition") = false,
+             py::arg("PolarizationBasis") = "VectorField",
+             py::arg("SubpixelSmoothing") = false,
+             py::arg("LanczosSmoothing") = false,
+             py::arg("LanczosPower") = 1,
+             py::arg("LanczosWidth") = 1.0,
+             py::arg("Resolution") = 8,
+             py::arg("AnalyticCircularGeometry") = false,
+             "Configure Fourier factorization and convergence controls. "
+             "AnalyticCircularGeometry uses the exact disk transform when a "
+             "patterned layer contains circles only.")
         .def("GetHarmonicBasis",
              &Simulation::getHarmonicBasis)
         .def("GetWavevectorMatrices",
@@ -2646,21 +3578,53 @@ void bindRcwaCpp(py::module_& m) {
         .def("GetLayerCacheInfo",
              &Simulation::getLayerCacheInfo,
              py::arg("Layer") = py::none())
+        .def("GetIncidentSpectrum", &Simulation::getIncidentSpectrum,
+             py::arg("Wavelengths"), py::arg("Workers")=1)
         .def("GetSpectrum",
              &Simulation::getSpectrum,
              py::arg("Wavelengths"),
              py::arg("Polarizations") = py::none(),
              py::arg("Workers") = 1)
+        .def("GetSpectrumWithPerfectBoundary",
+             &Simulation::getSpectrumWithPerfectBoundary,
+             py::arg("Wavelength"),
+             py::arg("Boundary"),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none())
         .def("GetPowerFlux",
              &Simulation::getPowerFlux,
              py::arg("Layer") = py::none(),
              py::arg("zOffset") = 0.0,
-             "Return [R, T] for the active wavelength, angle, and polarization.")
+             "With Layer: signed forward/backward cell-averaged flux at zOffset. Without Layer: legacy [R,T].")
+        .def("GetPowerFluxByOrder",&Simulation::getPowerFluxByOrder,py::arg("Layer"),py::arg("zOffset")=0.0)
+        .def("GetDiffractionAmplitudes",&Simulation::getDiffractionAmplitudes,py::arg("Wavelength")=py::none())
+        .def("GetDiffractionJones",&Simulation::getDiffractionJones,
+             py::arg("Wavelength")=py::none(), py::arg("FromBottom")=false,
+             py::arg("IncidentOrder")=std::array<int,2>{0,0},
+             "Return the complete 2x2 (output s/p, input TE/TM) Jones matrix "
+             "for every reflected and transmitted diffraction order.")
+        .def("GetRepeatedSParameters", &Simulation::getRepeatedSParameters,
+             py::arg("Repetitions"), py::arg("Wavelength")=py::none(),
+             "Repeat the finite cell with logarithmic S-matrix cascading; exterior materials must match.")
+        .def("GetMaterialAt",&Simulation::getMaterialAt,py::arg("Position"),py::arg("Wavelength")=py::none())
+        .def("GetMaterialGrid",&Simulation::getMaterialGrid,py::arg("Wavelength")=py::none(),py::kw_only(),
+             py::arg("Plane")="auto",py::arg("Bounds")=py::none(),py::arg("Points")=py::none(),py::arg("fixed_um")=py::none())
+        .def("GetPowerDensity",&Simulation::getPowerDensity,py::arg("Position"),py::arg("Wavelength")=py::none())
+        .def("GetPowerDensityGrid",&Simulation::getPowerDensityGrid,py::arg("Wavelength")=py::none(),py::kw_only(),
+             py::arg("Plane")=py::str("auto"),py::arg("Bounds")=py::none(),py::arg("Points")=py::none(),py::arg("fixed_um")=py::none())
+        .def("GetLayerAbsorption",&Simulation::getLayerAbsorption,py::arg("Wavelength")=py::none(),
+             py::arg("Quadrature")=std::array<int,3>{10,10,16})
         .def("GetDiffractionOrders",
              &Simulation::getDiffractionOrders,
              py::arg("Wavelengths"),
              py::arg("Polarizations") = py::none(),
              py::arg("Workers") = 1)
+        .def("GetDiffractionOrdersWithPerfectBoundary",
+             &Simulation::getDiffractionOrdersWithPerfectBoundary,
+             py::arg("Wavelength"),
+             py::arg("Boundary"),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none())
         .def("GetSpectrumForAngles",
              &Simulation::getSpectrumForAngles,
              py::arg("Wavelengths"),
@@ -2699,6 +3663,12 @@ void bindRcwaCpp(py::module_& m) {
         .def("GetSParameters",
              &Simulation::getSParameters,
              py::arg("Wavelength"),
+             py::arg("Theta") = py::none(),
+             py::arg("Phi") = py::none())
+        .def("GetSParametersWithPerfectBoundary",
+             &Simulation::getSParametersWithPerfectBoundary,
+             py::arg("Wavelength"),
+             py::arg("Boundary"),
              py::arg("Theta") = py::none(),
              py::arg("Phi") = py::none())
         .def("GetSParametersAnalyticContinuationAtGamma",
@@ -2743,6 +3713,19 @@ void bindRcwaCpp(py::module_& m) {
              "Sample near fields with geometry-aware defaults. Components may be "
              "one name or a sequence. The current excitation is inherited; the "
              "default cross section spans one periodic cell and the finite stack.")
+         .def("GetExcitedFieldGrid", &Simulation::getExcitedFieldGrid,
+             py::arg("Excitation"), py::arg("Wavelength")=py::none(),
+             py::arg("Components")=py::str("E"), py::kw_only(),
+             py::arg("Plane")=py::str("auto"), py::arg("Bounds")=py::none(),
+             py::arg("Points")=py::none(), py::arg("fixed_um")=py::none(), py::arg("Workers")=0,
+             py::arg("SamplePoints")=py::none())
+         .def("GetExcitedFields", [](const Simulation& self, py::dict excitation, py::object points,
+                                     py::object wavelength, int workers) {
+             const auto components=py::make_tuple("Ex","Ey","Ez","Hx","Hy","Hz");
+             auto out=self.getExcitedFieldGrid(excitation,wavelength,components,py::str("xz"),py::none(),
+                 py::none(),py::none(),workers,points);
+             return out["values"].attr("reshape")(6,-1).attr("T").attr("copy")();
+         },py::arg("Excitation"),py::arg("Points"),py::arg("Wavelength")=py::none(),py::arg("Workers")=0)
          .def("GetFieldGrid",
              &Simulation::getFieldGridAutomatic,
              py::arg("Wavelength") = py::none(),
@@ -2760,11 +3743,27 @@ void bindRcwaCpp(py::module_& m) {
              "Return a plot-ready field grid with geometry-aware defaults and named "
              "component/coordinate views. The current excitation is inherited.");
 
-    py::enum_<rcwa::StackingAlgorithm>(m, "StackingAlgorithm")
-        .value("ScatteringMatrix", rcwa::StackingAlgorithm::ScatteringMatrix)
-        .value(
-            "EnhancedTransmittanceMatrix",
-            rcwa::StackingAlgorithm::EnhancedTransmittanceMatrix)
+    m.def("solve_forward_reverse_spectrum", &Simulation::forwardReverseSpectrum,
+        py::arg("simulation"), py::arg("wavelengths"), py::arg("polarizations"),
+        py::arg("angles"), py::arg("phi"), py::arg("workers_per_angle")=0);
+
+    m.def("source_response_matrix",
+        [](const Simulation& simulation, py::list sources, Real wavelength, Real offset,
+           int quadrature, std::array<Complex, 2> bloch, std::array<int, 2> points, int workers) {
+            const auto result = simulation.sourceResponse(sources, wavelength, offset,
+                                                           quadrature, bloch, points, workers);
+            py::array_t<Complex> out({static_cast<py::ssize_t>(result.rows()),
+                                      static_cast<py::ssize_t>(result.cols())});
+            std::copy(result.data().begin(), result.data().end(), out.mutable_data());
+            return out;
+        }, py::arg("simulation"), py::arg("sources"), py::kw_only(),
+        py::arg("wavelength"), py::arg("plane_offset"), py::arg("quadrature")=16,
+        py::arg("bloch")=std::array<Complex, 2>{},
+        py::arg("bloch_points")=std::array<int, 2>{}, py::arg("workers")=1);
+
+    py::enum_<rcwa::PerfectBoundary>(m, "PerfectBoundary")
+        .value("PEC", rcwa::PerfectBoundary::PEC)
+        .value("PMC", rcwa::PerfectBoundary::PMC)
         .export_values();
 
     m.def(
@@ -2792,6 +3791,12 @@ void bindRcwaCpp(py::module_& m) {
         py::arg("Wavelengths_um"),
         py::arg("Parameters") = py::none(),
         "Evaluate a built-in material model for a wavelength array in one native call.");
+
+    m.def("MaterialTensorComponentRatio", &materialTensorComponentRatio,
+          py::arg("Model"), py::arg("Wavelengths_um"), py::arg("Parameters") = py::none(),
+          py::arg("Numerator") = std::array<int, 2>{0, 2},
+          py::arg("Denominator") = std::array<int, 2>{0, 0},
+          "Evaluate a built-in material tensor component ratio in one native batch.");
 
     m.def("wavelength_grid", &wavelengthGrid, py::arg("start_um"), py::arg("stop_um"), py::arg("points"));
 }

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <memory>
 #include <vector>
 
 #include "rcwa/fourier.hpp"
@@ -10,6 +11,10 @@
 #include "rcwa/types.hpp"
 
 namespace rcwa {
+
+struct SMatrix;
+struct ConductorModalData;
+struct MirrorPortData;
 
 enum class LayerComputationKind {
     // Every homogeneous layer is solved by the same per-harmonic 4x4
@@ -20,6 +25,7 @@ enum class LayerComputationKind {
     // multiplying an unstable global transfer matrix.
     UniformTmm,
     PatternedRcwa,
+    Conductor,
 };
 
 struct UniformModeBlock {
@@ -50,6 +56,17 @@ struct LayerModes {
     // two invariant y-mirror parity sectors. This is diagnostic only.
     bool usedYMirrorSymmetrySplit{false};
     std::vector<UniformModeBlock> uniformBlocks;
+    // When a modal exponential is too large for one direct evaluation, the
+    // stack propagator stores a bounded single-step phase and applies this
+    // many identical S-matrix steps.  A value of one is the ordinary path.
+    std::size_t propagationSubsteps{1};
+    // Internal ideal-conductor layers expose ordinary reference ports and a
+    // complete two-port scattering operator instead of diagonal propagation.
+    std::shared_ptr<const SMatrix> scattering;
+    std::shared_ptr<const ConductorModalData> conductor;
+    std::size_t conductorGroupOffset{};
+    // Optional parity bases retained through interface solves and scattering.
+    std::shared_ptr<const MirrorPortData> mirrorPorts;
 };
 
 struct TransverseSymmetryTransform {
@@ -74,6 +91,9 @@ struct TransverseSymmetryTransform {
     const LayerModes& modalBasisSource,
     Real thicknessUm,
     Real wavelengthUm);
+// Update only propagation, leaving the thickness-independent eigenbasis intact.
+// For ordinary modal layers; conductor scattering requires its aperture solve.
+void updateLayerPropagation(LayerModes& modes, Real thicknessUm, Real wavelengthUm);
 [[nodiscard]] Real stateFluxZ(const Matrix& state, std::size_t column);
 [[nodiscard]] Real propagatingFluxWeight(const LayerModes& modes, std::size_t column);
 

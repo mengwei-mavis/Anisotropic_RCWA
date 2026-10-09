@@ -10,7 +10,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import plot_fr_axes, solve_fr, summarize_fr
+from asyrcwa import plot_fr, solve_fr, summarize_fr
 
 
 period_um = 2.96
@@ -29,10 +29,10 @@ graphene_parameters = {
     "thickness_nm": 0.34,
 }
 wsm_parameters = {
-    "B_T": 2.0e9,
+    "b_m_inv": 2.0e9,
     # Solver +y reproduces the paper's high e(+66 deg), low alpha(+66 deg).
     "dir": (0.0, 1.0, 0.0),
-    "vf": 0.83e5,
+    "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
     "T_K": 300.0,
@@ -100,7 +100,7 @@ def build_simulation(rcwa: object) -> object:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr_axes(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(f"Dielectric grating / graphene / WSM, theta={theta_deg:g} deg")
     plot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,8 +110,8 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve forward/reverse spectrum"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve forward/reverse spectrum"):
         spectrum = solve_fr(
             rcwa=asyrcwa,
             build_simulation=build_simulation,
@@ -129,7 +129,7 @@ def main() -> np.ndarray:
             f"paper <{paper_absorptivity_max:.3f}/>"
             f"{paper_emissivity_min:.4f}/>{paper_eta_min:.3f}"
         )
-    with asyrcwa.timed_step("plot spectrum"):
+    with asyrcwa.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

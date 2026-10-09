@@ -263,12 +263,12 @@ def plot_spectra(spectra: dict[float, dict[float, np.ndarray]]) -> None:
 
 
 def main() -> dict[float, dict[float, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Wang and Qi CdTe grating spectra"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Wang and Qi CdTe grating spectra"):
         spectra = solve_spectra()
         print_summary(spectra)
     export_csv(spectra)
-    with asyrcwa.timed_step("plot Fig. 6(a)/Fig. 7(a)"):
+    with asyrcwa.timer("plot Fig. 6(a)/Fig. 7(a)"):
         plot_spectra(spectra)
     return spectra
 

@@ -7,6 +7,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+__all__ = ["setup_env", "build_dir", "load_backend", "ext_dir", "timer"]
+
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 ROOT = PACKAGE_DIR.parent
@@ -59,10 +61,10 @@ _API_SOURCE_PATHS = (
 )
 
 
-def load_rcwa_cpp():
+def load_backend():
     """Import the compiled extension and prepare native runtime search paths."""
-    apply_runtime_environment()
-    module_dir = module_directory()
+    module_dir = ext_dir()
+    _apply_runtime_environment(runtime_library_dirs(module_dir))
     add_dll_directories([module_dir, Path(sys.executable).parent])
     if module_dir.exists() and str(module_dir) not in sys.path:
         sys.path.insert(0, str(module_dir))
@@ -79,7 +81,7 @@ def load_rcwa_cpp():
     return module
 
 
-def module_directory() -> Path:
+def ext_dir() -> Path:
     configured_extension_dir = os.environ.get("RCWA_EXTENSION_DIR")
     if configured_extension_dir:
         return absolute_path(Path(configured_extension_dir))
@@ -88,10 +90,10 @@ def module_directory() -> Path:
     if package_extension_dir is not None:
         return package_extension_dir
 
-    return build_directory() / "python"
+    return build_dir() / "python"
 
 
-def build_directory() -> Path:
+def build_dir() -> Path:
     configured = os.environ.get("RCWA_BUILD_DIR")
     if configured:
         return absolute_path(Path(configured))
@@ -198,17 +200,24 @@ def absolute_path(path: Path) -> Path:
     return path if path.is_absolute() else (Path.cwd() / path).resolve()
 
 
-def apply_runtime_environment() -> None:
-    env = command_environment()
+def setup_env() -> None:
+    _apply_runtime_environment(runtime_library_dirs())
+
+
+def _apply_runtime_environment(runtime_dirs: list[Path]) -> None:
+    env = _command_environment(runtime_dirs)
     for key in ("PATH", "MKL_NUM_THREADS", "OMP_NUM_THREADS", "MKL_THREADING_LAYER"):
         if key in env:
             os.environ[key] = env[key]
-    add_dll_directories(runtime_library_dirs())
+    add_dll_directories(runtime_dirs)
 
 
 def command_environment() -> dict[str, str]:
+    return _command_environment(runtime_library_dirs())
+
+
+def _command_environment(runtime_dirs: list[Path]) -> dict[str, str]:
     env = os.environ.copy()
-    runtime_dirs = runtime_library_dirs()
     if runtime_dirs:
         existing_parts = [
             part for part in env.get("PATH", "").split(os.pathsep) if part
@@ -234,9 +243,9 @@ def command_environment() -> dict[str, str]:
     return env
 
 
-def runtime_library_dirs() -> list[Path]:
+def runtime_library_dirs(module_dir: Path | None = None) -> list[Path]:
     candidates = [
-        module_directory_without_environment(),
+        ext_dir() if module_dir is None else module_dir,
         ONEAPI_MKL_BIN,
         ONEAPI_COMPILER_BIN,
         MINGW_BIN,
@@ -253,19 +262,6 @@ def runtime_library_dirs() -> list[Path]:
             out.append(path)
             seen.add(key)
     return out
-
-
-def module_directory_without_environment() -> Path:
-    configured_extension_dir = os.environ.get("RCWA_EXTENSION_DIR")
-    if configured_extension_dir:
-        return absolute_path(Path(configured_extension_dir))
-    package_extension_dir = extension_directory_from(PACKAGE_DIR)
-    if package_extension_dir is not None:
-        return package_extension_dir
-    configured_build_dir = os.environ.get("RCWA_BUILD_DIR")
-    if configured_build_dir:
-        return absolute_path(Path(configured_build_dir)) / "python"
-    return build_directory() / "python"
 
 
 def _oneapi_bin_candidates() -> list[Path]:
@@ -310,7 +306,7 @@ def add_dll_directories(paths: list[Path]) -> None:
 
 
 @contextmanager
-def timed_step(label: str):
+def timer(label: str):
     start = time.perf_counter()
     try:
         yield

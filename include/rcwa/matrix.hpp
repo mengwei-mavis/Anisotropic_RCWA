@@ -55,7 +55,27 @@ private:
     std::vector<Complex> mData{};
 };
 
+// General band storage, including the extra lower-band rows needed by pivoted
+// LAPACK LU. Assembly and factorization use O(n*(lower+upper)) memory.
+class BandMatrix {
+public:
+    BandMatrix(std::size_t order, std::size_t lower, std::size_t upper);
+    [[nodiscard]] std::size_t rows() const noexcept { return mStorage.cols(); }
+    [[nodiscard]] std::size_t cols() const noexcept { return rows(); }
+    [[nodiscard]] std::size_t lowerBandwidth() const noexcept { return mLower; }
+    [[nodiscard]] std::size_t upperBandwidth() const noexcept { return mUpper; }
+    [[nodiscard]] const Matrix& storage() const noexcept { return mStorage; }
+    Complex& operator()(std::size_t row, std::size_t column);
+    void setBlock(std::size_t row, std::size_t column, const Matrix& block);
+private:
+    std::size_t mLower{}, mUpper{};
+    Matrix mStorage;
+};
+
 namespace detail {
+
+// Structural zero only: never discard small but nonzero tensor couplings.
+[[nodiscard]] bool isZeroMatrix(const Matrix& matrix) noexcept;
 
 class Fingerprint64 {
 public:
@@ -146,46 +166,74 @@ void multiplyAccumulate(Matrix& target,
                                            const Matrix& b);
 
 [[nodiscard]] Matrix solveLinear(const Matrix& A, const Matrix& B);
+[[nodiscard]] Matrix solveLinear(const BandMatrix& A, const Matrix& B);
+// For redundant modal constraints (e.g. two touching opaque surfaces): use
+// an equilibrated minimum-norm solution only when the singular system is consistent.
+[[nodiscard]] Matrix solveConsistentLinear(const Matrix& A, const Matrix& B);
 [[nodiscard]] std::optional<Matrix> trySolveLinearWellConditioned(
     const Matrix& A,
     const Matrix& B,
     Real minimumReciprocalCondition);
 [[nodiscard]] Matrix inverse(const Matrix& A);
 
+struct LuPanel {
+    Matrix factors;
+    std::vector<std::size_t> pivots;
+};
+[[nodiscard]] LuPanel factorLuPanel(const Matrix &panel);
+[[nodiscard]] Matrix solveTriangular(const Matrix &triangular, const Matrix &rhs, bool lower = false,
+                                     bool unitDiagonal = false);
+
+struct LeastSquaresResult {
+    Matrix coefficients;
+    std::vector<Real> singularValues;
+    std::size_t rank{};
+    Real relativeResidual{}, condition{};
+};
+[[nodiscard]] LeastSquaresResult leastSquares(const Matrix &a, const Matrix &b, Real rcond = -1);
+[[nodiscard]] Real conditionNumber(const Matrix &a);
+
 struct Eigensystem {
     std::vector<Complex> values;
     Matrix vectors;
 };
 
-[[nodiscard]] Eigensystem eig(const Matrix& A);
+[[nodiscard]] Eigensystem eig(const Matrix &A);
+struct GeneralizedEigensystem {
+    std::vector<Complex> alpha, beta;
+    Matrix vectors, leftVectors;
+};
+// Homogeneous eigenvalues: beta*A*v = alpha*B*v, including infinite roots.
+[[nodiscard]] GeneralizedEigensystem generalizedEig(const Matrix &a, const Matrix &b,
+                                                    bool leftVectors = false);
 
-[[nodiscard]] Real maxAbs(const Matrix& a);
-[[nodiscard]] Real maxAbs(const DiagonalOperator& a);
+[[nodiscard]] Real maxAbs(const Matrix &a);
+[[nodiscard]] Real maxAbs(const DiagonalOperator &a);
 
-[[nodiscard]] inline Matrix operator+(const Matrix& a, const Matrix& b) {
+[[nodiscard]] inline Matrix operator+(const Matrix &a, const Matrix &b) {
     return add(a, b);
 }
 
-[[nodiscard]] inline Matrix operator-(const Matrix& a, const Matrix& b) {
+[[nodiscard]] inline Matrix operator-(const Matrix &a, const Matrix &b) {
     return subtract(a, b);
 }
 
-[[nodiscard]] inline Matrix operator-(const Matrix& a) {
+[[nodiscard]] inline Matrix operator-(const Matrix &a) {
     return negate(a);
 }
 
-[[nodiscard]] inline Matrix operator*(const Matrix& a, const Matrix& b) {
+[[nodiscard]] inline Matrix operator*(const Matrix &a, const Matrix &b) {
     return multiply(a, b);
 }
 
-[[nodiscard]] inline Matrix operator*(Complex s, const Matrix& a) {
+[[nodiscard]] inline Matrix operator*(Complex s, const Matrix &a) {
     return scale(s, a);
 }
 
-[[nodiscard]] inline Matrix operator*(const Matrix& a, Complex s) {
+[[nodiscard]] inline Matrix operator*(const Matrix &a, Complex s) {
     return scale(s, a);
 }
 
-std::ostream& operator<<(std::ostream& os, const Matrix& m);
+std::ostream &operator<<(std::ostream &os, const Matrix &m);
 
 } // namespace rcwa

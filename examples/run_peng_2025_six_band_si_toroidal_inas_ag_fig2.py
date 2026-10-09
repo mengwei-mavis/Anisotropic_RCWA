@@ -15,7 +15,7 @@ import matplotlib
 import numpy as np
 
 import asyrcwa
-from asyrcwa.spectrum import solve_fr, summarize_fr
+from asyrcwa import solve_fr, summarize_fr
 
 
 # Peng and Wang, Fig. 1 and Fig. 2. The DOI abstract explicitly gives
@@ -223,16 +223,16 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
     print(
         "coordinate map: paper (x, y, z_up) -> solver (x, -y, z_stack); "
         f"theta=+/-{theta_deg:g} deg, phi={phi_deg:g} deg"
     )
-    with asyrcwa.timed_step("solve Peng and Wang six-band spectrum"):
+    with asyrcwa.timer("solve Peng and Wang six-band spectrum"):
         spectrum = solve_spectrum()
         summarize_fr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timed_step("plot Peng and Wang spectrum"):
+    with asyrcwa.timer("plot Peng and Wang spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

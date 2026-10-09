@@ -1,16 +1,12 @@
 #pragma once
 
 #include <algorithm>
-#include <atomic>
 #include <complex>
 #include <cstddef>
 #include <cmath>
-#include <exception>
 #include <limits>
-#include <mutex>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace rcwa {
@@ -82,125 +78,6 @@ inline std::size_t checkedGridSize(int x, int y, const char* context) {
         static_cast<std::size_t>(x),
         static_cast<std::size_t>(y),
         context);
-}
-
-// Shared indexed work scheduler for spectra, fields, and binding utilities.
-// Zero requests automatic hardware-limited concurrency.
-inline int hardwareWorkerCount() noexcept {
-    // hardware_concurrency() is queried for every batch helper invocation;
-    // the machine topology does not change during a solver call.
-    static const int cached = [] {
-        const unsigned int available = std::thread::hardware_concurrency();
-        if (available == 0) {
-            return 1;
-        }
-        return static_cast<int>(std::min<unsigned int>(
-            available,
-            static_cast<unsigned int>(std::numeric_limits<int>::max())));
-    }();
-    return cached;
-}
-
-inline int boundedWorkerCount(int workers, std::size_t jobs) {
-    if (jobs == 0) {
-        return 1;
-    }
-    const int hardwareLimit = hardwareWorkerCount();
-    workers = workers == 0
-        ? hardwareLimit
-        : std::clamp(workers, 1, hardwareLimit);
-    if (jobs < static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        return std::min(workers, static_cast<int>(jobs));
-    }
-    return workers;
-}
-
-class WorkerErrorState {
-public:
-    void captureCurrentException() {
-        std::lock_guard<std::mutex> lock(mMutex);
-        if (!mFirstError) {
-            mFirstError = std::current_exception();
-            mHasError.store(true, std::memory_order_release);
-        }
-    }
-
-    [[nodiscard]] bool hasError() const noexcept {
-        return mHasError.load(std::memory_order_acquire);
-    }
-
-    void rethrowIfSet() const {
-        if (mFirstError) {
-            std::rethrow_exception(mFirstError);
-        }
-    }
-
-private:
-    std::exception_ptr mFirstError;
-    std::atomic<bool> mHasError{false};
-    mutable std::mutex mMutex;
-};
-
-template <typename JobFn>
-void runIndexedJobs(std::size_t jobCount, int workers, JobFn&& jobFn) {
-    if (jobCount == 0) {
-        return;
-    }
-
-    const int workerCount = boundedWorkerCount(workers, jobCount);
-    // Thread creation and the atomic work queue cost more than the useful
-    // work for very small batches.  Keep the single-thread path deterministic
-    // and avoid spawning a pool when there are only a handful of jobs.
-    if (workerCount == 1 || jobCount <= 2) {
-        for (std::size_t index = 0; index < jobCount; ++index) {
-            jobFn(index);
-        }
-        return;
-    }
-    auto&& fn = jobFn;
-
-    WorkerErrorState errors;
-    std::atomic<std::size_t> next{0};
-    const std::size_t chunkSize = std::max<std::size_t>(
-        1,
-        jobCount / (static_cast<std::size_t>(workerCount) * 8));
-    const auto work = [&] {
-        while (!errors.hasError()) {
-            const std::size_t begin = next.fetch_add(chunkSize, std::memory_order_relaxed);
-            if (begin >= jobCount) {
-                break;
-            }
-            const std::size_t end = std::min(jobCount, begin + chunkSize);
-            for (std::size_t index = begin; index < end; ++index) {
-                fn(index);
-            }
-        }
-    };
-
-    std::vector<std::thread> pool;
-    pool.reserve(static_cast<std::size_t>(workerCount - 1));
-    try {
-        for (int worker = 1; worker < workerCount; ++worker) {
-            pool.emplace_back([&] {
-                try {
-                    work();
-                } catch (...) {
-                    errors.captureCurrentException();
-                }
-            });
-        }
-    } catch (...) {
-        errors.captureCurrentException();
-    }
-    try {
-        work();
-    } catch (...) {
-        errors.captureCurrentException();
-    }
-    for (auto& worker : pool) {
-        worker.join();
-    }
-    errors.rethrowIfSet();
 }
 
 struct Vec2 {

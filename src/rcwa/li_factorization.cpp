@@ -26,18 +26,11 @@ std::size_t checkedGridSize(int countX, int countY, std::string_view context) {
     return x * y;
 }
 
-int oddCountForOrder(int order, std::string_view context) {
-    if (order < 0 || order > (std::numeric_limits<int>::max() - 1) / 2) {
-        throw std::invalid_argument(std::string(context) + " order is outside the supported range");
-    }
-    return 2 * order + 1;
-}
-
 int convolutionCount(int retainedCount, std::string_view context) {
-    if (retainedCount <= 0 || retainedCount % 2 == 0 ||
+    if (retainedCount <= 0 ||
         retainedCount > (std::numeric_limits<int>::max() + std::int64_t{1}) / 2) {
         throw std::invalid_argument(
-            std::string(context) + " retained count must be a supported positive odd integer");
+            std::string(context) + " retained count must be a supported positive integer");
     }
     return 2 * retainedCount - 1;
 }
@@ -113,16 +106,21 @@ LiTensorBlocks liBlockTransform(const LiTensorBlocks& input,
     output[pivot][pivot] = inverseBlock(
         input[pivot][pivot], tensorName, "pivot block");
 
+    std::array<bool, 3> zeroRow{}, zeroColumn{};
     for (std::size_t column = 0; column < 3; ++column) {
         if (column != pivot) {
-            output[pivot][column] =
-                output[pivot][pivot] * input[pivot][column];
+            zeroRow[column] = isZeroMatrix(input[pivot][column]);
+            output[pivot][column] = zeroRow[column]
+                ? input[pivot][column]
+                : output[pivot][pivot] * input[pivot][column];
         }
     }
     for (std::size_t row = 0; row < 3; ++row) {
         if (row != pivot) {
-            output[row][pivot] =
-                input[row][pivot] * output[pivot][pivot];
+            zeroColumn[row] = isZeroMatrix(input[row][pivot]);
+            output[row][pivot] = zeroColumn[row]
+                ? input[row][pivot]
+                : input[row][pivot] * output[pivot][pivot];
         }
     }
     for (std::size_t row = 0; row < 3; ++row) {
@@ -133,11 +131,11 @@ LiTensorBlocks liBlockTransform(const LiTensorBlocks& input,
             if (column == pivot) {
                 continue;
             }
-            const Matrix correction =
-                input[row][pivot] * output[pivot][column];
-            output[row][column] = plus
-                ? input[row][column] + correction
-                : input[row][column] - correction;
+            output[row][column] = input[row][column];
+            if (!zeroColumn[row] && !zeroRow[column]) {
+                multiplyAccumulate(output[row][column], input[row][pivot],
+                    output[pivot][column], plus ? one : -one);
+            }
         }
     }
     return output;
@@ -217,12 +215,13 @@ std::vector<std::size_t> rectangularProjectionIndices(
     int retainedCountX,
     int retainedCountY,
     const HarmonicBasis& basis) {
-    const int orderX = retainedCountX / 2;
-    const int orderY = retainedCountY / 2;
+    const auto bounds=harmonicRanges(basis);
+    const int orderX = -bounds.minX;
+    const int orderY = -bounds.minY;
     std::vector<std::size_t> indices;
     indices.reserve(basis.size());
     for (const HarmonicIndex harmonic : basis.orders) {
-        if (std::abs(harmonic.m) > orderX || std::abs(harmonic.n) > orderY) {
+        if (harmonic.m < bounds.minX || harmonic.m > bounds.maxX || harmonic.n < bounds.minY || harmonic.n > bounds.maxY) {
             throw std::invalid_argument(
                 "requested harmonic lies outside the ordered Li envelope");
         }
@@ -531,8 +530,9 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
         throw std::invalid_argument("RETICOLO Li factorization requires a non-empty harmonic basis");
     }
 
-    const int retainedCountX = oddCountForOrder(basis.orderX, "RETICOLO Li x");
-    const int retainedCountY = oddCountForOrder(basis.orderY, "RETICOLO Li y");
+    const auto bounds=harmonicRanges(basis);
+    const int retainedCountX = bounds.maxX-bounds.minX+1;
+    const int retainedCountY = bounds.maxY-bounds.minY+1;
     const int coefficientCountX = convolutionCount(retainedCountX, "RETICOLO Li x");
     const int coefficientCountY = convolutionCount(retainedCountY, "RETICOLO Li y");
     if (xWeights.size() != static_cast<std::size_t>(coefficientCountX) ||
@@ -736,8 +736,9 @@ LiFactorization liFactorizeTensor2dReticolo(
         throw std::invalid_argument(
             "RETICOLO Li sample array size must equal sample_count_x * sample_count_y");
     }
-    const int retainedCountX = oddCountForOrder(basis.orderX, "RETICOLO Li x");
-    const int retainedCountY = oddCountForOrder(basis.orderY, "RETICOLO Li y");
+    const auto bounds=harmonicRanges(basis);
+    const int retainedCountX = bounds.maxX-bounds.minX+1;
+    const int retainedCountY = bounds.maxY-bounds.minY+1;
     const int coefficientCountX = convolutionCount(retainedCountX, "RETICOLO Li x");
     const int coefficientCountY = convolutionCount(retainedCountY, "RETICOLO Li y");
     const auto xWeights = centeredFourierWeights(sampleCountX, coefficientCountX);
@@ -764,8 +765,9 @@ LiFactorization liFactorizeTensor2dReticoloCells(
     }
     const int cellCountX = static_cast<int>(xBoundaries.size() - 1);
     const int cellCountY = static_cast<int>(yBoundaries.size() - 1);
-    const int retainedCountX = oddCountForOrder(basis.orderX, "RETICOLO Li x");
-    const int retainedCountY = oddCountForOrder(basis.orderY, "RETICOLO Li y");
+    const auto bounds=harmonicRanges(basis);
+    const int retainedCountX = bounds.maxX-bounds.minX+1;
+    const int retainedCountY = bounds.maxY-bounds.minY+1;
     const auto xWeights = piecewiseFourierWeights(
         xBoundaries, convolutionCount(retainedCountX, "RETICOLO Li x"));
     const auto yWeights = piecewiseFourierWeights(

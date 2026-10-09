@@ -250,12 +250,12 @@ def plot_spectra(spectra: dict[str, dict[bool, np.ndarray]]) -> None:
 
 
 def main() -> dict[str, dict[bool, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.module_directory()}.")
-    with asyrcwa.timed_step("solve Zou et al. Fig. 3 spectra"):
+    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    with asyrcwa.timer("solve Zou et al. Fig. 3 spectra"):
         spectra = solve_spectra()
         print_summary(spectra)
     export_csv(spectra)
-    with asyrcwa.timed_step("plot Fig. 3"):
+    with asyrcwa.timer("plot Fig. 3"):
         plot_spectra(spectra)
     return spectra
 

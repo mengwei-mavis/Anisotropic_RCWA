@@ -3,10 +3,13 @@
 #include <vector>
 
 #include "rcwa/field.hpp"
+#include "rcwa/excitation.hpp"
 #include "rcwa/geometry.hpp"
-#include "rcwa/matrix.hpp"
+#include "rcwa/spectrum.hpp"
 #include "rcwa/smatrix.hpp"
 #include "rcwa/types.hpp"
+#include "rcwa/modes.hpp"
+#include "rcwa/prepared.hpp"
 
 namespace rcwa {
 
@@ -22,160 +25,28 @@ struct SolverState {
     bool harmonicCountMode{true};
     LatticeTruncation truncation{LatticeTruncation::Circular};
     Polarization pol{Polarization::TE};
-    StackingAlgorithm stackingAlgorithm{StackingAlgorithm::ScatteringMatrix};
     FourierConvergenceOptions fourierOptions{};
+    FieldReconstruction fieldReconstruction{FieldReconstruction::Fourier};
+    ComputationOptions computation;
+    std::optional<HarmonicRanges> harmonicRanges;
+    std::optional<Vec2> periodUm;
     Material superstrate{Material::air()};
     Material substrate{Material::air()};
     std::vector<LayerSpec> layers;
 };
-
-// Per-order and total diffraction efficiencies for one wavelength/incidence solve.
-struct SpectrumResult {
-    std::vector<Real> rOrders;
-    std::vector<Real> tOrders;
-    int centerIdx{};
-
-    Real R0{};
-    Real T0{};
-    Real rTotal{};
-    Real tTotal{};
-    Real conservation{};
-
-    Real wavelengthUm{};
-    Real thetaDeg{};
-    Real phiDeg{};
-    int N{};
-};
-
-// Lightweight spectrum result for scans that only need zero-order and totals.
-struct SpectrumTotalsResult {
-    int centerIdx{};
-
-    Real R0{};
-    Real T0{};
-    Real rTotal{};
-    Real tTotal{};
-    Real conservation{};
-
-    Real wavelengthUm{};
-    Real thetaDeg{};
-    Real phiDeg{};
-    int N{};
-};
-
-// Batch request item for angle scans where each angle can use a different polarization.
-struct SpectrumAnglePolarization {
-    Real thetaDeg{};
-    Polarization polarization{Polarization::TE};
-};
-
-// Dense scattering matrix for the retained TE/TM diffraction channels.
-struct SParameterResult {
-    Matrix S11;
-    Matrix S12;
-    Matrix S21;
-    Matrix S22;
-    std::vector<HarmonicIndex> orders;
-    int centerIdx{};
-
-    Real wavelengthUm{};
-    Real thetaDeg{};
-    Real phiDeg{};
-    int N{};
-};
-
-// Coherent zero-order reflection/transmission amplitude matrices.
-struct ZeroOrderAmplitudeResult {
-    Matrix R;
-    Matrix T;
-    int centerIdx{};
-
-    Real wavelengthUm{};
-    Real thetaDeg{};
-    Real phiDeg{};
-    int N{};
-};
-
-// Directional absorptivity/emissivity for the zero-order TE/TM and coherent
-// LCP/RCP channels above the stack. Emissivity is a row deficiency, while
-// absorptivity is a column deficiency, of the power-normalized complete
-// scattering matrix.
-struct DirectionalThermalChannelResult {
-    Real teAbsorptivity{};
-    Real tmAbsorptivity{};
-    Real teEmissivity{};
-    Real tmEmissivity{};
-    Real teIncidentScattering{};
-    Real tmIncidentScattering{};
-    Real teOutgoingScattering{};
-    Real tmOutgoingScattering{};
-    Real lcpAbsorptivity{};
-    Real rcpAbsorptivity{};
-    Real lcpEmissivity{};
-    Real rcpEmissivity{};
-    Real lcpIncidentScattering{};
-    Real rcpIncidentScattering{};
-    Real lcpOutgoingScattering{};
-    Real rcpOutgoingScattering{};
-    int centerIdx{};
-
-    Real wavelengthUm{};
-    Real thetaDeg{};
-    Real phiDeg{};
-    int N{};
-};
-
-struct SpectrumThermalBatchResult {
-    std::vector<SpectrumTotalsResult> spectra;
-    std::vector<DirectionalThermalChannelResult> thermalChannels;
-};
-
-// Result shapers and spectrum runners shared by split implementation files.
-[[nodiscard]] SParameterResult makeSParameterResult(
-    const SolverState& state,
-    PreparedStack stack,
-    Real thetaDeg,
-    Real phiDeg);
-[[nodiscard]] SpectrumResult makeSpectrumResult(const PreparedStack& stack,
-                                                  DiffractionResult d,
-                                                  Real wavelengthUm,
-                                                  Real thetaDeg,
-                                                  Real phiDeg);
-[[nodiscard]] SpectrumResult makeSpectrumResult(const StackGeometry& geometry,
-                                                  DiffractionResult d,
-                                                  Real wavelengthUm,
-                                                  Real thetaDeg,
-                                                  Real phiDeg);
-[[nodiscard]] SpectrumTotalsResult makeSpectrumTotalsResult(const PreparedStack& stack,
-                                                               DiffractionTotals d,
-                                                               Real wavelengthUm,
-                                                               Real thetaDeg,
-                                                               Real phiDeg);
-[[nodiscard]] SpectrumTotalsResult makeSpectrumTotalsResult(
-    const StackGeometry& geometry,
-    DiffractionTotals d,
-    Real wavelengthUm,
-    Real thetaDeg,
-    Real phiDeg);
-[[nodiscard]] ZeroOrderAmplitudeResult makeZeroOrderAmplitudeResult(
-    const PreparedStack& stack,
-    ZeroOrderAmplitudes amplitudes,
-    Real wavelengthUm,
-    Real thetaDeg,
-    Real phiDeg);
-[[nodiscard]] DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
-    const TopDirectionalThermalChannels& channel,
-    const PreparedStack& stack,
-    Real wavelengthUm,
-    Real thetaDeg,
-    Real phiDeg);
 
 // Public facade for configuring an RCWA stack and evaluating spectra, amplitudes,
 // S-parameters, and field planes. Geometry allocation and modal stack preparation
 // live behind the facade in geometry.cpp so new layer types can extend one route.
 class RcwaSolver {
 public:
+    void setComputationOptions(ComputationOptions options);
+    void setHarmonicRanges(HarmonicRanges ranges);
+    [[nodiscard]] ModeSolution getLayerEigenmodes(std::size_t layer,Vec2 period,Complex bx=0,Complex by=0) const;
+    [[nodiscard]] ModeSolution getBlochModes(Vec2 period,Complex bx=0,Complex by=0,int branch=0,bool fieldData=true,bool derivatives=false) const;
+    [[nodiscard]] const SolverState& state() const noexcept { return mState; }
     void setWavelength(Real lambdaUm);
+    void setPeriod(Vec2 periodUm);
     void setIncidence(Real thetaDeg, Real phiDeg = 0.0);
     void setHarmonicCount(
         int harmonicCount,
@@ -185,8 +56,7 @@ public:
         int orderY,
         LatticeTruncation truncation = LatticeTruncation::Circular);
     void setPolarization(Polarization pol);
-    void setStackingAlgorithm(StackingAlgorithm algorithm);
-    [[nodiscard]] StackingAlgorithm stackingAlgorithm() const noexcept;
+    void setFieldReconstruction(FieldReconstruction value) { mState.fieldReconstruction = value; }
     void setFourierConvergenceOptions(FourierConvergenceOptions options);
     [[nodiscard]] const FourierConvergenceOptions& fourierConvergenceOptions() const;
 
@@ -200,11 +70,16 @@ public:
     void addAdaptiveProfiledGratingLayer(AdaptiveProfiledGratingLayer layer);
     void addPeriodicLayer2d(PeriodicLayer2D layer);
     void addPatternedLayer2d(PatternedLayer2D layer);
+    void addConductorLayer(ConductorLayer layer);
     void addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2D layer);
     void addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2DPtr layer);
     void clearLayers();
 
+    [[nodiscard]] PreparedStackSolver prepareStackSolver() const;
+
     [[nodiscard]] SpectrumResult solveSpectrumOnly() const;
+    [[nodiscard]] SpectrumResult solveSpectrumWithPerfectBoundary(
+        PerfectBoundary boundary) const;
     [[nodiscard]] std::vector<SpectrumResult> solveSpectrumOnlyForPolarizations(
         const std::vector<Polarization>& polarizations) const;
     [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchOnly(
@@ -264,9 +139,17 @@ public:
         const std::vector<Real>& wavelengthsUm,
         int workers) const;
     [[nodiscard]] SParameterResult solveSParameters() const;
+    // Repeat the finite cell without expanding its geometry. Identical exterior
+    // tensors ensure that adjacent cells share the same reference port basis.
+    [[nodiscard]] SParameterResult solveRepeatedSParameters(std::uint64_t repetitions) const;
+    [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJones(
+        bool fromBottom = false, HarmonicIndex incidentOrder = {}) const;
+    [[nodiscard]] SParameterResult solveSParametersWithPerfectBoundary(
+        PerfectBoundary boundary) const;
     [[nodiscard]] SParameterResult solveSParametersAnalyticContinuation(
-        Real blochKxReduced,
-        Real blochKyReduced) const;
+        Complex blochKxReduced,
+        Complex blochKyReduced,
+        std::optional<Vec2> periodUm = std::nullopt) const;
     [[nodiscard]] SParameterResult solveSParametersAnalyticContinuationAtGamma() const;
     [[nodiscard]] SpectrumResult findAbsorptivityPeak(
         Real wavelengthMinUm,
@@ -293,8 +176,45 @@ public:
         const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
         int workers) const;
+    [[nodiscard]] std::vector<PairedSpectrumRow> solveForwardReverseSpectrum(
+        const std::vector<Real>& wavelengths, const std::vector<Polarization>& polarizations,
+        const std::vector<Real>& angles, Real phiDeg, int workersPerAngle = 0) const;
+    // Native source response, including host materials and Bloch/BZ sampling.
+    [[nodiscard]] Matrix solveSourceResponse(const std::vector<CurrentSource>& sources,
+        Real planeOffset, int quadrature = 16, std::array<Complex, 2> bloch = {},
+        std::array<int, 2> blochPoints = {}, int workers = 1) const;
     [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
+    [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request,
+        const PlaneWaveExcitation& excitation) const;
     [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request) const;
+    [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request,
+        const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] SpectrumResult solveIncidentSpectrum(const PlaneWaveExcitation& excitation) const;
+    // Pure geometry/material evaluation; no modal solve or Fourier matrices.
+    [[nodiscard]] std::vector<MaterialSample> sampleMaterials(const std::vector<Vec3>& points) const;
+    [[nodiscard]] FieldGridResult solveExcitedFieldGrid(const FieldPlaneRequest& request,
+                                                       const FieldExcitation& excitation) const;
+    [[nodiscard]] std::vector<DiffractionAmplitude> solveDiffractionAmplitudes(
+        Complex sAmplitude = 1, Complex pAmplitude = 0) const;
+    [[nodiscard]] std::vector<DiffractionAmplitude> solveDiffractionAmplitudes(
+        const PlaneWaveExcitation& excitation) const;
+    // layerIndex=-1: superstrate; layers.size(): substrate. zOffset measured
+    // from that region's top interface. Incident electric s/p amplitudes.
+    [[nodiscard]] PowerFluxResult solvePowerFlux(int layerIndex, Real zOffset,
+        Complex sAmplitude = 1, Complex pAmplitude = 0) const;
+    [[nodiscard]] PowerFluxResult solvePowerFlux(int layerIndex, Real zOffset,
+        const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<PowerDensity> solvePowerDensity(
+        const std::vector<Vec3>& points, Complex sAmplitude = 1, Complex pAmplitude = 0) const;
+    [[nodiscard]] std::vector<PowerDensity> solvePowerDensity(
+        const std::vector<Vec3>& points, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<LayerAbsorption> solveLayerAbsorption(
+        int gaussX = 10, int gaussY = 10, int gaussZ = 16,
+        Complex sAmplitude = 1, Complex pAmplitude = 0,
+        std::optional<Vec2> periodUm = std::nullopt) const;
+    [[nodiscard]] std::vector<LayerAbsorption> solveLayerAbsorption(
+        int gaussX, int gaussY, int gaussZ, const PlaneWaveExcitation& excitation,
+        std::optional<Vec2> periodUm = std::nullopt) const;
     [[nodiscard]] FieldPlaneRequest makeFieldPlaneRequest(
         const FieldSamplingOptions& options = {}) const;
 
