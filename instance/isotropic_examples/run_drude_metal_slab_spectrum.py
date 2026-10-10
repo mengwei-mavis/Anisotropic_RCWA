@@ -14,7 +14,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 speed_of_light_m_s = 299_792_458.0
@@ -56,9 +56,9 @@ def drude_permittivity(wavelength_um: np.ndarray) -> np.ndarray:
 
 
 def build_simulation() -> object:
-    simulation = asyrcwa.New()
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterialModel(
+    simulation = sRCWA.new()
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterialModel(
         "Drude",
         "Drude",
         {
@@ -67,10 +67,10 @@ def build_simulation() -> object:
             "gamma_rad_s": damping_rate_rad_s,
         },
     )
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
-    simulation.AddLayer("metal_slab", slab_thickness_um, "Drude")
-    simulation.SetExcitationPlanewave((theta_deg, phi_deg))
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
+    simulation.addLayer("metal_slab", slab_thickness_um, "Drude")
+    simulation.setExcitationPlanewave((theta_deg, phi_deg))
     return simulation
 
 
@@ -96,7 +96,7 @@ def fresnel_slab_spectrum(wavelength_um: np.ndarray) -> tuple[np.ndarray, ...]:
 
 
 def solve_spectrum() -> dict[str, np.ndarray]:
-    rows = build_simulation().GetSpectrum(
+    rows = build_simulation().getSpectrum(
         wavelengths_um,
         (polarization,),
         Workers=workers,
@@ -155,7 +155,7 @@ def plot_spectrum(spectrum: dict[str, np.ndarray]) -> None:
 
 
 def main() -> dict[str, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectrum = solve_spectrum()
     print(
         "air / Drude metal / air, "

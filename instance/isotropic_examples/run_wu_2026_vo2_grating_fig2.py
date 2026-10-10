@@ -14,7 +14,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Wu et al., Section 3 and Figs. 1-2. Dimensions are in micrometres.
@@ -92,41 +92,41 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(state: str) -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=period_um,
         Orders=orders,
     )
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterialNK("BaF2", baf2_data_path)
-    simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterialNK("BaF2", baf2_data_path)
+    simulation.setMaterialModel("Ag", "Drude", ag_parameters)
     if state == "metallic":
-        simulation.SetMaterialModel(
+        simulation.setMaterialModel(
             "VO2",
             "Drude",
             metallic_vo2_parameters,
         )
     elif state == "insulating":
-        simulation.SetMaterial("VO2", insulating_vo2_tensor)
+        simulation.setMaterial("VO2", insulating_vo2_tensor)
     else:
         raise ValueError(f"unknown VO2 state: {state}")
 
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Ag")
-    simulation.AddLayer("VO2_grating", vo2_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Ag")
+    simulation.addLayer("VO2_grating", vo2_height_um, "Air")
+    simulation.setRegionRectangle(
         "VO2_grating",
         "VO2",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * grating_fill_factor * period_um, 0.5 * period_um),
     )
-    simulation.AddLayer("BaF2_spacer", baf2_height_um, "BaF2")
-    simulation.SetExcitationPlanewave((theta_deg, phi_deg))
+    simulation.addLayer("BaF2_spacer", baf2_height_um, "BaF2")
+    simulation.setExcitationPlanewave((theta_deg, phi_deg))
     return simulation
 
 
 def solve_state(state: str) -> np.ndarray:
-    rows = build_simulation(state).GetSpectrum(
+    rows = build_simulation(state).getSpectrum(
         wavelengths_um,
         polarizations,
         Workers=workers,
@@ -221,14 +221,14 @@ def plot_spectra(spectra: dict[str, np.ndarray]) -> None:
 
 
 def main() -> dict[str, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"P={period_um:g} um, w={grating_width_um:g} um, "
         f"d1/d2={vo2_height_um:g}/{baf2_height_um:g} um, orders={orders}"
     )
     spectra: dict[str, np.ndarray] = {}
     for state in ("metallic", "insulating"):
-        with asyrcwa.timer(f"solve Fig. 2(a) {state} VO2"):
+        with sRCWA.timer(f"solve Fig. 2(a) {state} VO2"):
             spectra[state] = solve_state(state)
         for polarization in polarizations:
             peak_summary(spectra[state], state, polarization)

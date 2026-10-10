@@ -33,9 +33,9 @@ struct TruncatedScattering {
 [[nodiscard]] SMatrix cascadeSelectedPorts(const SMatrix& upper, const SMatrix& lower);
 
 // Fixed ordered modal bases, reusable for any nonnegative finite-layer heights.
-// Interfaces are factored once. Evaluation stores only O(N) propagation data
-// per layer; it neither copies eigenvectors nor repeats eig/interface solves.
-// Uniform runs retain per-harmonic 2x2 scattering blocks.
+// Interfaces are factored once. Ordinary layers need only O(N) propagation
+// data and uniform runs retain per-harmonic 2x2 blocks. Apertures share frozen
+// transverse couplings but rebuild thickness-dependent face/group constraints.
 class ThicknessScatteringPlan {
 public:
     ThicknessScatteringPlan(const std::vector<LayerModes>& media, Real wavelengthUm);
@@ -51,12 +51,9 @@ private:
     std::shared_ptr<const Data> mData;
 };
 
-// RETICOLO's generalized (G) matrix representation.  A G matrix stores the
-// two continuity equations separately from the S-matrix port partition.  The
-// four dimensions are retained because retgs.m carries them explicitly:
-// n1/n2 are the top/bottom incident dimensions and n3/n4 are the top/bottom
-// output dimensions.  The standard RCWA stack has n1=n2=n3=n4, but keeping
-// the metadata makes conversions unambiguous and matches V10's convention.
+// Generalized continuity constraints, following RETICOLO retgs/retss.
+// n1/n2 count top/bottom incoming channels; n3/n4 count outgoing channels.
+// G1 and G2 have the same number of rows, including redundant constraints.
 struct GMatrix {
     Matrix G1;
     Matrix G2;
@@ -89,10 +86,23 @@ enum class PerfectBoundary {
     const std::vector<LayerModes>& media,
     PerfectBoundary boundary);
 
-// RETICOLO retgs.m conversions.  G->S requires the square continuity solve
-// used by V10 and therefore validates n2==n4 (the usual two-port case).
+// G1*[top incoming; bottom outgoing] = G2*[top outgoing; bottom incoming].
+// Conversions support rectangular ports and redundant constraints. G->S
+// rejects inconsistent constraints and nonunique external outgoing amplitudes.
 [[nodiscard]] GMatrix sMatrixToGMatrix(const SMatrix& smatrix);
 [[nodiscard]] SMatrix gMatrixToSMatrix(const GMatrix& gmatrix);
+// Eliminate only internal amplitudes by a left-nullspace projection, as in
+// V10 retss's G route. No intermediate S or transmission inverse is formed.
+[[nodiscard]] GMatrix cascadeGMatrix(const GMatrix& upper, const GMatrix& lower);
+
+// Translate the physical object by shiftUm, using exp(+i*k.r) harmonics.
+// Ports must share one complete harmonic list, with either N scalar channels
+// or 2N channels ordered [polarization 1 orders; polarization 2 orders].
+// The common Bloch phase cancels; no eigensolve or matrix inverse is needed.
+[[nodiscard]] SMatrix translateSMatrix(SMatrix scattering,
+    const std::vector<HarmonicIndex>& orders, Vec2 shiftUm, Vec2 periodUm);
+[[nodiscard]] GMatrix translateGMatrix(GMatrix constraints,
+    const std::vector<HarmonicIndex>& orders, Vec2 shiftUm, Vec2 periodUm);
 
 // Forward transfer in this library's scattering convention:
 // [a_bottom;b_bottom] = T [a_top;b_top]. Requires invertible S12;
@@ -233,6 +243,9 @@ struct StackAmplitudes {
     Matrix transmitted;
     std::vector<Matrix> layerDownTop;
     std::vector<Matrix> layerUpBottom;
+    // Populated by aperture-source solves; complete physical waveguide states.
+    std::vector<Matrix> aperture;
+    std::vector<Matrix> interfaceAbove, interfaceBelow;
 };
 
 [[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
@@ -240,6 +253,7 @@ struct StackAmplitudes {
 [[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
                                                      const Matrix& incidentAmplitudes);
 // jumps[i] is F_below-F_above at interface i, F=(Ex,Ey,Hx,Hy).
+// Multiple right-hand sides share one factorization; all inputs have matching columns.
 [[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
     const Matrix& topIncident, const Matrix& bottomIncident, const std::vector<Matrix>& jumps);
 

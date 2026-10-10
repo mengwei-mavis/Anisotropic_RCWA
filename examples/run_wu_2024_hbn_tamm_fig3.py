@@ -15,7 +15,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Wu et al., Figs. 1-3 and Eqs. (1)-(5). All lengths are in micrometres.
@@ -30,9 +30,9 @@ spacer_thickness_um = 1.75
 # hBN optic axis is solver z. Phonon parameters are quoted in cm^-1.
 hbn_parameters = {
     "eps_inf": (4.87, 4.87, 2.95),
-    "wt_rad_s": (1370.0, 1370.0, 780.0),
+    "wt_cm_inv": (1370.0, 1370.0, 780.0),
     "wl_cm_inv": (1610.0, 1610.0, 830.0),
-    "gamma_rad_s": (5.0, 5.0, 4.0),
+    "gamma_cm_inv": (5.0, 5.0, 4.0),
 }
 
 theta_deg = 0.0
@@ -78,53 +78,53 @@ import matplotlib.pyplot as plt
 
 def add_pc_from_air_side(simulation: object) -> None:
     for index in range(pc_pair_count):
-        simulation.AddLayer(f"TiO2_{index + 1}", tio2_thickness_um, "TiO2")
-        simulation.AddLayer(f"SiO2_{index + 1}", sio2_thickness_um, "SiO2")
+        simulation.addLayer(f"TiO2_{index + 1}", tio2_thickness_um, "TiO2")
+        simulation.addLayer(f"SiO2_{index + 1}", sio2_thickness_um, "SiO2")
 
 
 def add_pc_from_spacer_side(simulation: object) -> None:
     # Looking into the PC from the spacer reverses the layer sequence.
     for index in range(pc_pair_count):
-        simulation.AddLayer(f"SiO2_{index + 1}", sio2_thickness_um, "SiO2")
-        simulation.AddLayer(f"TiO2_{index + 1}", tio2_thickness_um, "TiO2")
+        simulation.addLayer(f"SiO2_{index + 1}", sio2_thickness_um, "SiO2")
+        simulation.addLayer(f"TiO2_{index + 1}", tio2_thickness_um, "TiO2")
 
 
 def set_common_materials(simulation: object) -> None:
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("TiO2", tio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("hBN", "PhononPolariton", hbn_parameters)
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("TiO2", tio2_refractive_index**2 + 0.0j)
+    simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("hBN", "PhononPolariton", hbn_parameters)
 
 
 def build_pc_reflector() -> object:
-    simulation = asyrcwa.New()
+    simulation = sRCWA.new()
     set_common_materials(simulation)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
     add_pc_from_spacer_side(simulation)
     return simulation
 
 
 def build_hbn_reflector() -> object:
-    simulation = asyrcwa.New()
+    simulation = sRCWA.new()
     set_common_materials(simulation)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("hBN")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("hBN")
     return simulation
 
 
 def build_complete_structure() -> object:
-    simulation = asyrcwa.New()
+    simulation = sRCWA.new()
     set_common_materials(simulation)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("hBN")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("hBN")
     add_pc_from_air_side(simulation)
-    simulation.AddLayer("air_spacer", spacer_thickness_um, "Air")
+    simulation.addLayer("air_spacer", spacer_thickness_um, "Air")
     return simulation
 
 
 def reflection_amplitude(simulation: object) -> np.ndarray:
-    rows = simulation.GetZeroOrderAmplitudes(
+    rows = simulation.getZeroOrderAmplitudes(
         wavelengths_um,
         Theta=theta_deg,
         Phi=phi_deg,
@@ -175,12 +175,12 @@ def solve_reflection_conditions() -> dict[str, np.ndarray]:
 
 def solve_field_profile() -> np.ndarray:
     simulation = build_complete_structure()
-    simulation.SetExcitationPlanewave(
+    simulation.setExcitationPlanewave(
         (theta_deg, phi_deg),
         sAmplitude=0j,
         pAmplitude=1.0,
     )
-    rows = simulation.GetFieldPlane(
+    rows = simulation.getFieldPlane(
         resonance_wavelength_um,
         "E",
         Points=(1, field_z_point_count),
@@ -201,7 +201,7 @@ def print_comparison(conditions: dict[str, np.ndarray], field: np.ndarray) -> No
     phase_pc = conditions["phase_pc"][index]
     phase_hbn = conditions["phase_hbn"][index]
     phase_total = conditions["phase_total"][index]
-    epsilon = asyrcwa.tensors(
+    epsilon = sRCWA.tensors(
         "PhononPolariton",
         resonance_wavelength_um,
         hbn_parameters,
@@ -339,14 +339,14 @@ def plot_figure(conditions: dict[str, np.ndarray], field: np.ndarray) -> None:
 
 
 def main() -> tuple[dict[str, np.ndarray], np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"(TiO2/SiO2)^{pc_pair_count}, dA={tio2_thickness_um:g} um, "
         f"dB={sio2_thickness_um:g} um, spacer={spacer_thickness_um:g} um"
     )
-    with asyrcwa.timer("solve reflection amplitude and phase"):
+    with sRCWA.timer("solve reflection amplitude and phase"):
         conditions = solve_reflection_conditions()
-    with asyrcwa.timer("solve 7 um electric-field profile"):
+    with sRCWA.timer("solve 7 um electric-field profile"):
         field = solve_field_profile()
     print_comparison(conditions, field)
     plot_figure(conditions, field)

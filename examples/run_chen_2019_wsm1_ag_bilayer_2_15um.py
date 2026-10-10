@@ -35,7 +35,7 @@ import matplotlib
 import numpy as np
 from numpy.polynomial.legendre import leggauss
 
-import asyrcwa
+import sRCWA
 
 
 # Physical constants (SI).
@@ -340,30 +340,30 @@ def _solver_angle_from_paper_angle(paper_angle_deg: float) -> float:
 
 
 def _build_simulation(wsm_epsilon: np.ndarray, paper_angle_deg: float) -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=period_um,
         Orders=harmonic_orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("Dielectric", dielectric_epsilon)
-    simulation.SetMaterial("WSM1", wsm_epsilon)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("WSM1")
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("Dielectric", dielectric_epsilon)
+    simulation.setMaterial("WSM1", wsm_epsilon)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("WSM1")
 
-    simulation.AddLayer("Dielectric_grating", grating_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("Dielectric_grating", grating_height_um, "Air")
+    simulation.setRegionRectangle(
         "Dielectric_grating",
         "Dielectric",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer(
+    simulation.addLayer(
         "Dielectric_film",
         dielectric_film_thickness_um,
         "Dielectric",
     )
-    simulation.SetExcitationPlanewave(
+    simulation.setExcitationPlanewave(
         (_solver_angle_from_paper_angle(paper_angle_deg), 0.0)
     )
     return simulation
@@ -375,7 +375,7 @@ def _solve_one_wavelength(
     index, wavelength_um, wsm_epsilon = task
     result: dict[float, tuple[float, float, float, float]] = {}
     for paper_angle_deg in paper_angles_deg:
-        row = _build_simulation(wsm_epsilon, paper_angle_deg).GetSpectrum(
+        row = _build_simulation(wsm_epsilon, paper_angle_deg).getSpectrum(
             np.asarray([wavelength_um]),
             (polarization,),
             Workers=1,
@@ -395,7 +395,7 @@ def _solve_one_wavelength(
 
 
 def calculate() -> dict[str, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         "Tsurimaki Fig. 4(b): "
         f"Lambda={period_um:g} um, w={ridge_width_um:g} um, "

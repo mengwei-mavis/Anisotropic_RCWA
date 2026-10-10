@@ -18,6 +18,59 @@
 #include "rcwa/scalar_stack.hpp"
 
 namespace rcwa {
+
+ConvergenceResult convergenceScan(
+    const std::function<std::vector<Complex>(std::size_t)>& evaluate, std::size_t levels,
+    Real absoluteTolerance, Real relativeTolerance, std::size_t stableSteps, bool stopOnConvergence) {
+    if (!evaluate || !stableSteps || levels <= stableSteps ||
+        !std::isfinite(absoluteTolerance) || !std::isfinite(relativeTolerance) ||
+        absoluteTolerance < 0 || relativeTolerance < 0) {
+        throw std::invalid_argument("convergence requires finite nonnegative tolerances and levels > stableSteps >= 1");
+    }
+    ConvergenceResult result;
+    const auto realMagnitude = [](long double value) {
+        return value > std::numeric_limits<Real>::max() ? std::numeric_limits<Real>::infinity()
+                                                       : static_cast<Real>(value);
+    };
+    for (std::size_t i = 0; i < levels; ++i) {
+        ConvergenceStep step;
+        step.values = evaluate(i);
+        if (step.values.empty() || (i && step.values.size() != result.history.front().values.size())) {
+            throw std::invalid_argument("convergence observables must be nonempty and retain their dimensions");
+        }
+        for (const auto value : step.values) requireFinite(value, "convergence observable");
+        step.absoluteChange = step.scaledChange = i ? 0 : std::numeric_limits<Real>::infinity();
+        const auto first = i > stableSteps ? i - stableSteps : 0;
+        for (std::size_t previous = first; previous < i; ++previous) {
+            for (std::size_t j = 0; j < step.values.size(); ++j) {
+                const std::complex<long double> old = result.history[previous].values[j], current = step.values[j];
+                auto change = std::abs(current - old);
+                step.absoluteChange = std::max(step.absoluteChange, realMagnitude(change));
+                auto tolerance = absoluteTolerance + static_cast<long double>(relativeTolerance) *
+                    std::max(std::abs(old), std::abs(current));
+                if (!std::isfinite(change) || !std::isfinite(tolerance)) {
+                    // long double may have double precision/range (e.g. MSVC).
+                    // Scale before subtracting or taking complex magnitudes.
+                    const auto scale = std::max({std::abs(old.real()), std::abs(old.imag()),
+                                                 std::abs(current.real()), std::abs(current.imag())});
+                    const auto a = old / scale, b = current / scale;
+                    change = std::abs(b - a);
+                    tolerance = absoluteTolerance / scale + static_cast<long double>(relativeTolerance) *
+                        std::max(std::abs(a), std::abs(b));
+                }
+                const auto scaled = tolerance > 0 ? change / tolerance :
+                    change == 0 ? 0 : std::numeric_limits<long double>::infinity();
+                step.scaledChange = std::max(step.scaledChange, realMagnitude(scaled));
+            }
+        }
+        step.accepted = i >= stableSteps && step.scaledChange <= 1;
+        result.converged = step.accepted;
+        result.history.push_back(std::move(step));
+        if (result.converged && stopOnConvergence) break;
+    }
+    return result;
+}
+
 namespace {
 
 template <bool TotalsOnly>
@@ -917,6 +970,7 @@ std::vector<BatchResult<TotalsOnly>> runAngleSweep(
     const std::vector<Real>& wavelengthsUm,
     const std::vector<Polarization>& polarizations,
     int workers) {
+    const ComputationScope scope(state.computation);
     if (thetaDegs.empty() || wavelengthsUm.empty()) {
         return {};
     }
@@ -967,6 +1021,7 @@ std::vector<BatchResult<TotalsOnly>> runAnglePolarizationSweep(
     Real phiDeg,
     const std::vector<Real>& wavelengthsUm,
     int workers) {
+    const ComputationScope scope(state.computation);
     if (requests.empty() || wavelengthsUm.empty()) {
         return {};
     }
@@ -1002,6 +1057,7 @@ SpectrumThermalBatchResult runThermalSweep(
     const std::vector<Real>& wavelengthsUm,
     const std::vector<Polarization>& polarizations,
     int workers) {
+    const ComputationScope scope(state.computation);
     if (thetaDegs.empty() || wavelengthsUm.empty()) {
         return {};
     }
@@ -1559,6 +1615,7 @@ std::vector<Result> runPreparedWavelengthBatchWithBuilder(
     const std::vector<Real>& wavelengthsUm,
     int workers,
     SolveFn&& solveFn) {
+    const ComputationScope scope(state.computation);
     if (wavelengthsUm.empty()) {
         return {};
     }
@@ -1619,23 +1676,14 @@ std::vector<SpectrumResult> solveCurrentSpectra(
 
     const StackEngine engine(state);
     auto diffraction = engine.uniformScalarSpectra(polarizations);
-    std::optional<PreparedStack> stack;
     if (!diffraction) {
-        stack = engine.prepare();
-        diffraction = engine.efficiencies(*stack, polarizations);
+        diffraction = engine.efficiencies(engine.prepare(), polarizations);
     }
 
     std::vector<SpectrumResult> results;
     results.reserve(diffraction->size());
     for (auto& item : *diffraction) {
-        results.push_back(stack
-            ? makeSpectrumResult(
-                *stack,
-                std::move(item),
-                state.wavelengthUm,
-                state.thetaDeg,
-                state.phiDeg)
-            : makeSpectrumResult(
+        results.push_back(makeSpectrumResult(
                 engine.builder().geometry(),
                 std::move(item),
                 state.wavelengthUm,
@@ -1649,10 +1697,7 @@ std::vector<SpectrumResult> solveCurrentSpectra(
 
 SpectrumResult RcwaSolver::solveSpectrumOnly() const {
     auto results = solveCurrentSpectra(mState, {mState.pol});
-    if (results.empty()) {
-        throw std::runtime_error("spectrum solve produced no result");
-    }
-    return results.front();
+    return std::move(results.front());
 }
 
 std::vector<SpectrumResult> RcwaSolver::solveSpectrumOnlyForPolarizations(
@@ -1784,6 +1829,7 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
 }
 
 ZeroOrderAmplitudeResult RcwaSolver::solveZeroOrderAmplitudes() const {
+    const ComputationScope scope(mState.computation);
     const SolverState& s = mState;
     PreparedStack stack = prepareStackFromState(s);
     return makeZeroOrderAmplitudeResult(
@@ -1824,6 +1870,7 @@ std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchO
 }
 
 DirectionalThermalChannelResult RcwaSolver::solveDirectionalThermalChannels() const {
+    const ComputationScope scope(mState.computation);
     const SolverState& s = mState;
     const StackBuilder builder = makeStackBuilder(s);
     builder.validateThermalPassivity(

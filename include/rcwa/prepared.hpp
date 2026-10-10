@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+
 #include "rcwa/computation.hpp"
 #include "rcwa/geometry.hpp"
 #include "rcwa/results.hpp"
@@ -14,17 +16,45 @@ struct ProfileModule {
     std::vector<std::size_t> textures;
     std::vector<Real> thicknessesUm;
     std::uint64_t repetitions{1};
+    // Whole-module displacement, shared by every repetition, in physical um.
+    Vec2 shiftUm{};
 };
+
+// One scattering solve supplies the configured incident spectrum and the
+// independent top zero-order thermal channels.
+struct PreparedObservables {
+    SpectrumResult spectrum;
+    DirectionalThermalChannelResult thermal;
+};
+
+[[nodiscard]] std::vector<DiffractionAmplitude> samplePreparedDiffraction(
+    const SolverState& state, const PreparedStack& ports, const SMatrix& scattering,
+    const PlaneWaveExcitation& excitation);
+[[nodiscard]] SpectrumResult incidentSpectrumFromDiffraction(
+    const SolverState& state, const std::vector<DiffractionAmplitude>& amplitudes);
 
 // Shared sampler for ordinary and prepared states; no material eigensolve.
 [[nodiscard]] FieldGridResult samplePreparedFieldGrid(const SolverState& state,
     const PreparedStack& stack, const PeriodicTensorCache& cache,
     const FieldPlaneRequest& request, const PlaneWaveExcitation& excitation);
+[[nodiscard]] PowerFluxResult samplePreparedPowerFlux(const SolverState& state,
+    const PreparedStack& stack, const PeriodicTensorCache& cache,
+    int layer, Real z, const PlaneWaveExcitation& excitation);
+[[nodiscard]] std::vector<PowerDensity> samplePreparedPowerDensity(const SolverState& state,
+    const PreparedStack& stack, const PeriodicTensorCache& cache,
+    const std::vector<Vec3>& points, const PlaneWaveExcitation& excitation);
+[[nodiscard]] std::vector<LayerAbsorption> samplePreparedLayerAbsorption(const SolverState& state,
+    const PreparedStack& stack, const PeriodicTensorCache& cache,
+    int gx, int gy, int gz, const PlaneWaveExcitation& excitation);
+[[nodiscard]] std::vector<LayerAbsorption> samplePreparedLayerAbsorption(const SolverState& state,
+    const PreparedStack& stack, const PeriodicTensorCache& cache,
+    const AbsorptionOptions& options, const PlaneWaveExcitation& excitation);
 
 // V10 res1/res2 separation: freeze wavelength, incidence and material textures,
 // then compose profiles and evaluate thicknesses, modules and fields. Owns its
 // data independently of the originating solver and supports concurrent reads.
-// Ideal-conductor apertures are not supported here.
+// Ideal-conductor apertures reuse transverse couplings and rebuild the
+// thickness-dependent face matching, including runs of touching layers.
 class PreparedStackSolver {
 public:
     explicit PreparedStackSolver(const SolverState& state);
@@ -32,11 +62,33 @@ public:
     [[nodiscard]] const StackGeometry& geometry() const noexcept;
     [[nodiscard]] std::size_t modalBasisBuilds() const noexcept;
     [[nodiscard]] PreparedStackSolver withProfile(const std::vector<std::size_t>& textures,
-        const std::vector<Real>& thicknessesUm) const;
+        const std::vector<Real>& thicknessesUm,
+        std::optional<std::size_t> superstrateTexture = {},
+        std::optional<std::size_t> substrateTexture = {},
+        const std::vector<Vec2>& shiftsUm = {}) const;
     [[nodiscard]] PreparedStackSolver withModules(const std::vector<ProfileModule>& modules) const;
     [[nodiscard]] SParameterResult solveModules(const std::vector<ProfileModule>& modules) const;
     [[nodiscard]] FieldGridResult solveFieldGrid(const std::vector<Real>& thicknessesUm,
         const FieldPlaneRequest& request, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] PowerFluxResult solvePowerFlux(const std::vector<Real>& thicknessesUm,
+        int layer, Real z, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<PowerDensity> solvePowerDensity(const std::vector<Real>& thicknessesUm,
+        const std::vector<Vec3>& points, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<LayerAbsorption> solveLayerAbsorption(const std::vector<Real>& thicknessesUm,
+        int gx, int gy, int gz, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<LayerAbsorption> solveLayerAbsorption(const std::vector<Real>& thicknessesUm,
+        const AbsorptionOptions& options, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<DiffractionAmplitude> solveDiffractionAmplitudes(
+        const std::vector<Real>& thicknessesUm, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] SpectrumResult solveIncidentSpectrum(const std::vector<Real>& thicknessesUm,
+        const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] DirectionalThermalChannelResult solveDirectionalThermalChannels(
+        const std::vector<Real>& thicknessesUm) const;
+    [[nodiscard]] PreparedObservables solveObservables(const std::vector<Real>& thicknessesUm,
+        const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<PreparedObservables> solveObservablesBatch(
+        const std::vector<std::vector<Real>>& profiles, const PlaneWaveExcitation& excitation,
+        int workers = 1) const;
     [[nodiscard]] SParameterResult solveSParameters(const std::vector<Real>& thicknessesUm) const;
     [[nodiscard]] SParameterResult solveComplexThickness(const std::vector<Complex>& thicknessesUm) const;
     [[nodiscard]] TruncatedScattering solveTruncated(const std::vector<Real>& thicknessesUm, Real cutoff) const;
@@ -47,6 +99,12 @@ public:
     [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatch(
         const std::vector<std::vector<Real>>& thicknessesUm,
         const std::vector<Polarization>& polarizations, int workers = 1) const;
+
+    // Wavelength-frozen archive. Loading restores modal/Fourier state without
+    // rebuilding eigensystems. Unsupported state is rejected atomically.
+    void save(const std::filesystem::path& path, const std::string& metadata = {}) const;
+    [[nodiscard]] static PreparedStackSolver load(const std::filesystem::path& path,
+                                                 std::string* metadata = nullptr);
 
 private:
     struct Data;

@@ -20,7 +20,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Paper Fig. 5 and Section 3.
@@ -69,7 +69,7 @@ plot_path = project_root / "images" / "wang_2019_cdte_grating_fig6_fig7.png"
 data_path = project_root / "data" / "wang_2019_cdte_grating_fig6_fig7.csv"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -77,30 +77,30 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(magnetic_field_t: float) -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=period_um,
         Orders=orders,
     )
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterialModel(
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterialModel(
         "CdTe",
         "LorentzDrude",
         {**cdte_base_parameters, "B_T": magnetic_field_t},
     )
-    simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setMaterialModel("Ag", "Drude", ag_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
-    simulation.AddLayer("CdTe_grating", grating_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("CdTe_grating", grating_height_um, "Air")
+    simulation.setRegionRectangle(
         "CdTe_grating",
         "CdTe",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("CdTe_planar_layer", base_height_um, "CdTe")
-    simulation.AddLayer("Ag_reflector", metal_height_um, "Ag")
+    simulation.addLayer("CdTe_planar_layer", base_height_um, "CdTe")
+    simulation.addLayer("Ag_reflector", metal_height_um, "Ag")
     return simulation
 
 
@@ -113,7 +113,7 @@ def rows_for_angle(rows: np.ndarray, theta: float) -> np.ndarray:
 
 
 def solve_case(magnetic_field_t: float) -> dict[float, np.ndarray]:
-    rows = build_simulation(magnetic_field_t).GetSpectrumForAngles(
+    rows = build_simulation(magnetic_field_t).getSpectrumForAngles(
         wavelengths_um,
         angles_deg,
         (polarization,),
@@ -263,12 +263,12 @@ def plot_spectra(spectra: dict[float, dict[float, np.ndarray]]) -> None:
 
 
 def main() -> dict[float, dict[float, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve Wang and Qi CdTe grating spectra"):
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve Wang and Qi CdTe grating spectra"):
         spectra = solve_spectra()
         print_summary(spectra)
     export_csv(spectra)
-    with asyrcwa.timer("plot Fig. 6(a)/Fig. 7(a)"):
+    with sRCWA.timer("plot Fig. 6(a)/Fig. 7(a)"):
         plot_spectra(spectra)
     return spectra
 

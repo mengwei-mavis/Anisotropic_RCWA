@@ -2,16 +2,33 @@
 
 #include <optional>
 #include "rcwa/matrix.hpp"
+#include "rcwa/material.hpp"
 #include <array>
 #include <vector>
+#include <memory>
 
 #include "rcwa/types.hpp"
 
 namespace rcwa {
 
-// Continuous reconstructs D_n/B_n before division by local epsilon/mu.
-// Includes V10's piecewise 2D local strip recovery for diagonal tensors.
+// Continuous reconstructs D_n/B_n before local constitutive inversion.
+// Full tensors support lamellar and ordered 2D piecewise recovery; the latter
+// uses the full rectangular recovery envelope and a fixed overall Li sequence.
+// Diagonal 2D tensors retain V10's local strip reconstruction.
 enum class FieldReconstruction { Fourier, Continuous };
+
+struct TensorFourierMatrices;
+struct HarmonicBasis;
+struct FourierFieldRecoveryData;
+// Shared Li recovery for already reconstructed six-component Fourier fields.
+class FourierFieldRecovery {
+  public:
+    FourierFieldRecovery(const TensorFourierMatrices&, const HarmonicBasis&, Vec2 period);
+    [[nodiscard]] Matrix sample(const Matrix& coefficients, const std::vector<Vec2>& points,
+                               std::array<Complex,2> bloch = {}) const;
+  private:
+    std::shared_ptr<const FourierFieldRecoveryData> mData;
+};
 
 enum class FieldComponent {
     Ex,
@@ -65,12 +82,42 @@ struct LayerAbsorption {
     };
     Real topFlux{}, bottomFlux{}, absorbed{}, fraction{};
     Real volumeIntegral{}, integrationResidual{};
+    Real sourceWork{}; // cell-averaged work injected strictly inside this layer
     std::vector<Real> zUm, zWeightsUm, lossByZ;
     std::vector<Real> xUm, yUm, xWeightsUm, yWeightsUm;
     // [z][x] average over y; [z][y] average over x.
     std::vector<Real> lossByZX, lossByZY;
+    // Optional unaveraged density, [z][y][x], enabled by storeDensity.
+    std::vector<Real> lossDensity;
+    bool densityStored{};
     // Grouped by material name using the same physical volume quadrature.
     std::vector<MaterialLoss> byMaterial;
+    Real lateralOutgoing{}; // finite-cell side flux / cell area; zero for periodic power analysis
+};
+[[nodiscard]] PowerDensity fieldPowerDensity(const FieldValue& field,
+    const std::pair<Tensor3,Tensor3>& tensors, Real wavelength);
+
+struct LayerQuadrature {
+    std::array<int,3> orders{10,10,16};
+    std::array<int,3> subdivisions{1,1,1};
+};
+struct AbsorptionOptions {
+    LayerQuadrature quadrature;
+    // Empty: use quadrature everywhere; otherwise one entry per finite layer.
+    std::vector<LayerQuadrature> layers;
+    bool storeDensity{};
+};
+
+struct SourceObservables {
+    // Work-conjugate response of interface jumps and symmetric Fourier traces.
+    // Tangential currents: integral J_i* E_j + M_i* H_j over one cell.
+    Matrix response;
+    std::vector<Real> sourcePower;
+    Real suppliedPower{}, topOutgoing{}, bottomOutgoing{}, absorbed{}, balanceResidual{};
+    Real radiativeEfficiency{}, absorbedFraction{};
+    std::vector<LayerAbsorption> layers;
+    std::vector<Complex> referenceSelfResponse, scatteredSelfResponse;
+    std::vector<Real> emissionEnhancement;
 };
 
 [[nodiscard]] Complex fieldComponentValue(const FieldValue& value, FieldComponent component);

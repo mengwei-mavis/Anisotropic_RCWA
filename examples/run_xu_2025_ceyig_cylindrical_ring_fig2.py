@@ -19,14 +19,14 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Xu, Wang, and Ye, Fig. 2 and Tables 1-2.
 #
 # The incidence plane is x-z (beta=0). The paper's layer-normal +z points
 # toward Air, opposite to solver +z, so its +y axial magnetization maps to
-# solver -y while finite layers follow AddLayer order toward the substrate.
+# solver -y while finite layers follow addLayer order toward the substrate.
 period_um = 1.2
 ring_outer_diameter_ratio = 0.60
 ring_inner_diameter_ratio = 0.24
@@ -44,9 +44,9 @@ ceyig_diagonal_epsilon = 4.0
 ceyig_offdiagonal_b = 0.10
 ceyig_magnetization_direction = (0.0, -1.0, 0.0)
 ceyig_parameters = {
-    "eps": 4,
-    "g": 0.1,
-    "dir": ceyig_magnetization_direction,
+    "eps_inf": ceyig_diagonal_epsilon,
+    "g": ceyig_offdiagonal_b,
+    "direction": ceyig_magnetization_direction,
 }
 ag_drude_parameters = {
     "eps_inf": 3.4,
@@ -94,34 +94,34 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation() -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
 
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("Si", si_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("YIG", "YIG", ceyig_parameters)
-    simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("Si", si_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("CeYIG", "YIG", ceyig_parameters)
+    simulation.setMaterialModel("Ag", "Drude", ag_drude_parameters)
 
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Si")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Si")
 
-    simulation.AddLayer("cylindrical_ring", ring_height_um, "Air")
-    simulation.SetRegionCircle(
+    simulation.addLayer("cylindrical_ring", ring_height_um, "Air")
+    simulation.setRegionCircle(
         "cylindrical_ring",
         "Si",
         Center=(0.0, 0.0),
         Radius=ring_outer_radius_um,
     )
-    simulation.SetRegionCircle(
+    simulation.setRegionCircle(
         "cylindrical_ring",
         "Air",
         Center=(0.0, 0.0),
         Radius=ring_inner_radius_um,
     )
-    simulation.AddLayer("CeYIG", ceyig_height_um, "CeYIG")
-    simulation.AddLayer("Ag_reflector", ag_height_um, "Ag")
+    simulation.addLayer("CeYIG", ceyig_height_um, "CeYIG")
+    simulation.addLayer("Ag_reflector", ag_height_um, "Ag")
     return simulation
 
 
@@ -140,7 +140,7 @@ def rows_for_channel(
 def solve_fig2_spectra() -> dict[str, dict[str, np.ndarray]]:
     simulation = build_simulation()
     _, thermal_rows = (
-        simulation.GetSpectrumAndDirectionalThermalChannelsForAngles(
+        simulation.getSpectrumAndDirectionalThermalChannelsForAngles(
             wavelengths_um,
             angles_deg,
             polarizations,
@@ -296,7 +296,7 @@ def plot_fig2_spectra(spectra: dict[str, dict[str, np.ndarray]]) -> None:
 
 
 def main() -> dict[str, dict[str, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectra = solve_fig2_spectra()
     print_summary(spectra)
     plot_fig2_spectra(spectra)

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -58,6 +59,11 @@ enum class TensorFactorizationApplicability {
     CurvedOrOblique,
 };
 
+// The names specify the order of the inner then outer Fourier/Li transform.
+enum class LiOrder { YThenX, XThenY, Auto };
+// V10 order: modal ez, hz, my, mx, ey, ex; field ez, hz, ex, hx, ey, hy.
+using LiOperatorOrders = std::array<LiOrder, 12>;
+
 struct FourierConvergenceOptions {
     bool polarizationDecomposition{false};
     PolarizationBasis polarizationBasis{PolarizationBasis::VectorField};
@@ -70,6 +76,8 @@ struct FourierConvergenceOptions {
     // rings and polygons prefer exact direct coefficients via preferAnalytic;
     // their default ordered-Li blocks still require geometric convergence.
     bool analyticCircularGeometry{false};
+    LiOrder liOrder{LiOrder::YThenX};
+    std::optional<LiOperatorOrders> liOperatorOrders;
 };
 
 [[nodiscard]] FourierFormulation effectiveFourierFormulation(
@@ -158,6 +166,7 @@ struct PiecewiseMaterialGrid {
     std::vector<Real> x, y;
     std::vector<Tensor3> epsilon, mu;
     bool midpointQuadrature{false}; // raw sampled Fourier/Li discretization
+    Vec2 originFraction{}; // Periodic translation of the stored local cell grid.
 };
 
 struct TensorFourierMatrices {
@@ -188,6 +197,8 @@ struct TensorFourierMatrices {
         Complex commonScalarMu{};
         bool diagonalEpsilonBlocks{false};
         bool sequentialLiFactorization2d{false};
+        LiOrder liOrder{LiOrder::YThenX};
+        std::optional<LiOperatorOrders> liOperatorOrders;
         TensorFactorizationApplicability tensorFactorizationApplicability{
             TensorFactorizationApplicability::Unknown};
         // Direct epsilon/mu coefficients use exact shape integrals. This does
@@ -204,6 +215,11 @@ struct TensorFourierMatrices {
     };
     Metadata metadata{};
 };
+void validateMaterialGrid(const PiecewiseMaterialGrid& grid);
+
+// Exact translation of an existing discretization; no geometric resampling.
+[[nodiscard]] TensorFourierMatrices translateTensorFourierMatrices(
+    TensorFourierMatrices tensors, const HarmonicBasis& basis, Vec2 shiftFraction);
 
 TensorFourierMatrices tensorFourierMatricesUniform(
     const Tensor3& eps,
@@ -279,7 +295,9 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
     int sampleCountX,
     int sampleCountY,
     int Nx,
-    int Ny
+    int Ny,
+    LiOrder order = LiOrder::YThenX,
+    const std::optional<LiOperatorOrders>& operatorOrders = std::nullopt
 );
 
 TensorFourierMatrices tensorFourierMatricesFromSamples2d(
@@ -287,7 +305,9 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
     const std::vector<Tensor3>& muSamples,
     int sampleCountX,
     int sampleCountY,
-    const HarmonicBasis& basis
+    const HarmonicBasis& basis,
+    LiOrder order = LiOrder::YThenX,
+    const std::optional<LiOperatorOrders>& operatorOrders = std::nullopt
 );
 
 [[nodiscard]] std::pair<DiagonalOperator, DiagonalOperator>

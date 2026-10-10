@@ -116,6 +116,83 @@ void validateMaterialTensors(const std::pair<Tensor3, Tensor3>& tensors,
     validateMaterialTensor(tensors.second, materialName, "mu");
 }
 
+void validateNkSamples(const std::string& name,
+                       const std::vector<Real>& wavelengthsUm,
+                       const std::vector<Complex>& refractiveIndices) {
+    if (wavelengthsUm.size() < 2 ||
+        wavelengthsUm.size() != refractiveIndices.size()) {
+        throw std::invalid_argument(
+            "tabulated material '" + name +
+            "' requires equal wavelength/index arrays with at least two samples");
+    }
+    for (std::size_t index = 0; index < wavelengthsUm.size(); ++index) {
+        const Real wavelengthUm = wavelengthsUm[index];
+        const Complex refractiveIndex = refractiveIndices[index];
+        if (!std::isfinite(wavelengthUm) || wavelengthUm <= Real{0} ||
+            !isFinite(refractiveIndex) || std::real(refractiveIndex) < Real{0} ||
+            std::imag(refractiveIndex) < Real{0}) {
+            throw std::invalid_argument(
+                "tabulated material '" + name + "' sample " +
+                std::to_string(index + 1) +
+                " must have a positive wavelength and finite non-negative n/k values");
+        }
+        if (index > 0 && wavelengthUm <= wavelengthsUm[index - 1]) {
+            throw std::invalid_argument(
+                "tabulated material '" + name +
+                "' wavelengths must be strictly increasing");
+        }
+    }
+}
+
+std::pair<std::vector<Real>, std::vector<Complex>> readNkSamples(
+    const std::filesystem::path& path, Real wavelengthScaleToUm) {
+    if (!std::isfinite(wavelengthScaleToUm) || wavelengthScaleToUm <= Real{0}) {
+        throw std::invalid_argument("nk wavelength scale must be positive and finite");
+    }
+
+    std::ifstream input(path);
+    if (!input) {
+        throw std::runtime_error("cannot open nk material file: " + path.string());
+    }
+
+    std::vector<Real> wavelengthsUm;
+    std::vector<Complex> refractiveIndices;
+    std::string line;
+    std::size_t lineNumber = 0;
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        const auto comment = line.find_first_of("#%;");
+        if (comment != std::string::npos)
+            line.resize(comment);
+        if (line.find_first_not_of(" \t\r\n") == std::string::npos)
+            continue;
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream row(line);
+        Real wavelength{};
+        Real n{};
+        Real k{};
+        if (!(row >> wavelength >> n >> k)) {
+            throw std::invalid_argument(
+                "nk file '" + path.string() + "' line " +
+                std::to_string(lineNumber) +
+                " must contain exactly three numeric columns: wavelength, n, k");
+        }
+        row >> std::ws;
+        if (!row.eof()) {
+            throw std::invalid_argument(
+                "nk file '" + path.string() + "' line " +
+                std::to_string(lineNumber) +
+                " must contain exactly three numeric columns: wavelength, n, k");
+        }
+        wavelengthsUm.push_back(wavelength * wavelengthScaleToUm);
+        refractiveIndices.emplace_back(n, k);
+    }
+    if (input.bad()) {
+        throw std::runtime_error("failed while reading nk material file: " + path.string());
+    }
+    return {std::move(wavelengthsUm), std::move(refractiveIndices)};
+}
+
 std::pair<Tensor3, Tensor3> transformCoordinateTensors(
     const std::pair<Tensor3, Tensor3>& tensors,
     Complex determinant,
@@ -160,7 +237,28 @@ MaterialPassivityResult materialPassivity(const Tensor3& epsilon,
     };
 }
 
-struct Material::TensorCache {
+struct Material::DispersionData {
+    explicit DispersionData(TensorDispersionFn fn) : evaluate(std::move(fn)) {}
+
+    [[nodiscard]] std::pair<Tensor3, Tensor3> tensors(
+        Real wavelengthUm, const std::string& name) const {
+        {
+            std::lock_guard lock(mutex);
+            const auto found = values.find(wavelengthUm);
+            if (found != values.end()) {
+                return found->second;
+            }
+        }
+        // User callbacks can evaluate another material (e.g. coordinate stretch).
+        // Evaluate outside the cache lock; concurrent misses may compute twice.
+        const auto result = evaluate(wavelengthUm);
+        validateMaterialTensors(result, name);
+        std::lock_guard lock(mutex);
+        return values.emplace(wavelengthUm, result).first->second;
+    }
+
+private:
+    const TensorDispersionFn evaluate;
     mutable std::mutex mutex;
     mutable std::unordered_map<Real, std::pair<Tensor3, Tensor3>> values;
 };
@@ -169,17 +267,20 @@ Material::Material(std::string n, Complex e, Complex m)
     : mName(std::move(n)), mEps(e), mMu(m) {}
 
 Material::Material(std::string n, DispersionFn fn)
-    : mName(std::move(n)),
-      mDispersion(std::move(fn)),
-      mTensorCache(std::make_shared<TensorCache>()) {}
+    : Material(std::move(n), TensorDispersionFn{
+          [fn = std::move(fn)](Real wavelengthUm) {
+              const auto [epsilon, mu] = fn(wavelengthUm);
+              return std::pair{Tensor3::isotropic(epsilon), Tensor3::isotropic(mu)};
+          }}) {
+    mTensorMaterial = false;
+}
 
 Material::Material(std::string n, Tensor3 e, Tensor3 m)
     : mName(std::move(n)), mEpsTensor(e), mMuTensor(m), mTensorMaterial(true) {}
 
 Material::Material(std::string n, TensorDispersionFn fn)
     : mName(std::move(n)),
-      mTensorDispersion(std::move(fn)),
-      mTensorCache(std::make_shared<TensorCache>()),
+      mDispersion(std::make_shared<const DispersionData>(std::move(fn))),
       mTensorMaterial(true) {}
 
 Material Material::constant(std::string name, Complex epsilon, Complex mu) {
@@ -198,30 +299,7 @@ Material Material::tabulatedIndex(
     std::vector<Real> wavelengthsUm,
     std::vector<Complex> refractiveIndices,
     MaterialExtrapolation extrapolation) {
-    if (wavelengthsUm.size() < 2 ||
-        wavelengthsUm.size() != refractiveIndices.size()) {
-        throw std::invalid_argument(
-            "tabulated material '" + name +
-            "' requires equal wavelength/index arrays with at least two samples");
-    }
-
-    for (std::size_t index = 0; index < wavelengthsUm.size(); ++index) {
-        const Real wavelengthUm = wavelengthsUm[index];
-        const Complex refractiveIndex = refractiveIndices[index];
-        if (!std::isfinite(wavelengthUm) || wavelengthUm <= Real{0} ||
-            !isFinite(refractiveIndex) || std::real(refractiveIndex) < Real{0} ||
-            std::imag(refractiveIndex) < Real{0}) {
-            throw std::invalid_argument(
-                "tabulated material '" + name + "' sample " +
-                std::to_string(index + 1) +
-                " must have a positive wavelength and finite non-negative n/k values");
-        }
-        if (index > 0 && wavelengthUm <= wavelengthsUm[index - 1]) {
-            throw std::invalid_argument(
-                "tabulated material '" + name +
-                "' wavelengths must be strictly increasing");
-        }
-    }
+    validateNkSamples(name, wavelengthsUm, refractiveIndices);
 
     const bool clamp = extrapolation == MaterialExtrapolation::Clamp;
     const std::string materialName = name;
@@ -274,45 +352,7 @@ Material Material::fromNkFile(
     const std::filesystem::path& path,
     Real wavelengthScaleToUm,
     MaterialExtrapolation extrapolation) {
-    if (!std::isfinite(wavelengthScaleToUm) || wavelengthScaleToUm <= Real{0}) {
-        throw std::invalid_argument("nk wavelength scale must be positive and finite");
-    }
-
-    std::ifstream input(path);
-    if (!input) {
-        throw std::runtime_error("cannot open nk material file: " + path.string());
-    }
-
-    std::vector<Real> wavelengthsUm;
-    std::vector<Complex> refractiveIndices;
-    std::string line;
-    std::size_t lineNumber = 0;
-    while (std::getline(input, line)) {
-        ++lineNumber;
-        std::istringstream row(line);
-        Real wavelength{};
-        Real n{};
-        Real k{};
-        if (!(row >> wavelength >> n >> k)) {
-            throw std::invalid_argument(
-                "nk file '" + path.string() + "' line " +
-                std::to_string(lineNumber) +
-                " must contain exactly three numeric columns: wavelength, n, k");
-        }
-        row >> std::ws;
-        if (!row.eof()) {
-            throw std::invalid_argument(
-                "nk file '" + path.string() + "' line " +
-                std::to_string(lineNumber) +
-                " must contain exactly three numeric columns: wavelength, n, k");
-        }
-        wavelengthsUm.push_back(wavelength * wavelengthScaleToUm);
-        refractiveIndices.emplace_back(n, k);
-    }
-    if (input.bad()) {
-        throw std::runtime_error("failed while reading nk material file: " + path.string());
-    }
-
+    auto [wavelengthsUm, refractiveIndices] = readNkSamples(path, wavelengthScaleToUm);
     return tabulatedIndex(
         std::move(name),
         std::move(wavelengthsUm),
@@ -391,8 +431,7 @@ Complex Material::epsilon(Real wavelengthUm) const {
         return (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
     }
     if (mDispersion) {
-        const Tensor3 eps = tensors(wavelengthUm).first;
-        return (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
+        return epsilonTensor(wavelengthUm)(0, 0);
     }
     return mEps;
 }
@@ -404,60 +443,25 @@ Complex Material::mu(Real wavelengthUm) const {
         return (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
     }
     if (mDispersion) {
-        const Tensor3 muv = tensors(wavelengthUm).second;
-        return (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
+        return muTensor(wavelengthUm)(0, 0);
     }
     return mMu;
 }
 
 std::pair<Tensor3, Tensor3> Material::tensors(Real wavelengthUm) const {
     requirePositive(wavelengthUm, "material wavelength");
-    if (mTensorDispersion) {
-        {
-            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
-            const auto found = mTensorCache->values.find(wavelengthUm);
-            if (found != mTensorCache->values.end()) {
-                return found->second;
-            }
-        }
-        const auto tensors = mTensorDispersion(wavelengthUm);
-        validateMaterialTensors(tensors, mName);
-        {
-            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
-            const auto [it, inserted] = mTensorCache->values.emplace(wavelengthUm, tensors);
-            (void)inserted;
-            return it->second;
-        }
+    if (mDispersion) {
+        return mDispersion->tensors(wavelengthUm, mName);
     }
     if (mTensorMaterial) {
         return {mEpsTensor, mMuTensor};
-    }
-    if (mDispersion) {
-        {
-            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
-            const auto found = mTensorCache->values.find(wavelengthUm);
-            if (found != mTensorCache->values.end()) {
-                return found->second;
-            }
-        }
-        const auto dispersionValues = mDispersion(wavelengthUm);
-        const auto tensors = std::make_pair(
-            Tensor3::isotropic(dispersionValues.first),
-            Tensor3::isotropic(dispersionValues.second));
-        validateMaterialTensors(tensors, mName);
-        {
-            std::lock_guard<std::mutex> lock(mTensorCache->mutex);
-            const auto [it, inserted] = mTensorCache->values.emplace(wavelengthUm, tensors);
-            (void)inserted;
-            return it->second;
-        }
     }
     return {Tensor3::isotropic(mEps), Tensor3::isotropic(mMu)};
 }
 
 Tensor3 Material::epsilonTensor(Real wavelengthUm) const {
     requirePositive(wavelengthUm, "material wavelength");
-    if (mTensorDispersion || mDispersion) {
+    if (mDispersion) {
         return tensors(wavelengthUm).first;
     }
     if (mTensorMaterial) {
@@ -468,7 +472,7 @@ Tensor3 Material::epsilonTensor(Real wavelengthUm) const {
 
 Tensor3 Material::muTensor(Real wavelengthUm) const {
     requirePositive(wavelengthUm, "material wavelength");
-    if (mTensorDispersion || mDispersion) {
+    if (mDispersion) {
         return tensors(wavelengthUm).second;
     }
     if (mTensorMaterial) {
@@ -488,6 +492,178 @@ Complex Material::refractiveIndex(Real wavelengthUm) const {
     const Complex epsScalar = (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
     const Complex muScalar = (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
     return outgoingSqrt(epsScalar * muScalar);
+}
+
+namespace {
+Real polynomial(Real x,const std::array<Real,5>& coefficients) {
+    Real result{};
+    for (auto it=coefficients.rbegin();it!=coefficients.rend();++it) result=result*x+*it;
+    return result;
+}
+Real polynomial(Real x,const std::vector<Real>& coefficients) {
+    Real result{};
+    for (auto it=coefficients.rbegin();it!=coefficients.rend();++it) result=result*x+*it;
+    return result;
+}
+}
+
+Complex CatalogMaterial::equation(Complex wavelength) const {
+    requireFinite(wavelength,"catalog wavelength");
+    if (wavelength==Complex{}) throw std::invalid_argument("catalog wavelength must be nonzero");
+    Complex value{1};
+    if (alloyParameters) {
+        const auto [e0,ed,eg]=*alloyParameters;
+        const Complex energy=Real{1.24}/wavelength;
+        const Real ef2=2*e0*e0-eg*eg;
+        const Real eta=pi/2*ed/(e0*e0*e0*(e0*e0-eg*eg));
+        value+=eta/(2*pi)*(ef2*ef2-std::pow(eg,4))+
+               eta/pi*(ef2-eg*eg)*energy*energy+
+               eta/pi*std::log((ef2-energy*energy)/(eg*eg-energy*energy))*
+                   energy*energy*energy*energy;
+    } else {
+        if (strengths.size()!=polesSquared.size())
+            throw std::logic_error("catalog Sellmeier coefficient mismatch");
+        const Complex square=wavelength*wavelength;
+        for (std::size_t j=0;j<strengths.size();++j)
+            value+=strengths[j]*square/(square-polesSquared[j]);
+    }
+    requireFinite(value,"catalog permittivity");
+    return value;
+}
+Complex CatalogMaterial::index(Real wavelength) const {
+    requireFinite(wavelength,"catalog wavelength");
+    if (wavelength<validRange[0] || wavelength>validRange[1])
+        throw std::invalid_argument("wavelength outside catalog validity interval");
+    if (wavelengths.empty()) return std::sqrt(equation(wavelength));
+    const auto upper=std::upper_bound(wavelengths.begin(),wavelengths.end(),wavelength);
+    if (upper==wavelengths.begin()) return {n.front(),k.front()};
+    if (upper==wavelengths.end()) return {n.back(),k.back()};
+    const std::size_t j=upper-wavelengths.begin()-1;
+    const Real t=(wavelength-wavelengths[j])/(wavelengths[j+1]-wavelengths[j]);
+    return {(Real{1}-t)*n[j]+t*n[j+1],(Real{1}-t)*k[j]+t*k[j+1]};
+}
+Complex CatalogMaterial::epsilon(Real wavelength) const {
+    if (!wavelengths.empty()) {const Complex value=index(wavelength);return value*value;}
+    requireFinite(wavelength,"catalog wavelength");
+    if (wavelength<validRange[0] || wavelength>validRange[1])
+        throw std::invalid_argument("wavelength outside catalog validity interval");
+    return equation(wavelength);
+}
+Complex CatalogMaterial::epsilonK0(Complex k0) const {
+    if (!wavelengths.empty())
+        throw std::invalid_argument("tabulated NK data has no implicit analytic continuation");
+    requireFinite(k0,"catalog complex frequency");
+    if (k0==Complex{}) throw std::invalid_argument("complex frequency must be nonzero");
+    return equation(twoPi/k0);
+}
+std::vector<std::string> analyticMaterialCatalog() {
+    return {"SiO2-Malitson","N-BK7","N-SF10","N-SF11","Si-Frey","Ge-Frey",
+            "AlGaAs","GaAsP","InGaP"};
+}
+CatalogMaterial catalogMaterial(const std::string& name,std::optional<Real> temperature,
+                                std::optional<Real> composition) {
+    CatalogMaterial out;out.name=name;
+    if (name=="SiO2-Malitson" || name=="N-BK7" || name=="N-SF10" || name=="N-SF11") {
+        if (temperature || composition)
+            throw std::invalid_argument("Sellmeier model has no temperature/composition dependence");
+        if (name=="SiO2-Malitson") {
+            out.strengths={.6961663,.4079426,.8974794};
+            out.polesSquared={std::pow(.0684043,2),std::pow(.1162414,2),std::pow(9.896161,2)};
+            out.validRange={.21,3.71};
+            out.citation="I. H. Malitson, JOSA 55, 1205 (1965), doi:10.1364/JOSA.55.001205";
+        } else if (name=="N-BK7") {
+            out.strengths={1.03961212,.231792344,1.01046945};
+            out.polesSquared={.00600069867,.0200179144,103.560653};out.validRange={.3,2.5};
+            out.citation="SCHOTT optical glass data sheet N-BK7, Sellmeier coefficients";
+        } else if (name=="N-SF10") {
+            out.strengths={1.62153902,.256287842,1.64447552};
+            out.polesSquared={.0122241457,.0595736775,147.468793};out.validRange={.38,2.5};
+            out.citation="SCHOTT optical glass data sheet N-SF10, Sellmeier coefficients";
+        } else {
+            out.strengths={1.73759695,.313747346,1.89878101};
+            out.polesSquared={.013188707,.0623068142,155.23629};out.validRange={.38,2.5};
+            out.citation="SCHOTT optical glass data sheet N-SF11, Sellmeier coefficients";
+        }
+        return out;
+    }
+    if (name=="Si-Frey" || name=="Ge-Frey") {
+        const Real t=temperature.value_or(293);
+        if (!std::isfinite(t) || t<20 || t>300 || composition)
+            throw std::invalid_argument("Frey model requires 20 <= T <= 300 K and no composition");
+        const std::array<std::array<Real,5>,3> s=name=="Si-Frey" ?
+            std::array<std::array<Real,5>,3>{{
+                {10.4907,-2.0802e-4,4.21694e-6,-5.82298e-9,3.44688e-12},
+                {-1346.61,29.1664,-.278724,1.05939e-3,-1.35089e-6},
+                {4.42827e7,-1.76213e6,-7.61575e4,678.414,103.243}}} :
+            std::array<std::array<Real,5>,3>{{
+                {13.9723,2.52809e-3,-5.02195e-6,2.22604e-8,-4.86238e-12},
+                {.452096,-3.09197e-3,2.16895e-5,-6.02290e-8,4.12038e-11},
+                {751.447,-14.2843,-.238093,2.96047e-3,-7.73454e-6}}};
+        const std::array<std::array<Real,5>,3> p=name=="Si-Frey" ?
+            std::array<std::array<Real,5>,3>{{
+                {.299713,-1.14234e-5,1.67134e-7,-2.51049e-10,2.32484e-14},
+                {-3517.1,42.3892,-.357957,1.17504e-3,-1.13212e-6},
+                {1.714e6,-1.44984e5,-6.90744e3,-39.3699,23.577}}} :
+            std::array<std::array<Real,5>,3>{{
+                {.386367,2.01871e-4,-5.93448e-7,-2.27923e-10,5.37423e-12},
+                {1.08843,1.16510e-3,-4.97284e-6,1.12357e-8,9.40201e-12},
+                {-2893.19,-.967948,-.527016,6.49364e-3,-1.95162e-5}}};
+        out.temperature=t;out.validRange=name=="Si-Frey" ?
+            std::array<Real,2>{1.1,5.6}:std::array<Real,2>{1.9,5.5};
+        for (int j=0;j<3;++j) {
+            out.strengths.push_back(polynomial(t,s[j]));
+            out.polesSquared.push_back(std::pow(polynomial(t,p[j]),2));
+        }
+        out.citation="Frey, Leviton & Madison, Proc. SPIE 6273, 62732J (2006), doi:10.1117/12.672850";
+        return out;
+    }
+    if (name=="AlGaAs" || name=="GaAsP" || name=="InGaP") {
+        if (!composition || temperature || !std::isfinite(*composition) ||
+            *composition<0 || *composition>1)
+            throw std::invalid_argument("alloy model requires composition x in [0,1]");
+        const Real x=*composition;
+        std::array<Real,3> v{};
+        if (name=="AlGaAs") v={polynomial(x,std::vector<Real>{3.65,.871,.179}),
+                                polynomial(x,std::vector<Real>{36.1,-2.45}),
+                                polynomial(x,std::vector<Real>{1.424,1.266,.26})};
+        else if (name=="GaAsP") v={polynomial(x,std::vector<Real>{3.65,.721,.139}),
+                                    polynomial(x,std::vector<Real>{36.1,.35}),
+                                    polynomial(x,std::vector<Real>{1.441,1.091,.21})};
+        else v={polynomial(x,std::vector<Real>{3.391,.524,.595}),
+                polynomial(x,std::vector<Real>{28.91,7.54}),
+                polynomial(x,std::vector<Real>{1.34,.668,.758})};
+        out.alloyParameters=v;out.composition=x;
+        out.validRange={std::nextafter(Real{1.24}/v[2],std::numeric_limits<Real>::infinity()),
+                        std::numeric_limits<Real>::infinity()};
+        out.citation="Rosencher & Vinter, Optoelectronique, Masson, ch. 7B2 p.264; Afromowitz dispersion equation";
+        return out;
+    }
+    throw std::invalid_argument("unknown analytic catalog material");
+}
+
+CatalogMaterial tabulatedCatalogMaterial(
+    std::string name,
+    const std::filesystem::path& path,
+    std::string citation,
+    std::string sourceFile,
+    std::string sourceSha256) {
+    auto [wavelengths, indices] = readNkSamples(path, Real{1});
+    validateNkSamples(name, wavelengths, indices);
+    CatalogMaterial out;
+    out.name = std::move(name);
+    out.citation = std::move(citation);
+    out.version = "2026-10-10";
+    out.sourceFile = std::move(sourceFile);
+    out.sourceSha256 = std::move(sourceSha256);
+    out.validRange = {wavelengths.front(), wavelengths.back()};
+    out.wavelengths = std::move(wavelengths);
+    out.n.reserve(indices.size());
+    out.k.reserve(indices.size());
+    for (const Complex index : indices) {
+        out.n.push_back(std::real(index));
+        out.k.push_back(std::imag(index));
+    }
+    return out;
 }
 
 } // namespace rcwa
@@ -774,9 +950,10 @@ WsmModelCache makeWsmModelCache(WsmModelParameters parameters) {
     cache.f1Scale = eps0 * rs * g * ef / (Real{6.0} * hbar);
     cache.f2 = Complex{0.0, 1.0} * eps0 * rs * g * ef /
         (Real{6.0} * rcwa::pi * hbar);
+    const Real thermalRatio = kB * parameters.temperatureK / ef;
     cache.f3Scale =
         (Real{1.0} + (rcwa::pi * rcwa::pi / Real{3.0}) *
-                        std::pow(kB * parameters.temperatureK / ef, Real{2.0})) *
+                        thermalRatio * thermalRatio) *
         Real{4.0};
     cache.epsAPrefactor =
         b * electronCharge * electronCharge /
@@ -1593,8 +1770,9 @@ Tensor3 bismuthIronGarnetEpsilon(Real wavelength, const BismuthIronGarnetParamet
                    p.gyrationPrefactor, p.gyrationDecayPerNm, p.gyrationFloor, p.magnetizationSign})
         requireFinite(v, "BIG parameter");
     const Real nm = 1000 * wavelength, ratio = p.refractiveIndexBNm / nm;
+    const Real extinctionRatio = p.extinctionANm / nm;
     const Real n = p.refractiveIndexA + ratio * ratio,
-               k = nm / (4 * pi) * std::exp(std::pow(p.extinctionANm / nm, 2) - p.extinctionB);
+               k = nm / (4 * pi) * std::exp(extinctionRatio * extinctionRatio - p.extinctionB);
     auto t = Tensor3::isotropic(Complex{n, k} * Complex{n, k});
     const Real g = p.magnetizationSign *
                    std::max(p.gyrationPrefactor * std::exp(-p.gyrationDecayPerNm * nm), p.gyrationFloor);

@@ -13,15 +13,15 @@ project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
-import asyrcwa
-from asyrcwa import (
-    plot_fr,
-    solve_fr,
-    summarize_fr,
+import sRCWA
+from sRCWA import (
+    plotFr,
+    solveFr,
+    summarizeFr,
 )
 
 # Solver-space convention for this structure: Air is the incident superstrate
-# at z < 0. Finite layers start at z = 0 and are stacked in AddLayer order
+# at z < 0. Finite layers start at z = 0 and are stacked in addLayer order
 # toward +z; the substrate begins after the last finite layer. theta is
 # measured from +z, and phi is the in-plane azimuth from +x toward +y.
 period_um = 6.65
@@ -86,28 +86,28 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterial("Air", 1.0 + 0.0j)
-    sim.SetMaterial("Ge", 4.0**2 + 0.0j)
-    sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Air")
+    sim.setMaterial("Air", 1.0 + 0.0j)
+    sim.setMaterial("Ge", 4.0**2 + 0.0j)
+    sim.setMaterialModel("WSM", "WSM", wsm_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Air")
 
-    sim.AddLayer("Ge_patch", ge_patch_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.addLayer("Ge_patch", ge_patch_height_um, "Air")
+    sim.setRegionRectangle(
         "Ge_patch",
         "Ge",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ge_patch_width_um, 0.5 * ge_patch_width_um),
     )
-    sim.AddLayer("Ge", ge_height_um, "Ge")
-    sim.AddLayer("WSM", wsm_height_um, "WSM")
-    sim.AddLayer("Ag", ag_height_um, "Ag")
+    sim.addLayer("Ge", ge_height_um, "Ge")
+    sim.addLayer("WSM", wsm_height_um, "WSM")
+    sim.addLayer("Ag", ag_height_um, "Ag")
     return sim
 
 
@@ -119,7 +119,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr(axes, spectrum, polarizations)
+    plotFr(axes, spectrum, polarizations)
     for ax in axes:
         ax.set_xlim(float(wavelengths_um.min()), float(wavelengths_um.max()))
     fig.suptitle(f"WSM/Ag spectrum, orders={orders}")
@@ -130,11 +130,11 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(f"Orders={orders}, workers={workers}, theta=+/-{theta_deg:g} deg.")
-    with asyrcwa.timer("solve forward/reverse spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    with sRCWA.timer("solve forward/reverse spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -142,8 +142,8 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations)
-    with asyrcwa.timer("plot spectrum"):
+        summarizeFr(spectrum, polarizations)
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

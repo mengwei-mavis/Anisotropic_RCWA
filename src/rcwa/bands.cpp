@@ -128,6 +128,7 @@ ModeClusters clusterModes(const std::vector<Complex>& kz, const std::vector<bool
     std::iota(parent.begin(), parent.end(), 0);
     const auto root = [&](std::size_t index) {
         while (parent[index] != index) {
+            parent[index] = parent[parent[index]];
             index = parent[index];
         }
         return index;
@@ -735,6 +736,7 @@ BandFrame trackBandFrame(const ModeSolution& solution, const BandTrackingOptions
 
 GroupVelocityResult cellGroupVelocity(const SolverState& state, Vec2 period, Complex bx, Complex by,
                                       const ModeSolution& center, const GroupVelocityOptions& options) {
+    const ComputationScope scope(state.computation);
     requirePositive(options.relativeStep, "derivative step");
     requirePositive(options.tolerance, "derivative tolerance");
     if (options.relativeStep >= Real{.1}) {

@@ -209,7 +209,11 @@ private:
                                           const Material& superstrate,
                                           const Material& substrate,
                                           const std::vector<LayerSpec>& layers);
-[[nodiscard]] StackBuilder makeStackBuilder(const SolverState& s);
+// Borrows the state's layers. Sampling coordinates are validated by prepare(),
+// where batch/analytic-continuation overrides are known.
+[[nodiscard]] StackBuilder makeStackBuilder(
+    const SolverState& state, std::optional<Vec2> periodUm = std::nullopt);
+StackBuilder makeStackBuilder(SolverState&&, std::optional<Vec2> = std::nullopt) = delete;
 [[nodiscard]] PreparedStack prepareStackFromState(
     const SolverState& s,
     const StackBuilder& builder,
@@ -232,8 +236,9 @@ private:
     const HarmonicBasis& basis,
     Real wavelengthUm,
     const TensorFourierMatrices* cachedTensors = nullptr);
-// Copy a layer with a new finite, nonnegative thickness.
-[[nodiscard]] LayerSpec layerWithThickness(const LayerSpec& layer, Real thicknessUm);
+// Reuse owned layer data; detach immutable precomputed data when thickness changes.
+[[nodiscard]] LayerSpec layerWithThickness(LayerSpec layer, Real thicknessUm);
+[[nodiscard]] LayerSpec translateLayer(LayerSpec layer, Vec2 shiftUm, const HarmonicBasis& basis);
 [[nodiscard]] std::vector<Real> finiteLayerThicknesses(const std::vector<LayerSpec>& layers);
 [[nodiscard]] LocatedDepth locateDepthInFiniteStack(const std::vector<Real>& thicknesses,
                                                         Real zUm);

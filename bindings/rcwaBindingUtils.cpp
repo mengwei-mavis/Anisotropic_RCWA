@@ -212,20 +212,20 @@ PhononPolaritonModelParameters phononPolaritonParametersFromDict(
 
 YigModelParameters yigParametersFromDict(const std::string& model,
                                          const py::dict& dict) {
-    validateParameterKeys(dict, "YIG", {"eps_inf", "g", "dir"});
+    validateParameterKeys(dict, "YIG", {"eps_inf", "g", "direction"});
     YigModelParameters parameters = defaultYigModelParameters(model);
     parameters.diagonalEpsilon = getComplex(dict, "eps_inf", parameters.diagonalEpsilon);
     parameters.offDiagonalGyration = getComplex(dict, "g", parameters.offDiagonalGyration);
-    parameters.magnetizationDirection = getVec(dict, "dir", parameters.magnetizationDirection);
+    parameters.magnetizationDirection = getVec(dict, "direction", parameters.magnetizationDirection);
     return parameters;
 }
 
 WsmModelParameters wsmParametersFromDict(const std::string& model,
                                             const py::dict& dict) {
-    validateParameterKeys(dict, "WSM", {"b_m_inv", "dir", "vf_m_s", "xi", "eps_b", "T_K", "g", "tau_fs", "ef_ev"});
+    validateParameterKeys(dict, "WSM", {"b_m_inv", "direction", "vf_m_s", "xi", "eps_b", "T_K", "g", "tau_fs", "ef_ev"});
     WsmModelParameters parameters = defaultWsmModelParameters(model);
     parameters.nodeSeparationMInv = getReal(dict, "b_m_inv", parameters.nodeSeparationMInv);
-    parameters.nodeSeparationDirection = getVec(dict, "dir", parameters.nodeSeparationDirection);
+    parameters.nodeSeparationDirection = getVec(dict, "direction", parameters.nodeSeparationDirection);
     parameters.fermiVelocityMS = getReal(dict, "vf_m_s", parameters.fermiVelocityMS);
     parameters.cutoffXi = getReal(dict, "xi", parameters.cutoffXi);
     parameters.backgroundEpsilon = getReal(dict, "eps_b", parameters.backgroundEpsilon);

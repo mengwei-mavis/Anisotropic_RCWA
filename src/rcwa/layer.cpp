@@ -37,6 +37,11 @@ std::uint64_t tensorFourierFingerprint(const TensorFourierMatrices& tensors,
                                        std::size_t harmonicCount) noexcept {
     detail::Fingerprint64 fingerprint(UINT64_C(0xcbf29ce484222325));
     fingerprint.append(static_cast<std::uint64_t>(harmonicCount));
+    fingerprint.append(static_cast<std::uint64_t>(tensors.metadata.liOrder));
+    fingerprint.append(static_cast<std::uint64_t>(tensors.metadata.liOperatorOrders.has_value()));
+    if (tensors.metadata.liOperatorOrders)
+        for (auto order : *tensors.metadata.liOperatorOrders)
+            fingerprint.append(static_cast<std::uint64_t>(order));
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
             fingerprint.append(tensors.eps[row][column]);
@@ -374,13 +379,14 @@ std::vector<Complex> makePropagationPhases(const std::vector<Complex>& gamma,
                                              std::size_t forwardCount,
                                              Real thicknessUm,
                                              Real wavelengthUm,
-                                             std::size_t substeps = 1) {
+                                             std::size_t substeps = 1,
+                                             std::vector<Complex> phase = {}) {
     if (forwardCount > gamma.size() || substeps == 0) {
         throw std::invalid_argument("invalid propagation phase block or substep count");
     }
     const Real k0d = twoPi * thicknessUm / wavelengthUm /
         static_cast<Real>(substeps);
-    std::vector<Complex> phase(gamma.size());
+    phase.resize(gamma.size());
     for (std::size_t i = 0; i < gamma.size(); ++i) {
         const bool down = i < forwardCount;
         phase[i] = boundedExp(iu * (down ? gamma[i] : -gamma[i]) * k0d);
@@ -2683,7 +2689,7 @@ LayerModes layerModesWithThickness(const LayerModes& modalBasisSource,
         throw std::invalid_argument("layer thickness must be finite and non-negative");
     }
     requirePositive(wavelengthUm, "wavelength");
-    if (modalBasisSource.conductor) {
+    if (modalBasisSource.conductor && modalBasisSource.conductor->wavelengthUm != wavelengthUm) {
         const auto& data = *modalBasisSource.conductor;
         auto layer = data.layer;
         layer.thicknessUm = thicknessUm;
@@ -2699,7 +2705,13 @@ void updateLayerPropagation(LayerModes& modes, Real thicknessUm, Real wavelength
         throw std::invalid_argument("layer thickness must be finite and non-negative");
     }
     requirePositive(wavelengthUm, "wavelength");
-    if (modes.conductor || modes.scattering) {
+    if (modes.conductor) {
+        if (modes.conductor->wavelengthUm != wavelengthUm)
+            throw std::invalid_argument("conductor propagation cannot change the prepared wavelength");
+        updateConductorPropagation(modes, thicknessUm);
+        return;
+    }
+    if (modes.scattering) {
         throw std::invalid_argument("aperture scattering cannot be updated by modal propagation");
     }
     if (modes.gamma.empty() || modes.gamma.size() % 2 != 0) {
@@ -2716,7 +2728,8 @@ void updateLayerPropagation(LayerModes& modes, Real thicknessUm, Real wavelength
         modes.gamma.size() / 2,
         thicknessUm,
         wavelengthUm,
-        modes.propagationSubsteps);
+        modes.propagationSubsteps,
+        std::move(modes.phase));
 }
 
 bool hasCompactUniformModes(const LayerModes& modes) noexcept {

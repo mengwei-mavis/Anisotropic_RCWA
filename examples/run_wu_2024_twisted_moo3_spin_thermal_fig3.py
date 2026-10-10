@@ -19,8 +19,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import peak
+import sRCWA
+from sRCWA import peak
 
 
 # Wu et al., Fig. 1, Fig. 3, and Section 3. Lengths are in micrometres.
@@ -51,10 +51,10 @@ moo3_parameters = {
     "wl_cm_inv": angular_frequency_to_wavenumber_cm_inv(
         moo3_omega_lo_rad_s
     ),
-    "wt_rad_s": angular_frequency_to_wavenumber_cm_inv(
+    "wt_cm_inv": angular_frequency_to_wavenumber_cm_inv(
         moo3_omega_to_rad_s
     ),
-    "gamma_rad_s": angular_frequency_to_wavenumber_cm_inv(
+    "gamma_cm_inv": angular_frequency_to_wavenumber_cm_inv(
         moo3_damping_rad_s
     ),
 }
@@ -102,41 +102,41 @@ if not show_plot:
 import matplotlib.pyplot as plt
 
 
-def build_simulation(rcwa: object = asyrcwa) -> object:
+def build_simulation(rcwa: object = sRCWA) -> object:
     """Build the optimized alpha-MoO3/SiO2/alpha-MoO3/Ag stack."""
-    simulation = rcwa.New(Lattice=lattice_um, Orders=orders)
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    simulation = rcwa.new(Lattice=lattice_um, Orders=orders)
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
 
     # Equation (2) writes eps_xy=(eps_y-eps_x) sin(beta) cos(beta).  The
     # backend's active tensor-rotation convention uses the opposite sign, so
     # -beta represents the same physical top-crystal orientation.
-    simulation.SetMaterialModel(
+    simulation.setMaterialModel(
         "alpha_MoO3_top",
         "PhononPolariton",
         {**moo3_parameters, "twist_deg": -paper_twist_angle_deg},
     )
-    simulation.SetMaterialModel(
+    simulation.setMaterialModel(
         "alpha_MoO3_bottom",
         "PhononPolariton",
         moo3_parameters,
     )
-    simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setMaterialModel("Ag", "Drude", ag_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
-    simulation.AddLayer(
+    simulation.addLayer(
         "top_alpha_MoO3",
         top_moo3_thickness_um,
         "alpha_MoO3_top",
     )
-    simulation.AddLayer("SiO2", sio2_thickness_um, "SiO2")
-    simulation.AddLayer(
+    simulation.addLayer("SiO2", sio2_thickness_um, "SiO2")
+    simulation.addLayer(
         "bottom_alpha_MoO3",
         bottom_moo3_thickness_um,
         "alpha_MoO3_bottom",
     )
-    simulation.AddLayer("Ag_reflector", ag_thickness_um, "Ag")
+    simulation.addLayer("Ag_reflector", ag_thickness_um, "Ag")
     return simulation
 
 
@@ -169,7 +169,7 @@ def complex_amplitude(
 
 def solve_spectrum(simulation: object) -> dict[str, np.ndarray | float]:
     """Calculate the paper's incident:reflected circular channels."""
-    rows = simulation.GetZeroOrderAmplitudes(
+    rows = simulation.getZeroOrderAmplitudes(
         wavelengths_um,
         Theta=theta_deg,
         Phi=phi_deg,
@@ -239,7 +239,7 @@ def solve_fields(
     x_um = np.empty(0)
     depth_um = np.empty(0)
     for polarization in ("LCP", "RCP"):
-        grid = simulation.GetFieldGrid(
+        grid = simulation.getFieldGrid(
             field_wavelength_um,
             ("E", "Ex", "Ey"),
             Plane="xz",
@@ -529,18 +529,18 @@ def plot_figure(
 
 
 def main() -> dict[str, np.ndarray | float]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         "Structure: alpha-MoO3(0.57 um, beta=9 deg) / SiO2(0.89 um) / "
         "alpha-MoO3(0.89 um) / Ag(0.20 um); normal incidence"
     )
     simulation = build_simulation()
-    with asyrcwa.timer("solve Fig. 3(a-c) spectrum and Jones channels"):
+    with sRCWA.timer("solve Fig. 3(a-c) spectrum and Jones channels"):
         spectrum = solve_spectrum(simulation)
     print_comparison(spectrum)
-    with asyrcwa.timer("solve Fig. 3(d-i) electric-field maps"):
+    with sRCWA.timer("solve Fig. 3(d-i) electric-field maps"):
         x_um, depth_um, fields = solve_fields(simulation)
-    with asyrcwa.timer("plot all Fig. 3 results in one figure"):
+    with sRCWA.timer("plot all Fig. 3 results in one figure"):
         plot_figure(spectrum, x_um, depth_um, fields)
     return spectrum
 

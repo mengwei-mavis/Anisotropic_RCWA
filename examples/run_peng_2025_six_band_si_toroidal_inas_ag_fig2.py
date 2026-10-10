@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr, summarize_fr
+import sRCWA
+from sRCWA import solveFr, summarizeFr
 
 
 # Peng and Wang, Fig. 1 and Fig. 2. The DOI abstract explicitly gives
@@ -95,19 +95,19 @@ def build_simulation(rcwa: object) -> object:
     if ring_outer_diameter_um >= period_um:
         raise ValueError("the isolated ring must fit inside one unit cell")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Air")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Air")
 
-    sim.AddLayer("Si_toroidal_cylinders", ring_height_um, "Air")
-    sim.SetRegionRing(
+    sim.addLayer("Si_toroidal_cylinders", ring_height_um, "Air")
+    sim.setRegionRing(
         "Si_toroidal_cylinders",
         "Si",
         "Air",
@@ -115,14 +115,14 @@ def build_simulation(rcwa: object) -> object:
         OuterRadius=ring_outer_radius_um,
         InnerRadius=ring_inner_radius_um,
     )
-    sim.AddLayer("InAs", inas_height_um, "InAs")
-    sim.AddLayer("Ag_reflector", ag_height_um, "Ag")
+    sim.addLayer("InAs", inas_height_um, "InAs")
+    sim.addLayer("Ag_reflector", ag_height_um, "Ag")
     return sim
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -223,16 +223,16 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         "coordinate map: paper (x, y, z_up) -> solver (x, -y, z_stack); "
         f"theta=+/-{theta_deg:g} deg, phi={phi_deg:g} deg"
     )
-    with asyrcwa.timer("solve Peng and Wang six-band spectrum"):
+    with sRCWA.timer("solve Peng and Wang six-band spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot Peng and Wang spectrum"):
+    with sRCWA.timer("plot Peng and Wang spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

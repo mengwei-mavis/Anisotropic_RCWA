@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Wu and Qing, Fig. 1, Fig. 2, and Section 3.
@@ -35,7 +35,7 @@ substrate_refractive_index = 1.45
 # the paper's high-emissivity +41-degree branch under its unspecified convention.
 wsm_parameters = {
     "b_m_inv": 2.0e9,
-    "dir": (0.0, -1.0, 0.0),
+    "direction": (0.0, -1.0, 0.0),
     "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -85,34 +85,34 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < ridge_width_um < period_um:
         raise ValueError("ridge_width_um must lie between zero and period_um")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    sim.SetMaterial("Air", 1.0 + 0.0j)
-    sim.SetMaterial("Si", silicon_refractive_index**2 + 0.0j)
-    sim.SetMaterial("Dielectric", dielectric_refractive_index**2 + 0.0j)
-    sim.SetMaterial("Substrate", substrate_refractive_index**2 + 0.0j)
-    sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Substrate")
+    sim.setMaterial("Air", 1.0 + 0.0j)
+    sim.setMaterial("Si", silicon_refractive_index**2 + 0.0j)
+    sim.setMaterial("Dielectric", dielectric_refractive_index**2 + 0.0j)
+    sim.setMaterial("Substrate", substrate_refractive_index**2 + 0.0j)
+    sim.setMaterialModel("WSM", "WSM", wsm_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Substrate")
 
-    sim.AddLayer("Si_grating", grating_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.addLayer("Si_grating", grating_height_um, "Air")
+    sim.setRegionRectangle(
         "Si_grating",
         "Si",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    sim.AddLayer("Dielectric", dielectric_height_um, "Dielectric")
-    sim.AddLayer("WSM", wsm_height_um, "WSM")
+    sim.addLayer("Dielectric", dielectric_height_um, "Dielectric")
+    sim.addLayer("WSM", wsm_height_um, "WSM")
     return sim
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -124,7 +124,7 @@ def solve_spectrum() -> np.ndarray:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plotFr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         rf"TE polarization, $\theta={theta_deg:g}^\circ$, "
@@ -138,10 +138,10 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve Wu and Qing Fig. 2 TE spectrum"):
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve Wu and Qing Fig. 2 TE spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         peak = spectrum[int(np.argmax(spectrum["eta"]))]
         print(
             f"computed peak at {peak['lambda_um']:.4f} um: "
@@ -151,7 +151,7 @@ def main() -> np.ndarray:
             f"A<{paper_absorptivity_upper_bound:.3f}, "
             f"e={paper_emissivity:.3f}, eta>{paper_eta_lower_bound:.2f}"
         )
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

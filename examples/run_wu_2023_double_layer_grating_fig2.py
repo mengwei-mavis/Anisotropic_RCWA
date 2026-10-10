@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Wu and Qing, Fig. 1, Fig. 2, and the baseline values in Fig. 6.
@@ -92,41 +92,41 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < ridge_fill_factor < 1.0:
         raise ValueError("ridge_fill_factor must lie between zero and one")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
-    sim.SetMaterialModel("Al", "Drude", al_parameters)
-    sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("SiO2")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("Al", "Drude", al_parameters)
+    sim.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("SiO2")
 
-    sim.AddLayer("Al_cap_grating", al_cap_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.addLayer("Al_cap_grating", al_cap_height_um, "Air")
+    sim.setRegionRectangle(
         "Al_cap_grating",
         "Al",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_fill_factor * period_um, 0.5 * period_um),
     )
-    sim.AddLayer("InAs_grating", inas_grating_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.addLayer("InAs_grating", inas_grating_height_um, "Air")
+    sim.setRegionRectangle(
         "InAs_grating",
         "InAs",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_fill_factor * period_um, 0.5 * period_um),
     )
-    sim.AddLayer("InAs_base", inas_base_height_um, "InAs")
-    sim.AddLayer("Al_mirror", al_mirror_height_um, "Al")
+    sim.addLayer("InAs_base", inas_base_height_um, "InAs")
+    sim.addLayer("Al_mirror", al_mirror_height_um, "Al")
     return sim
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -167,11 +167,11 @@ def print_paper_comparison(spectrum: np.ndarray) -> None:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plotFr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_title(
         r"Wu and Qing (2023), Fig. 2: Al/InAs double grating, "
-        rf"$\theta={theta_deg:g}^\circ$, $B={inas_parameters['b']:g}$ T"
+        rf"$\theta={theta_deg:g}^\circ$, $B={inas_parameters['B_T']:g}$ T"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(plot_path, dpi=figure_dpi)
@@ -180,16 +180,16 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"coordinates: x periodic, y ridges/bias, z stack; period={period_um:g} um, "
         f"ridge width={ridge_width_um:g} um"
     )
-    with asyrcwa.timer("solve Wu and Qing Fig. 2 spectrum"):
+    with sRCWA.timer("solve Wu and Qing Fig. 2 spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

@@ -21,19 +21,19 @@ void bindRcwaSparse(py::module_& m) {
     py::class_<rcwa::SparseMatrix>(m,"SparseMatrix")
         .def(py::init<std::size_t,std::size_t,std::vector<int>,std::vector<int>,std::vector<rcwa::Complex>>(),
             py::arg("Rows"),py::arg("Columns"),py::arg("RowPointers"),py::arg("ColumnIndices"),py::arg("Values"))
-        .def_static("FromDense",[](const Array& a){return rcwa::SparseMatrix::fromDense(matrix(a));},py::arg("Matrix"))
+        .def_static("fromDense",[](const Array& a){return rcwa::SparseMatrix::fromDense(matrix(a));},py::arg("Matrix"))
         .def_property_readonly("shape",[](const rcwa::SparseMatrix& a){return py::make_tuple(a.rows,a.columns);})
         .def_property_readonly("nnz",[](const rcwa::SparseMatrix& a){return a.values.size();})
-        .def("ToDense",[](const rcwa::SparseMatrix& a){return array(a.dense());})
-        .def("Multiply",[](const rcwa::SparseMatrix& a,const Array& b){
+        .def("toDense",[](const rcwa::SparseMatrix& a){return array(a.dense());})
+        .def("multiply",[](const rcwa::SparseMatrix& a,const Array& b){
             auto rhs=matrix(b);rcwa::Matrix out;
             {py::gil_scoped_release release;out=a.multiply(rhs);}return array(out);
         },py::arg("RHS"))
-        .def("Solve",[](const rcwa::SparseMatrix& a,const Array& b){
+        .def("solve",[](const rcwa::SparseMatrix& a,const Array& b){
             auto rhs=matrix(b);rcwa::Matrix out;
             {py::gil_scoped_release release;out=a.solve(rhs);}return array(out);
         },py::arg("RHS"))
-        .def("Eigenpairs",[](const rcwa::SparseMatrix& a,rcwa::Complex shift,int count,int subspace,
+        .def("eigenpairs",[](const rcwa::SparseMatrix& a,rcwa::Complex shift,int count,int subspace,
                             rcwa::Real tolerance,int iterations){
             rcwa::Eigensystem out;
             {py::gil_scoped_release release;out=a.eigenpairs(shift,count,subspace,tolerance,iterations);}

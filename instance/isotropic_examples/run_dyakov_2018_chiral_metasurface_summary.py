@@ -35,7 +35,7 @@ import matplotlib
 import matplotlib.patches as patches
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # =============================================================================
@@ -102,7 +102,7 @@ from matplotlib.colors import Normalize
 def chiral_slots() -> tuple[tuple[tuple[float, float], float], ...]:
     """Return one rectangle and its three C4 rotations.
 
-    Angles are degrees in SetRegionRectangle.  The resulting sequence is a
+    Angles are degrees in setRegionRectangle.  The resulting sequence is a
     planar-chiral pinwheel: horizontal at upper left/lower right and vertical
     at upper right/lower left.
     """
@@ -117,15 +117,15 @@ def chiral_slots() -> tuple[tuple[tuple[float, float], float], ...]:
 
 
 def set_materials(simulation: object) -> None:
-    simulation.SetMaterial("Air", epsilon_air)
-    simulation.SetMaterial("ZnSe", epsilon_znse)
-    simulation.SetMaterial("KCl", epsilon_kcl)
-    simulation.SetMaterial("Si3N4", epsilon_sin)
+    simulation.setMaterial("Air", epsilon_air)
+    simulation.setMaterial("ZnSe", epsilon_znse)
+    simulation.setMaterial("KCl", epsilon_kcl)
+    simulation.setMaterial("Si3N4", epsilon_sin)
 
 
 def add_slot_regions(simulation: object, layer: str, material: str) -> None:
     for center, angle_deg in chiral_slots():
-        simulation.SetRegionRectangle(
+        simulation.setRegionRectangle(
             layer,
             material,
             Center=center,
@@ -148,21 +148,21 @@ def build_simulation(
     substrate in Fig. 1.  This ordering follows the paper's statement that
     h1 is the modulated ZnSe thickness and h2 the nonmodulated slab thickness.
     """
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
     set_materials(simulation)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("KCl")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("KCl")
 
-    simulation.AddLayer("etched_ZnSe", float(h1_um), "ZnSe")
+    simulation.addLayer("etched_ZnSe", float(h1_um), "ZnSe")
     add_slot_regions(simulation, "etched_ZnSe", "Air")
 
-    simulation.AddLayer("Si3N4_heat_source", sin_thickness_um, "ZnSe")
+    simulation.addLayer("Si3N4_heat_source", sin_thickness_um, "ZnSe")
     add_slot_regions(simulation, "Si3N4_heat_source", "Si3N4")
 
-    simulation.AddLayer("unmodulated_ZnSe", float(h2_um), "ZnSe")
+    simulation.addLayer("unmodulated_ZnSe", float(h2_um), "ZnSe")
     return simulation
 
 
@@ -187,7 +187,7 @@ def safe_dcp(rcp: np.ndarray, lcp: np.ndarray) -> np.ndarray:
 
 def solve_normal_spectrum() -> dict[str, np.ndarray | float]:
     simulation = build_simulation(orders=spectrum_orders)
-    raw, thermal = simulation.GetSpectrumAndDirectionalThermalChannelsForAngles(
+    raw, thermal = simulation.getSpectrumAndDirectionalThermalChannelsForAngles(
         wavelengths_um,
         (0.0,),
         ("LCP", "RCP"),
@@ -253,14 +253,14 @@ def solve_momentum_dcp() -> dict[str, np.ndarray]:
     )
     simulation = build_simulation(orders=map_orders)
 
-    _, x_rows = simulation.GetSpectrumAndDirectionalThermalChannelsForAngles(
+    _, x_rows = simulation.getSpectrumAndDirectionalThermalChannelsForAngles(
         wavelength_grid_um,
         theta_grid_deg,
         ("LCP", "RCP"),
         Phi=0.0,
         Workers=workers,
     )
-    _, m_rows = simulation.GetSpectrumAndDirectionalThermalChannelsForAngles(
+    _, m_rows = simulation.getSpectrumAndDirectionalThermalChannelsForAngles(
         wavelength_grid_um,
         theta_grid_deg,
         ("LCP", "RCP"),
@@ -313,7 +313,7 @@ def solve_thickness_dcp() -> np.ndarray:
                 h1_um=float(h1_um),
                 h2_um=float(h2_um),
             )
-            rows = simulation.GetDirectionalThermalChannels(
+            rows = simulation.getDirectionalThermalChannels(
                 (thickness_map_wavelength_um,),
                 Theta=0.0,
                 Phi=0.0,
@@ -339,7 +339,7 @@ def solve_directionality() -> dict[str, np.ndarray]:
     rcp = np.empty_like(lcp)
     for phi_index, phi_deg in enumerate(direction_phi_deg):
         for theta_index, theta_deg in enumerate(direction_theta_deg):
-            rows = simulation.GetDirectionalThermalChannels(
+            rows = simulation.getDirectionalThermalChannels(
                 (direction_wavelength_um,),
                 Theta=float(theta_deg),
                 Phi=float(phi_deg),
@@ -380,7 +380,7 @@ def solve_driven_fields(
         absorption_rcp = float(np.asarray(normal["absorptivity_rcp"])[index])
         polarization = "LCP" if absorption_lcp >= absorption_rcp else "RCP"
         wavelength_um = float(wavelengths_um[index])
-        field = simulation.GetFieldGrid(
+        field = simulation.getFieldGrid(
             wavelength_um,
             ("Ex", "Ey"),
             Plane="xy",
@@ -760,24 +760,24 @@ def save_data(
 
 
 def main() -> dict[str, object]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"a={period_um:g} um, b={slot_length_um:g} um, "
         f"c={slot_width_um:g} um, h1={patterned_znse_thickness_um:g} um, "
         f"h2={unmodulated_znse_thickness_um:g} um, t_Si3N4={sin_thickness_um:g} um"
     )
-    with asyrcwa.timer("layer 3/6: normal spectrum and thermal channels"):
+    with sRCWA.timer("layer 3/6: normal spectrum and thermal channels"):
         normal = solve_normal_spectrum()
     print_comparison(normal)
-    with asyrcwa.timer("layer 4/6: Gamma-M/Gamma-X momentum DCP"):
+    with sRCWA.timer("layer 4/6: Gamma-M/Gamma-X momentum DCP"):
         momentum = solve_momentum_dcp()
-    with asyrcwa.timer("layer 4/6: h1-h2 thickness DCP"):
+    with sRCWA.timer("layer 4/6: h1-h2 thickness DCP"):
         thickness_dcp = solve_thickness_dcp()
-    with asyrcwa.timer("layer 5/6: angular emission"):
+    with sRCWA.timer("layer 5/6: angular emission"):
         direction = solve_directionality()
-    with asyrcwa.timer("layer 5/6: resonantly driven field maps"):
+    with sRCWA.timer("layer 5/6: resonantly driven field maps"):
         fields = solve_driven_fields(normal)
-    with asyrcwa.timer("layer 6/6: save data and summary figure"):
+    with sRCWA.timer("layer 6/6: save data and summary figure"):
         save_data(normal, momentum, thickness_dcp, direction, fields)
         plot_summary(normal, momentum, thickness_dcp, direction, fields)
     return {

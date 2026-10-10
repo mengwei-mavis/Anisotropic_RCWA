@@ -87,10 +87,11 @@ std::optional<ScalarStackInput> makeScalarStackInput(
     const Real phi = degToRad(std::remainder(phiDeg, Real{360}));
     const Real incidentIndex = std::real(
         validatedIncidentIndex(state.superstrate, wavelengthUm));
+    const Real transverseIndex = incidentIndex * std::sin(theta);
     input.kxNormalized = {
-        incidentIndex * std::sin(theta) * std::cos(phi), Real{0}};
+        transverseIndex * std::cos(phi), Real{0}};
     input.kyNormalized = {
-        incidentIndex * std::sin(theta) * std::sin(phi), Real{0}};
+        transverseIndex * std::sin(phi), Real{0}};
     const Real mirrorTolerance=128*std::numeric_limits<Real>::epsilon()*std::max(Real{1},incidentIndex);
     if ((state.computation.symmetry.xUm && std::abs(input.kxNormalized)>mirrorTolerance) ||
         (state.computation.symmetry.yUm && std::abs(input.kyNormalized)>mirrorTolerance))

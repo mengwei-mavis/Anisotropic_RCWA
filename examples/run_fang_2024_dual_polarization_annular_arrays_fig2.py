@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Fang et al., Table 1 and Fig. 1.
@@ -33,9 +33,9 @@ silicon_refractive_index = 3.48
 # magnetization gives epsilon_xz=-i*b and epsilon_zx=+i*b in the backend's
 # exp(-i omega t) convention, matching Eq. (1) of the paper.
 ceyig_parameters = {
-    "eps": 4.0,
+    "eps_inf": 4.0,
     "g": 0.10,
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
 }
 ag_parameters = {
     "eps_inf": 3.4,
@@ -51,7 +51,7 @@ angles_deg = (+theta_deg, -theta_deg)
 # The article does not state its retained Fourier order.  This explicit
 # circular truncation resolves the square-ring interfaces while keeping the
 # example practical to rerun; a denser order can be used for Q-factor checks.
-orders = (6, 6)
+orders = (5, 5)
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
 workers_per_angle = max(1, workers // len(angles_deg))
@@ -93,36 +93,36 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("YIG", "YIG", ceyig_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Si")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterialModel("CeYIG", "YIG", ceyig_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Si")
 
     # Background Air + outer Si square + inner Air square gives the analytic
     # nested-rectangle Fourier coefficients of one square silicon annulus.
-    sim.AddLayer("Si_square_annulus", annulus_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.addLayer("Si_square_annulus", annulus_height_um, "Air")
+    sim.setRegionRectangle(
         "Si_square_annulus",
         "Si",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * annulus_outer_width_um, 0.5 * annulus_outer_width_um),
     )
-    sim.SetRegionRectangle(
+    sim.setRegionRectangle(
         "Si_square_annulus",
         "Air",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * annulus_inner_width_um, 0.5 * annulus_inner_width_um),
     )
-    sim.AddLayer("CeYIG", ceyig_height_um, "CeYIG")
-    sim.AddLayer("Ag", ag_height_um, "Ag")
+    sim.addLayer("CeYIG", ceyig_height_um, "CeYIG")
+    sim.addLayer("Ag", ag_height_um, "Ag")
     return sim
 
 
@@ -169,7 +169,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
+    plotFr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
         ax.set_xlabel("Wavelength (um)")
@@ -184,10 +184,10 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve Fang et al. Fig. 2(c,d) spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve Fang et al. Fig. 2(c,d) spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -195,9 +195,9 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

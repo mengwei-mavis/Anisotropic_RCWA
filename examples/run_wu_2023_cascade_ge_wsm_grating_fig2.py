@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr, summarize_fr
+import sRCWA
+from sRCWA import solveFr, summarizeFr
 
 
 # Wu and Qing, Fig. 1, Fig. 2, Eqs. (1)-(7), and Section 3.
@@ -41,7 +41,7 @@ wsm_parameters = {
     "b_m_inv": 2.0e9,
     # Paper x is periodic, paper y is the stack normal, and paper z is along
     # the grooves.  That maps the printed xz gyrotropic tensor to solver +y.
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
     "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -92,41 +92,41 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < ridge_width_um < period_um:
         raise ValueError("ridge_width_um must lie between zero and period_um")
 
-    simulation = rcwa.New(
+    simulation = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("Ge", ge_refractive_index**2 + 0.0j)
-    simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("SiO2")
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("Ge", ge_refractive_index**2 + 0.0j)
+    simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("WSM", "WSM", wsm_parameters)
+    simulation.setMaterialModel("Ag", "Drude", ag_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("SiO2")
 
-    simulation.AddLayer("Ge_grating", ge_grating_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("Ge_grating", ge_grating_height_um, "Air")
+    simulation.setRegionRectangle(
         "Ge_grating",
         "Ge",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("WSM_grating", wsm_grating_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("WSM_grating", wsm_grating_height_um, "Air")
+    simulation.setRegionRectangle(
         "WSM_grating",
         "WSM",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("Ag_reflector", ag_height_um, "Ag")
+    simulation.addLayer("Ag_reflector", ag_height_um, "Ag")
     return simulation
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -315,18 +315,18 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"d={period_um:g} um, w={ridge_width_um:g} um, "
         f"h_g={ge_grating_height_um:g} um, h={wsm_grating_height_um:g} um, "
         f"Ag={ag_height_um:g} um, Orders={orders}"
     )
-    with asyrcwa.timer("solve Wu and Qing Fig. 2 TM spectrum"):
+    with sRCWA.timer("solve Wu and Qing Fig. 2 TM spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_comparison(spectrum)
         export_spectrum(spectrum)
-    with asyrcwa.timer("plot Wu and Qing Fig. 2"):
+    with sRCWA.timer("plot Wu and Qing Fig. 2"):
         plot_spectrum(spectrum)
     return spectrum
 

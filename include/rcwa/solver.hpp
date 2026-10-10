@@ -183,6 +183,9 @@ public:
     [[nodiscard]] Matrix solveSourceResponse(const std::vector<CurrentSource>& sources,
         Real planeOffset, int quadrature = 16, std::array<Complex, 2> bloch = {},
         std::array<int, 2> blochPoints = {}, int workers = 1) const;
+    [[nodiscard]] SourceObservables solveSourceObservables(const std::vector<CurrentSource>& sources,
+        std::array<Real,2> bloch = {}, const AbsorptionOptions& options = {},
+        bool referenceSelf = false, std::array<int,2> blochPoints = {}) const;
     [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
     [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request,
         const PlaneWaveExcitation& excitation) const;
@@ -194,6 +197,12 @@ public:
     [[nodiscard]] std::vector<MaterialSample> sampleMaterials(const std::vector<Vec3>& points) const;
     [[nodiscard]] FieldGridResult solveExcitedFieldGrid(const FieldPlaneRequest& request,
                                                        const FieldExcitation& excitation) const;
+    [[nodiscard]] std::vector<PowerDensity> solveExcitedPowerDensity(
+        const std::vector<Vec3>& points, const FieldExcitation& excitation) const;
+    // Coherent power in the central cell, including lateral flux and source
+    // sheets strictly inside each original layer. Fractions are undefined.
+    [[nodiscard]] std::vector<LayerAbsorption> solveExcitedLayerAbsorption(
+        const FieldExcitation& excitation, const AbsorptionOptions& options = {}) const;
     [[nodiscard]] std::vector<DiffractionAmplitude> solveDiffractionAmplitudes(
         Complex sAmplitude = 1, Complex pAmplitude = 0) const;
     [[nodiscard]] std::vector<DiffractionAmplitude> solveDiffractionAmplitudes(
@@ -214,6 +223,9 @@ public:
         std::optional<Vec2> periodUm = std::nullopt) const;
     [[nodiscard]] std::vector<LayerAbsorption> solveLayerAbsorption(
         int gaussX, int gaussY, int gaussZ, const PlaneWaveExcitation& excitation,
+        std::optional<Vec2> periodUm = std::nullopt) const;
+    [[nodiscard]] std::vector<LayerAbsorption> solveLayerAbsorption(
+        const AbsorptionOptions& options, const PlaneWaveExcitation& excitation,
         std::optional<Vec2> periodUm = std::nullopt) const;
     [[nodiscard]] FieldPlaneRequest makeFieldPlaneRequest(
         const FieldSamplingOptions& options = {}) const;

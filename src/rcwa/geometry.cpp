@@ -333,7 +333,8 @@ std::vector<GratingLayer> expandAdaptiveProfiledGratingLayer(
             GratingLayer slice;
             slice.materialRidge = layer.materialRidge;
             slice.materialGroove = layer.materialGroove;
-            slice.fillFactor = fillAtValidatedProfile(layer.fillProfile, zFraction);
+            const Real t = (zFraction - lower.zFraction) / segmentZSpan;
+            slice.fillFactor = lower.fillFactor + (upper.fillFactor - lower.fillFactor) * t;
             slice.periodUm = layer.periodUm;
             slice.periodYUm = layer.periodYUm;
             slice.ridgeOffsetUm = layer.ridgeOffsetUm;
@@ -375,6 +376,8 @@ LayerLatticeView latticeView(const GratingLayer& layer) {
 LayerLatticeView latticeView(const PeriodicLayer2D& layer) {
     requirePositive(layer.periodXUm, "2D layer period_x");
     requirePositive(layer.periodYUm, "2D layer period_y");
+    requireFinite(layer.originUm.x,"sample grid origin x");
+    requireFinite(layer.originUm.y,"sample grid origin y");
     return {layer.periodXUm, layer.periodYUm, "2D layer"};
 }
 
@@ -472,6 +475,7 @@ void validatePeriodicSampling(const PeriodicLayer2D& layer, const HarmonicBasis&
 TensorFourierMatrices tensorPeriodicMatrices2d(const PeriodicLayer2D& layer,
                                                   const HarmonicBasis& basis,
                                                   Real wavelengthUm) {
+    validateFourierConvergenceOptions(layer.fourierOptions);
     const std::size_t expected = checkedGridSize(
         layer.sampleCountX, layer.sampleCountY, "2D periodic layer sample grid");
     if (layer.cells.size() != expected) {
@@ -494,12 +498,14 @@ TensorFourierMatrices tensorPeriodicMatrices2d(const PeriodicLayer2D& layer,
         epsSamples[i] = eps;
         muSamples[i] = mu;
     }
-    return tensorFourierMatricesFromSamples2d(
+    return translateTensorFourierMatrices(tensorFourierMatricesFromSamples2d(
         epsSamples,
         muSamples,
         layer.sampleCountX,
         layer.sampleCountY,
-        basis);
+        basis,
+        layer.fourierOptions.liOrder, layer.fourierOptions.liOperatorOrders),
+        basis,{layer.originUm.x/layer.periodXUm,layer.originUm.y/layer.periodYUm});
 }
 
 bool tensorExactlyEqual(const Tensor3& a, const Tensor3& b) {
@@ -785,18 +791,50 @@ TensorFourierMatrices tensorMatricesForLayer(const LayerSpec& spec,
         spec);
 }
 
-LayerSpec layerWithThickness(const LayerSpec& spec, Real thickness) {
+LayerSpec layerWithThickness(LayerSpec spec, Real thickness) {
     if (!std::isfinite(thickness) || thickness < 0) throw std::invalid_argument("profile thickness must be finite and nonnegative");
-    return std::visit([&](const auto& layer) -> LayerSpec {
+    std::visit([&](auto& layer) {
         if constexpr (std::is_same_v<std::decay_t<decltype(layer)>, PrecomputedPeriodicLayer2DPtr>) {
             if (!layer) throw std::invalid_argument("precomputed layer must not be null");
-            auto copy = std::make_shared<PrecomputedPeriodicLayer2D>(*layer);
-            copy->thicknessUm = thickness;
-            return copy;
+            if (layer->thicknessUm != thickness) {
+                auto copy = std::make_shared<PrecomputedPeriodicLayer2D>(*layer);
+                copy->thicknessUm = thickness;
+                layer = std::move(copy);
+            }
         } else {
-            auto copy = layer; copy.thicknessUm = thickness; return copy;
+            layer.thicknessUm = thickness;
         }
     }, spec);
+    return spec;
+}
+
+LayerSpec translateLayer(LayerSpec spec, Vec2 shift, const HarmonicBasis& basis) {
+    requireFinite(shift.x,"layer shift x"); requireFinite(shift.y,"layer shift y");
+    const auto move=[&](Vec2& center,Real px,Real py) {
+        center.x=std::remainder(std::remainder(center.x,px)+std::remainder(shift.x,px),px);
+        center.y=std::remainder(std::remainder(center.y,py)+std::remainder(shift.y,py),py);
+    };
+    std::visit([&](auto& layer) {
+        using T=std::decay_t<decltype(layer)>;
+        if constexpr (std::is_same_v<T,GratingLayer>) {
+            layer.ridgeOffsetUm=std::remainder(std::remainder(layer.ridgeOffsetUm,layer.periodUm)+
+                std::remainder(shift.x,layer.periodUm),layer.periodUm);
+        } else if constexpr (std::is_same_v<T,PatternedLayer2D>) {
+            for (auto& region:layer.regions) move(region.center,layer.periodXUm,layer.periodYUm);
+            layer.geometryCache.reset();
+        } else if constexpr (std::is_same_v<T,PeriodicLayer2D>) {
+            move(layer.originUm,layer.periodXUm,layer.periodYUm);
+        } else if constexpr (std::is_same_v<T,ConductorLayer>) {
+            for (auto& aperture:layer.apertures) move(aperture.center,layer.periodXUm,layer.periodYUm);
+        } else if constexpr (std::is_same_v<T,PrecomputedPeriodicLayer2DPtr>) {
+            if (!layer) throw std::invalid_argument("precomputed layer must not be null");
+            auto copy=std::make_shared<PrecomputedPeriodicLayer2D>(*layer);
+            copy->tensors=translateTensorFourierMatrices(std::move(copy->tensors),basis,
+                {shift.x/copy->periodXUm,shift.y/copy->periodYUm});
+            layer=std::move(copy);
+        }
+    },spec);
+    return spec;
 }
 
 Real layerThicknessUm(const LayerSpec& spec) {
@@ -1485,14 +1523,14 @@ PreparedStack prepareStack(Real wavelengthUm,
             substrate);
 }
 
-StackBuilder makeStackBuilder(const SolverState& s) {
+StackBuilder makeStackBuilder(const SolverState& s, std::optional<Vec2> periodUm) {
     return StackBuilder(
         s.harmonicCount,
         s.orderX,
         s.orderY,
         s.harmonicCountMode,
         s.truncation,
-        s.layers, s.periodUm, s.computation, s.harmonicRanges);
+        s.layers, periodUm ? periodUm : s.periodUm, s.computation, s.harmonicRanges);
 }
 
 PreparedStack prepareStackFromState(const SolverState& s,

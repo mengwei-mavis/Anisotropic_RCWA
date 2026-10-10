@@ -16,7 +16,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Yu et al., Fig. 1, Eqs. (1)-(5), and Section 3.
@@ -121,13 +121,13 @@ def first_quadrant_sector_vertices() -> list[tuple[float, float]]:
 
 
 def build_simulation(magnetic_field_t: float) -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterialModel("Si", "Si")
-    simulation.SetMaterialModel(
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterialModel("Si", "Si")
+    simulation.setMaterialModel(
         "InAs",
         "Drude",
         {
@@ -137,29 +137,29 @@ def build_simulation(magnetic_field_t: float) -> object:
             ),
         },
     )
-    simulation.SetMaterialModel("Al", "Drude", al_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setMaterialModel("Al", "Drude", al_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     # Four non-overlapping analytic polygons reproduce the circular disk after
     # removal of the centered cross groove. Arc segmentation is geometric only;
     # the RCWA material Fourier coefficients remain analytic polygon integrals.
-    simulation.AddLayer(
+    simulation.addLayer(
         "Si_cross_sectors",
         si_metasurface_height_um,
         "Air",
     )
     base_vertices = first_quadrant_sector_vertices()
     for sector_index in range(4):
-        simulation.SetRegionPolygon(
+        simulation.setRegionPolygon(
             "Si_cross_sectors",
             "Si",
             Center=(0.0, 0.0),
             Angle=0.0,
             Vertices=rotate_vertices(base_vertices, sector_index),
         )
-    simulation.AddLayer("InAs", inas_height_um, "InAs")
-    simulation.AddLayer("Al_reflector", al_reflector_height_um, "Al")
+    simulation.addLayer("InAs", inas_height_um, "InAs")
+    simulation.addLayer("Al_reflector", al_reflector_height_um, "Al")
     return simulation
 
 
@@ -176,7 +176,7 @@ def rows_at_angle(
 
 
 def solve_case(magnetic_field_t: float) -> dict[str, dict[str, np.ndarray]]:
-    rows = build_simulation(magnetic_field_t).GetSpectrumForAngles(
+    rows = build_simulation(magnetic_field_t).getSpectrumForAngles(
         wavelengths_um,
         angles_deg,
         polarizations,
@@ -326,7 +326,7 @@ def plot_spectra(
 
 
 def main() -> dict[float, dict[str, dict[str, np.ndarray]]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectra = {
         magnetic_field_t: solve_case(magnetic_field_t)
         for magnetic_field_t in paper_magnetic_fields_t

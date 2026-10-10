@@ -17,8 +17,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Zou et al., Fig. 1 and Table 1.
@@ -97,30 +97,30 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
     # The 0.5-um Ag reflector is treated as the opaque bottom layer; Air is
     # used below it because the paper does not specify a separate substrate.
-    sim.SetSubstrate("Air")
+    sim.setSubstrate("Air")
 
     # The circle uses RETICOLO's area-normalized nested-rectangle geometry;
     # direct and ordered-Li blocks therefore share exactly the same cells.
-    sim.AddLayer("Si_cylinders", silicon_cylinder_height_um, "Air")
-    sim.SetRegionCircle(
+    sim.addLayer("Si_cylinders", silicon_cylinder_height_um, "Air")
+    sim.setRegionCircle(
         "Si_cylinders",
         "Si",
         Center=(0.0, 0.0),
         Radius=0.5 * silicon_cylinder_diameter_um,
     )
-    sim.AddLayer("InAs", inas_height_um, "InAs")
-    sim.AddLayer("Ag", ag_height_um, "Ag")
+    sim.addLayer("InAs", inas_height_um, "InAs")
+    sim.addLayer("Ag", ag_height_um, "Ag")
     return sim
 
 
@@ -150,7 +150,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
+    plotFr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
@@ -164,15 +164,15 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"period={period_um:g} um, diameter={silicon_cylinder_diameter_um:g} um, "
-        f"B={inas_parameters['b']:g} T, "
+        f"B={inas_parameters['B_T']:g} T, "
         f"wp(InAs)={inas_plasma_frequency_rad_s:.6e} rad/s"
     )
-    with asyrcwa.timer("solve Zou et al. Fig. 2 spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    with sRCWA.timer("solve Zou et al. Fig. 2 spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -180,9 +180,9 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

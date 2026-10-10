@@ -9,8 +9,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 period_um = 5.04
@@ -32,7 +32,7 @@ inas_base_parameters = {
 }
 al_parameters = {
     "eps_inf": 1.0,
-    "wp": 2.24e16,
+    "wp_rad_s": 2.24e16,
     "gamma_rad_s": 1.24e14,
 }
 
@@ -54,14 +54,14 @@ cases = (
     {
         "label": "B=4 T, Ef=1.0 eV",
         "B_T": -4.0,
-        "ef": 1.0,
+        "ef_ev": 1.0,
         "paper_peaks_um": (13.452, 13.587),
         "paper_eta": (0.98, 0.93),
     },
     {
         "label": "B=0.8 T, Ef=0.1 eV",
         "B_T": -0.8,
-        "ef": 0.1,
+        "ef_ev": 0.1,
         "paper_peaks_um": (13.560, 13.589),
         "paper_eta": (0.86, 0.79),
     },
@@ -70,7 +70,7 @@ cases = (
 plot_path = project_root / "images" / "lao_2026_graphene_si_square_ring_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -79,48 +79,48 @@ import matplotlib.pyplot as plt
 
 def build_simulation(rcwa: object, case: dict[str, object]) -> object:
     inas = dict(inas_base_parameters)
-    inas["b"] = case["b"]
+    inas["B_T"] = case["B_T"]
     graphene = {
-        "ef": case["ef"],
+        "ef_ev": case["ef_ev"],
         "tau_ps": 0.5,
         "thickness_nm": 0.34,
     }
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterial("Air", 1.0 + 0.0j)
-    sim.SetMaterial("Si", si_refractive_index**2 + 0.0j)
-    sim.SetMaterialModel("Graphene", "GrapheneKubo", graphene)
-    sim.SetMaterialModel("InAs", "Drude", inas)
-    sim.SetMaterialModel("Al", "Drude", al_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Air")
-    sim.AddLayer("Graphene", graphene_height_um, "Graphene")
-    sim.AddLayer("Si_square_ring_groove", si_height_um, "Si")
+    sim.setMaterial("Air", 1.0 + 0.0j)
+    sim.setMaterial("Si", si_refractive_index**2 + 0.0j)
+    sim.setMaterialModel("Graphene", "GrapheneKubo", graphene)
+    sim.setMaterialModel("InAs", "Drude", inas)
+    sim.setMaterialModel("Al", "Drude", al_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Air")
+    sim.addLayer("Graphene", graphene_height_um, "Graphene")
+    sim.addLayer("Si_square_ring_groove", si_height_um, "Si")
     # Exact nested-square cells feed RETICOLO's ordered Li factorization.
-    sim.SetRegionRectangle(
+    sim.setRegionRectangle(
         "Si_square_ring_groove",
         "Air",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ring_outer_width_um, 0.5 * ring_outer_width_um),
     )
-    sim.SetRegionRectangle(
+    sim.setRegionRectangle(
         "Si_square_ring_groove",
         "Si",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * central_si_width_um, 0.5 * central_si_width_um),
     )
-    sim.AddLayer("InAs", inas_height_um, "InAs")
-    sim.AddLayer("Al_reflector", al_height_um, "Al")
+    sim.addLayer("InAs", inas_height_um, "InAs")
+    sim.addLayer("Al_reflector", al_height_um, "Al")
     return sim
 
 
 def solve_case(case: dict[str, object]) -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=lambda rcwa: build_simulation(rcwa, case),
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -139,7 +139,7 @@ def plot_spectra(spectra: list[np.ndarray]) -> None:
         constrained_layout=True,
     )
     for ax, spectrum, case in zip(axes, spectra, cases):
-        plot_fr(
+        plotFr(
             np.asarray([ax]),
             spectrum,
             polarizations,
@@ -155,18 +155,18 @@ def plot_spectra(spectra: list[np.ndarray]) -> None:
 
 
 def main() -> list[np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectra = []
-    with asyrcwa.timer("solve both Fig. 2 cases"):
+    with sRCWA.timer("solve both Fig. 2 cases"):
         for case in cases:
             spectrum = solve_case(case)
             spectra.append(spectrum)
             print(case["label"])
-            summarize_fr(spectrum, polarizations, include_peak_values=True)
+            summarizeFr(spectrum, polarizations, include_peak_values=True)
             for wavelength, paper_eta in zip(case["paper_peaks_um"], case["paper_eta"]):
                 row = spectrum[int(np.argmin(abs(spectrum["lambda_um"] - wavelength)))]
                 print(f"  eta({wavelength:.3f} um)={row['eta']:.4f}; paper {paper_eta:.2f}")
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectra(spectra)
     return spectra
 

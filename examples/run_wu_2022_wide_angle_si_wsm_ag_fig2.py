@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr, summarize_fr
+import sRCWA
+from sRCWA import solveFr, summarizeFr
 
 
 # Wu et al., Fig. 1, Fig. 2, Eqs. (1)-(3), and Section 3.
@@ -38,7 +38,7 @@ external_magnetic_field_t = 0.0
 # separation along paper +z maps to the local groove direction +y.
 wsm_parameters = {
     "b_m_inv": 2.0e9,
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
     "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -111,34 +111,34 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < ridge_width_um < period_um:
         raise ValueError("ridge_width_um must lie between zero and period_um")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    sim.SetMaterial("Air", 1.0 + 0.0j)
-    sim.SetMaterial("Si", silicon_epsilon + 0.0j)
-    sim.SetMaterial("SiO2", substrate_refractive_index**2 + 0.0j)
-    sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("SiO2")
+    sim.setMaterial("Air", 1.0 + 0.0j)
+    sim.setMaterial("Si", silicon_epsilon + 0.0j)
+    sim.setMaterial("SiO2", substrate_refractive_index**2 + 0.0j)
+    sim.setMaterialModel("WSM", "WSM", wsm_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("SiO2")
 
-    sim.AddLayer("Si_grating", grating_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.addLayer("Si_grating", grating_height_um, "Air")
+    sim.setRegionRectangle(
         "Si_grating",
         "Si",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    sim.AddLayer("WSM", wsm_height_um, "WSM")
-    sim.AddLayer("Ag", ag_height_um, "Ag")
+    sim.addLayer("WSM", wsm_height_um, "WSM")
+    sim.addLayer("Ag", ag_height_um, "Ag")
     return sim
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -149,11 +149,11 @@ def solve_spectrum() -> np.ndarray:
 
 
 def solve_angle_sweep() -> np.ndarray:
-    sim = build_simulation(asyrcwa)
+    sim = build_simulation(sRCWA)
     signed_angles_deg = np.concatenate(
         (-angle_sweep_deg[:0:-1], angle_sweep_deg)
     )
-    _, channels = sim.GetSpectrumAndDirectionalThermalChannelsForAngles(
+    _, channels = sim.getSpectrumAndDirectionalThermalChannelsForAngles(
         [angle_wavelength_um],
         signed_angles_deg,
         polarizations,
@@ -263,18 +263,18 @@ def print_comparison(spectrum: np.ndarray, angle_rows: np.ndarray) -> None:
 
 
 def main() -> tuple[np.ndarray, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         "coordinate map: paper (x periodic, y normal, z grooves) -> "
         "solver (x, z, y); phi=0 deg, grating/WSM direction=+y"
     )
-    with asyrcwa.timer("solve Wu et al. Fig. 2(a) spectrum"):
+    with sRCWA.timer("solve Wu et al. Fig. 2(a) spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
-    with asyrcwa.timer("solve Wu et al. Fig. 2(b) angular sweep"):
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
+    with sRCWA.timer("solve Wu et al. Fig. 2(b) angular sweep"):
         angle_rows = solve_angle_sweep()
         print_comparison(spectrum, angle_rows)
-    with asyrcwa.timer("plot Fig. 2"):
+    with sRCWA.timer("plot Fig. 2"):
         plot_figure(spectrum, angle_rows)
     return spectrum, angle_rows
 

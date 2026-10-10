@@ -68,7 +68,8 @@ void orthonormalize(Matrix& q) {
         }
         Real norm=0;for(std::size_t r=0;r<q.rows();++r) norm+=std::norm(q(r,c));
         if(norm<1e-28) throw std::runtime_error("sparse eigensolver subspace lost rank; change shift/subspace");
-        for(std::size_t r=0;r<q.rows();++r) q(r,c)/=std::sqrt(norm);
+        const Real length = std::sqrt(norm);
+        for(std::size_t r=0;r<q.rows();++r) q(r,c)/=length;
     }
 }
 }
@@ -81,7 +82,7 @@ SparseMatrix::SparseMatrix(std::size_t r,std::size_t c,std::vector<int> p,std::v
         if(pointers[i]<0||pointers[i]>pointers[i+1]||pointers[i+1]>static_cast<int>(values.size())) throw std::invalid_argument("invalid CSR row bounds");
         int last=-1;
         for(int k=pointers[i];k<pointers[i+1];++k) {
-            if(indices[k]<=last||indices[k]<0||indices[k]>=static_cast<int>(columns)||!isFinite(values[k]))
+            if(indices[k]<=last||indices[k]>=static_cast<int>(columns)||!isFinite(values[k]))
                 throw std::invalid_argument("CSR columns must be sorted and unique; entries must be finite");
             last=indices[k];
         }
@@ -90,6 +91,7 @@ SparseMatrix::SparseMatrix(std::size_t r,std::size_t c,std::vector<int> p,std::v
 SparseMatrix SparseMatrix::fromDense(const Matrix& a) {
     std::vector<int> p{0},j;std::vector<Complex> v;
     if(a.rows()>INT_MAX||a.cols()>INT_MAX||a.size()>INT_MAX) throw std::invalid_argument("matrix exceeds CSR integer range");
+    p.reserve(a.rows() + 1);
     for(std::size_t r=0;r<a.rows();++r) {
         for(std::size_t c=0;c<a.cols();++c) if(a(r,c)!=Complex{}) {j.push_back(static_cast<int>(c));v.push_back(a(r,c));}
         p.push_back(static_cast<int>(j.size()));

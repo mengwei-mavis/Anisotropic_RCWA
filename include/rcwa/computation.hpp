@@ -14,6 +14,65 @@
 
 namespace rcwa {
 
+struct SymmetryOptions {
+    bool automatic{true};
+    std::optional<Real> xUm, yUm;
+};
+struct ComputationStatistics {
+    std::atomic<std::size_t> cacheHits{}, cacheMisses{}, cacheWrites{}, cacheRejected{};
+    std::atomic<std::size_t> sparseProducts{}, symmetryBlocks{};
+    std::atomic<std::size_t> symmetryInterfaces{}, symmetryCascades{}, symmetryMaxPort{};
+    std::atomic<std::size_t> diskCascades{}, diskCascadeBypasses{};
+    std::atomic<std::size_t> diskFieldSolves{}, diskFieldBypasses{};
+    // Largest resident tile estimate observed by a disk-backed operation.
+    // This is an observable workspace metric, not the process RSS or a hard
+    // limit for modes/eigensolvers and their caller-owned results.
+    std::atomic<std::size_t> peakWorkspaceBytes{};
+
+    void recordWorkspaceBytes(std::size_t bytes) noexcept {
+        auto observed = peakWorkspaceBytes.load(std::memory_order_relaxed);
+        while (observed < bytes &&
+               !peakWorkspaceBytes.compare_exchange_weak(
+                   observed, bytes, std::memory_order_relaxed,
+                   std::memory_order_relaxed)) {
+        }
+    }
+};
+struct ScatteringMemoryOptions {
+    // Zero disables automatic spill. Per-worker temporary cascade workspace,
+    // excluding resident input/output matrices, modes and eigenvalue solvers.
+    std::size_t budgetBytes{};
+    std::size_t blockSize{128};
+    std::filesystem::path directory;
+};
+struct ComputationOptions {
+    SymmetryOptions symmetry;
+    std::filesystem::path cacheDirectory;
+    bool cacheReadOnly{};
+    bool sparseProducts{};
+    std::shared_ptr<ComputationStatistics> statistics;
+    ScatteringMemoryOptions scatteringMemory;
+    // Interface-equation workspace only. Modes, RHS/results and conductor
+    // rank-revealing solves remain resident; not a process memory cap.
+    ScatteringMemoryOptions fieldMemory;
+    std::shared_ptr<MatrixMemoryAccount> matrixMemory;
+};
+// A per-thread, nestable execution context. Copies of solver options share
+// statistics only; one simulation never changes another one's numerical policy.
+[[nodiscard]] const ComputationOptions &computationOptions();
+class ComputationScope {
+  public:
+    explicit ComputationScope(const ComputationOptions &options);
+    ComputationScope(ComputationOptions&&) = delete;
+    ~ComputationScope();
+    ComputationScope(const ComputationScope &) = delete;
+    ComputationScope &operator=(const ComputationScope &) = delete;
+
+  private:
+    const ComputationOptions *previous;
+};
+
+
 // Shared indexed work scheduler for spectra, fields, and binding utilities.
 // Zero requests automatic hardware-limited concurrency.
 inline int hardwareWorkerCount() noexcept {
@@ -89,12 +148,14 @@ void runIndexedJobs(std::size_t jobCount, int workers, JobFn&& jobFn) {
     }
     auto&& fn = jobFn;
 
+    const ComputationOptions& options = computationOptions();
     WorkerErrorState errors;
     std::atomic<std::size_t> next{0};
     const std::size_t chunkSize = std::max<std::size_t>(
         1,
         jobCount / (static_cast<std::size_t>(workerCount) * 8));
     const auto work = [&] {
+        const ComputationScope scope(options);
         while (!errors.hasError()) {
             const std::size_t begin = next.fetch_add(chunkSize, std::memory_order_relaxed);
             if (begin >= jobCount) {
@@ -133,36 +194,6 @@ void runIndexedJobs(std::size_t jobCount, int workers, JobFn&& jobFn) {
     errors.rethrowIfSet();
 }
 
-
-struct SymmetryOptions {
-    bool automatic{true};
-    std::optional<Real> xUm, yUm;
-};
-struct ComputationStatistics {
-    std::atomic<std::size_t> cacheHits{}, cacheMisses{}, cacheWrites{}, cacheRejected{};
-    std::atomic<std::size_t> sparseProducts{}, symmetryBlocks{};
-    std::atomic<std::size_t> symmetryInterfaces{}, symmetryCascades{}, symmetryMaxPort{};
-};
-struct ComputationOptions {
-    SymmetryOptions symmetry;
-    std::filesystem::path cacheDirectory;
-    bool cacheReadOnly{};
-    bool sparseProducts{};
-    std::shared_ptr<ComputationStatistics> statistics;
-};
-// A per-thread, nestable execution context. Copies of solver options share
-// statistics only; one simulation never changes another one's numerical policy.
-[[nodiscard]] const ComputationOptions &computationOptions();
-class ComputationScope {
-  public:
-    explicit ComputationScope(const ComputationOptions &options);
-    ~ComputationScope();
-    ComputationScope(const ComputationScope &) = delete;
-    ComputationScope &operator=(const ComputationScope &) = delete;
-
-  private:
-    const ComputationOptions *previous;
-};
 
 struct DiskState;
 class DiskMatrix {

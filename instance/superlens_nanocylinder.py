@@ -8,7 +8,7 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-import asyrcwa
+import sRCWA
 
 
 output_dir = Path(__file__).resolve().parent
@@ -28,23 +28,23 @@ epsilon_emitting = 1.0
 
 
 def build(radius):
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(period, period),
         Orders=(order, order),
     )
-    simulation.SetMaterial("incident", epsilon_incident + 0.0j)
-    simulation.SetMaterial("emitting", epsilon_emitting + 0.0j)
-    simulation.SetMaterial("cylinder", epsilon_cylinder + 0.0j)
-    simulation.SetSuperstrate("incident")
-    simulation.SetSubstrate("emitting")
-    simulation.AddLayer("nanocylinder", height, "emitting")
-    simulation.SetRegionCircle(
+    simulation.setMaterial("incident", epsilon_incident + 0.0j)
+    simulation.setMaterial("emitting", epsilon_emitting + 0.0j)
+    simulation.setMaterial("cylinder", epsilon_cylinder + 0.0j)
+    simulation.setSuperstrate("incident")
+    simulation.setSubstrate("emitting")
+    simulation.addLayer("nanocylinder", height, "emitting")
+    simulation.setRegionCircle(
         "nanocylinder",
         "cylinder",
         Center=(0.0, 0.0),
         Radius=radius,
     )
-    simulation.SetExcitationPlanewave(
+    simulation.setExcitationPlanewave(
         (0.0, 0.0),
         sAmplitude=0.0j,
         pAmplitude=1.0 + 0.0j,
@@ -58,13 +58,13 @@ def field_intensity(field):
 
 def solve(radius):
     simulation = build(radius)
-    spectrum = simulation.GetSpectrum(
+    spectrum = simulation.getSpectrum(
         np.array([wavelength]),
         ("TM",),
         Workers=1,
     )[0]
 
-    xz = simulation.GetFieldGrid(
+    xz = simulation.getFieldGrid(
         wavelength,
         ("Ex", "Ey", "Ez"),
         Plane="xz",
@@ -75,7 +75,7 @@ def solve(radius):
         Phi=0.0,
         Workers=1,
     )
-    xy = simulation.GetFieldGrid(
+    xy = simulation.getFieldGrid(
         wavelength,
         ("Ex", "Ey", "Ez"),
         Plane="xy",

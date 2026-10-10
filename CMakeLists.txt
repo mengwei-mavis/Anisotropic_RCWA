@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(RCWA_Anisotropic LANGUAGES C CXX)
+project(sRCWA LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -156,9 +156,9 @@ function(rcwa_add_test_with_runtime test_name target_name)
                 "MKL_NUM_THREADS=1"
                 "OMP_NUM_THREADS=1"
                 "MKL_THREADING_LAYER=SEQUENTIAL"
-                "$<TARGET_FILE:${target_name}>")
+                "$<TARGET_FILE:${target_name}>" ${ARGN})
     else()
-        add_test(NAME ${test_name} COMMAND ${target_name})
+        add_test(NAME ${test_name} COMMAND ${target_name} ${ARGN})
     endif()
 endfunction()
 
@@ -234,10 +234,20 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         )
     endforeach()
 
+    if(RCWA_BUILD_TESTING)
+        rcwa_add_test_with_runtime(rcwaPython Python3::Interpreter -B -m sRCWA --self-test)
+        set_tests_properties(rcwaPython PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120
+            ENVIRONMENT "RCWA_EXTENSION_DIR=$<TARGET_FILE_DIR:rcwa_cpp>;MKL_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_THREADING_LAYER=SEQUENTIAL")
+    endif()
+
     install(TARGETS rcwa_cpp
-        LIBRARY DESTINATION asyrcwa
-        RUNTIME DESTINATION asyrcwa
-        ARCHIVE DESTINATION asyrcwa
+        LIBRARY DESTINATION sRCWA
+        RUNTIME DESTINATION sRCWA
+        ARCHIVE DESTINATION sRCWA
     )
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/materials/"
+        DESTINATION sRCWA/materials
+        FILES_MATCHING PATTERN "*.txt")
 
 endif()

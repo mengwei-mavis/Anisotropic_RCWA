@@ -22,8 +22,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr
+import sRCWA
+from sRCWA import solveFr
 
 
 # ---------------------------------------------------------------------------
@@ -142,65 +142,65 @@ def build_simulation(rcwa: object, state: str, polarization: str) -> object:
 
     gst_phase, vo2_phase = state_materials[state]
     geometry = geometry_by_polarization[polarization]
-    simulation = rcwa.New()
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterialNK(
+    simulation = rcwa.new()
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterialNK(
         "GST",
         gst_amorphous_path if gst_phase == "amorphous" else gst_crystalline_path,
     )
-    simulation.SetMaterial("Ge", ge_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
-    simulation.SetMaterialModel(
+    simulation.setMaterial("Ge", ge_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel(
         "VO2",
         "Drude",
         vo2_parameters_metallic,
     )
     # Keep a second material name so the two VO2 states can be selected
     # without mutating the model dictionary between worker processes.
-    simulation.SetMaterial("VO2_i", insulating_vo2_tensor)
-    simulation.SetMaterialModel("Al", "Drude", al_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setMaterial("VO2_i", insulating_vo2_tensor)
+    simulation.setMaterialModel("Al", "Drude", al_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     # Top part: GST + (InAs/Ge)^N1.
-    simulation.AddLayer("GST", h1_um, "GST")
+    simulation.addLayer("GST", h1_um, "GST")
     for index in range(geometry["N1"]):
-        simulation.AddLayer(f"InAs_top_{index + 1}", h2_um, "InAs")
-        simulation.AddLayer(
+        simulation.addLayer(f"InAs_top_{index + 1}", h2_um, "InAs")
+        simulation.addLayer(
             f"Ge_top_{index + 1}",
             geometry["h3_um"],
             "Ge",
         )
 
     # Middle phase-change spacer: Ge/VO2/Ge.
-    simulation.AddLayer("Ge_middle_top", geometry["h4_um"], "Ge")
-    simulation.AddLayer(
+    simulation.addLayer("Ge_middle_top", geometry["h4_um"], "Ge")
+    simulation.addLayer(
         "VO2_middle",
         h5_um,
         "VO2" if vo2_phase == "metallic" else "VO2_i",
     )
-    simulation.AddLayer("Ge_middle_bottom", h6_um, "Ge")
+    simulation.addLayer("Ge_middle_bottom", h6_um, "Ge")
 
     # Bottom part: (Ge/InAs)^N2 + Al back reflector.
     for index in range(geometry["N2"]):
-        simulation.AddLayer(
+        simulation.addLayer(
             f"Ge_bottom_{index + 1}",
             geometry["h7_um"],
             "Ge",
         )
-        simulation.AddLayer(
+        simulation.addLayer(
             f"InAs_bottom_{index + 1}",
             geometry["h8_um"],
             "InAs",
         )
-    simulation.AddLayer("Al_back_reflector", h_al_um, "Al")
+    simulation.addLayer("Al_back_reflector", h_al_um, "Al")
     return simulation
 
 
 def solve_state(state: str, polarization: str) -> np.ndarray:
     geometry = geometry_by_polarization[polarization]
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=lambda module: build_simulation(
             module,
             state,
@@ -329,7 +329,7 @@ def plot_spectra(spectra: dict[str, dict[str, np.ndarray]]) -> None:
 
 
 def main() -> dict[str, dict[str, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         "Top-to-bottom: GST/[InAs(h2)/Ge(h3)]^N1/"
         "Ge(h4)/VO2(h5)/Ge(h6)/[Ge(h7)/InAs(h8)]^N2/Al"
@@ -340,7 +340,7 @@ def main() -> dict[str, dict[str, np.ndarray]]:
     }
     for state in state_materials:
         for polarization in polarizations:
-            with asyrcwa.timer(f"solve {state}, {polarization}"):
+            with sRCWA.timer(f"solve {state}, {polarization}"):
                 spectra[state][polarization] = solve_state(state, polarization)
     print_summary(spectra)
     export_csv(spectra)

@@ -9,6 +9,23 @@
 
 namespace rcwa {
 
+struct ConvergenceStep {
+    std::vector<Complex> values;
+    Real absoluteChange{}, scaledChange{};
+    bool accepted{};
+};
+struct ConvergenceResult {
+    std::vector<ConvergenceStep> history;
+    bool converged{};
+};
+// Compare every observable against every member of the preceding stable window.
+// Values must describe the same physical samples at all levels. This estimates
+// observed refinement stability, not error against an unknown exact solution.
+[[nodiscard]] ConvergenceResult convergenceScan(
+    const std::function<std::vector<Complex>(std::size_t)>& evaluate, std::size_t levels,
+    Real absoluteTolerance=1e-4, Real relativeTolerance=1e-3,
+    std::size_t stableSteps=2, bool stopOnConvergence=true);
+
 // Batch request item for angle scans where each angle can use a different polarization.
 struct SpectrumAnglePolarization {
     Real thetaDeg{};

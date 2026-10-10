@@ -152,8 +152,11 @@ std::vector<std::vector<Complex>> centeredFourierWeights(int sampleCount,
         static_cast<std::size_t>(coefficientCount),
         std::vector<Complex>(static_cast<std::size_t>(sampleCount)));
     const Real normalization = Real{1} / static_cast<Real>(sampleCount);
-    for (int order = -half; order <= half; ++order) {
+    std::fill(weights[static_cast<std::size_t>(half)].begin(),
+              weights[static_cast<std::size_t>(half)].end(), normalization);
+    for (int order = 1; order <= half; ++order) {
         auto& row = weights[static_cast<std::size_t>(order + half)];
+        auto& negative = weights[static_cast<std::size_t>(half - order)];
         for (int sample = 0; sample < sampleCount; ++sample) {
             const Real coordinate =
                 (static_cast<Real>(sample) + Real{0.5}) /
@@ -162,6 +165,7 @@ std::vector<std::vector<Complex>> centeredFourierWeights(int sampleCount,
             row[static_cast<std::size_t>(sample)] =
                 normalization *
                 std::exp(Complex{0.0, -twoPi * order * coordinate});
+            negative[static_cast<std::size_t>(sample)] = std::conj(row[static_cast<std::size_t>(sample)]);
         }
     }
     return weights;
@@ -211,6 +215,26 @@ std::vector<std::vector<Complex>> piecewiseFourierWeights(
     return weights;
 }
 
+LiTensorBlocks tensorStripBlocks(const std::vector<Tensor3>& cells,
+    const std::vector<std::vector<Complex>>& weights, int retainedCount,
+    std::size_t normal, std::string_view tensorName) {
+    std::vector<Tensor3> transformed;
+    transformed.reserve(cells.size());
+    for (const auto& cell : cells) transformed.push_back(pointwiseLiMinus(cell, normal, tensorName));
+    LiTensorBlocks afterFourier;
+    for (std::size_t r = 0; r < 3; ++r) for (std::size_t c = 0; c < 3; ++c) {
+        std::vector<Complex> coefficients(weights.size());
+        for (std::size_t d = 0; d < weights.size(); ++d) {
+            if (weights[d].size() != cells.size())
+                throw std::invalid_argument("Li strip weights must match the material partition");
+            for (std::size_t cell = 0; cell < cells.size(); ++cell)
+                coefficients[d] += transformed[cell](r,c) * weights[d][cell];
+        }
+        afterFourier[r][c] = toeplitzConvMatrix(coefficients, retainedCount);
+    }
+    return liBlockTransform(afterFourier, normal, true, tensorName);
+}
+
 std::vector<std::size_t> rectangularProjectionIndices(
     int retainedCountX,
     int retainedCountY,
@@ -221,10 +245,6 @@ std::vector<std::size_t> rectangularProjectionIndices(
     std::vector<std::size_t> indices;
     indices.reserve(basis.size());
     for (const HarmonicIndex harmonic : basis.orders) {
-        if (harmonic.m < bounds.minX || harmonic.m > bounds.maxX || harmonic.n < bounds.minY || harmonic.n > bounds.maxY) {
-            throw std::invalid_argument(
-                "requested harmonic lies outside the ordered Li envelope");
-        }
         indices.push_back(
             static_cast<std::size_t>(harmonic.n + orderY) *
                 static_cast<std::size_t>(retainedCountX) +
@@ -512,6 +532,60 @@ LiTensorBlocks makeXOuterBlockToeplitz(
     return transformed;
 }
 
+Matrix diagonalLiBlock(
+    const std::vector<Tensor3>& cells,
+    int cellCountX,
+    int cellCountY,
+    const HarmonicBasis& basis,
+    std::size_t component,
+    LiOrder order,
+    std::string_view tensorName,
+    const std::vector<std::vector<Complex>>& xWeights,
+    const std::vector<std::vector<Complex>>& yWeights) {
+    // V10 ret2li: Auto chooses the normal first, avoiding the outer inverse.
+    // Tangent first instead requires inverses of the local direct blocks and
+    // the assembled matrix. The longitudinal block is direct in either order.
+    const bool innerX = order == LiOrder::XThenY || (order == LiOrder::Auto && component == 0);
+    const bool normalFirst = component < 2 && innerX == (component == 0);
+    const int innerCells = innerX ? cellCountX : cellCountY;
+    const int outerCells = innerX ? cellCountY : cellCountX;
+    const auto& innerWeights = innerX ? xWeights : yWeights;
+    const auto& outerWeights = innerX ? yWeights : xWeights;
+    auto orderedBasis = basis;
+    if (innerX) {
+        std::swap(orderedBasis.orderX, orderedBasis.orderY);
+        for (auto& harmonic : orderedBasis.orders) std::swap(harmonic.m, harmonic.n);
+    }
+    const auto bounds = harmonicRanges(orderedBasis);
+    const int outerCount = bounds.maxX - bounds.minX + 1;
+    const int innerCount = bounds.maxY - bounds.minY + 1;
+    auto coefficients = allocateMatrixCoefficients(
+        static_cast<int>(outerWeights.size()), innerCount);
+    std::vector<Complex> innerCoefficients(innerWeights.size());
+    for (int outer = 0; outer < outerCells; ++outer) {
+        std::fill(innerCoefficients.begin(), innerCoefficients.end(), Complex{});
+        for (int inner = 0; inner < innerCells; ++inner) {
+            const std::size_t index = innerX
+                ? static_cast<std::size_t>(outer) * cellCountX + inner
+                : static_cast<std::size_t>(inner) * cellCountX + outer;
+            Complex value = cells[index](component, component);
+            if (!isFinite(value) || (component < 2 && value == Complex{}))
+                throw std::invalid_argument("Diagonal Li requires finite values and nonzero transverse values");
+            if (normalFirst) value = Complex{1} / value;
+            for (std::size_t k = 0; k < innerWeights.size(); ++k)
+                innerCoefficients[k] += innerWeights[k][static_cast<std::size_t>(inner)] * value;
+        }
+        Matrix local = toeplitzConvMatrix(innerCoefficients, innerCount);
+        if (component < 2) local = inverseBlock(local, tensorName, "diagonal Li inner block");
+        accumulateMatrixTransform(coefficients, local, outerWeights, outer);
+    }
+    Matrix assembled = makeXOuterMatrix(std::move(coefficients), outerCount, innerCount);
+    if (component < 2 && !normalFirst)
+        assembled = inverseBlock(assembled, tensorName, "diagonal Li outer block");
+    return projectRectangularMatrix(assembled,
+        rectangularProjectionIndices(outerCount, innerCount, orderedBasis));
+}
+
 LiFactorization liFactorizeTensor2dReticoloImpl(
     const std::vector<Tensor3>& cells,
     int cellCountX,
@@ -519,7 +593,9 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
     const HarmonicBasis& basis,
     std::string_view tensorName,
     const std::vector<std::vector<Complex>>& xWeights,
-    const std::vector<std::vector<Complex>>& yWeights) {
+    const std::vector<std::vector<Complex>>& yWeights,
+    LiOrder order,
+    const std::optional<LiComponentOrders>& componentOrders) {
     const auto expected = checkedGridSize(
         cellCountX, cellCountY, "RETICOLO Li cell");
     if (cells.size() != expected) {
@@ -528,6 +604,32 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
     }
     if (basis.orders.empty()) {
         throw std::invalid_argument("RETICOLO Li factorization requires a non-empty harmonic basis");
+    }
+    if (order != LiOrder::YThenX && order != LiOrder::XThenY && order != LiOrder::Auto)
+        throw std::invalid_argument("invalid ordered Li transform sequence");
+    if (order == LiOrder::XThenY && !componentOrders) {
+        // Relabel constitutive axes only; this is not an electromagnetic
+        // coordinate transformation. Keep the caller's harmonic array order.
+        constexpr std::array<std::size_t, 3> axes{1, 0, 2};
+        std::vector<Tensor3> transposed(cells.size());
+        for (int y = 0; y < cellCountY; ++y) {
+            for (int x = 0; x < cellCountX; ++x) {
+                const auto& source = cells[static_cast<std::size_t>(y) * cellCountX + x];
+                auto& target = transposed[static_cast<std::size_t>(x) * cellCountY + y];
+                for (std::size_t r = 0; r < 3; ++r)
+                    for (std::size_t c = 0; c < 3; ++c) target(r,c) = source(axes[r],axes[c]);
+            }
+        }
+        auto swapped = basis;
+        std::swap(swapped.orderX, swapped.orderY);
+        for (auto& harmonic : swapped.orders) std::swap(harmonic.m, harmonic.n);
+        auto result = liFactorizeTensor2dReticoloImpl(transposed, cellCountY, cellCountX,
+            swapped, tensorName, yWeights, xWeights, LiOrder::YThenX, std::nullopt);
+        LiTensorBlocks original;
+        for (std::size_t r = 0; r < 3; ++r)
+            for (std::size_t c = 0; c < 3; ++c) original[r][c] = std::move(result.q[axes[r]][axes[c]]);
+        result.q = std::move(original);
+        return result; // z and the zz inverse are unchanged by the relabeling.
     }
 
     const auto bounds=harmonicRanges(basis);
@@ -538,6 +640,29 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
     if (xWeights.size() != static_cast<std::size_t>(coefficientCountX) ||
         yWeights.size() != static_cast<std::size_t>(coefficientCountY)) {
         throw std::invalid_argument("RETICOLO Li Fourier weight envelope is inconsistent");
+    }
+
+    if (order == LiOrder::Auto || componentOrders) {
+        if (componentOrders)
+            for (auto selected : *componentOrders)
+                if (selected != LiOrder::YThenX && selected != LiOrder::XThenY && selected != LiOrder::Auto)
+                    throw std::invalid_argument("invalid component Li transform sequence");
+        for (const auto& tensor : cells) validateLiOrderMaterial(tensor, order, componentOrders.has_value());
+        if (std::all_of(cells.begin(), cells.end(), [&](const Tensor3& tensor) {
+                return tensor.v == cells.front().v;
+            })) return liFactorizeUniform(cells.front(), basis.size(), tensorName);
+        LiFactorization result;
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                result.q[r][c] = r == c
+                    ? diagonalLiBlock(cells, cellCountX, cellCountY, basis, r,
+                        componentOrders ? (*componentOrders)[r] : order,
+                        tensorName, xWeights, yWeights)
+                    : Matrix(basis.size(), basis.size());
+            }
+        }
+        result.zzInverse = inverseBlock(result.q[2][2], tensorName, "zz block");
+        return result;
     }
 
     std::vector<Complex> scalarCells;
@@ -557,51 +682,13 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
     // Ordered full-tensor extension: form/invert the local y Toeplitz
     // operators first, Fourier transform their matrix entries along x, then
     // apply the outer x block transform.
-    const int coefficientHalfY = coefficientCountY / 2;
     FourierBlockCoefficients xCoefficients = allocateBlockCoefficients(
         coefficientCountX, retainedCountY);
-    std::vector<Tensor3> yTransformed(static_cast<std::size_t>(cellCountY));
-
+    std::vector<Tensor3> strip(static_cast<std::size_t>(cellCountY));
     for (int cellX = 0; cellX < cellCountX; ++cellX) {
-        for (int cellY = 0; cellY < cellCountY; ++cellY) {
-            const std::size_t cellIndex =
-                static_cast<std::size_t>(cellY) *
-                    static_cast<std::size_t>(cellCountX) +
-                static_cast<std::size_t>(cellX);
-            yTransformed[static_cast<std::size_t>(cellY)] =
-                pointwiseLiMinus(cells[cellIndex], 1, tensorName);
-        }
-
-        LiTensorBlocks afterYFourier;
-        for (std::size_t row = 0; row < 3; ++row) {
-            for (std::size_t column = 0; column < 3; ++column) {
-                std::vector<Complex> coefficients(
-                    static_cast<std::size_t>(coefficientCountY));
-                for (int order = -coefficientHalfY;
-                     order <= coefficientHalfY;
-                     ++order) {
-                    Complex coefficient{};
-                    const auto& weights = yWeights[
-                        static_cast<std::size_t>(order + coefficientHalfY)];
-                    if (weights.size() != static_cast<std::size_t>(cellCountY)) {
-                        throw std::invalid_argument(
-                            "RETICOLO Li y weights do not match the cell partition");
-                    }
-                    for (int cellY = 0; cellY < cellCountY; ++cellY) {
-                        coefficient +=
-                            yTransformed[static_cast<std::size_t>(cellY)](row, column) *
-                            weights[static_cast<std::size_t>(cellY)];
-                    }
-                    coefficients[static_cast<std::size_t>(order + coefficientHalfY)] =
-                        coefficient;
-                }
-                afterYFourier[row][column] =
-                    toeplitzConvMatrix(coefficients, retainedCountY);
-            }
-        }
-
-        const LiTensorBlocks afterY = liBlockTransform(
-            afterYFourier, 1, true, tensorName);
+        for (int cellY = 0; cellY < cellCountY; ++cellY)
+            strip[static_cast<std::size_t>(cellY)] = cells[static_cast<std::size_t>(cellY)*cellCountX+cellX];
+        const auto afterY = tensorStripBlocks(strip, yWeights, retainedCountY, 1, tensorName);
         const LiTensorBlocks beforeX = liBlockTransform(
             afterY, 0, false, tensorName);
         if (xWeights.front().size() != static_cast<std::size_t>(cellCountX)) {
@@ -632,6 +719,51 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
 }
 
 } // namespace
+
+LiFieldStrip liFieldStrip(const std::vector<Tensor3>& cells, const std::vector<Real>& boundaries,
+    int retainedCount, LiInterfaceAxis outerAxis, bool midpointQuadrature,
+    Real originFraction, std::string_view tensorName) {
+    if (outerAxis != LiInterfaceAxis::X && outerAxis != LiInterfaceAxis::Y)
+        throw std::invalid_argument("Li field strip axis must be x or y");
+    auto weights = piecewiseFourierWeights(boundaries, convolutionCount(retainedCount, "Li field strip"));
+    if (cells.size()+1 != boundaries.size())
+        throw std::invalid_argument("Li field strip materials must match boundaries");
+    requireFinite(originFraction, "Li field strip origin");
+    for (std::size_t d = 0; d < weights.size(); ++d) {
+        const int difference = static_cast<int>(d) - (retainedCount-1);
+        const Complex phase = std::exp(-iu*twoPi*Real(difference)*originFraction);
+        for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+            if (midpointQuadrature)
+                weights[d][cell] = (boundaries[cell+1]-boundaries[cell]) *
+                    std::exp(-iu*pi*Real(difference)*(boundaries[cell]+boundaries[cell+1]));
+            weights[d][cell] *= phase;
+        }
+    }
+    const auto outer = static_cast<std::size_t>(outerAxis), inner = 1-outer;
+    auto blocks = liBlockTransform(tensorStripBlocks(cells, weights, retainedCount, inner, tensorName),
+                                   outer, false, tensorName);
+    LiFieldStrip result{std::move(blocks[outer]), std::move(blocks[inner])};
+    for (std::size_t c = 0; c < 3; ++c)
+        if (c != outer) result.outerField[c] = scale(-1., result.outerField[c]);
+    for (auto* row : {&result.outerField, &result.innerFlux})
+        for (auto& block : *row) if (isZeroMatrix(block)) block = Matrix{};
+    return result;
+}
+
+void validateLiOrderMaterial(const Tensor3& tensor, LiOrder order, bool componentOrdering) {
+    if (order != LiOrder::Auto && !componentOrdering) return;
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 3; ++c)
+            if (r != c && tensor(r,c) != Complex{})
+                throw std::invalid_argument("Auto/component Li orders support only scalar or diagonal epsilon and mu; use a single YThenX or XThenY for coupled tensors");
+}
+
+std::optional<LiComponentOrders> materialLiOrders(
+    const std::optional<LiOperatorOrders>& orders, bool magnetic) {
+    if (!orders) return std::nullopt;
+    return magnetic ? LiComponentOrders{(*orders)[3], (*orders)[2], (*orders)[1]}
+                    : LiComponentOrders{(*orders)[5], (*orders)[4], (*orders)[0]};
+}
 
 LiFactorization liFactorizeUniform(const Tensor3& tensor,
                                    std::size_t harmonicCount,
@@ -729,7 +861,9 @@ LiFactorization liFactorizeTensor2dReticolo(
     int sampleCountX,
     int sampleCountY,
     const HarmonicBasis& basis,
-    std::string_view tensorName) {
+    std::string_view tensorName,
+    LiOrder order,
+    const std::optional<LiComponentOrders>& componentOrders) {
     const auto expected = checkedGridSize(
         sampleCountX, sampleCountY, "RETICOLO Li sample");
     if (samples.size() != expected) {
@@ -750,7 +884,8 @@ LiFactorization liFactorizeTensor2dReticolo(
         basis,
         tensorName,
         xWeights,
-        yWeights);
+        yWeights,
+        order, componentOrders);
 }
 
 LiFactorization liFactorizeTensor2dReticoloCells(
@@ -758,7 +893,9 @@ LiFactorization liFactorizeTensor2dReticoloCells(
     const std::vector<Real>& xBoundaries,
     const std::vector<Real>& yBoundaries,
     const HarmonicBasis& basis,
-    std::string_view tensorName) {
+    std::string_view tensorName,
+    LiOrder order,
+    const std::optional<LiComponentOrders>& componentOrders) {
     if (xBoundaries.size() < 2 || yBoundaries.size() < 2) {
         throw std::invalid_argument(
             "RETICOLO Li cell factorization requires x and y boundaries");
@@ -779,7 +916,8 @@ LiFactorization liFactorizeTensor2dReticoloCells(
         basis,
         tensorName,
         xWeights,
-        yWeights);
+        yWeights,
+        order, componentOrders);
 }
 
 } // namespace rcwa::detail

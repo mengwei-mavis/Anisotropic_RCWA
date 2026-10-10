@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr
+import sRCWA
+from sRCWA import solveFr
 
 
 # Wu et al., Fig. 1, Eqs. (1)-(4), and the optimized dimensions below Fig. 2.
@@ -40,7 +40,7 @@ ag_parameters = {
 # Paper +y node separation gives epsilon_xz=+i*epsilon_a in local coordinates.
 wsm_parameters = {
     "b_m_inv": 2.0e9,
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
     "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -101,36 +101,36 @@ from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 
 
 def build_simulation(rcwa: object) -> object:
-    simulation = rcwa.New()
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterial(
+    simulation = rcwa.new()
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    simulation.setMaterial(
         "Substrate",
         substrate_refractive_index**2 + 0.0j,
     )
-    simulation.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Substrate")
+    simulation.setMaterialModel("WSM", "WSM", wsm_parameters)
+    simulation.setMaterialModel("Ag", "Drude", ag_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Substrate")
 
     for pair_index in range(pair_count):
-        simulation.AddLayer(
+        simulation.addLayer(
             f"WSM_{pair_index + 1}",
             wsm_thickness_um,
             "WSM",
         )
-        simulation.AddLayer(
+        simulation.addLayer(
             f"SiO2_{pair_index + 1}",
             sio2_thickness_um,
             "SiO2",
         )
-    simulation.AddLayer("Ag_reflector", ag_thickness_um, "Ag")
+    simulation.addLayer("Ag_reflector", ag_thickness_um, "Ag")
     return simulation
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -141,13 +141,13 @@ def solve_spectrum() -> np.ndarray:
 
 
 def solve_field_profile(angle_deg: float) -> np.ndarray:
-    simulation = build_simulation(asyrcwa)
-    simulation.SetExcitationPlanewave(
+    simulation = build_simulation(sRCWA)
+    simulation.setExcitationPlanewave(
         (angle_deg, phi_deg),
         sAmplitude=0j,
         pAmplitude=1.0,
     )
-    return simulation.GetFieldPlane(
+    return simulation.getFieldPlane(
         field_wavelength_um,
         "Hy",
         Points=(1, field_z_point_count),
@@ -360,20 +360,20 @@ def plot_combined_figure(
 
 
 def main() -> tuple[np.ndarray, dict[float, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"Air/[WSM({wsm_thickness_um:g} um)/SiO2({sio2_thickness_um:g} um)]^"
         f"{pair_count}/Ag({ag_thickness_um:g} um)/substrate"
     )
-    with asyrcwa.timer("solve Wu et al. Fig. 2(d) spectrum"):
+    with sRCWA.timer("solve Wu et al. Fig. 2(d) spectrum"):
         spectrum = solve_spectrum()
-    with asyrcwa.timer("solve Wu et al. Fig. 3 Hy profiles"):
+    with sRCWA.timer("solve Wu et al. Fig. 3 Hy profiles"):
         field_profiles = {
             angle: solve_field_profile(angle)
             for angle in angles_deg
         }
     print_summary(spectrum, field_profiles)
-    with asyrcwa.timer("plot combined spectrum and Hy figure"):
+    with sRCWA.timer("plot combined spectrum and Hy figure"):
         plot_combined_figure(spectrum, field_profiles)
     return spectrum, field_profiles
 

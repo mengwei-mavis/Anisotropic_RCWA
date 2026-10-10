@@ -19,17 +19,17 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import (
-    plot_fr,
-    solve_fr,
-    summarize_fr,
+import sRCWA
+from sRCWA import (
+    plotFr,
+    solveFr,
+    summarizeFr,
 )
 
 
 # Paper geometry: Fig. 1. The structure is periodic along paper x, invariant
 # along paper z, and stacked along paper y. Solver x is periodic, solver y is
-# invariant, and solver +z follows AddLayer order from Air toward the substrate.
+# invariant, and solver +z follows addLayer order from Air toward the substrate.
 period_um = 7.24
 strip_width_um = 2.00
 grating_width_um = 3.20
@@ -113,48 +113,48 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    simulation = rcwa.New(
+    simulation = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
-    simulation.SetMaterialModel("Al", "Drude", al_drude_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("SiO2")
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("Al", "Drude", al_drude_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("SiO2")
 
-    simulation.AddLayer("InAs_strip_exposed", strip_exposed_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("InAs_strip_exposed", strip_exposed_height_um, "Air")
+    simulation.setRegionRectangle(
         "InAs_strip_exposed",
         "InAs",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * strip_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("InAs_strip_embedded", strip_embedding_depth_um, "SiO2")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("InAs_strip_embedded", strip_embedding_depth_um, "SiO2")
+    simulation.setRegionRectangle(
         "InAs_strip_embedded",
         "InAs",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * strip_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer(
+    simulation.addLayer(
         "SiO2_buffer",
         buffer_separation_height_um,
         "SiO2",
     )
-    simulation.AddLayer("InAs_grating", grating_ridge_height_um, "SiO2")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("InAs_grating", grating_ridge_height_um, "SiO2")
+    simulation.setRegionRectangle(
         "InAs_grating",
         "InAs",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * grating_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("InAs_base", inas_base_height_um, "InAs")
-    simulation.AddLayer("Al_reflector", al_reflector_height_um, "Al")
+    simulation.addLayer("InAs_base", inas_base_height_um, "InAs")
+    simulation.addLayer("Al_reflector", al_reflector_height_um, "Al")
     return simulation
 
 
@@ -219,7 +219,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         constrained_layout=True,
     )
     axes = np.asarray([axis])
-    plot_fr(
+    plotFr(
         axes,
         spectrum,
         polarizations,
@@ -236,15 +236,15 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"Orders={orders}, workers={workers}, "
         f"theta=+/-{theta_deg:g} deg, B_solver="
-        f"{inas_parameters['b']:g} T."
+        f"{inas_parameters['B_T']:g} T."
     )
-    with asyrcwa.timer("solve forward/reverse spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    with sRCWA.timer("solve forward/reverse spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -252,9 +252,9 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

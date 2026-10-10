@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Fang et al., Fig. 1, Eqs. (1)-(8), and Section 3.
@@ -88,7 +88,7 @@ plot_path = (
 )
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -99,28 +99,28 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < hole_diameter_um < period_um:
         raise ValueError("hole_diameter_um must lie between zero and period_um")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
-    sim.SetMaterialModel("Al", "Drude", al_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Si")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("Al", "Drude", al_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Si")
 
     # RETICOLO's nested rectangles feed both direct and ordered-Li blocks;
     # the two operators do not mix different circle geometries.
-    sim.AddLayer("Si_circular_nanopores", si_nanopore_height_um, "Si")
-    sim.SetRegionCircle(
+    sim.addLayer("Si_circular_nanopores", si_nanopore_height_um, "Si")
+    sim.setRegionCircle(
         "Si_circular_nanopores",
         "Air",
         Center=(0.0, 0.0),
         Radius=0.5 * hole_diameter_um,
     )
-    sim.AddLayer("InAs", inas_height_um, "InAs")
-    sim.AddLayer("Al", al_height_um, "Al")
+    sim.addLayer("InAs", inas_height_um, "InAs")
+    sim.addLayer("Al", al_height_um, "Al")
     return sim
 
 
@@ -199,12 +199,12 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
+    plotFr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
         "Si circular-nanopore array / InAs / Al / Si, "
-        f"B={inas_parameters['b']:g} T, "
+        f"B={inas_parameters['B_T']:g} T, "
         f"theta=+/-{theta_deg:g} deg, orders={orders}"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -214,14 +214,14 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"period={period_um:g} um, hole diameter={hole_diameter_um:g} um "
         f"(w/d={hole_diameter_ratio:g}), n(Si)={silicon_refractive_index:g}"
     )
-    with asyrcwa.timer("solve Fang et al. Fig. 2(a,b) spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    with sRCWA.timer("solve Fang et al. Fig. 2(a,b) spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -229,9 +229,9 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

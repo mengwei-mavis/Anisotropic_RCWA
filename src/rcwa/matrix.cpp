@@ -3,6 +3,7 @@
 #include "rcwa/matrix.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -88,13 +89,15 @@ const char* matrixMultiplyBackendDetail() {
 }
 
 Matrix::Matrix(std::size_t rows, std::size_t cols)
-    : mRows(rows), mCols(cols), mData(checkedProduct(rows, cols, "matrix"), Complex{}) {}
+    : mRows(rows), mCols(cols), mAllocation(checkedProduct(rows, cols, "matrix")),
+      mData(checkedProduct(rows, cols, "matrix"), Complex{}) {}
 
 Matrix::Matrix(std::size_t rows, std::size_t cols, Complex fill)
-    : mRows(rows), mCols(cols), mData(checkedProduct(rows, cols, "matrix"), fill) {}
+    : mRows(rows), mCols(cols), mAllocation(checkedProduct(rows, cols, "matrix")),
+      mData(checkedProduct(rows, cols, "matrix"), fill) {}
 
 Matrix::Matrix(std::size_t rows, std::size_t cols, std::vector<Complex> data)
-    : mRows(rows), mCols(cols), mData(std::move(data)) {
+    : mRows(rows), mCols(cols), mAllocation(data.capacity()), mData(std::move(data)) {
     const std::size_t expected = checkedProduct(rows, cols, "matrix");
     if (mData.size() != expected) {
         std::ostringstream message;
@@ -103,6 +106,51 @@ Matrix::Matrix(std::size_t rows, std::size_t cols, std::vector<Complex> data)
                 << rows << "x" << cols;
         throw std::invalid_argument(message.str());
     }
+}
+
+void MatrixMemoryAccount::acquire(std::size_t bytes) {
+    auto value = live.load(std::memory_order_relaxed);
+    for (;;) {
+        const auto budget = limit.load(std::memory_order_relaxed);
+        if (bytes > std::numeric_limits<std::size_t>::max()-value ||
+            (budget && (value > budget || bytes > budget-value))) {
+            ++rejected;
+            throw std::runtime_error("RCWA shared Matrix memory budget exceeded");
+        }
+        if (live.compare_exchange_weak(value, value+bytes, std::memory_order_relaxed)) break;
+    }
+    value += bytes;
+    auto high = peak.load(std::memory_order_relaxed);
+    while (high < value && !peak.compare_exchange_weak(high, value, std::memory_order_relaxed)) {}
+}
+
+MatrixAllocation::MatrixAllocation(std::size_t elements)
+    : mAccount(currentMatrixMemoryAccount()),
+      mBytes(checkedProduct(elements, sizeof(Complex), "matrix bytes")) {
+    if (mAccount) mAccount->acquire(mBytes);
+}
+MatrixAllocation::MatrixAllocation(const MatrixAllocation& other)
+    : mAccount(currentMatrixMemoryAccount()), mBytes(other.mBytes) {
+    if (!mAccount) mAccount = other.mAccount;
+    if (mAccount) mAccount->acquire(mBytes);
+}
+MatrixAllocation::MatrixAllocation(MatrixAllocation&& other) noexcept
+    : mAccount(std::move(other.mAccount)), mBytes(std::exchange(other.mBytes, 0)) {}
+MatrixAllocation& MatrixAllocation::operator=(MatrixAllocation other) noexcept {
+    mAccount.swap(other.mAccount);
+    std::swap(mBytes, other.mBytes);
+    return *this;
+}
+MatrixAllocation::~MatrixAllocation() {
+    if (mAccount) mAccount->live.fetch_sub(mBytes, std::memory_order_relaxed);
+}
+
+Matrix& Matrix::operator=(Matrix other) noexcept {
+    std::swap(mRows, other.mRows);
+    std::swap(mCols, other.mCols);
+    std::swap(mAllocation, other.mAllocation);
+    mData.swap(other.mData);
+    return *this;
 }
 
 Matrix Matrix::zeros(std::size_t rows, std::size_t cols) {
@@ -185,14 +233,21 @@ void Matrix::setBlock(std::size_t r, std::size_t c, const Matrix& src) {
 
 void Matrix::reset(std::size_t rows, std::size_t cols, Complex fill) {
     const std::size_t count = checkedProduct(rows, cols, "matrix workspace");
+    if (count > mData.capacity()) {
+        *this = Matrix(rows, cols, fill);
+        return;
+    }
     mRows = rows;
     mCols = cols;
-    mData.resize(count);
-    std::fill(mData.begin(), mData.end(), fill);
+    mData.assign(count, fill);
 }
 
 void Matrix::resizeForOverwrite(std::size_t rows, std::size_t cols) {
     const std::size_t count = checkedProduct(rows, cols, "matrix workspace");
+    if (count > mData.capacity()) {
+        *this = Matrix(rows, cols);
+        return;
+    }
     mRows = rows;
     mCols = cols;
     mData.resize(count);
@@ -1328,6 +1383,93 @@ Matrix solveTriangular(const Matrix &a, const Matrix &rhs, bool lower, bool unit
         throw std::runtime_error("triangular solve failed or is singular");
     return fromColMajorLapack(bb, a.rows(), rhs.cols());
 }
+SingularSystem singularSystem(const Matrix& a) {
+    if (a.empty() || !allFinite(a) ||
+        std::max(a.rows(),a.cols())>static_cast<std::size_t>(std::numeric_limits<lapack_int>::max()))
+        throw std::invalid_argument("SVD requires a finite nonempty matrix within LAPACK dimensions");
+    Matrix input=a;
+    const auto m=static_cast<lapack_int>(a.rows()),n=static_cast<lapack_int>(a.cols());
+    SingularSystem result{Matrix(a.rows(),a.rows()),Matrix(a.cols(),a.cols()),
+        std::vector<Real>(std::min(m,n))};
+    std::vector<Real> superb(std::max(1,std::min(m,n)-1));
+#ifdef RCWA_SINGLE_PRECISION
+    const auto info=LAPACKE_cgesvd(LAPACK_ROW_MAJOR,'A','A',m,n,input.data().data(),n,
+        result.values.data(),result.left.data().data(),m,result.rightAdjoint.data().data(),n,superb.data());
+#else
+    const auto info=LAPACKE_zgesvd(LAPACK_ROW_MAJOR,'A','A',m,n,input.data().data(),n,
+        result.values.data(),result.left.data().data(),m,result.rightAdjoint.data().data(),n,superb.data());
+#endif
+    if (info!=0) throw std::runtime_error("singular vector decomposition failed");
+    return result;
+}
+
+Matrix leftNullspace(const Matrix& a, Real rcond) {
+    if (!allFinite(a) || !std::isfinite(rcond) || rcond < -1 || rcond > 1 ||
+        std::max(a.rows(), a.cols()) > static_cast<std::size_t>(std::numeric_limits<lapack_int>::max())) {
+        throw std::invalid_argument("invalid left nullspace input");
+    }
+    if (a.empty()) return Matrix::identity(a.rows());
+    const auto m = static_cast<lapack_int>(a.rows()), n = static_cast<lapack_int>(a.cols());
+    std::vector<LapackComplex> values, u(checkedProduct(a.rows(), a.rows(), "left nullspace")), unused(1);
+    copyToColMajorLapack(a, values);
+    std::vector<Real> singular(std::min(m, n)), superb(std::max(1, std::min(m, n)-1));
+#ifdef RCWA_SINGLE_PRECISION
+    const auto info = LAPACKE_cgesvd(LAPACK_COL_MAJOR, 'A', 'N', m, n, values.data(), m,
+        singular.data(), u.data(), m, unused.data(), 1, superb.data());
+#else
+    const auto info = LAPACKE_zgesvd(LAPACK_COL_MAJOR, 'A', 'N', m, n, values.data(), m,
+        singular.data(), u.data(), m, unused.data(), 1, superb.data());
+#endif
+    if (info != 0) throw std::runtime_error("left nullspace SVD failed");
+    if (rcond < 0) rcond = std::numeric_limits<Real>::epsilon() * std::max(m, n);
+    const auto rank = static_cast<std::size_t>(std::count_if(singular.begin(), singular.end(),
+        [&](Real value) { return value > rcond * singular.front(); }));
+    Matrix result(a.rows()-rank, a.rows());
+    for (std::size_t r=rank; r<a.rows(); ++r) {
+        for (std::size_t c=0; c<a.rows(); ++c) {
+            const auto value=u[c+r*a.rows()];
+            result(r-rank,c)={lapackReal(value),-lapackImag(value)};
+        }
+    }
+    return result;
+}
+
+Matrix matrixExponential(const Matrix& input) {
+    if (input.rows()!=input.cols())
+        throw std::invalid_argument("matrix exponential requires a square matrix");
+    if (input.empty()) return input;
+    Real norm{};
+    for (std::size_t c=0;c<input.cols();++c) {
+        Real column{};
+        for (std::size_t r=0;r<input.rows();++r) {
+            const Complex value=input(r,c);
+            requireFinite(value,"matrix exponential input");
+            column+=std::abs(value);
+        }
+        norm=std::max(norm,column);
+    }
+    if (!std::isfinite(norm)) throw std::overflow_error("matrix exponential norm overflow");
+    constexpr Real theta=Real{5.371920351148152};
+    const int squares=norm>theta ? std::max(0,static_cast<int>(std::ceil(std::log2(norm/theta)))) : 0;
+    if (squares>1023) throw std::overflow_error("matrix exponential scaling overflow");
+    const Matrix a=scale(std::ldexp(Real{1},-squares),input);
+    const Matrix a2=a*a, a4=a2*a2, a6=a4*a2;
+    const Matrix identity=Matrix::identity(a.rows());
+    constexpr std::array<Real,14> b{
+        Real{64764752532480000.},Real{32382376266240000.},Real{7771770303897600.},
+        Real{1187353796428800.},Real{129060195264000.},Real{10559470521600.},
+        Real{670442572800.},Real{33522128640.},Real{1323241920.},
+        Real{40840800.},Real{960960.},Real{16380.},Real{182.},Real{1.}};
+    const Matrix u=a*(a6*(b[13]*a6+b[11]*a4+b[9]*a2)+
+                      b[7]*a6+b[5]*a4+b[3]*a2+b[1]*identity);
+    const Matrix v=a6*(b[12]*a6+b[10]*a4+b[8]*a2)+
+                   b[6]*a6+b[4]*a4+b[2]*a2+b[0]*identity;
+    Matrix result=solveLinear(v-u,v+u);
+    for (int i=0;i<squares;++i) result=result*result;
+    for (Complex value:result.data()) requireFinite(value,"matrix exponential result");
+    return result;
+}
+
 LeastSquaresResult leastSquares(const Matrix &a, const Matrix &b, Real rcond) {
     if (!a.rows() || !a.cols() || b.rows() != a.rows() || !b.cols() || !allFinite(a) || !allFinite(b) ||
         !std::isfinite(rcond) || rcond > 1 || rcond < -1)

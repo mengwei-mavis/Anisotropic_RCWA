@@ -36,6 +36,7 @@ PreparedStack StackEngine::prepare(Real wavelengthUm,
 std::vector<DiffractionResult> StackEngine::efficiencies(
     const PreparedStack& stack,
     const std::vector<Polarization>& polarizations) const {
+    const ComputationScope scope(mState.computation);
     return computeStackEfficienciesForPolarizations(
         stack.media,
         stack.totalHarmonics,
@@ -45,6 +46,7 @@ std::vector<DiffractionResult> StackEngine::efficiencies(
 
 std::optional<std::vector<DiffractionResult>> StackEngine::uniformScalarSpectra(
     const std::vector<Polarization>& polarizations) const {
+    const ComputationScope scope(mState.computation);
     return solveUniformScalarSpectra(
         mState,
         mBuilder.geometry(),
@@ -55,6 +57,7 @@ std::optional<std::vector<DiffractionResult>> StackEngine::uniformScalarSpectra(
 }
 
 SMatrix StackEngine::scattering(const PreparedStack& stack) const {
+    const ComputationScope scope(mState.computation);
     return computeStackSmatrix(stack.media);
 }
 

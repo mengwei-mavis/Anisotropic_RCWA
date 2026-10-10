@@ -20,7 +20,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Zou et al., Fig. 1 and Section 2.
@@ -66,32 +66,32 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(with_mos2: bool) -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=period_um,
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("SF11", sf11_refractive_index**2 + 0.0j)
-    simulation.SetMaterial("Si3N4", si3n4_refractive_index**2 + 0.0j)
-    simulation.SetMaterial("Si", si_spacer_refractive_index**2 + 0.0j)
-    simulation.SetMaterial("SiO2", sio2_substrate_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("MoS2", "MoS2")
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("SiO2")
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("SF11", sf11_refractive_index**2 + 0.0j)
+    simulation.setMaterial("Si3N4", si3n4_refractive_index**2 + 0.0j)
+    simulation.setMaterial("Si", si_spacer_refractive_index**2 + 0.0j)
+    simulation.setMaterial("SiO2", sio2_substrate_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("MoS2", "MoS2")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("SiO2")
 
     if with_mos2:
-        simulation.AddLayer("MoS2_monolayer", mos2_height_um, "MoS2")
+        simulation.addLayer("MoS2_monolayer", mos2_height_um, "MoS2")
 
-    simulation.AddLayer("low_index_contrast_grating", grating_height_um, "SF11")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("low_index_contrast_grating", grating_height_um, "SF11")
+    simulation.setRegionRectangle(
         "low_index_contrast_grating",
         "Si3N4",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("Si_spacer", si_spacer_height_um, "Si")
-    simulation.SetExcitationPlanewave((theta_deg, phi_deg))
+    simulation.addLayer("Si_spacer", si_spacer_height_um, "Si")
+    simulation.setExcitationPlanewave((theta_deg, phi_deg))
     return simulation
 
 
@@ -108,7 +108,7 @@ def solve_spectra() -> dict[str, dict[bool, np.ndarray]]:
         polarization: {} for polarization in polarizations
     }
     for with_mos2 in (True, False):
-        rows = build_simulation(with_mos2).GetSpectrum(
+        rows = build_simulation(with_mos2).getSpectrum(
             wavelengths_um,
             polarizations,
             Workers=workers,
@@ -250,12 +250,12 @@ def plot_spectra(spectra: dict[str, dict[bool, np.ndarray]]) -> None:
 
 
 def main() -> dict[str, dict[bool, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve Zou et al. Fig. 3 spectra"):
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve Zou et al. Fig. 3 spectra"):
         spectra = solve_spectra()
         print_summary(spectra)
     export_csv(spectra)
-    with asyrcwa.timer("plot Fig. 3"):
+    with sRCWA.timer("plot Fig. 3"):
         plot_spectra(spectra)
     return spectra
 

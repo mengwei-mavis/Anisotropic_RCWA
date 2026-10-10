@@ -9,8 +9,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Shi and Wang, Fig. 1 and Table 1.
@@ -49,7 +49,7 @@ angles_deg = (+theta_deg, -theta_deg)
 # increasing the order to (10,10) produces almost no further change.  The
 # paper's pair denotes the retained x/y order limits, so use the full
 # parallelogramic (2*8+1)^2 basis rather than circular truncation.
-orders = (6, 6)
+orders = (5, 5)
 workers = 20
 # Fourier convergence controls. "Default" preserves the original example result.
 workers_per_angle = max(1, workers // len(angles_deg))
@@ -93,40 +93,40 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Ge", "Ge")
-    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("SiO2")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Ge", "Ge")
+    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("SiO2")
 
-    # Every layer starts with AddLayer. SetRegion... makes this layer patterned;
+    # Every layer starts with addLayer. setRegion... makes this layer patterned;
     # its RETICOLO rectangles then use exact rectangular Fourier integrals.
-    sim.AddLayer(
+    sim.addLayer(
         "Ge_square_with_circular_hole",
         ge_hollow_array_height_um,
         "Air",
     )
-    sim.SetRegionRectangle(
+    sim.setRegionRectangle(
         "Ge_square_with_circular_hole",
         "Ge",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * outer_square_width_um, 0.5 * outer_square_width_um),
     )
-    sim.SetRegionCircle(
+    sim.setRegionCircle(
         "Ge_square_with_circular_hole",
         "Air",
         Center=(0.0, 0.0),
         Radius=0.5 * circular_hole_diameter_um,
     )
-    sim.AddLayer("InAs", inas_height_um, "InAs")
-    sim.AddLayer("Ag", ag_height_um, "Ag")
+    sim.addLayer("InAs", inas_height_um, "InAs")
+    sim.addLayer("Ag", ag_height_um, "Ag")
     return sim
 
 
@@ -155,7 +155,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
+    plotFr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
@@ -169,10 +169,10 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve Shi and Wang Fig. 2 spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve Shi and Wang Fig. 2 spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -180,9 +180,9 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

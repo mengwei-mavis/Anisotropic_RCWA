@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Shi et al., Table 1 and Fig. 1.
@@ -109,24 +109,24 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < cross_arm_width_um <= cross_arm_length_um <= period_um:
         raise ValueError("cross dimensions must fit within one period")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    sim.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
-    sim.SetMaterialModel("Al", "Drude", al_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("SiO2")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    sim.setMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
+    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("Al", "Drude", al_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("SiO2")
 
     # Fig. 1(d) depicts graphene as a continuous 0.34-nm coating. The Si
     # cross itself is an analytic 12-vertex polygon inside the unit cell.
-    sim.AddLayer("Graphene_coating", graphene_height_um, "Graphene")
-    sim.AddLayer("Si_cross", si_cross_height_um, "Air")
-    sim.SetRegionCross(
+    sim.addLayer("Graphene_coating", graphene_height_um, "Graphene")
+    sim.addLayer("Si_cross", si_cross_height_um, "Air")
+    sim.setRegionCross(
         "Si_cross",
         "Si",
         Center=(0.0, 0.0),
@@ -134,8 +134,8 @@ def build_simulation(rcwa: object) -> object:
         ArmLength=cross_arm_length_um,
         ArmWidth=cross_arm_width_um,
     )
-    sim.AddLayer("InAs", inas_height_um, "InAs")
-    sim.AddLayer("Al_reflector", al_height_um, "Al")
+    sim.addLayer("InAs", inas_height_um, "InAs")
+    sim.addLayer("Al_reflector", al_height_um, "Al")
     return sim
 
 
@@ -185,12 +185,12 @@ def print_paper_comparison(spectrum: np.ndarray) -> None:
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plotFr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     ax.set_ylabel("Intensity")
     ax.set_title(
         "Shi et al. (2025): graphene / Si cross / InAs / Al, "
-        f"TE, theta=+/-{theta_deg:g} deg, B={inas_parameters['b']:g} T"
+        f"TE, theta=+/-{theta_deg:g} deg, B={inas_parameters['B_T']:g} T"
     )
     plot_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(plot_path, dpi=figure_dpi)
@@ -199,14 +199,14 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"period={period_um:g} um, cross width={cross_arm_width_um:g} um, "
         f"h1/h2/h3={si_cross_height_um:g}/{inas_height_um:g}/{al_height_um:g} um"
     )
-    with asyrcwa.timer("solve Shi et al. Fig. 2 TE spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    with sRCWA.timer("solve Shi et al. Fig. 2 TE spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -214,9 +214,9 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

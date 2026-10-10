@@ -68,7 +68,6 @@ SpectrumResult makeSpectrumResultImpl(int centerIdx,
     SpectrumResult result;
     result.rOrders = std::move(d.R);
     result.tOrders = std::move(d.T);
-    result.centerIdx = centerIdx;
     result.R0 = d.R0;
     result.T0 = d.T0;
     result.rTotal = d.rTotal;
@@ -118,16 +117,12 @@ SpectrumTotalsResult makeSpectrumTotalsResultImpl(int centerIdx,
                                                   Real thetaDeg,
                                                   Real phiDeg) {
     SpectrumTotalsResult result;
-    result.centerIdx = centerIdx;
     result.R0 = d.R0;
     result.T0 = d.T0;
     result.rTotal = d.rTotal;
     result.tTotal = d.tTotal;
     result.conservation = d.conservation;
-    result.wavelengthUm = wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = totalHarmonics;
+    setResultMetadata(result, centerIdx, totalHarmonics, wavelengthUm, thetaDeg, phiDeg);
     return result;
 }
 

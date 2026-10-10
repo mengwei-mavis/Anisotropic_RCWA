@@ -20,7 +20,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Zhu and Wang, Table 1 and Figs. 1 and 3.
@@ -50,7 +50,7 @@ insb_parameters_b3 = {
     "wt_rad_s": 3.376e13,
     "gamma_rad_s": 2.017e12,
 }
-insb_parameters_b0 = dict(insb_parameters_b3, b=0.0)
+insb_parameters_b0 = dict(insb_parameters_b3, B_T=0.0)
 
 theta_deg = 18.0
 phi_deg = 0.0
@@ -79,7 +79,7 @@ paper_peak1_absorptivity = 0.954
 plot_path = project_root / "images" / "zhu_2026_insb_square_hole_cylinders_fig3.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
-show_plot = False
+show_plot = True
 
 if not show_plot:
     matplotlib.use("Agg")
@@ -87,25 +87,25 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(insb_parameters: dict[str, float]) -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterialModel("InSb", "LorentzDrude", insb_parameters)
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterialModel("InSb", "LorentzDrude", insb_parameters)
 
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     # This genuinely two-dimensional patterned layer uses ordered Li blocks.
-    simulation.AddLayer("square_hole_cylinders", cylinder_height_um, "Air")
-    simulation.SetRegionCircle(
+    simulation.addLayer("square_hole_cylinders", cylinder_height_um, "Air")
+    simulation.setRegionCircle(
         "square_hole_cylinders",
         "InSb",
         Center=(0.0, 0.0),
         Radius=cylinder_radius_um,
     )
-    simulation.SetRegionRectangle(
+    simulation.setRegionRectangle(
         "square_hole_cylinders",
         "Air",
         Center=(0.0, 0.0),
@@ -115,7 +115,7 @@ def build_simulation(insb_parameters: dict[str, float]) -> object:
 
     # The uniform InSb substrate remains on the compact analytic multilayer
     # path.
-    simulation.AddLayer("InSb_substrate", substrate_height_um, "InSb")
+    simulation.addLayer("InSb_substrate", substrate_height_um, "InSb")
     return simulation
 
 
@@ -128,14 +128,14 @@ def rows_for_angle(rows: np.ndarray, theta: float) -> np.ndarray:
 
 
 def solve_fig3_spectra() -> dict[str, np.ndarray]:
-    b3_rows = build_simulation(insb_parameters_b3).GetSpectrumForAngles(
+    b3_rows = build_simulation(insb_parameters_b3).getSpectrumForAngles(
         wavelengths_um,
         (+theta_deg, -theta_deg),
         (polarization,),
         Phi=phi_deg,
         Workers=workers,
     )
-    b0_rows = build_simulation(insb_parameters_b0).GetSpectrumForAngles(
+    b0_rows = build_simulation(insb_parameters_b0).getSpectrumForAngles(
         wavelengths_um,
         (+theta_deg,),
         (polarization,),
@@ -190,7 +190,7 @@ def print_summary(spectrum: dict[str, np.ndarray]) -> None:
     nonreciprocity = spectrum["nonreciprocity"]
     peak_windows_um = ((5.10, 5.22), (5.32, 5.48))
 
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"orders={orders}, retained harmonics=81, points={len(wavelength)}, "
         f"TM theta=+/-{theta_deg:g} deg, B_solver=+3 T"

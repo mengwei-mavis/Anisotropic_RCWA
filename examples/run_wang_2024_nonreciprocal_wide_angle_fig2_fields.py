@@ -19,7 +19,7 @@ import matplotlib
 import matplotlib.patches as patches
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Wang et al., Fig. 1 and Secs. 2-3.
@@ -90,34 +90,34 @@ if not show_plot:
 import matplotlib.pyplot as plt
 
 
-def build_simulation(rcwa: object = asyrcwa) -> object:
+def build_simulation(rcwa: object = sRCWA) -> object:
     """Build the Ag-slot / embedded-InAs / Ag-reflector unit cell."""
-    simulation = rcwa.New(Lattice=period_um, Orders=orders)
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
-    simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation = rcwa.new(Lattice=period_um, Orders=orders)
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("Ag", "Drude", ag_drude_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     # Layers are added from the incident air side toward the substrate.
-    simulation.AddLayer("Ag_with_SiO2_slot", sio2_slot_height_um, "Ag")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("Ag_with_SiO2_slot", sio2_slot_height_um, "Ag")
+    simulation.setRegionRectangle(
         "Ag_with_SiO2_slot",
         "SiO2",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * sio2_slot_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("Ag_cavity_with_InAs", inas_height_um, "Ag")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("Ag_cavity_with_InAs", inas_height_um, "Ag")
+    simulation.setRegionRectangle(
         "Ag_cavity_with_InAs",
         "InAs",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * inas_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("Ag_reflector", ag_reflector_height_um, "Ag")
+    simulation.addLayer("Ag_reflector", ag_reflector_height_um, "Ag")
     return simulation
 
 
@@ -127,12 +127,12 @@ def solve_fields(simulation: object) -> tuple[np.ndarray, np.ndarray, np.ndarray
     x_um = np.empty(0)
     paper_y_um = np.empty(0)
     for theta_deg in angles_deg:
-        simulation.SetExcitationPlanewave(
+        simulation.setExcitationPlanewave(
             (theta_deg, phi_deg),
             sAmplitude=0j,
             pAmplitude=1.0,
         )
-        grid = simulation.GetFieldGrid(
+        grid = simulation.getFieldGrid(
             wavelength_um,
             "Hy",
             Points=(x_points, y_points),
@@ -264,16 +264,16 @@ def plot_fields(x_um: np.ndarray, y_um: np.ndarray, fields: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"P={period_um:g} um, a1={inas_width_um:g} um, "
         f"h1={inas_height_um:g} um, a2={sio2_slot_width_um:g} um, "
         f"h2={sio2_slot_height_um:g} um, orders={orders}"
     )
     simulation = build_simulation()
-    with asyrcwa.timer("solve Fig. 2(e-l) field maps"):
+    with sRCWA.timer("solve Fig. 2(e-l) field maps"):
         x_um, y_um, fields = solve_fields(simulation)
-    with asyrcwa.timer("plot field maps"):
+    with sRCWA.timer("plot field maps"):
         plot_fields(x_um, y_um, fields)
     return fields
 

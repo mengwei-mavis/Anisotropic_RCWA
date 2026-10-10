@@ -23,6 +23,11 @@ void RcwaSolver::setHarmonicRanges(HarmonicRanges ranges) {
 void RcwaSolver::setComputationOptions(ComputationOptions options) {
     if(options.symmetry.xUm) requireFinite(*options.symmetry.xUm,"x mirror");
     if(options.symmetry.yUm) requireFinite(*options.symmetry.yUm,"y mirror");
+    if ((options.scatteringMemory.budgetBytes && options.scatteringMemory.budgetBytes<4096) ||
+        !options.scatteringMemory.blockSize)
+        throw std::invalid_argument("scattering workspace budget must be zero or >=4096; block size must be positive");
+    if ((options.fieldMemory.budgetBytes && options.fieldMemory.budgetBytes<4096) || !options.fieldMemory.blockSize)
+        throw std::invalid_argument("field workspace budget must be zero or >=4096; block size must be positive");
     mState.computation=std::move(options);
 }
 
@@ -47,12 +52,12 @@ void appendLayer(SolverState& state, LayerSpec layer) {
 SMatrix makePerfectBoundarySmatrix(const PreparedStack& stack,
                                     PerfectBoundary boundary) {
     const SMatrix complete = computeStackSmatrix(stack.media);
-    const Matrix reflection = terminateSMatrixAtBottom(
+    Matrix reflection = terminateSMatrixAtBottom(
         complete,
         computePerfectBoundaryReflection(stack.media.back(), boundary));
     const std::size_t block = reflection.rows();
     return {
-        reflection,
+        std::move(reflection),
         Matrix::zeros(block, block),
         Matrix::zeros(block, block),
         Matrix::zeros(block, block),
@@ -123,7 +128,7 @@ void RcwaSolver::addLayer(LayerSpec layer) {
 }
 
 void RcwaSolver::addUniformLayer(Material mat, Real thicknessUm) {
-    mState.layers.push_back(UniformLayer{std::move(mat), thicknessUm});
+    appendLayer(mState, UniformLayer{std::move(mat), thicknessUm});
 }
 
 void RcwaSolver::addGratingLayer(GratingLayer g) {
@@ -152,17 +157,17 @@ void RcwaSolver::addPatternedLayer2d(PatternedLayer2D layer) {
 
 void RcwaSolver::addConductorLayer(ConductorLayer layer) {
     validateConductorLayer(layer);
-    mState.layers.push_back(std::move(layer));
+    appendLayer(mState, std::move(layer));
 }
 
 void RcwaSolver::addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2D layer) {
     PrecomputedPeriodicLayer2DPtr immutableLayer =
         std::make_shared<const PrecomputedPeriodicLayer2D>(std::move(layer));
-    mState.layers.emplace_back(std::move(immutableLayer));
+    appendLayer(mState, std::move(immutableLayer));
 }
 
 void RcwaSolver::addPrecomputedPeriodicLayer2d(PrecomputedPeriodicLayer2DPtr layer) {
-    mState.layers.emplace_back(std::move(layer));
+    appendLayer(mState, std::move(layer));
 }
 
 void RcwaSolver::clearLayers() {
@@ -171,6 +176,7 @@ void RcwaSolver::clearLayers() {
 
 SpectrumResult RcwaSolver::solveSpectrumWithPerfectBoundary(
     PerfectBoundary boundary) const {
+    const ComputationScope scope(mState.computation);
     const SolverState& s = mState;
     const StackEngine engine(s);
     PreparedStack stack = engine.prepare();
@@ -181,9 +187,6 @@ SpectrumResult RcwaSolver::solveSpectrumWithPerfectBoundary(
         stack.centerIdx,
         std::vector<Polarization>{s.pol},
         terminated);
-    if (diffraction.empty()) {
-        throw std::runtime_error("perfect-boundary spectrum solve produced no result");
-    }
     return makeSpectrumResult(
         stack,
         std::move(diffraction.front()),
@@ -220,6 +223,7 @@ SParameterResult RcwaSolver::solveRepeatedSParameters(std::uint64_t repetitions)
 
 SParameterResult RcwaSolver::solveSParametersWithPerfectBoundary(
     PerfectBoundary boundary) const {
+    const ComputationScope scope(mState.computation);
     const SolverState& s = mState;
     const StackEngine engine(s);
     PreparedStack stack = engine.prepare();
@@ -237,9 +241,9 @@ SParameterResult RcwaSolver::solveSParametersAnalyticContinuation(
     Complex blochKxReduced,
     Complex blochKyReduced,
     std::optional<Vec2> periodUm) const {
+    const ComputationScope scope(mState.computation);
     const SolverState& s = mState;
-    const StackBuilder builder(s.harmonicCount, s.orderX, s.orderY, s.harmonicCountMode,
-                               s.truncation, s.layers, periodUm ? periodUm : s.periodUm, s.computation, s.harmonicRanges);
+    const StackBuilder builder = makeStackBuilder(s, periodUm);
     const PreparedStack stack = prepareStackFromState(
         s, builder, s.wavelengthUm, Real{0}, Real{0}, nullptr, true,
         blochKxReduced, blochKyReduced);

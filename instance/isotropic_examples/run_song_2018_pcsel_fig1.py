@@ -15,7 +15,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Song et al., paragraph preceding Fig. 1. The lattice constant a is the unit
@@ -112,24 +112,24 @@ def build_simulation(
     orders: tuple[int, int],
     frequency_scale: complex = 1.0 + 0.0j,
 ) -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(lattice_constant_um, lattice_constant_um),
         Orders=orders,
     )
-    simulation.SetMaterial(
+    simulation.setMaterial(
         "Air",
         air_epsilon * frequency_scale,
         Mu=frequency_scale,
     )
-    simulation.SetMaterial(
+    simulation.setMaterial(
         "Slab",
         slab_epsilon * frequency_scale,
         Mu=frequency_scale,
     )
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
-    simulation.AddLayer("photonic_crystal_slab", slab_thickness_um, "Slab")
-    simulation.SetRegionCircle(
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
+    simulation.addLayer("photonic_crystal_slab", slab_thickness_um, "Slab")
+    simulation.setRegionCircle(
         "photonic_crystal_slab",
         "Air",
         Center=(0.0, 0.0),
@@ -139,7 +139,7 @@ def build_simulation(
 
 
 def solve_reflection_map() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    rows = build_simulation(reflection_orders).GetSpectrumForAngles(
+    rows = build_simulation(reflection_orders).getSpectrumForAngles(
         lattice_constant_um / map_frequencies,
         map_angles_deg,
         (polarization,),
@@ -156,7 +156,7 @@ def solve_reflection_map() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def solve_normal_reflection() -> tuple[np.ndarray, np.ndarray]:
-    rows = build_simulation(reflection_orders).GetSpectrumForAngles(
+    rows = build_simulation(reflection_orders).getSpectrumForAngles(
         lattice_constant_um / normal_frequencies,
         (0.0,),
         (polarization,),
@@ -227,7 +227,7 @@ def solve_pole_map() -> tuple[np.ndarray, np.ndarray]:
             rows = build_simulation(
                 pole_orders,
                 solver_frequency,
-            ).GetSParametersAnalyticContinuationAtGamma(
+            ).getSParametersAnalyticContinuationAtGamma(
                 pole_reference_wavelength_um
             )
             _, log_abs_determinant[imag_index, real_index] = np.linalg.slogdet(
@@ -387,17 +387,17 @@ def plot_figure(
 
 
 def main() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"square lattice: eps={slab_epsilon:g}, d/a={slab_thickness_um / lattice_constant_um:g}, "
         f"r/a={hole_radius_um / lattice_constant_um:g}, reflection orders={reflection_orders}, "
         f"pole orders={pole_orders}"
     )
-    with asyrcwa.timer("solve Fig. 1(a) Gamma-X reflection map"):
+    with sRCWA.timer("solve Fig. 1(a) Gamma-X reflection map"):
         map_kx, map_frequency, map_reflection = solve_reflection_map()
-    with asyrcwa.timer("solve Fig. 1(c) normal-incidence reflection"):
+    with sRCWA.timer("solve Fig. 1(c) normal-incidence reflection"):
         normal_frequency, normal_reflection = solve_normal_reflection()
-    with asyrcwa.timer("solve Fig. 1(b) complex-frequency S determinant"):
+    with sRCWA.timer("solve Fig. 1(b) complex-frequency S determinant"):
         _, pole_contrast = solve_pole_map()
     print_summary(normal_frequency, normal_reflection, pole_contrast)
     plot_figure(

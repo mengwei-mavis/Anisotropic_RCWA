@@ -92,7 +92,8 @@ struct TransverseSymmetryTransform {
     Real thicknessUm,
     Real wavelengthUm);
 // Update only propagation, leaving the thickness-independent eigenbasis intact.
-// For ordinary modal layers; conductor scattering requires its aperture solve.
+// Conductors reuse transverse couplings and resolve their aperture faces;
+// reconnect touching runs after updating all layers in a stack.
 void updateLayerPropagation(LayerModes& modes, Real thicknessUm, Real wavelengthUm);
 [[nodiscard]] Real stateFluxZ(const Matrix& state, std::size_t column);
 [[nodiscard]] Real propagatingFluxWeight(const LayerModes& modes, std::size_t column);

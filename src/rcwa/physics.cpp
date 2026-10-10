@@ -17,19 +17,13 @@ Complex modalContinuationSqrt(Complex squaredWaveNumber) {
 
 namespace {
 
-void requireFiniteComplex(Complex value, const char* name) {
-    if (!isFinite(value)) {
-        throw std::invalid_argument(std::string(name) + " must be finite");
-    }
-}
-
 Complex checkedRatio(Complex numerator, Complex denominator, const char* name) {
     const Real scale = std::max({Real{1}, std::abs(numerator), std::abs(denominator)});
     if (std::abs(denominator) <= std::numeric_limits<Real>::epsilon() * scale) {
         throw std::domain_error(std::string(name) + " is singular at a grazing mode");
     }
     const Complex result = numerator / denominator;
-    requireFiniteComplex(result, name);
+    requireFinite(result, name);
     return result;
 }
 
@@ -85,10 +79,10 @@ Complex isotropicLongitudinalWaveNumber(Complex epsilon,
                                         Complex mu,
                                         Complex kxNormalized,
                                         Complex kyNormalized) {
-    requireFiniteComplex(epsilon, "epsilon");
-    requireFiniteComplex(mu, "mu");
-    requireFiniteComplex(kxNormalized, "normalized kx");
-    requireFiniteComplex(kyNormalized, "normalized ky");
+    requireFinite(epsilon, "epsilon");
+    requireFinite(mu, "mu");
+    requireFinite(kxNormalized, "normalized kx");
+    requireFinite(kyNormalized, "normalized ky");
     return outgoingSqrt(epsilon * mu -
                         kxNormalized * kxNormalized -
                         kyNormalized * kyNormalized);

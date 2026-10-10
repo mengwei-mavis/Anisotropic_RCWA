@@ -1,0 +1,519 @@
+# sRCWA 仿真与建模 API
+
+仿真构造、层与图案建模、Fourier 收敛配置，以及 Python 方法签名索引。
+
+[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
+
+除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。片段中的 `sim` 为已配置的 `Simulation`，`np` 为 NumPy；省略建模的片段需接在相应示例之后。
+
+## 目录
+
+- [Python 导入约定](#python-导入约定)
+- [Python Stack Setup](#python-stack-setup)
+- [Python Materials](#python-materials)
+- [Python PML materials](#python-pml-materials)
+- [Python Geometry Regions](#python-geometry-regions)
+- [完整 Python 签名索引](#完整-python-签名索引)
+- [顶层构造与函数](#顶层构造与函数)
+- [状态、材料与激励](#状态材料与激励)
+- [统一层与图案结构](#统一层与图案结构)
+- [二维区域](#二维区域)
+- [Fourier 收敛](#fourier-收敛)
+- [诊断、Fourier 块与缓存](#诊断fourier-块与缓存)
+- [求解方法完整清单](#求解方法完整清单)
+- [统一错误约定](#统一错误约定)
+
+## Python 导入约定
+
+公开函数和对象方法统一使用小驼峰命名，类名使用大驼峰。支持顶层导入和按职责导入，
+两者指向同一个函数对象：
+
+```python
+from sRCWA import new, wavelengthGrid, solveFr, plotFr, root, bigEps
+from sRCWA.analysis import projField, projModes, srcResponse, feedback
+from sRCWA.modes import conv1D, invOp, invS, mapK, mapModes
+```
+
+| 分类 | 公开函数 |
+| --- | --- |
+| 创建与波长 | `new`、`wavelengthGrid` |
+| 光谱后处理 | `solveFr`、`combineFr`、`summarizeFr`、`plotFr`、`peak` |
+| 材料 | `tensors`、`tensorsBatch`、`epsRatio`、`bigEps` |
+| 场与源 | `projModes`、`projField`、`overlap`、`srcResponse`、`feedback` |
+| 共振 | `root`、`zerosPoles`、`winding`、`qFactor`、`qThickness` |
+| 模态 | `conv1D`、`invOp`、`invS`、`cascade`、`mapK`、`maxwell`、`mapModes` |
+| 存储与插值 | `fileHash`、`fingerprint`、`interpS` |
+| 运行环境 | `setupEnv`、`buildDir`、`extDir`、`loadBackend`、`timer` |
+
+`fr` 表示 forward/reverse，`proj` 表示 projection，`src` 表示 source，
+`inv` 表示 invariant，`map` 表示 coordinate mapping，`eps` 表示 epsilon。
+类型保留完整名称，例如 `Simulation`、`CoordinateMap`、`DiskWorkspace`。
+`Simulation` 方法按本文签名索引调用。
+
+本文列出的名称是当前公开接口，旧名称不作为兼容入口。`__all__` 明确限定每个模块的公开导出。
+原生计算函数直接绑定到 C++，没有为改名新增 Python 转发层；其 `help()` 可能显示底层
+绑定名称，参数大小写和关键字约束仍按下文签名执行。`loadBackend()` 返回底层扩展模块，
+用于诊断或直接访问原生绑定。
+
+Import the pybind module:
+
+```python
+import numpy as np
+import sRCWA
+```
+
+Use the single top-level interface for uniform multilayers, gratings, and
+metasurfaces:
+
+```python
+sim = sRCWA.new(
+    Lattice=(8.3, 8.3),
+    Orders=(6, 6),
+)
+```
+
+Every finite layer is created by `addLayer(Name, Thickness, Material)`. A layer
+with no regions is uniform and is sent to the TMM/Berreman backend. Calling one
+or more `setRegion...` methods on that same layer makes it patterned and sends
+it to RCWA. There are no separate Multilayer, Grating, or Metasurface front-end
+classes, factories, or construction gates.
+
+`new()` without arguments creates a zeroth-order setup suitable for a uniform
+multilayer. Periodic structures pass `Lattice` and explicit `Orders` to the
+same factory.
+
+`Lattice` may be a positive scalar period or a two-value `(period_x_um, period_y_um)`
+sequence. `Orders=(Nx, Ny)` selects the symmetric rectangular range. Use
+`setHarmonicRanges` for [asymmetric ranges](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes).
+
+Configuration methods and defaults are listed in the [Python signature index](#完整-python-签名索引).
+
+The Python frontend defaults to RETICOLO rectangular `li=1` ordered
+factorization with no Lanczos smoothing and the stable scattering-matrix stack
+recurrence. `setFourierConvergenceOptions` exposes the optional S4-style
+convergence controls; geometry-cell resolution remains automatic unless an
+explicit `Resolution` is supplied.
+
+## Python Stack Setup
+
+The construction rule is identical for every structure. A uniform multilayer
+uses `new()` and `addLayer` only:
+
+```python
+sim = sRCWA.new()
+sim.setMaterial("Air", 1.0 + 0.0j)
+sim.setMaterial("Film", 2.25 + 0.01j)
+sim.setSuperstrate("Air")
+sim.setSubstrate("Air")
+sim.addLayer("film", 0.5, "Film")
+rows = sim.getSpectrumForAngles(
+    np.linspace(0.8, 1.2, 101),
+    Angles=(30.0, -30.0),
+    Polarizations=("TE", "TM"),
+    Workers=4,
+)
+```
+
+For a 2D patterned layer, pass the lattice and orders to the same `new()`
+factory. Add its background with `addLayer`, then add regions:
+
+```python
+sim = sRCWA.new(Lattice=(8.3, 8.3), Orders=(6, 6))
+sim.setMaterial("Air", 1.0 + 0.0j)
+sim.setMaterial("Si", 3.48**2 + 0.0j)
+
+sim.setSuperstrate("Air")
+sim.setSubstrate("Air")
+sim.addLayer("Si_nanopore", 2.3, "Si")
+sim.setRegionRectangle(
+    "Si_nanopore",
+    "Air",
+    Center=(0.0, 0.0),
+    Angle=0.0,
+    Halfwidths=(1.2, 1.2),
+)
+sim.setExcitationPlanewave((5.0, 0.0))
+```
+
+For circular incidence, pass equal-magnitude s/p amplitudes with a `+90` or
+`-90` degree relative phase. The Python bridge maps these to the native
+`LCP`/`RCP` coherent paths:
+
+```python
+sim.setExcitationPlanewave(
+    (5.0, 0.0),
+    sAmplitude=1 / np.sqrt(2),
+    pAmplitude=1j / np.sqrt(2),   # LCP
+)
+```
+
+A 1D binary lamellar grating uses exactly the same construction. Add the groove
+material as the layer background and describe the ridge with an axis-aligned
+rectangle spanning the y period:
+
+```python
+sim = sRCWA.new(
+    Lattice=5.5,
+    Orders=(20, 0),
+    )
+sim.setMaterial("Air", 1.0 + 0.0j)
+sim.setMaterial("Si", 3.48**2 + 0.0j)
+sim.addLayer("Si_grating", 0.65, "Air")
+sim.setRegionRectangle(
+    "Si_grating",
+    "Si",
+    Center=(0.0, 0.0),
+    Angle=0.0,
+    Halfwidths=(0.5 * 3.355, 0.5 * 5.5),
+)
+```
+
+The rectangle center is the former ridge offset. Tapered or profiled structures
+are expressed explicitly as multiple `addLayer` slices, each followed by its
+own `setRegionRectangle` or `setRegionCircle`. This keeps one visible stack
+construction model instead of hidden structure-specific builders.
+
+## Python Materials
+
+`setMaterial`、`setMaterialNK`、`setMaterialModel` 的输入格式、模型参数、单位与用例见[材料 API](materials_api.md#python-材料注册)。
+
+## Python PML materials
+
+坐标拉伸材料的变换、参数及用例见[材料 API：PML 材料](materials_api.md#pml-材料)。
+
+## Python Geometry Regions
+
+The region methods and built-in pattern structures are documented in this
+section. Runnable patterned-layer constructions are available in the repository's
+`../examples/` directory.
+
+Regions are added to an existing layer and replace the layer background inside
+the region. Later regions override earlier regions where they overlap.
+
+Full signatures and geometry constraints are listed once in [region methods](#二维区域).
+
+Angles are in degrees. Polygon vertices are local coordinates before rotation
+and translation by `Center`.
+
+`setRegionCircle(..., Rectangles=N)` follows the RETICOLO V9 `res0` default:
+`N >= 2` equal-angle nested rectangles approximate the circle and are
+normalized so their union has exactly the circle area. Increasing `N` is the
+circle-geometry convergence control and does not change the retained basis.
+
+Tapered and profiled structures are built explicitly as ordinary layers. For
+each z slice call `addLayer`, then attach its rectangle, circle, or polygon with
+the corresponding `setRegion...` method.
+
+### 函数边界图案
+
+建模流程保持 **先 `addLayer`，再 `setRegion...`**。新增图案也附着在已有层上；
+不会自动增加、替换或重命名层，Prepared 厚度向量仍按用户添加的有限层排列。
+
+`setRegionFunction(Layer, Material, X, Lower, Upper, *, Samples=129,
+Center=(0,0), Angle=0)` 添加上下函数边界之间的区域：
+
+```python
+sim.addLayer('wave', .25, 'air')
+geometry = sim.setRegionFunction(
+    'wave', 'fill', X=(-.3, .3), Lower=-.12,
+    Upper=lambda x: .12 + .04*np.cos(2*np.pi*x/.6),
+    Samples=65, Center=(.02, 0), Angle=0)
+# 原有图案可继续叠加，后添加的材料覆盖前面的图案。
+sim.setRegionRectangle('wave', 'air', Center=(0,0), Angle=0, Halfwidths=(.03,.03))
+```
+
+`X=(xmin,xmax)` 为局部 x 坐标范围（μm），必须严格递增且有限。
+`Lower/Upper` 可为实数常量、长度为 Samples 的一维实数组，或接受一维 NumPy x 数组的函数；
+函数返回实标量或同长度实数组。Samples 为 2～2048，包含范围两端。
+各函数在建模时仅调用一次；坐标数组只读。其输出立即复制为原生几何，后续求解、
+并发扫描和 Prepared 不再调用 Python 函数。更改闭包变量不会改变已经添加的图案。
+已有 `setMaterial` 仍按名称更新材料，并正常使相关缓存失效；准备对象保持原快照。
+
+各采样点须满足 Lower ≤ Upper；内部采样点必须严格小于，避免自接触多边形。
+边界允许在两端合拢，形成尖端。相邻采样点线性连接，端部直线闭合，之后按 Angle
+旋转并平移至 Center。几何是单个周期性多边形区域，遵守原有后添加覆盖规则；
+空面积、非有限值、复数或形状错误会报错，函数失败不会追加半成品图案。
+函数自身若修改仿真，那些用户回调副作用不属于自动回滚范围。
+
+返回字典中的 `x_um/lower_um/upper_um` 是局部采样副本，另含
+`center_um/angle_deg/vertices/representation`。
+`vertices` 为移除重复端点和严格共线点后的顶点数。上下边界均为常数时直接复用
+原生 Rectangle（4 个角点），保留现有精确矩形 Li 路径；其余为 Polygon。
+这提供的是沿层厚度拉伸的函数横截面，**不是 z=h(x,y) 高度曲面**。
+增加 Samples 检查几何收敛，同时增加谐波阶数及 Fourier 采样分辨率检查电磁结果；
+不能因提供了连续函数就认为离散几何和场已经收敛。
+理想导体层继续使用 `addConductorAperture` 的既有孔型范围。
+
+C++ 对应 `PatternRegion::functionBand(material, center, angleDeg, x, lower, upper)`，
+接受采样向量并返回已校验的 Rectangle 或 Polygon，可追加到 `PatternedLayer2D::regions`。
+
+Full-height or full-width scalar lamellar rectangles use analytic 1D Li
+factorization. A single full-height or full-width tensor rectangle also
+delegates to the corresponding x-normal or y-normal analytic tensor lamellar
+Li route. Genuinely 2D axis-aligned rectangle and cross tensors use exact cell Fourier
+integrals and ordered Li factorization (default RETICOLO `li=1`, y then x;
+`LiOrder="XThenY"` selects the reverse sequence, and `"Auto"` selects V10
+`li=0` continuity ordering for scalar/diagonal materials). Circles use the same path
+after RETICOLO's area-normalized nested-rectangle construction. Rotated
+rectangles and oblique polygons prefer exact direct Fourier integration when
+contained and disjoint; their ordered Li blocks still use a uniform cell grid.
+For these arbitrary shapes, increase the layer cell grid and
+harmonic orders together and verify convergence of R/T/A and requested fields.
+
+## 完整 Python 签名索引
+
+本节逐项列出 `sRCWA` 当前导出的应用接口。签名来自实际编译后的 pybind11
+模块；大写参数名与绑定保持一致。`Simulation` 没有公开构造器，必须通过下列工厂
+函数创建。修改材料、几何或谐波阶数会使相关层缓存失效；RETICOLO Fourier
+策略由后端固定，不作为 Python 输入参数。
+
+## 顶层构造与函数
+
+| 签名 | 返回值与用途 |
+| --- | --- |
+| `new(Lattice=1.0, Orders=None)` | 唯一仿真工厂；均匀多层、光栅和二维超表面均返回同一个 `Simulation`。`Orders` 使用 RETICOLO 矩形阶数范围。 |
+| `tensors(Model, Wavelength_um, Parameters=None)` | 计算内置色散模型，返回 `{"epsilon": complex[3,3], "mu": complex[3,3]}`。 |
+| `tensorsBatch(Model, Wavelengths_um, Parameters=None)` | 一次构造模型并批量求张量，返回 `epsilon/mu` 两个 `complex128[L,3,3]` 数组。 |
+| `wavelengthGrid(start_um, stop_um, points)` | 返回等间距 `float64` 一维数组；`points>=1`，等于 1 时仅含 start，否则含两端点。允许递减范围；求解器另行要求正波长。 |
+
+`Orders` 传入时应写成 `(OrderX, OrderY)`；后端固定使用 RETICOLO 的矩形索引范围。
+
+## 状态、材料与激励
+
+| `Simulation` 方法 | 说明 |
+| --- | --- |
+| `setMaterial(Name, Epsilon, Mu=None)` | 注册或替换材料。标量为各向同性值；NumPy `3x3` 复数组为张量；`Mu` 缺省时使用材料对象中的值或单位磁导率。 |
+| `setMaterialNK(Name, Path, WavelengthUnit="um", Extrapolation="error")` | 直接注册三列 `wavelength n k` 文本文件；支持 `um`、`nm`、`m`，空行/注释行和逗号分隔；读取、校验、插值和介电常数转换均由 C++ 后端完成。 |
+| `setMaterialModel(Name, Model, Parameters=None)` | 以可选参数字典注册内置色散材料。未知模型、未知参数键和缺失必填物理参数会抛出 `ValueError`。 |
+| `setSuperstrate(Material)` | 设置入射半空间；材料必须已注册。远场功率接口要求其各向同性、无损且折射率实部为正。 |
+| `setSubstrate(Material)` | 设置透射半空间；材料必须已注册，可为有损或各向异性材料。 |
+| `setWavelength(Wavelength)` | 设置单状态接口使用的正波长，单位 um。 |
+| `setFrequency(Frequency)` | 设置归一化频率并令 `wavelength_um = 1 / Frequency`；不是 Hz 接口。 |
+| `setExcitationPlanewave(Angles, sAmplitude=1+0j, pAmplitude=0j, Order=0, *, FromBottom=False)` | 设置 `(theta_deg, phi_deg)`、物理 s/p 复电场振幅、入射级次与端口；`Order=m` 等价于 `(m,0)`，也接受 `(m,n)`。场、功率、吸收和 `getIncidentSpectrum` 共用完整配置。 |
+| `setHarmonicOrders(OrderX, OrderY, *, Truncation="Parallelogramic")` | 显式非负阶数；可选 `Circular`，默认矩形。清空非对称范围与图案层缓存，所有求解/场/模式入口使用同一保留基组。 |
+| `setHarmonicRanges(X, Y=(0,0))` | 含端点的非对称整数范围，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
+| `setPMLMaterial(Name, BaseMaterial, StretchX=1+0j, StretchY=1+0j, StretchZ=1+0j)` | 注册坐标拉伸材料，见 [PML materials](#python-pml-materials)。 |
+| `setFieldReconstruction(Method)` | `Fourier`（默认）或 `Continuous`，见 [Continuous interface fields](field_api.md#continuous-interface-fields)。 |
+| `setSymmetry(X=None, Y=None, Polarization=None, Automatic=True)` | 镜像策略，见 [Computation policies](workflow_api.md#computation-policies-mirrors-disk-cache-and-sparse-matrices)。 |
+| `setCache(Directory="", ReadOnly=False)` | 设置磁盘模态缓存；空目录字符串关闭持久缓存。 |
+| `setScatteringMemory(BudgetBytes=0, Directory="", BlockSize=128)` | 自动磁盘级联的每工作线程临时区预算；0 关闭，不是进程总内存上限。 |
+| `setSparseProducts(Enabled=True)` | 启用符合稀疏条件的矩阵乘法；默认策略为关闭。 |
+
+入射约定：z 向下，时间因子为 `exp(-iωt)`；s 沿 `(-ky,kx,0)`，
+法向入射时 s 沿 +y，p 为 `s × k/n`。顶部入射在 z=0 定义振幅，底部入射
+在有限堆栈总厚度处定义振幅。`Angles` 始终定义上包层零级波的 Bloch 横向动量；
+选择 `(m,n)` 后增加 `(m*lambda/period_x,n*lambda/period_y)`。
+`FromBottom=True` 保持该横向动量，改变传播方向，因此不同包层折射率下的实际入射角不同。
+所选级次必须保留在 Fourier 基中且可传播，入射包层必须各向同性、正值、无损；
+精确外部 Rayleigh 截止仍明确报错。旧命名偏振扫描仍使用上入射零级语义。
+C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收重载；
+均匀结构需要通过 `setPeriod({px,py})` 设置非零级次所用的周期。
+
+材料名是结构中的引用键。重新注册同名材料后，依赖它的预计算图案层会按色散性和
+依赖关系失效；已经添加的层不需要重新添加。
+
+## 统一层与图案结构
+
+| `Simulation` 方法 | 说明 |
+| --- | --- |
+| `addLayer(Name, Thickness, Material)` | 追加有限层并指定背景材料；没有区域时自动走均匀层 TMM。 |
+
+普通材料层的构造见 [Python Stack Setup](#python-stack-setup)；理想导体层使用 `addConductorLayer`。
+
+## 二维区域
+
+后添加的区域覆盖先添加区域。`Center=(x_um, y_um)`；`Angle` 为绕局部原点的逆时针
+角度；多边形 `Vertices` 是应用旋转和平移前的局部坐标。
+
+| `Simulation` 方法 | 说明 |
+| --- | --- |
+| `setRegionCircle(Layer, Material, Center, Radius, Rectangles=10)` | 添加圆，`Radius > 0`；`Rectangles` 为 RETICOLO V9 默认等角嵌套矩形数，范围 `[2,4096]`。 |
+| `setRegionRectangle(Layer, Material, Center, Angle, Halfwidths)` | 添加旋转矩形，`Halfwidths=(hx, hy)`。 |
+| `setRegionPolygon(Layer, Material, Center, Angle, Vertices)` | 添加简单多边形；顶点至少 3 个，不应自相交。 |
+| `setRegionFunction(Layer, Material, X, Lower, Upper, *, Samples=129, Center=(0,0), Angle=0)` | 在已有层上添加采样函数边界图案；返回几何采样及表示方式，详见[函数边界图案](#函数边界图案)。 |
+| `setRegionEllipse(Layer, Material, Center, Angle, Radii, Vertices=96)` | 原生椭圆，`Radii=(rx, ry)`，优先解析直接卷积；Vertices 仅控制边界辅助近似。 |
+| `setRegionRegularPolygon(Layer, Material, Center, Angle, Sides, Radius)` | 添加正多边形，`Sides >= 3`。 |
+| `setRegionTriangle(Layer, Material, Center, Angle, Radius)` | 正三角形便捷接口。 |
+| `setRegionCross(Layer, Material, Center, Angle, ArmLength, ArmWidth)` | 原生十字区域；轴对齐时直接卷积和 Li 分解使用精确分区，旋转后优先解析直接卷积。 |
+| `setRegionRing(Layer, Material, HoleMaterial, Center, OuterRadius, InnerRadius)` | 原生圆环及孔材料内圆，优先解析直接卷积；要求 `0 <= InnerRadius < OuterRadius`。 |
+| `setRegionRoundedRectangle(Layer, Material, Center, Angle, Halfwidths, CornerRadius, VerticesPerCorner=16)` | 原生圆角矩形，优先解析直线与圆弧级数积分；Li 分解仍需采样收敛。 |
+| `setRegionCapsule(Layer, Material, Center, Angle, Length, Radius, VerticesPerCap=32)` | 原生胶囊形，Length 为以 Center 为中心的总长；优先解析直接卷积，Li 分解仍需采样收敛。 |
+| `addConductorLayer(Name, Thickness, Boundary="PEC")` | 添加内部理想导体层；支持 PEC/PMC，未添加孔时为实心板。 |
+| `addConductorAperture(Layer, Material, Center, Widths, ModeOrders=(0,0))` | 添加互不重叠的轴对齐矩形孔；Widths 为全尺寸，大于周期（含正无穷）表示该方向无限长。孔内使用均匀、无源、各向同性材料。 |
+| `setRegionTrapezoid(Layer, Material, Center, Angle, BottomWidth, TopWidth, Height)` | 等腰梯形，宽高为全尺寸；优先解析边界积分。 |
+| `setRegionStripe(Layer, Material, Center, Angle, Width)` | 添加跨越周期单胞的条带。 |
+
+## Fourier 收敛
+
+`setFourierConvergenceOptions(PolarizationDecomposition=False, PolarizationBasis="VectorField", SubpixelSmoothing=False, LanczosSmoothing=False, LanczosPower=1, LanczosWidth=1.0, Resolution=8, AnalyticCircularGeometry=False, LiOrder="YThenX", LiOrders=None)`
+设置收敛选项。
+
+Python 前端默认使用 RETICOLO `li=1` ordered-Li。调用
+`setFourierConvergenceOptions(...)` 可显式启用偏振分解、Lanczos 平滑和解析圆盘
+Fourier 变换。`AnalyticCircularGeometry=True` 保留原有圆形层的闭式圆盘选项。
+原生椭圆、圆环、圆角矩形、胶囊形和多边形默认优先解析直接卷积，重叠或跨单胞边界时保守回退。
+解析直接卷积不代表 Li 分解脱离采样；可检查 `analytic_direct_convolution` 和
+`factorization_uses_sampled_geometry`。`PolarizationBasis`
+可取 `VectorField`/`VL`、`Normal`/`NV` 或 `Jones`。
+
+`LiOrder` 指定 ε、μ 的分解顺序：
+
+| 值 | 内层 → 外层 Fourier/Li 变换 | V10 对应 |
+| --- | --- | --- |
+| `YThenX`（默认） | 先 y，后 x | `res1.li=1` |
+| `XThenY` | 先 x，后 y | `res1.li=-1` |
+| `Auto` | x 法向分量先 x 后 y，y 法向分量先 y 后 x | `res1.li=0` |
+
+固定顺序在有限阶下通常不同，并无普遍更优的一种。
+`Auto` 仅支持本地坐标中的标量及对角 ε、μ：沿法向对倒数材料的条带
+Toeplitz 矩阵求逆，再沿切向 Fourier 组装；`Qzz` 使用直接卷积。非对角材料（包括
+均匀及层状材料）选择 `Auto` 会明确报错，须使用 `YThenX` 或 `XThenY` 的完整张量扩展。
+`XThenY` 和 `Auto` 仅支持默认、无平滑的 formulation；与 `PolarizationDecomposition`、
+`SubpixelSmoothing`、`LanczosSmoothing` 或 `AnalyticCircularGeometry` 同时启用会报错，
+避免顺序设置被另一分解算法覆盖。原生形状的默认解析直接卷积仍可使用。
+
+```python
+sim.setFourierConvergenceOptions(LiOrder="Auto")
+blocks = sim.getLayerFourierMatrices("grating", Wavelength=.83)
+assert blocks["metadata"]["li_order"] == "Auto"
+```
+
+`LiOrders` 接受恰好 12 个整数，按 V10 `retcouche` 的位置排列；`1/-1/0`
+分别表示 `YThenX/XThenY/Auto`。提供时完整覆盖 `LiOrder`，仅支持标量和对角材料。
+默认 `None` 使用整体设置；再次调用 setter 时省略 `LiOrders` 会清除先前的逐算子设置。
+
+| 位置（从 1 开始） | V10 算子 | 本地用途 |
+| --- | --- | --- |
+| 1、2 | `eepz`、`mmuz` | 模态纵向 ε、μ 消元 |
+| 3、4 | `muy`、`mux` | `Qμ_yy`、`Qμ_xx` |
+| 5、6 | `epy`、`epx` | `Qε_yy`、`Qε_xx` |
+| 7、8 | `eepz`、`mmuz` | 场恢复纵向 ε、μ 消元 |
+| 9、10、11、12 | `fex`、`fhx`、`fey`、`fhy` | 局部场恢复条带 |
+
+对上述材料，纵向算子始终为直接卷积的逆；局部场条带仅沿一个坐标变化，三种选序
+都化为同一个倒数材料 Toeplitz 矩阵的逆。因此 1、2、7–12 项在数学上与顺序无关，
+保留其设置与 V10 对应，不重复执行等价分解。横向 3–6 项独立改变有限阶 Li 块。
+非对角材料不允许此设置；`LiOrders` 也不能与偏振分解、子像素平滑、Lanczos 或旧解析圆盘选项组合。
+
+```python
+orders = [1, -1, 1, -1, -1, 1, -1, 0, 1, -1, 0, 1]
+sim.setFourierConvergenceOptions(LiOrders=orders)
+assert sim.getLayerFourierMatrices("grating", Wavelength=.83)["metadata"]["li_orders"] == orders
+```
+
+精确材料分区和采样网格共用顺序控制；普通卷积块、谐波数组顺序、晶格和物理坐标不变。
+圆形截断仍先在完整矩形包络上分解，再投影；`Auto` 和逐算子设置的一维光栅入口也遵循此规则。
+纵向消元使用投影后的 `Qzz` 的逆。
+`Auto` 在零阶谐波下仍应用各条带的法向逆规则；它不会因为某轴只保留一个谐波而跳过
+该轴的材料变化。均匀材料使用快路径；固定整体顺序的一维快路径保持原有行为。
+`Continuous` 场恢复使用同一顺序求得的模式与纵向算子；真正二维非对角张量按对应顺序反演，
+支持 `YThenX/XThenY`。圆形截断的模式仍使用原保留级次；场恢复在完整矩形包络内完成，
+不丢弃中间生成的 D/B 分量。Python 默认矩形，也可显式选择圆形截断。
+
+C++ 使用 `FourierConvergenceOptions::liOrder = LiOrder::Auto`，随后调用
+`solver.setFourierConvergenceOptions(options)`；`tensorFourierMatricesFromSamples2d`
+的两个重载也接受末尾可选的 `LiOrder` 和 `std::optional<LiOperatorOrders>` 参数。
+C++ 逐算子设置为 `FourierConvergenceOptions::liOperatorOrders`，数组元素使用 `LiOrder` 枚举。
+Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完整逐算子设置。
+已有 prepared 和 C++ 预计算 Fourier 块是冻结结果，切换顺序后须重新准备。
+
+曲线及斜边界的 Li 块仍需联合检查几何分辨率和 `Orders` 收敛。
+
+## 诊断、Fourier 块与缓存
+
+| `Simulation` 方法 | 返回值 |
+| --- | --- |
+| `getHarmonicBasis()` | 结构化数组，字段为 `order_index, m, n`。 |
+| `getWavevectorMatrices(Wavelength=None, Theta=None, Phi=None)` | 返回求解状态、`orders`、复数 `Kx/Ky` 对角矩阵及 `kx_diag/ky_diag`。 |
+| `getLayerFourierMatrices(Layer, Wavelength=None)` | 返回普通材料卷积块、Li Q 块、zz 逆块及因子分解元数据。 |
+| `getLayerModes(Layer, Wavelength=None, Theta=None, Phi=None)` | 返回层模态矩阵 `W`、传播常数 `gamma`、传播相位 `phase` 与模态路径标志。 |
+| `precomputeLayerCache(Layer=None, Wavelength=None)` | 预热一个或全部图案层缓存，并返回与 `getLayerCacheInfo` 相同的列表。 |
+| `getLayerCacheInfo(Layer=None)` | 返回一个或全部图案层的缓存状态列表；均匀层不在列表中。 |
+| `getComputationInfo()` | 当前执行选项和累积缓存/对称/稀疏计数，见 [Computation policies](workflow_api.md#computation-policies-mirrors-disk-cache-and-sparse-matrices)。 |
+
+`getWavevectorMatrices` 字典字段：
+
+| 字段 | 类型与含义 |
+| --- | --- |
+| `wavelength_um`, `theta_deg`, `phi_deg` | 实际使用的状态。 |
+| `period_x_um`, `period_y_um`, `harmonics` | 晶格周期与保留谐波数 `N`。 |
+| `orders` | 长度 `N` 的 `(order_index,m,n)` 结构化数组。 |
+| `Kx`, `Ky` | `complex128[N,N]` 归一化切向波矢对角矩阵。 |
+| `kx_diag`, `ky_diag` | 对角元素的一维视图副本。 |
+
+`getLayerFourierMatrices` 字典字段：
+
+| 字段 | 类型与含义 |
+| --- | --- |
+| `layer`, `wavelength_um`, `harmonics`, `orders` | 层名、状态与谐波基。 |
+| `eps`, `mu` | 普通卷积块字典；键为 `xx,xy,xz,yx,yy,yz,zx,zy,zz`，值为 `complex128[N,N]`。 |
+| `li_eps_q`, `li_mu_q` | Li 正确乘积规则后的 Q 块，键和尺寸同上。 |
+| `li_eps_q_zz_inverse`, `li_mu_q_zz_inverse` | 纵向消元使用的 `complex128[N,N]` 逆块。 |
+| `metadata` | `valid`、`harmonic_count`、`factorization_complete`、`li_order`、`li_orders`、标量/对角快路径、采样适用性及 formulation 信息；`li_order` 为整体顺序，`li_orders` 为覆盖它的 12 个 V10 值或 `None`。 |
+
+`getLayerModes` 的 `kind` 可能为 `UniformBerreman`、`LamellarRcwa`、
+`PatternedRcwa` 等后端路径名。`W` 的列是模态状态向量，`gamma` 是对应传播常数，
+`phase` 是穿过该层厚度后的相位因子；这些量是诊断数据，模态列次序不承诺跨版本
+稳定。
+
+缓存信息字典包含 `layer`、`kind`、`region_count`、
+`has_precomputed_tensor_cache`、`has_geometry_cache`、`sample_count_x/y`、
+`material_slot_count` 和 `cached_material_dependencies`。解析 Fourier 路径可能直接
+建立张量缓存而不建立采样几何缓存，因此 `has_geometry_cache=False` 不等于未缓存。
+
+## 求解方法完整清单
+
+| `Simulation` 方法 | 返回值与行顺序 |
+| --- | --- |
+| `getSpectrum(Wavelengths, Polarizations=None, Workers=1)` | 总功率结构化数组；波长主序、偏振次序。 |
+| `prepareStack(Wavelength=None, Theta=None, Phi=None)` | 冻结已解纹理和层序，返回可跨调用扫描厚度的 `PreparedStack`。 |
+| `getDiffractionOrders(Wavelengths, Polarizations=None, Workers=1)` | 逐衍射级次功率；每个光谱行展开为 `N` 行。 |
+| `getSpectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 角度主序、波长次序、偏振末序。 |
+| `getDiffractionOrdersForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 与上一接口相同的求解顺序，再按级次展开。 |
+| `getSpectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 请求主序、波长次序；`Polarizations` 可为单字符串或与 `Angles` 等长。 |
+| `getDiffractionOrdersForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 配对请求的逐级次版本。 |
+| `getSpectrumAndDirectionalThermalChannelsForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 返回 `(spectrum, thermal)`，共享一次准备和完整散射级联。 |
+| `findAbsorptivityPeak(WavelengthBracket, Polarization, Theta=None, Phi=None, GridPoints=65, Refinements=5, Workers=1)` | 返回峰值字典；全区间逐级加密，边界最大值按边界采样点返回。 |
+| `getSParameters(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素。 |
+| `getDiffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices for every retained order. |
+| `getRepeatedSParameters(Repetitions, Wavelength=None)` | Logarithmic cascade of a finite cell with identical exterior materials. |
+| `getSParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的 Maystre 分支，不作为功率效率。 |
+| `getSParametersAnalyticContinuationAtGamma(Wavelength)` | 上一接口在 Gamma 点的便捷形式。 |
+| `getZeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
+| `getDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |
+| `getFieldGrid(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 返回自动推导截面与范围的紧凑复场网格，并提供分量名、坐标名和层界面键。 |
+| `getFieldPlane(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 与上一接口使用相同自动参数，返回逐点结构化数组。 |
+| `getIncidentSpectrum(Wavelengths, Workers=1)` | 完整物理激励的功率字典，见 [Python Spectrum API](spectrum_api.md#python-spectrum-api)。 |
+| `getSpectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的单状态总功率，见 [Bottom perfect boundary](spectrum_api.md#bottom-perfect-boundary)。 |
+| `getDiffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的逐级次功率。 |
+| `getSParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的 S 参数。 |
+| `getDiffractionAmplitudes(Wavelength=None)` | 各级次 Cartesian/Jones 振幅，见 [Physical order amplitudes and local power](field_api.md#physical-order-amplitudes-and-local-power)。 |
+| `getPowerFlux(Layer=None, zOffset=0.0)` | 未指定层时为 `[R,T]`，指定层时为局部有符号通量。 |
+| `getPowerFluxByOrder(Layer, zOffset=0.0)` | 逐 Fourier 阶通量字典。 |
+| `getPowerDensity(Position, Wavelength=None)` | 单点 Poynting 与损耗字典。 |
+| `getPowerDensityGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格 Poynting 与损耗。 |
+| `getLayerAbsorption(Wavelength=None, Quadrature=(10,10,16))` | 层表面通量差与独立体积分。 |
+| `getMaterialAt(Position, Wavelength=None)` | 单点材料张量，见 [Material sampling](field_api.md#material-sampling-without-a-field-solve)。 |
+| `getMaterialGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格材料张量与材料编号。 |
+| `getExcitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` | 相干波束、Fourier 场及电磁流激励，见 [Coherent beams and impressed currents](field_api.md#coherent-beams-and-impressed-currents)。 |
+| `getExcitedFields(Excitation, Points, Wavelength=None, Workers=0)` | 任意采样点 `(P,6)` 复场。 |
+| `getExcitedPowerDensity(Excitation, Points, Wavelength=None)` | 任意点相干 Poynting 与电/磁损耗，见[相干光束与源的功率](field_api.md#相干光束与源的功率)。 |
+| `getExcitedLayerAbsorption(Excitation, Wavelength=None, *, Quadrature=(10,10,16), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False)` | 中央单元内的相干层/材料吸收、侧面能流、源做功及积分残差。 |
+| `getLayerEigenmodes(Layer, BlochVector=(0,0), Wavelength=None)` | 无限延伸单层模态，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
+| `getBlochModes(BlochVector=(0,0), Wavelength=None, Branch=0)` | 沿 z 周期重复有限栈的 `ModeSolution`。 |
+| `getBandStructure(Wavelengths, BlochVectors, Branch=0, Track=True, Unwrap=True, DegeneracyTolerance=1e-7, MinimumOverlap=0.5, TrackingAxis="Wavelength")` | 模态跟踪、解缠与有效性数组。 |
+| `getGroupVelocity(BlochVector=(0,0), Wavelength=None, RelativeStep=1e-4, Tolerance=1e-4)` | 群速度与数值导数诊断字典。 |
+
+支持 `Workers` 的批量和场接口接受 `0` 自动选择并发数，正整数指定线程上限，负数报错。
+耗时的原生求解阶段释放 Python GIL；参数转换及 Python 回调仍需 GIL。为了避免外层任务线程
+与 MKL/OMP 内层线程过度订阅，默认运行时把 BLAS 线程数设为 1，可用
+`RCWA_BLAS_THREADS` 显式调整。
+
+## 统一错误约定
+
+- 后端参数校验通常抛出 `ValueError`；绑定类型/关键字不匹配抛出 `TypeError`，越界可抛出 `IndexError`。
+- 未注册材料、未知层名、错误结构族调用和不受支持的物理配置同样以带上下文的
+  `ValueError`/`RuntimeError` 抛出，不会静默选择近似算法。
+- `theta` 必须满足 `-90 < theta < 90`；`phi` 按 360 度周期归一化。
+- 光谱/衍射批量接口的空波长或角度输入返回空结果；峰值搜索、投影、模态和工作流辅助函数各自有非空约束。
+- 返回的 NumPy 数组和字典矩阵拥有独立存储，修改它们不会反向修改求解器状态。

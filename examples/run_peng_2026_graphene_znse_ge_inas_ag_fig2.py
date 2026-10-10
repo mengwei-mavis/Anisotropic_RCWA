@@ -19,7 +19,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Paper geometry: Table 1 and Fig. 1. The paper's layer-normal +z points
@@ -105,28 +105,28 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation() -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("ZnSe", znse_epsilon + 0.0j)
-    simulation.SetMaterial("Ge", ge_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
-    simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("ZnSe", znse_epsilon + 0.0j)
+    simulation.setMaterial("Ge", ge_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
+    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("Ag", "Drude", ag_drude_parameters)
 
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     # A finite effective layer represents the monolayer graphene used by the
     # paper's epsilon_g = 1 + i*sigma_g/(epsilon_0*omega*h) model.
-    simulation.AddLayer("Graphene", graphene_height_um, "Graphene")
+    simulation.addLayer("Graphene", graphene_height_um, "Graphene")
 
     # ZnSe cylinders have the paper's diameter P, so adjacent square-lattice
     # cylinders touch at the cell boundaries but leave corner gaps.
-    simulation.AddLayer("ZnSe_cylinders", znse_array_height_um, "Air")
-    simulation.SetRegionCircle(
+    simulation.addLayer("ZnSe_cylinders", znse_array_height_um, "Air")
+    simulation.setRegionCircle(
         "ZnSe_cylinders",
         "ZnSe",
         Center=(0.0, 0.0),
@@ -134,8 +134,8 @@ def build_simulation() -> object:
         Rectangles=31,
     )
 
-    simulation.AddLayer("Ge_in_ZnSe", ge_znse_composite_height_um, "ZnSe")
-    simulation.SetRegionCircle(
+    simulation.addLayer("Ge_in_ZnSe", ge_znse_composite_height_um, "ZnSe")
+    simulation.setRegionCircle(
         "Ge_in_ZnSe",
         "Ge",
         Center=(0.0, 0.0),
@@ -143,8 +143,8 @@ def build_simulation() -> object:
         Rectangles=31,
     )
 
-    simulation.AddLayer("InAs", inas_height_um, "InAs")
-    simulation.AddLayer("Ag_reflector", ag_height_um, "Ag")
+    simulation.addLayer("InAs", inas_height_um, "InAs")
+    simulation.addLayer("Ag_reflector", ag_height_um, "Ag")
     return simulation
 
 
@@ -162,7 +162,7 @@ def rows_for_channel(
 
 def solve_fig2_spectra() -> dict[str, dict[str, np.ndarray]]:
     simulation = build_simulation()
-    _, thermal_rows = simulation.GetSpectrumAndDirectionalThermalChannelsForAngles(
+    _, thermal_rows = simulation.getSpectrumAndDirectionalThermalChannelsForAngles(
         wavelengths_um,
         angles_deg,
         polarizations,
@@ -212,7 +212,7 @@ def print_summary(spectra: dict[str, dict[str, np.ndarray]]) -> None:
     print(
         f"orders={orders}, retained wavelength points={wavelength_point_count}, "
         f"theta=+/-{theta_deg:g} deg, phi={phi_deg:g} deg, "
-        f"InAs B_solver={inas_parameters['b']:g} T"
+        f"InAs B_solver={inas_parameters['B_T']:g} T"
     )
     for polarization in polarizations:
         spectrum = spectra[polarization]
@@ -307,7 +307,7 @@ def plot_fig2_spectra(spectra: dict[str, dict[str, np.ndarray]]) -> None:
 
 
 def main() -> dict[str, dict[str, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectra = solve_fig2_spectra()
     print_summary(spectra)
     plot_fig2_spectra(spectra)

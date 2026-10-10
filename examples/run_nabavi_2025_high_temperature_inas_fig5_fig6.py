@@ -24,7 +24,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Nabavi et al., Eqs. (8)-(16), Fig. 5, and Fig. 6.
@@ -125,20 +125,20 @@ def temperature_parameters(doping_cm3: float, temperature_k: float) -> dict[str,
 
 
 def build_simulation(doping_cm3: float, temperature_k: float) -> object:
-    simulation = asyrcwa.New()
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterialModel(
+    simulation = sRCWA.new()
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterialModel(
         "InAs",
         "Drude",
         temperature_parameters(doping_cm3, temperature_k),
     )
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
-    simulation.AddLayer("InAs", sample_thickness_um, "InAs")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
+    simulation.addLayer("InAs", sample_thickness_um, "InAs")
     return simulation
 
 
-def wavelength_grid(window_um: tuple[float, float]) -> np.ndarray:
+def wavelengthGrid(window_um: tuple[float, float]) -> np.ndarray:
     return np.linspace(window_um[0], window_um[1], spectral_point_count)
 
 
@@ -151,8 +151,8 @@ def rows_at_angle(rows: np.ndarray, angle_deg: float) -> np.ndarray:
 
 
 def solve_spectrum(doping_cm3: float, temperature_k: float, window_um: tuple[float, float]) -> dict[str, np.ndarray]:
-    wavelengths_um = wavelength_grid(window_um)
-    rows = build_simulation(doping_cm3, temperature_k).GetSpectrumForAngles(
+    wavelengths_um = wavelengthGrid(window_um)
+    rows = build_simulation(doping_cm3, temperature_k).getSpectrumForAngles(
         wavelengths_um,
         angles_deg,
         (polarization,),
@@ -260,12 +260,12 @@ def print_summary(fig6_spectra: dict[str, dict[float, dict[str, np.ndarray]]]) -
 
 
 def main() -> tuple[dict[str, dict[float, dict[str, np.ndarray]]], dict[str, dict[str, np.ndarray]]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"InAs slab={sample_thickness_um:g} um, TM, theta=+/-{theta_deg:g} deg, "
         f"B={magnetic_field_t:g} T, temperatures={temperatures_k}"
     )
-    with asyrcwa.timer("solve Nabavi Figs. 5 and 6"):
+    with sRCWA.timer("solve Nabavi Figs. 5 and 6"):
         fig6_spectra, fig5_spectra = solve_all()
     print_summary(fig6_spectra)
     plot_combined(fig5_spectra, fig6_spectra)

@@ -122,7 +122,15 @@ std::size_t DiskWorkspace::blockSize(std::size_t n) const {
         b /= 2;
     if (!b)
         throw std::runtime_error("memory budget cannot hold one LU panel column");
+    if (auto stats = computationOptions().statistics) {
+        const auto estimate = static_cast<std::size_t>(sizeof(Complex) *
+            (8.L * n * b + 16.L * b * b));
+        stats->recordWorkspaceBytes(estimate);
+    }
     return b;
+}
+std::shared_ptr<MatrixMemoryAccount> currentMatrixMemoryAccount() {
+    return current->matrixMemory;
 }
 DiskMatrix DiskWorkspace::empty(std::size_t rows, std::size_t columns) {
     if (closed())
@@ -150,12 +158,8 @@ DiskMatrix DiskWorkspace::empty(std::size_t rows, std::size_t columns) {
 }
 DiskMatrix DiskWorkspace::array(const Matrix &source) {
     auto out = empty(source.rows(), source.cols());
-    const auto b = blockSize();
-    for (std::size_t r = 0; r < source.rows(); r += b)
-        for (std::size_t c = 0; c < source.cols(); c += b)
-            out.write(
-                r, c,
-                source.block(r, c, std::min(b, source.rows() - r), std::min(b, source.cols() - c)));
+    // The source is already resident; writing it directly needs no panel copy.
+    out.write(0, 0, source);
     return out;
 }
 DiskMatrix DiskWorkspace::array(const DiskMatrix &source) {
@@ -488,8 +492,9 @@ void validateMaterialProvenance(const std::filesystem::path &path, const std::st
 }
 ScanStore::ScanStore(std::filesystem::path directory, std::string configuration, std::string solverId)
     : mDirectory(std::filesystem::absolute(directory)) {
-    const auto identity = sha256Bytes("ASYRCWA checkpoint v2\n" + sha256Bytes(configuration) + "\n" +
-                                      sha256Bytes(solverId));
+    const auto content = sha256Bytes(configuration) + "\n" + sha256Bytes(solverId);
+    const auto identity = sha256Bytes("sRCWA checkpoint v2\n" + content);
+    const auto legacyIdentity = sha256Bytes("ASYRCWA checkpoint v2\n" + content);
     if (!std::filesystem::exists(mDirectory)) {
         const auto stage = stagingDirectory(mDirectory.parent_path());
         try {
@@ -506,7 +511,10 @@ ScanStore::ScanStore(std::filesystem::path directory, std::string configuration,
             throw;
         }
     }
-    if (!std::filesystem::is_directory(mDirectory) || readBytes(mDirectory / "identity") != identity)
+    if (!std::filesystem::is_directory(mDirectory))
+        throw std::invalid_argument("checkpoint format, configuration or solver identity differs");
+    const auto storedIdentity = readBytes(mDirectory / "identity");
+    if (storedIdentity != identity && storedIdentity != legacyIdentity)
         throw std::invalid_argument("checkpoint format, configuration or solver identity differs");
 }
 std::optional<std::string> ScanStore::get(const std::string &point) const {

@@ -18,6 +18,7 @@ struct PeriodicLayer2D {
     Real periodYUm{1.0};
     Real thicknessUm{0.3};
     FourierConvergenceOptions fourierOptions{};
+    Vec2 originUm{};
 };
 
 struct PrecomputedPeriodicLayer2D {
@@ -118,6 +119,12 @@ struct PatternRegion {
                                                Vec2 center,
                                                Real angleDeg,
                                                std::vector<Vec2> vertices);
+    // Piecewise-linear band between sampled y(x) boundaries in local
+    // coordinates. x is strictly increasing; boundaries may meet at the ends.
+    // Constant boundaries retain the native rectangle factorization path.
+    [[nodiscard]] static PatternRegion functionBand(Material material,
+        Vec2 center, Real angleDeg, const std::vector<Real>& x,
+        const std::vector<Real>& lower, const std::vector<Real>& upper);
 };
 
 struct PatternedLayer2D {

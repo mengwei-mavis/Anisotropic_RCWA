@@ -29,7 +29,17 @@ struct CurrentSource {
     // Required for normal currents exactly on a material interface or inside
     // a patterned layer. It defines the microscopic embedding medium.
     std::optional<Material> host;
+    // Transform of a normalized centered profile, evaluated in cycles/um.
+    // Replaces the built-in envelope; evaluated once for the entire basis.
+    std::function<std::vector<Complex>(const std::vector<std::array<Complex, 2>>&)> fourierTransform;
+    // Alternatively, integrated centered Fourier currents [Jx,Jy,Jz,Mx,My,Mz].
+    // Unlisted orders are zero. Position supplies the translation phase.
+    std::vector<HarmonicIndex> orders;
+    std::vector<std::array<Complex, 6>> coefficients;
 };
+
+[[nodiscard]] Matrix sourceFourierCurrents(const CurrentSource& source,
+    const PreparedStack& stack, Real wavelengthUm);
 
 // A coherent plane wave with specified physical tangential electric field at
 // z=referenceZUm. kx/ky are normalized by the vacuum wavenumber.

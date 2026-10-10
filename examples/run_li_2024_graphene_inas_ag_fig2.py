@@ -20,7 +20,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Paper geometry: Fig. 1 and Table 1.
@@ -61,7 +61,7 @@ phi_deg = 72.0  # Paper azimuth beta, mapped to solver phi.
 angles_deg = (+theta_deg, -theta_deg)
 polarization = "TE"
 
-# This is a genuinely 1D lamellar grating. AddLayer plus SetRegionRectangle
+# This is a genuinely 1D lamellar grating. addLayer plus setRegionRectangle
 # uses the same ordered-Li patterned-layer path. Orders=(51, 0)
 # gives peak positions within about 0.002 um of a (71, 0) check.
 orders = (35, 0)
@@ -92,31 +92,31 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation() -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=period_um,
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterialModel(
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterialModel(
         "Graphene",
         "GrapheneKubo",
         graphene_parameters,
     )
-    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
-    simulation.SetMaterialModel("Ag", "Drude", ag_drude_parameters)
+    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("Ag", "Drude", ag_drude_parameters)
 
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
-    simulation.AddLayer("Graphene_grating", graphene_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
+    simulation.addLayer("Graphene_grating", graphene_height_um, "Air")
+    simulation.setRegionRectangle(
         "Graphene_grating",
         "Graphene",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * graphene_fill_factor * period_um, 0.5 * period_um),
     )
-    simulation.AddLayer("InAs", inas_height_um, "InAs")
-    simulation.AddLayer("Ag_reflector", ag_height_um, "Ag")
+    simulation.addLayer("InAs", inas_height_um, "InAs")
+    simulation.addLayer("Ag_reflector", ag_height_um, "Ag")
     return simulation
 
 
@@ -131,7 +131,7 @@ def rows_for_angle(rows: np.ndarray, theta: float) -> np.ndarray:
 def solve_fig2_spectrum() -> dict[str, np.ndarray | float]:
     simulation = build_simulation()
     start = perf_counter()
-    rows = simulation.GetSpectrumForAngles(
+    rows = simulation.getSpectrumForAngles(
         wavelengths_um,
         angles_deg,
         [polarization],
@@ -257,7 +257,7 @@ def plot_fig2_spectrum(spectrum: dict[str, np.ndarray | float]) -> None:
 
 
 def main() -> dict[str, np.ndarray | float]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectrum = solve_fig2_spectrum()
     print_summary(spectrum)
     plot_fig2_spectrum(spectrum)

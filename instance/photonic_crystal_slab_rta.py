@@ -15,7 +15,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 output_dir = Path(__file__).resolve().parent
@@ -32,16 +32,16 @@ polarizations = ("TM", )
 
 
 def build():
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=(period, period),
         Orders=orders,
     )
-    simulation.SetMaterial("air", air_epsilon + 0.0j)
-    simulation.SetMaterial("slab", slab_epsilon + 0.0j)
-    simulation.SetSuperstrate("air")
-    simulation.SetSubstrate("air")
-    simulation.AddLayer("slab", slab_thickness, "slab")
-    simulation.SetRegionCircle("slab", "air", Center=(0.0, 0.0), Radius=hole_radius)
+    simulation.setMaterial("air", air_epsilon + 0.0j)
+    simulation.setMaterial("slab", slab_epsilon + 0.0j)
+    simulation.setSuperstrate("air")
+    simulation.setSubstrate("air")
+    simulation.addLayer("slab", slab_thickness, "slab")
+    simulation.setRegionCircle("slab", "air", Center=(0.0, 0.0), Radius=hole_radius)
     return simulation
 
 
@@ -54,7 +54,7 @@ def unit_cell():
 
 def main() -> None:
     normalized_frequency = np.linspace(frequency_min, frequency_max, points)
-    rows = build().GetSpectrum(period / normalized_frequency, polarizations, Workers=1)
+    rows = build().getSpectrum(period / normalized_frequency, polarizations, Workers=14)
 
     figure, axes = plt.subplots(1, 2, figsize=(12.0, 4.8), dpi=180, constrained_layout=True)
     axis, epsilon = unit_cell()

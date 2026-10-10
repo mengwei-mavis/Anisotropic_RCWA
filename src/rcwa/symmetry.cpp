@@ -56,9 +56,12 @@ Reflection reflection(const DiagonalOperator& kx,const DiagonalOperator& ky,
     Reflection out;
     const auto n=kx.size();out.map.resize(components*n);out.phase.resize(components*n);
     const std::array<int,4> signs=x?std::array<int,4>{-1,1,1,-1}:std::array<int,4>{1,-1,-1,1};
-    for(std::size_t c=0;c<components;++c) for(std::size_t h=0;h<n;++h) {
-        out.map[c*n+h]=c*n+(*map)[h];
-        out.phase[c*n+h]=Real(signs[c])*std::exp(iu*Real{2}*twoPi/wavelength*(x?kx[h]:ky[h])*center);
+    for (std::size_t h = 0; h < n; ++h) {
+        const Complex phase = std::exp(iu*Real{2}*twoPi/wavelength*(x?kx[h]:ky[h])*center);
+        for (std::size_t c = 0; c < components; ++c) {
+            out.map[c*n+h] = c*n+(*map)[h];
+            out.phase[c*n+h] = Real(signs[c])*phase;
+        }
     }
     return out;
 }

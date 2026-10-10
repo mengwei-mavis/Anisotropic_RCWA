@@ -23,7 +23,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Wang and Zhang, Fig. 1(a)-(b). Dimensions are in micrometres.
@@ -74,32 +74,32 @@ from matplotlib.patches import Rectangle
 def build_simulation(*, diffraction_order: int = orders[0]) -> object:
     """Build the tungsten-strip/SiO2/opaque-tungsten unit cell."""
 
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=period_um,
         Orders=(diffraction_order, 0),
     )
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterialNK("W", w_data_path)
-    simulation.SetMaterialNK("SiO2", sio2_data_path)
-    simulation.SetSuperstrate("Air")
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterialNK("W", w_data_path)
+    simulation.setMaterialNK("SiO2", sio2_data_path)
+    simulation.setSuperstrate("Air")
 
     # A semi-infinite W substrate represents the opaque tungsten film.
-    simulation.SetSubstrate("W")
-    simulation.AddLayer("W_grating", grating_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.setSubstrate("W")
+    simulation.addLayer("W_grating", grating_height_um, "Air")
+    simulation.setRegionRectangle(
         "W_grating",
         "W",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * grating_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("SiO2_spacer", sio2_spacer_height_um, "SiO2")
-    simulation.SetExcitationPlanewave((theta_deg, phi_deg))
+    simulation.addLayer("SiO2_spacer", sio2_spacer_height_um, "SiO2")
+    simulation.setExcitationPlanewave((theta_deg, phi_deg))
     return simulation
 
 
 def solve_spectrum(*, diffraction_order: int = orders[0]) -> np.ndarray:
-    rows = build_simulation(diffraction_order=diffraction_order).GetSpectrum(
+    rows = build_simulation(diffraction_order=diffraction_order).getSpectrum(
         wavelengths_um,
         (polarization,),
         Workers=workers,
@@ -304,17 +304,17 @@ def plot_spectrum(rows: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"Lambda={period_um:g} um, f={grating_fill_factor:g}, "
         f"h/d={grating_height_um:g}/{sio2_spacer_height_um:g} um, "
         f"orders={orders}"
     )
-    with asyrcwa.timer("solve Wang/Zhang MP-enhanced TM spectrum"):
+    with sRCWA.timer("solve Wang/Zhang MP-enhanced TM spectrum"):
         rows = solve_spectrum()
         print_comparison(rows)
         export_spectrum(rows)
-    with asyrcwa.timer("plot Wang/Zhang MP-enhanced spectrum"):
+    with sRCWA.timer("plot Wang/Zhang MP-enhanced spectrum"):
         plot_spectrum(rows)
     return rows
 

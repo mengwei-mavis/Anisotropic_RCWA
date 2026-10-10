@@ -9,7 +9,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Chen et al., Fig. 1, Fig. 2, Eqs. (1)-(7), and Section 3.
@@ -63,30 +63,30 @@ import matplotlib.pyplot as plt
 
 
 def add_pair(simulation: object, index: int) -> None:
-    simulation.AddLayer(f"A_SiO2_{index}", sio2_height_um, "SiO2")
-    simulation.AddLayer(f"C_InAs_{index}", inas_height_um, "InAs")
+    simulation.addLayer(f"A_SiO2_{index}", sio2_height_um, "SiO2")
+    simulation.addLayer(f"C_InAs_{index}", inas_height_um, "InAs")
 
 
 def build_simulation(with_defect: bool, magnetic_field_t: float) -> object:
-    simulation = asyrcwa.New()
-    simulation.SetMaterialModel("Air", "Air")
-    simulation.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.SetMaterialModel(
+    simulation = sRCWA.new()
+    simulation.setMaterialModel("Air", "Air")
+    simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    simulation.setMaterialModel(
         "InAs",
         "Drude",
         {**inas_base_parameters, "B_T": magnetic_field_t},
     )
-    simulation.SetMaterialModel("Al", "Drude", al_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setMaterialModel("Al", "Drude", al_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     leading_pairs = pair_count - 1 if with_defect else pair_count
     for index in range(leading_pairs):
         add_pair(simulation, index)
     if with_defect:
-        simulation.AddLayer("D_InAs_defect", defect_height_um, "InAs")
+        simulation.addLayer("D_InAs_defect", defect_height_um, "InAs")
         add_pair(simulation, pair_count - 1)
-    simulation.AddLayer("M_Al", al_height_um, "Al")
+    simulation.addLayer("M_Al", al_height_um, "Al")
     return simulation
 
 
@@ -99,7 +99,7 @@ def rows_at_angle(rows: np.ndarray, angle_deg: float) -> np.ndarray:
 
 
 def solve_case(with_defect: bool, magnetic_field_t: float) -> dict[str, np.ndarray]:
-    rows = build_simulation(with_defect, magnetic_field_t).GetSpectrumForAngles(
+    rows = build_simulation(with_defect, magnetic_field_t).getSpectrumForAngles(
         wavelengths_um,
         angles_deg,
         (polarization,),
@@ -169,7 +169,7 @@ def plot_spectra(spectra: dict[str, dict[float, dict[str, np.ndarray]]]) -> None
 
 
 def main() -> dict[str, dict[float, dict[str, np.ndarray]]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectra = {
         label: {
             field_t: solve_case(label == "with_defect", field_t)

@@ -14,8 +14,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr, summarize_fr
+import sRCWA
+from sRCWA import solveFr, summarizeFr
 
 
 # Fang et al., Fig. 1, Eq. (1), and Section 3.
@@ -34,9 +34,9 @@ silicon_refractive_index = 3.48
 # matching Eq. (1).
 saturation_magnetization_oe = 100.0
 ceyig_parameters = {
-    "eps": 4.0,
+    "eps_inf": 4.0,
     "g": 0.10,
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
 }
 
 # The article refers to Zhao and Zhang, JQSRT 135 (2014), for Ag without
@@ -98,36 +98,36 @@ def build_simulation(rcwa: object) -> object:
             "ring widths must satisfy 0 < inner width < outer width < period"
         )
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterialModel("YIG", "YIG", ceyig_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Si")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterialModel("CeYIG", "YIG", ceyig_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Si")
 
     # Air background + outer Si square + inner Air square is one isolated
     # square ring represented by exact nested-rectangle Fourier coefficients.
-    sim.AddLayer("square_rings", ring_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.addLayer("square_rings", ring_height_um, "Air")
+    sim.setRegionRectangle(
         "square_rings",
         "Si",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ring_outer_width_um, 0.5 * ring_outer_width_um),
     )
-    sim.SetRegionRectangle(
+    sim.setRegionRectangle(
         "square_rings",
         "Air",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ring_inner_width_um, 0.5 * ring_inner_width_um),
     )
-    sim.AddLayer("CeYIG", magneto_optical_height_um, "CeYIG")
-    sim.AddLayer("Ag", ag_height_um, "Ag")
+    sim.addLayer("CeYIG", magneto_optical_height_um, "CeYIG")
+    sim.addLayer("Ag", ag_height_um, "Ag")
     return sim
 
 
@@ -288,16 +288,16 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"period={period_um:g} um, inner/outer widths="
         f"{ring_inner_width_um:g}/{ring_outer_width_um:g} um, "
         f"n(Si)={silicon_refractive_index:g}, "
         f"saturation magnetization={saturation_magnetization_oe:g} Oe"
     )
-    with asyrcwa.timer("solve Fang et al. Fig. 2(c,d) TE spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    with sRCWA.timer("solve Fang et al. Fig. 2(c,d) TE spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -305,9 +305,9 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_peak_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

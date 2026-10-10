@@ -9,8 +9,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Huang et al., Fig. 1, Fig. 2, and Section 3.1.
@@ -27,7 +27,7 @@ wsm_parameters = {
     "b_m_inv": 2.0e9,
     # The paper uses +z out of the stack; this backend stacks layers along +z.
     # Keeping +x fixed in the right-handed coordinate transform maps +y to -y.
-    "dir": (0.0, -1.0, 0.0),
+    "direction": (0.0, -1.0, 0.0),
     "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -101,35 +101,35 @@ def build_simulation(rcwa: object) -> object:
     if not 0.0 < square_hole_width_um < period_um:
         raise ValueError("square_hole_width_um must lie between zero and period_um")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=harmonic_orders,
     )
-    sim.SetMaterial("Air", 1.0 + 0.0j)
-    sim.SetMaterial("Si", si_refractive_index**2 + 0.0j)
-    sim.SetMaterial("Ge", ge_refractive_index**2 + 0.0j)
-    sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Air")
+    sim.setMaterial("Air", 1.0 + 0.0j)
+    sim.setMaterial("Si", si_refractive_index**2 + 0.0j)
+    sim.setMaterial("Ge", ge_refractive_index**2 + 0.0j)
+    sim.setMaterialModel("WSM", "WSM", wsm_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Air")
 
-    sim.AddLayer("Si_square_holes", si_square_hole_height_um, "Si")
-    sim.SetRegionRectangle(
+    sim.addLayer("Si_square_holes", si_square_hole_height_um, "Si")
+    sim.setRegionRectangle(
         "Si_square_holes",
         "Air",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * square_hole_width_um, 0.5 * square_hole_width_um),
     )
-    sim.AddLayer("Ge", ge_height_um, "Ge")
-    sim.AddLayer("WSM", wsm_height_um, "WSM")
-    sim.AddLayer("Ag", ag_height_um, "Ag")
+    sim.addLayer("Ge", ge_height_um, "Ge")
+    sim.addLayer("WSM", wsm_height_um, "WSM")
+    sim.addLayer("Ag", ag_height_um, "Ag")
     return sim
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -189,7 +189,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
+    plotFr(axes, spectrum, polarizations, markers=paper_markers)
     for ax in axes:
         ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(
@@ -203,10 +203,10 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve Huang et al. Fig. 2(c,d) spectrum"):
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve Huang et al. Fig. 2(c,d) spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         for polarization in polarizations:
             rows = spectrum[spectrum["pol"] == polarization]
             for wavelength_um, paper_eta in paper_eta_peaks[polarization]:
@@ -216,7 +216,7 @@ def main() -> np.ndarray:
                     f"{row['eta']:.4f}; paper {paper_eta:.4f}"
                 )
     export_tm_spectrum(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

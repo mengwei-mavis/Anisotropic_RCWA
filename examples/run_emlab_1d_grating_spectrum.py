@@ -15,7 +15,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 air_refractive_index = 1.0
@@ -51,23 +51,23 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation() -> object:
-    simulation = asyrcwa.New(
+    simulation = sRCWA.new(
         Lattice=period_um,
         Orders=orders,
     )
-    simulation.SetMaterial("Air", air_refractive_index**2 + 0.0j)
-    simulation.SetMaterial("Silicon", ridge_refractive_index**2 + 0.0j)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
-    simulation.AddLayer("silicon_grating", grating_thickness_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.setMaterial("Air", air_refractive_index**2 + 0.0j)
+    simulation.setMaterial("Silicon", ridge_refractive_index**2 + 0.0j)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
+    simulation.addLayer("silicon_grating", grating_thickness_um, "Air")
+    simulation.setRegionRectangle(
         "silicon_grating",
         "Silicon",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * fill_factor * period_um, 0.5 * period_um),
     )
-    simulation.SetExcitationPlanewave(
+    simulation.setExcitationPlanewave(
         (theta_deg, phi_deg),
         sAmplitude=1.0 + 0.0j,
         pAmplitude=0.0 + 0.0j,
@@ -76,7 +76,7 @@ def build_simulation() -> object:
 
 
 def solve_spectrum() -> dict[str, np.ndarray | float]:
-    rows = build_simulation().GetSpectrum(
+    rows = build_simulation().getSpectrum(
         wavelengths_um,
         (polarization,),
         Workers=workers,
@@ -143,7 +143,7 @@ def plot_spectrum(spectrum: dict[str, np.ndarray | float]) -> None:
 
 
 def main() -> dict[str, np.ndarray | float]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectrum = solve_spectrum()
     print(
         f"polarization={polarization}, harmonics={int(spectrum['harmonics'])}, "

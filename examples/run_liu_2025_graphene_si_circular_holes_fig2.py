@@ -9,8 +9,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Liu et al., Fig. 1 and Table 1.
@@ -79,31 +79,31 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    sim.SetMaterialModel("Air", "Air")
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    sim.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    sim.SetMaterialModel("InAs", "Drude", inas_parameters)
-    sim.SetMaterialModel("Al", "Drude", al_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("SiO2")
+    sim.setMaterialModel("Air", "Air")
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    sim.setMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
+    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("Al", "Drude", al_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("SiO2")
 
     # RETICOLO's area-normalized nested rectangles feed both the material
     # convolution and ordered Li blocks; no point-sample DFT is mixed in.
-    sim.AddLayer("Si_circular_holes", si_height_um, "Si")
-    sim.SetRegionCircle(
+    sim.addLayer("Si_circular_holes", si_height_um, "Si")
+    sim.setRegionCircle(
         "Si_circular_holes",
         "Air",
         Center=(0.0, 0.0),
         Radius=0.5 * hole_diameter_um,
     )
-    sim.AddLayer("Graphene", graphene_height_um, "Graphene")
-    sim.AddLayer("InAs", inas_height_um, "InAs")
-    sim.AddLayer("Al_reflector", al_height_um, "Al")
+    sim.addLayer("Graphene", graphene_height_um, "Graphene")
+    sim.addLayer("InAs", inas_height_um, "InAs")
+    sim.addLayer("Al_reflector", al_height_um, "Al")
     return sim
 
 
@@ -111,8 +111,8 @@ def solve_spectrum() -> np.ndarray:
     spectra = []
     for pol in polarizations:
         spectra.append(
-            solve_fr(
-                rcwa=asyrcwa,
+            solveFr(
+                rcwa=sRCWA,
                 build_simulation=build_simulation,
                 wavelengths_um=wavelengths_um[pol],
                 polarizations=(pol,),
@@ -132,7 +132,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
         sharey=True,
         constrained_layout=True,
     )
-    plot_fr(axes, spectrum, polarizations, markers=paper_markers)
+    plotFr(axes, spectrum, polarizations, markers=paper_markers)
     for ax, pol in zip(axes, polarizations):
         ax.set_xlim(float(wavelengths_um[pol][0]), float(wavelengths_um[pol][-1]))
     fig.suptitle(f"Si circular-hole array / graphene / InAs / Al, orders={orders}")
@@ -143,16 +143,16 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve Liu et al. Fig. 2 TE/TM spectrum"):
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve Liu et al. Fig. 2 TE/TM spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         for pol in polarizations:
             rows = spectrum[spectrum["pol"] == pol]
             wavelength = paper_absorption_peak_um[pol]
             row = rows[int(np.argmin(abs(rows["lambda_um"] - wavelength)))]
             print(f"{pol}: eta({wavelength:.3f} um)={row['eta']:.4f}; paper {paper_peak_eta[pol]:.3f}")
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

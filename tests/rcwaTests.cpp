@@ -45,6 +45,170 @@ TEST_CASE("indexed scheduler caps concurrency and executes every job once") {
     }
 }
 
+
+TEST_CASE("shared Matrix budget covers workers, copies and exception cleanup", "[computation]") {
+    using namespace rcwa;
+    ComputationOptions options;
+    options.matrixMemory=std::make_shared<MatrixMemoryAccount>();
+    const auto account=options.matrixMemory;
+    account->limit=4096;
+    Matrix retained;
+    {
+        ComputationScope scope(options);
+        retained=Matrix(8,8);
+        REQUIRE(account->live==64*sizeof(Complex));
+        REQUIRE_THROWS(Matrix(100,100));
+        REQUIRE(account->live==64*sizeof(Complex));
+        runIndexedJobs(20,4,[&](std::size_t) {
+            Matrix small(2,2);
+            Matrix copy=small;
+            Matrix moved=std::move(copy);
+            moved.reset(1,1);
+        });
+        REQUIRE(account->live==64*sizeof(Complex));
+        REQUIRE(account->peak<=account->limit);
+        REQUIRE_THROWS(retained.resizeForOverwrite(100,100));
+        REQUIRE(retained.rows()==8);
+    }
+    retained=Matrix{};
+    REQUIRE(account->live==0);
+    REQUIRE(account->rejected==2);
+}
+
+TEST_CASE("indexed jobs inherit and restore nested computation policies", "[computation]") {
+    using namespace rcwa;
+    static_assert(!std::is_constructible_v<ComputationScope, ComputationOptions&&>);
+    const auto* original = &computationOptions();
+    ComputationOptions options;
+    options.sparseProducts = true;
+    options.statistics = std::make_shared<ComputationStatistics>();
+    std::atomic<int> mismatches{};
+    {
+        ComputationScope scope(options);
+        runIndexedJobs(16, 4, [&](std::size_t) {
+            if (&computationOptions() != &options) ++mismatches;
+            ComputationOptions nested;
+            nested.symmetry.automatic = false;
+            {
+                ComputationScope inner(nested);
+                runIndexedJobs(3, 2, [&](std::size_t) {
+                    if (&computationOptions() != &nested) ++mismatches;
+                });
+            }
+            if (&computationOptions() != &options) ++mismatches;
+        });
+        REQUIRE(mismatches == 0);
+        REQUIRE(&computationOptions() == &options);
+        for (int workers : {1, 4}) {
+            REQUIRE_THROWS_AS(runIndexedJobs(16, workers, [&](std::size_t) {
+                if (&computationOptions() != &options) ++mismatches;
+                throw std::domain_error("worker failure");
+            }), std::domain_error);
+            REQUIRE(&computationOptions() == &options);
+        }
+    }
+    REQUIRE(mismatches == 0);
+    REQUIRE(&computationOptions() == original);
+}
+
+TEST_CASE("material copies share dispersion inputs and cache without copying tables", "[material]") {
+    using namespace rcwa;
+    struct Input {
+        std::shared_ptr<std::atomic<int>> copies;
+        std::vector<Real> samples = std::vector<Real>(8192, Real{2});
+        explicit Input(std::shared_ptr<std::atomic<int>> count) : copies(std::move(count)) {}
+        Input(const Input& other) : copies(other.copies), samples(other.samples) { ++*copies; }
+        Input(Input&&) = default;
+    };
+    for (bool tensor : {false, true}) {
+        auto copies = std::make_shared<std::atomic<int>>(0);
+        auto calls = std::make_shared<std::atomic<int>>(0);
+        const auto response = [input = Input(copies), calls](Real wavelength) {
+            ++*calls;
+            if (wavelength == Real{3}) throw std::domain_error("outside model");
+            return std::pair{Complex{input.samples.front() + wavelength, .1}, Complex{1}};
+        };
+        auto material = tensor
+            ? Material::anisotropicDispersive("tensor", [response](Real w) {
+                const auto [e, m] = response(w);
+                return std::pair{Tensor3::diagonal(e, 2.0*e, 3.0*e), Tensor3::isotropic(m)};
+            })
+            : Material::dispersive("scalar", response);
+        *copies = 0;
+        std::vector<Material> materials(64, material);
+        REQUIRE(*copies == 0);
+        material = Material::air();
+        REQUIRE(material.epsilon(1) == Complex{1});
+        const auto expected = materials.front().tensors(1);
+        REQUIRE(*calls == 1);
+        std::atomic<int> mismatches{};
+        runIndexedJobs(materials.size(), 4, [&](std::size_t i) {
+            const auto actual = materials[i].tensors(1);
+            if (actual.first.v != expected.first.v || actual.second.v != expected.second.v)
+                ++mismatches;
+        });
+        REQUIRE(mismatches == 0);
+        REQUIRE(*calls == 1);
+        for (int attempt = 0; attempt < 2; ++attempt)
+            REQUIRE_THROWS_AS(materials.front().tensors(3), std::domain_error);
+        REQUIRE(*calls == 3);
+        REQUIRE(std::abs(materials.back().epsilon(1) -
+            (tensor ? Complex{6,.2} : Complex{3,.1})) < 1e-12);
+        REQUIRE(materials.back().mu(1) == Complex{1});
+    }
+}
+
+TEST_CASE("stack builder preserves batch overrides and geometry-only queries", "[solver]") {
+    using namespace rcwa;
+    RcwaSolver solver;
+    solver.setHarmonicRanges({-1,1,-1,1});
+    solver.setPeriod({1,2});
+    solver.addUniformLayer(Material::constant("film", Complex{4,.01}), .2);
+    solver.setWavelength(0);
+    solver.setIncidence(std::numeric_limits<Real>::quiet_NaN());
+    REQUIRE(solver.makeFieldPlaneRequest().plane == FieldPlane::XZ);
+    const auto builder = makeStackBuilder(solver.state(), Vec2{2,3});
+    REQUIRE(builder.geometry().lattice.periodXUm == 2);
+    REQUIRE(builder.geometry().lattice.periodYUm == 3);
+    const auto batch = solver.solveSpectrumBatchForAngles({0,20},0,{.8,.9},{Polarization::TE},2);
+    REQUIRE(batch.size() == 4);
+    REQUIRE_THROWS_AS(solver.solveSpectrumOnly(), std::invalid_argument);
+    solver.setWavelength(.8);
+    solver.setIncidence(0);
+    REQUIRE(batch.front().rTotal == Catch::Approx(solver.solveSpectrumOnly().rTotal).margin(1e-12));
+}
+
+TEST_CASE("solver execution policy reaches scattering and parallel batches", "[computation]") {
+    using namespace rcwa;
+    RcwaSolver solver;
+    solver.setHarmonicOrders(1,1,LatticeTruncation::Parallelogramic);
+    solver.setWavelength(.8);
+    PatternedLayer2D layer;
+    layer.regions.push_back(PatternRegion::rectangle(
+        Material::constant("fill", Complex{4,.1}), {}, 0, {.2,.3}));
+    solver.addPatternedLayer2d(layer);
+    solver.addPatternedLayer2d(layer);
+    const auto reference = solver.solveSParameters();
+    ComputationOptions options;
+    options.symmetry.xUm = options.symmetry.yUm = 0;
+    options.statistics = std::make_shared<ComputationStatistics>();
+    solver.setComputationOptions(options);
+    const auto actual = solver.solveSParameters();
+    REQUIRE(maxAbs(actual.S11-reference.S11) < 1e-11);
+    REQUIRE(options.statistics->symmetryInterfaces > 0);
+    const auto interfaces = options.statistics->symmetryInterfaces.load();
+    // Two patterned layers exercise the parity-sector cascade, rather than
+    // the independent single-pattern selected-column shortcut.
+    const auto rows = solver.solveSpectrumBatchOnly({.8,.9,1.,1.1},{Polarization::TE},4);
+    REQUIRE(rows.size() == 4);
+    REQUIRE(options.statistics->symmetryInterfaces > interfaces);
+    const auto serial = solver.solveSpectrumBatchOnly({.8,.9,1.,1.1},{Polarization::TE},1);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        REQUIRE(rows[i].rTotal == Catch::Approx(serial[i].rTotal).margin(1e-12));
+        REQUIRE(rows[i].tTotal == Catch::Approx(serial[i].tTotal).margin(1e-12));
+    }
+    REQUIRE(computationOptions().statistics != options.statistics);
+}
 TEST_CASE("RETICOLO S G and transfer conversions round trip") {
     using namespace rcwa;
 
@@ -887,7 +1051,7 @@ TEST_CASE("tabulated nk materials are parsed and interpolated in the core librar
             Catch::Approx(0.0).margin(1e-12));
 
     const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "asyrcwa_nk_material_test.txt";
+        std::filesystem::temp_directory_path() / "sRCWA_nk_material_test.txt";
     struct RemoveFile {
         std::filesystem::path path;
         ~RemoveFile() {
@@ -899,11 +1063,24 @@ TEST_CASE("tabulated nk materials are parsed and interpolated in the core librar
     {
         std::ofstream output(path);
         REQUIRE(output.good());
-        output << "1000 1.5 0.1\n2000 2.5 0.3\n";
+        output << "# wavelength[nm], n, k\n"
+               << "1000, 1.5, 0.1 # first sample\n"
+               << "\n"
+               << "2000 2.5 0.3 ; second sample\n";
     }
     const Material fromFile = Material::fromNkFile(
         "file coating", path, Real{1e-3});
     REQUIRE(std::abs(fromFile.refractiveIndex(1.5) - expectedIndex) ==
+            Catch::Approx(0.0).margin(1e-12));
+
+    {
+        std::ofstream output(path);
+        REQUIRE(output.good());
+        output << "1e-6 1.5 0.1\n2e-6 2.5 0.3\n";
+    }
+    const Material fromMeters = Material::fromNkFile(
+        "meter coating", path, Real{1e6});
+    REQUIRE(std::abs(fromMeters.refractiveIndex(1.5) - expectedIndex) ==
             Catch::Approx(0.0).margin(1e-12));
 
     {
@@ -6131,6 +6308,9 @@ TEST_CASE("finite ordered Li L2L1 differs from reversed L1L2 for a 2D tensor pat
         sampleCount,
         sampleCount,
         basis);
+    const auto selectedReverse = tensorFourierMatricesFromSamples2d(
+        originalSamples, muSamples, sampleCount, sampleCount, basis, LiOrder::XThenY);
+    REQUIRE(selectedReverse.metadata.liOrder == LiOrder::XThenY);
 
     const auto swappedHarmonicIndex = [&](const HarmonicIndex& originalOrder) {
         const auto found = std::find_if(
@@ -6162,6 +6342,7 @@ TEST_CASE("finite ordered Li L2L1 differs from reversed L1L2 for a 2D tensor pat
             largestOrderDifference = std::max(
                 largestOrderDifference,
                 maxAbs(ordered.liEpsQ[tensorRow][tensorColumn] - reversed));
+            requireMatrixClose(selectedReverse.liEpsQ[tensorRow][tensorColumn], reversed, 2e-12);
         }
     }
     REQUIRE(ordered.metadata.sequentialLiFactorization2d);
@@ -6812,6 +6993,27 @@ TEST_CASE("rectangular scalar Li matrices match RETICOLO V9 ret2li li=1") {
         2e-13);
     REQUIRE(maxAbs(tensors.liEpsQ[0][0] - tensors.eps[0][0]) > 1.0);
     REQUIRE(maxAbs(tensors.liEpsQ[1][1] - tensors.eps[1][1]) > 1.0);
+    // MATLAB R2024a + V10 retcouche(init, texture, -2, -1), same geometry.
+    layer.fourierOptions.liOrder = LiOrder::XThenY;
+    const auto reversed = precomputePatternedLayer2d(layer, basis, 1.25).tensors;
+    REQUIRE(reversed.metadata.liOrder == LiOrder::XThenY);
+    REQUIRE(std::abs(reversed.liEpsQ[0][0](center,center)-8.4917538045844516)<2e-13);
+    REQUIRE(std::abs(reversed.liEpsQ[0][0](center,referenceColumn)-
+        Complex{-1.3638775246200421,-1.1282976138605454})<2e-13);
+    REQUIRE(std::abs(frobeniusNorm(reversed.liEpsQ[0][0])-25.529168536396689)<2e-13);
+    REQUIRE(std::abs(reversed.liEpsQ[1][1](center,center)-8.7655517276818351)<2e-13);
+    REQUIRE(std::abs(reversed.liEpsQ[1][1](center,referenceColumn)-
+        Complex{-.69890286673764901,-.57818273461179714})<2e-13);
+    REQUIRE(std::abs(frobeniusNorm(reversed.liEpsQ[1][1])-28.263989142533394)<2e-13);
+    requireMatrixClose(reversed.liEpsQZzInverse,tensors.liEpsQZzInverse,2e-13);
+    requireMatrixClose(reversed.eps[0][0],tensors.eps[0][0],0);
+    // Independent V10 retcouche(...,-2,0): automatic continuity ordering.
+    layer.fourierOptions.liOrder = LiOrder::Auto;
+    const auto automatic = precomputePatternedLayer2d(layer,basis,1.25).tensors;
+    REQUIRE(automatic.metadata.liOrder == LiOrder::Auto);
+    requireMatrixClose(automatic.liEpsQ[0][0],reversed.liEpsQ[0][0],2e-13);
+    requireMatrixClose(automatic.liEpsQ[1][1],tensors.liEpsQ[1][1],2e-13);
+    requireMatrixClose(automatic.liEpsQZzInverse,tensors.liEpsQZzInverse,2e-13);
 }
 
 TEST_CASE("library patterned 2D layers parse simple regions") {

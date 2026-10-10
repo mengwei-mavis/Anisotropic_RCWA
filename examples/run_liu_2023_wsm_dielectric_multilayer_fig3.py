@@ -17,8 +17,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr, summarize_fr
+import sRCWA
+from sRCWA import solveFr, summarizeFr
 
 
 # Liu et al., Fig. 1, Eqs. (1)-(4), and Section 3.
@@ -56,7 +56,7 @@ wavelengths_um = np.linspace(
 
 paper_wsm_parameters = {
     "b_m_inv": 8.5e8,
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
     "vf_m_s": 0.85e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -150,7 +150,7 @@ def add_unit_cell(
         "L": low_layer_height_um,
     }
     for position, material in enumerate(materials):
-        simulation.AddLayer(
+        simulation.addLayer(
             f"U{unit_index}_{position}_{material}",
             thicknesses_um[material],
             material,
@@ -163,29 +163,29 @@ def build_simulation(rcwa: object, side: str) -> object:
     if stack_period_count < 0:
         raise ValueError("stack_period_count must be non-negative")
 
-    simulation = rcwa.New(
+    simulation = rcwa.new(
         Lattice=lattice_um,
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("H", high_index**2 + 0.0j)
-    simulation.SetMaterial("L", low_index**2 + 0.0j)
-    simulation.SetMaterialModel("W", "WSM", wsm_parameters)
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("H", high_index**2 + 0.0j)
+    simulation.setMaterial("L", low_index**2 + 0.0j)
+    simulation.setMaterialModel("W", "WSM", wsm_parameters)
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     add_unit_cell(simulation, side, 0)
-    simulation.AddLayer("W0", wsm_layer_height_um, "W")
+    simulation.addLayer("W0", wsm_layer_height_um, "W")
     for unit_index in range(1, stack_period_count + 1):
         add_unit_cell(simulation, side, unit_index)
-    simulation.AddLayer("W1", wsm_layer_height_um, "W")
+    simulation.addLayer("W1", wsm_layer_height_um, "W")
     add_unit_cell(simulation, side, stack_period_count + 1)
     return simulation
 
 
 def solve_side_spectrum(side: str) -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=lambda module: build_simulation(module, side),
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -218,7 +218,7 @@ def print_material_check() -> None:
     )
     gamma = np.empty(len(material_wavelengths_um), dtype=float)
     for index, wavelength_um in enumerate(material_wavelengths_um):
-        epsilon = asyrcwa.tensors(
+        epsilon = sRCWA.tensors(
             "WSM",
             float(wavelength_um),
             wsm_parameters,
@@ -227,7 +227,7 @@ def print_material_check() -> None:
     peak_index = int(np.argmax(gamma))
     print(
         f"WSM parameters: {wsm_parameter_label}; "
-        f"E_F={wsm_parameters['ef']:.9f} eV, "
+        f"E_F={wsm_parameters['ef_ev']:.9f} eV, "
         f"tau={wsm_parameters['tau_fs']:.6f} fs, "
         f"v_F={wsm_parameters['vf_m_s']:.6g} m/s\n"
         "WSM gamma peak: "
@@ -341,16 +341,16 @@ def plot_spectra(spectra: dict[str, np.ndarray]) -> None:
 
 
 def main() -> dict[str, np.ndarray]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print_material_check()
     spectra: dict[str, np.ndarray] = {}
     for side in ("front", "back"):
-        with asyrcwa.timer(f"solve Liu et al. Fig. 3 {side} side"):
+        with sRCWA.timer(f"solve Liu et al. Fig. 3 {side} side"):
             spectrum = solve_side_spectrum(side)
         spectra[side] = spectrum
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_comparison(side, spectrum)
-    with asyrcwa.timer("plot Liu et al. Fig. 3"):
+    with sRCWA.timer("plot Liu et al. Fig. 3"):
         plot_spectra(spectra)
     return spectra
 

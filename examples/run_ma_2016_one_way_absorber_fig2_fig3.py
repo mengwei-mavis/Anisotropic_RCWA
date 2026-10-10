@@ -2,7 +2,7 @@
 
 The paper's structure is a laterally uniform magneto-optical multilayer,
 ``(AB)^11 D C D (AB)^11``.  This example therefore uses the dedicated
-``asyrcwa.New()`` interface rather than introducing an artificial
+``sRCWA.new()`` interface rather than introducing an artificial
 periodic lattice and retaining zero-order Fourier harmonics.
 
 Figures 2 and 3 are reproduced with the paper's TM, +/-45 degree incidence
@@ -22,7 +22,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Ma et al., Sec. 3 and Figs. 1-3. Lengths are in micrometres here.
@@ -103,7 +103,7 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(gamma_rad_s: float, metal_thickness_um: float) -> object:
-    simulation = asyrcwa.New()
+    simulation = sRCWA.new()
 
     magnetic_tensor = np.asarray(
         [
@@ -114,11 +114,11 @@ def build_simulation(gamma_rad_s: float, metal_thickness_um: float) -> object:
         dtype=complex,
     )
 
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("A", epsilon_a + 0.0j)
-    simulation.SetMaterial("B", epsilon_b + 0.0j)
-    simulation.SetMaterial("D", magnetic_tensor)
-    simulation.SetMaterialModel(
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("A", epsilon_a + 0.0j)
+    simulation.setMaterial("B", epsilon_b + 0.0j)
+    simulation.setMaterial("D", magnetic_tensor)
+    simulation.setMaterialModel(
         "C",
         "Drude",
         {
@@ -127,18 +127,18 @@ def build_simulation(gamma_rad_s: float, metal_thickness_um: float) -> object:
             "gamma_rad_s": gamma_rad_s,
         },
     )
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
     for index in range(period_count):
-        simulation.AddLayer(f"A_left_{index + 1}", thickness_a_um, "A")
-        simulation.AddLayer(f"B_left_{index + 1}", thickness_b_um, "B")
-    simulation.AddLayer("D_left", thickness_d_um, "D")
-    simulation.AddLayer("C", metal_thickness_um, "C")
-    simulation.AddLayer("D_right", thickness_d_um, "D")
+        simulation.addLayer(f"A_left_{index + 1}", thickness_a_um, "A")
+        simulation.addLayer(f"B_left_{index + 1}", thickness_b_um, "B")
+    simulation.addLayer("D_left", thickness_d_um, "D")
+    simulation.addLayer("C", metal_thickness_um, "C")
+    simulation.addLayer("D_right", thickness_d_um, "D")
     for index in range(period_count):
-        simulation.AddLayer(f"A_right_{index + 1}", thickness_a_um, "A")
-        simulation.AddLayer(f"B_right_{index + 1}", thickness_b_um, "B")
+        simulation.addLayer(f"A_right_{index + 1}", thickness_a_um, "A")
+        simulation.addLayer(f"B_right_{index + 1}", thickness_b_um, "B")
     return simulation
 
 
@@ -155,7 +155,7 @@ def solve_spectrum(
     gamma_rad_s: float,
     metal_thickness_um: float,
 ) -> dict[float, np.ndarray]:
-    rows = build_simulation(gamma_rad_s, metal_thickness_um).GetSpectrumForAngles(
+    rows = build_simulation(gamma_rad_s, metal_thickness_um).getSpectrumForAngles(
         wavelengths_um,
         angles_deg,
         (polarization,),
@@ -247,12 +247,12 @@ def solve_field_profile(angle_deg: float) -> np.ndarray:
         metal_lossy_damping_rad_s,
         field_probe_metal_thickness_um,
     )
-    simulation.SetExcitationPlanewave(
+    simulation.setExcitationPlanewave(
         (angle_deg, phi_deg),
         sAmplitude=0j,
         pAmplitude=1.0,
     )
-    return simulation.GetFieldPlane(
+    return simulation.getFieldPlane(
         field_probe_wavelength_um,
         "Hy",
         Points=(1, field_z_point_count),
@@ -375,12 +375,12 @@ def print_fig3_comparison(
 
 
 def main() -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[int, np.ndarray]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"(AB)^{period_count}DCD(AB)^{period_count}, theta=+/-{theta_deg:g} deg, "
         f"wp={metal_plasma_frequency_rad_s:.3e} rad/s (inferred)"
     )
-    with asyrcwa.timer("solve Fig. 2 lossless/lossy spectra"):
+    with sRCWA.timer("solve Fig. 2 lossless/lossy spectra"):
         lossless = solve_spectrum(
             fig2_wavelengths_um,
             metal_lossless_damping_rad_s,
@@ -393,7 +393,7 @@ def main() -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[int, 
         )
     print_fig2_comparison(lossless, lossy)
 
-    with asyrcwa.timer("solve Fig. 3 metal-thickness sweep"):
+    with sRCWA.timer("solve Fig. 3 metal-thickness sweep"):
         fig3_angle_spectra = {
             thickness_nm: solve_spectrum(
                 fig3_wavelengths_um,
@@ -407,7 +407,7 @@ def main() -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[int, 
             for thickness_nm, angle_spectra in fig3_angle_spectra.items()
         }
     print_fig3_comparison(fig3_spectra, fig3_angle_spectra[134][-theta_deg])
-    with asyrcwa.timer("solve field profiles at the one-way wavelength"):
+    with sRCWA.timer("solve field profiles at the one-way wavelength"):
         field_profiles = {
             angle: solve_field_profile(angle)
             for angle in angles_deg

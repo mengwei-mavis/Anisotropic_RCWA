@@ -45,6 +45,11 @@ std::vector<IncidentWave> beamAngularSpectrum(const BeamExcitation& b, Real wave
     const Real area = b.profile == SourceProfile::Gaussian ? pi*b.widthsUm.x*b.widthsUm.y : b.widthsUm.x*b.widthsUm.y;
     std::vector<IncidentWave> result;
     result.reserve(static_cast<std::size_t>(b.radialPoints)*b.azimuthalPoints);
+    std::vector<Vec2> directions(b.azimuthalPoints);
+    for (int a = 0; a < b.azimuthalPoints; ++a) {
+        const Real phi = twoPi * (a + 0.5) / b.azimuthalPoints;
+        directions[a] = {std::cos(phi), std::sin(phi)};
+    }
     // Gauss-Legendre in radius and periodic trapezoidal quadrature in azimuth.
     for (int j=0; j<b.radialPoints; ++j) {
         Real t = std::cos(pi*(j+0.75)/(b.radialPoints+0.5)), derivative{};
@@ -58,8 +63,7 @@ std::vector<IncidentWave> beamAngularSpectrum(const BeamExcitation& b, Real wave
         const Real r=b.numericalAperture*(1+t)/2;
         const Real weight=b.numericalAperture/((1-t*t)*derivative*derivative);
         for (int a=0; a<b.azimuthalPoints; ++a) {
-            const Real phi=twoPi*(a+0.5)/b.azimuthalPoints;
-            const Real kx=r*std::cos(phi), ky=r*std::sin(phi);
+            const Real kx=r*directions[a].x, ky=r*directions[a].y;
             const Real qx=k0*(kx-b.carrierNormalized.x), qy=k0*(ky-b.carrierNormalized.y);
             const Complex amplitude=area*envelope(b.profile,b.widthsUm,qx,qy)*
                 std::exp(-iu*k0*(kx*b.centerUm.x+ky*b.centerUm.y))*
@@ -70,17 +74,63 @@ std::vector<IncidentWave> beamAngularSpectrum(const BeamExcitation& b, Real wave
     return result;
 }
 
-Matrix sourceFieldJump(const CurrentSource& s, const PreparedStack& stack,
-                      Real wavelength, const Material* defaultHost) {
+Matrix sourceFourierCurrents(const CurrentSource& s, const PreparedStack& stack, Real wavelength) {
     for (Real x : {s.positionUm.x,s.positionUm.y,s.positionUm.z}) {
         if (!std::isfinite(x)) { throw std::invalid_argument("source position must be finite"); }
     }
     for (const auto& v : {s.electric,s.magnetic}) {
         for (Complex x : v) { if (!isFinite(x)) { throw std::invalid_argument("source currents must be finite"); } }
     }
-    if (s.profile != SourceProfile::Point) { widths(s.widthsUm); }
+    const auto n=stack.basis.size();
+    const Real k0=twoPi/wavelength, area=stack.lattice.periodXUm*stack.lattice.periodYUm;
+    Matrix currents(n,6);
+    if (!s.orders.empty() || !s.coefficients.empty()) {
+        if (s.fourierTransform || s.orders.empty() || s.orders.size()!=s.coefficients.size())
+            throw std::invalid_argument("source Fourier orders and coefficients must match and cannot combine with a transform");
+        std::vector<bool> used(n);
+        for (std::size_t j=0;j<s.orders.size();++j) {
+            const auto order=s.orders[j];
+            const auto it=std::find_if(stack.basis.orders.begin(),stack.basis.orders.end(),
+                [&](const auto& h) { return h.m==order.m && h.n==order.n; });
+            if (it==stack.basis.orders.end()) throw std::invalid_argument("source Fourier order is outside the retained basis");
+            const auto h=static_cast<std::size_t>(it-stack.basis.orders.begin());
+            if (used[h]) throw std::invalid_argument("duplicate source Fourier order");
+            used[h]=true;
+            for (std::size_t c=0;c<6;++c) currents(h,c)=s.coefficients[j][c];
+        }
+    } else {
+        std::vector<Complex> transform;
+        if (s.fourierTransform) {
+            std::vector<std::array<Complex,2>> wavevectors(n);
+            for (std::size_t h=0;h<n;++h) wavevectors[h]={stack.Kx[h]/wavelength,stack.Ky[h]/wavelength};
+            transform=s.fourierTransform(wavevectors);
+            if (transform.size()!=n) throw std::invalid_argument("source Fourier transform must return one value per wavevector");
+        } else if (s.profile!=SourceProfile::Point) widths(s.widthsUm);
+        for (std::size_t h=0;h<n;++h) {
+            const Complex value=s.fourierTransform ? transform[h] : envelope(s.profile,s.widthsUm,k0*stack.Kx[h],k0*stack.Ky[h]);
+            requireFinite(value,"source Fourier transform");
+            for (std::size_t c=0;c<3;++c) {
+                currents(h,c)=value*s.electric[c]; currents(h,c+3)=value*s.magnetic[c];
+            }
+        }
+    }
+    for (std::size_t h=0;h<n;++h) {
+        const Complex phase=std::exp(-iu*k0*(stack.Kx[h]*s.positionUm.x+stack.Ky[h]*s.positionUm.y))/area;
+        for (std::size_t c=0;c<6;++c) {
+            currents(h,c)*=phase;
+            requireFinite(currents(h,c),"source Fourier current");
+        }
+    }
+    return currents;
+}
+
+Matrix sourceFieldJump(const CurrentSource& s, const PreparedStack& stack,
+                      Real wavelength, const Material* defaultHost) {
+    const auto currents=sourceFourierCurrents(s,stack,wavelength);
     Tensor3 eps,mu;
-    if (s.electric[2] != Complex{} || s.magnetic[2] != Complex{}) {
+    bool normal=false;
+    for (std::size_t h=0;h<currents.rows();++h) normal=normal || currents(h,2)!=Complex{} || currents(h,5)!=Complex{};
+    if (normal) {
         const Material* host=s.host ? &*s.host : defaultHost;
         if (!host) { throw std::invalid_argument("normal current at an interface or in a patterned layer requires an explicit source host material"); }
         std::tie(eps,mu)=host->tensors(wavelength);
@@ -88,22 +138,44 @@ Matrix sourceFieldJump(const CurrentSource& s, const PreparedStack& stack,
     }
     const auto n=stack.basis.size();
     Matrix jump(4*n,1);
-    const Real k0=twoPi/wavelength, area=stack.lattice.periodXUm*stack.lattice.periodYUm;
     for (std::size_t h=0; h<n; ++h) {
         const Complex kx=stack.Kx[h],ky=stack.Ky[h];
-        const Complex amplitude=std::exp(-iu*k0*(kx*s.positionUm.x+ky*s.positionUm.y))/area*
-            envelope(s.profile,s.widthsUm,k0*kx,k0*ky);
-        const Complex jz=s.electric[2]/eps(2,2), mz=s.magnetic[2]/mu(2,2);
-        jump(h,0)=amplitude*(kx*jz+mu(1,2)*mz-s.magnetic[1]);
-        jump(n+h,0)=amplitude*(ky*jz-mu(0,2)*mz+s.magnetic[0]);
-        jump(2*n+h,0)=amplitude*(kx*mz-eps(1,2)*jz+s.electric[1]);
-        jump(3*n+h,0)=amplitude*(ky*mz+eps(0,2)*jz-s.electric[0]);
+        const Complex jz=currents(h,2)/eps(2,2), mz=currents(h,5)/mu(2,2);
+        jump(h,0)=kx*jz+mu(1,2)*mz-currents(h,4);
+        jump(n+h,0)=ky*jz-mu(0,2)*mz+currents(h,3);
+        jump(2*n+h,0)=kx*mz-eps(1,2)*jz+currents(h,1);
+        jump(3*n+h,0)=ky*mz+eps(0,2)*jz-currents(h,0);
     }
     return jump;
 }
 
 std::vector<LayerSpec> splitLayersAtSources(const std::vector<LayerSpec>& layers,
                                          const std::vector<CurrentSource>& sources) {
+    const auto validateConductorSource=[](const CurrentSource& source,const ConductorLayer& conductor) {
+        if (conductor.apertures.empty())
+            throw std::invalid_argument("internal source requires an open conductor aperture");
+        const bool pec=conductor.boundary==PerfectBoundary::PEC;
+        const auto check=[&](const std::array<Complex,6>& current) {
+            for (std::size_t c=0;c<6;++c)
+                if ((c%3==2 || (pec ? c>=3 : c<3)) && current[c]!=Complex{})
+                    throw std::invalid_argument("aperture sources require tangential electric currents for PEC or tangential magnetic currents for PMC");
+        };
+        check({source.electric[0],source.electric[1],source.electric[2],
+               source.magnetic[0],source.magnetic[1],source.magnetic[2]});
+        for (const auto& coefficient:source.coefficients) check(coefficient);
+        if (source.coefficients.empty()) {
+            const auto inside=[&](const ConductorAperture& aperture) {
+                const auto axis=[](Real position,Real center,Real width,Real period) {
+                    return std::isinf(width) ||
+                        std::abs(std::remainder(position-center,period))<width/Real{2};
+                };
+                return axis(source.positionUm.x,aperture.center.x,aperture.widthsUm.x,conductor.periodXUm) &&
+                       axis(source.positionUm.y,aperture.center.y,aperture.widthsUm.y,conductor.periodYUm);
+            };
+            if (std::none_of(conductor.apertures.begin(),conductor.apertures.end(),inside))
+                throw std::invalid_argument("internal source center must lie strictly inside a conductor aperture");
+        }
+    };
     const auto thickness=finiteLayerThicknesses(layers);
     std::vector<LayerSpec> result;
     Real z=0;
@@ -112,8 +184,8 @@ std::vector<LayerSpec> splitLayersAtSources(const std::vector<LayerSpec>& layers
         for (const auto& source : sources) {
             const Real at=source.positionUm.z;
             if (at>z && at<z+thickness[i]) {
-                if (std::holds_alternative<ConductorLayer>(layers[i])) {
-                    throw std::invalid_argument("internal currents in ideal-conductor waveguides require an aperture Green function and are not supported");
+                if (const auto* conductor=std::get_if<ConductorLayer>(&layers[i])) {
+                    validateConductorSource(source,*conductor);
                 }
                 cuts.push_back(at);
             }
@@ -127,6 +199,21 @@ std::vector<LayerSpec> splitLayersAtSources(const std::vector<LayerSpec>& layers
     for (const auto& source : sources) {
         if (!std::isfinite(source.positionUm.z) || source.positionUm.z<0 || source.positionUm.z>z) {
             throw std::invalid_argument("source depth must lie in the finite stack or on its exterior interfaces; add a finite host layer for an exterior source");
+        }
+        if ((source.positionUm.z==0 && std::holds_alternative<ConductorLayer>(layers.front())) ||
+            (source.positionUm.z==z && std::holds_alternative<ConductorLayer>(layers.back())))
+            throw std::invalid_argument("sources on exterior conductor faces are unsupported; place the source inside the aperture");
+        Real interface=0;
+        for (std::size_t i=0;i+1<layers.size();++i) {
+            interface+=thickness[i];
+            if (source.positionUm.z!=interface) continue;
+            const auto* upper=std::get_if<ConductorLayer>(&layers[i]);
+            const auto* lower=std::get_if<ConductorLayer>(&layers[i+1]);
+            if (upper && lower) {
+                validateConductorSource(source,*upper);
+                validateConductorSource(source,*lower);
+            } else if (upper || lower)
+                throw std::invalid_argument("sources on a conductor/dielectric face are unsupported; place the source inside the aperture");
         }
     }
     return result;
@@ -180,7 +267,10 @@ sourceResponseMatrix(const std::vector<CurrentSource> &sources, Real offset, int
     };
     std::vector<Vec3> points;
     std::vector<Receiver> receivers;
+    receivers.reserve(sources.size());
     for (const auto &source : sources) {
+        if (source.fourierTransform || !source.orders.empty() || !source.coefficients.empty())
+            throw std::invalid_argument("arbitrary Fourier sources require spectral source observables, not spatial receiver quadrature");
         requireFinite(source.positionUm.x, "source x");
         requireFinite(source.positionUm.y, "source y");
         requireFinite(source.positionUm.z, "source z");

@@ -9,8 +9,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 # Paper Fig. 1 and Fig. 2.
@@ -23,7 +23,7 @@ ge_epsilon = 16.0
 
 wsm_parameters = {
     "b_m_inv": 2.0e9,
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
     "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -72,32 +72,32 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    sim.SetMaterial("Air", 1.0 + 0.0j)
-    sim.SetMaterial("Ge", ge_epsilon + 0.0j)
-    sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    sim.SetMaterialModel("Ag", "Drude", ag_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Ag")
-    sim.AddLayer("Ge_grating", grating_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.setMaterial("Air", 1.0 + 0.0j)
+    sim.setMaterial("Ge", ge_epsilon + 0.0j)
+    sim.setMaterialModel("WSM", "WSM", wsm_parameters)
+    sim.setMaterialModel("Ag", "Drude", ag_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Ag")
+    sim.addLayer("Ge_grating", grating_height_um, "Air")
+    sim.setRegionRectangle(
         "Ge_grating",
         "Ge",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * ridge_width_um, 0.5 * period_um),
     )
-    sim.AddLayer("Ge_waveguide", ge_waveguide_height_um, "Ge")
-    sim.AddLayer("WSM", wsm_height_um, "WSM")
+    sim.addLayer("Ge_waveguide", ge_waveguide_height_um, "Ge")
+    sim.addLayer("WSM", wsm_height_um, "WSM")
     return sim
 
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plotFr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(f"Ge ZCG / WSM / Ag, theta={theta_deg:g} deg, phi={phi_deg:g} deg")
     plot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,10 +107,10 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve forward/reverse spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve forward/reverse spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -118,7 +118,7 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         peak = spectrum[int(np.argmax(spectrum["eta"]))]
         reference = spectrum[int(np.argmin(abs(spectrum["lambda_um"] - paper_emission_reference_um)))]
         print(
@@ -132,7 +132,7 @@ def main() -> np.ndarray:
             f"(paper {paper_absorptivity:.2f}/{paper_emission:.2f}/"
             f"{paper_eta_at_emission:.2f})"
         )
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

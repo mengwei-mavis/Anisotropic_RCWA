@@ -9,8 +9,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import plot_fr, solve_fr, summarize_fr
+import sRCWA
+from sRCWA import plotFr, solveFr, summarizeFr
 
 
 period_um = 2.96
@@ -31,7 +31,7 @@ graphene_parameters = {
 wsm_parameters = {
     "b_m_inv": 2.0e9,
     # Solver +y reproduces the paper's high e(+66 deg), low alpha(+66 deg).
-    "dir": (0.0, 1.0, 0.0),
+    "direction": (0.0, 1.0, 0.0),
     "vf_m_s": 0.83e5,
     "xi": 3.0,
     "eps_b": 6.2,
@@ -72,35 +72,35 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    sim.SetMaterial("Air", 1.0 + 0.0j)
-    sim.SetMaterial("Grating", grating_index**2 + 0.0j)
-    sim.SetMaterial("Dielectric", dielectric_index**2 + 0.0j)
-    sim.SetMaterial("Substrate", substrate_index**2 + 0.0j)
-    sim.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    sim.SetMaterialModel("WSM", "WSM", wsm_parameters)
-    sim.SetSuperstrate("Air")
-    sim.SetSubstrate("Substrate")
-    sim.AddLayer("Grating", grating_height_um, "Air")
-    sim.SetRegionRectangle(
+    sim.setMaterial("Air", 1.0 + 0.0j)
+    sim.setMaterial("Grating", grating_index**2 + 0.0j)
+    sim.setMaterial("Dielectric", dielectric_index**2 + 0.0j)
+    sim.setMaterial("Substrate", substrate_index**2 + 0.0j)
+    sim.setMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
+    sim.setMaterialModel("WSM", "WSM", wsm_parameters)
+    sim.setSuperstrate("Air")
+    sim.setSubstrate("Substrate")
+    sim.addLayer("Grating", grating_height_um, "Air")
+    sim.setRegionRectangle(
         "Grating",
         "Grating",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * duty_cycle * period_um, 0.5 * period_um),
     )
-    sim.AddLayer("Dielectric", dielectric_height_um, "Dielectric")
-    sim.AddLayer("Graphene", graphene_height_um, "Graphene")
-    sim.AddLayer("WSM", wsm_height_um, "WSM")
+    sim.addLayer("Dielectric", dielectric_height_um, "Dielectric")
+    sim.addLayer("Graphene", graphene_height_um, "Graphene")
+    sim.addLayer("WSM", wsm_height_um, "WSM")
     return sim
 
 
 def plot_spectrum(spectrum: np.ndarray) -> None:
     fig, ax = plt.subplots(figsize=figure_size, constrained_layout=True)
-    plot_fr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
+    plotFr(np.asarray([ax]), spectrum, polarizations, markers=paper_markers)
     ax.set_xlim(wavelength_min_um, wavelength_max_um)
     fig.suptitle(f"Dielectric grating / graphene / WSM, theta={theta_deg:g} deg")
     plot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,10 +110,10 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
-    with asyrcwa.timer("solve forward/reverse spectrum"):
-        spectrum = solve_fr(
-            rcwa=asyrcwa,
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
+    with sRCWA.timer("solve forward/reverse spectrum"):
+        spectrum = solveFr(
+            rcwa=sRCWA,
             build_simulation=build_simulation,
             wavelengths_um=wavelengths_um,
             polarizations=polarizations,
@@ -121,7 +121,7 @@ def main() -> np.ndarray:
             phi_deg=phi_deg,
             workers_per_angle=workers_per_angle,
         )
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         row = spectrum[int(np.argmin(abs(spectrum["lambda_um"] - paper_peak_um)))]
         print(
             f"at {paper_peak_um:g} um: A/e/eta={row['A']:.4f}/"
@@ -129,7 +129,7 @@ def main() -> np.ndarray:
             f"paper <{paper_absorptivity_max:.3f}/>"
             f"{paper_emissivity_min:.4f}/>{paper_eta_min:.3f}"
         )
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

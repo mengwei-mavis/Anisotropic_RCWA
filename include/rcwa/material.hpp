@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -131,11 +132,12 @@ public:
     [[nodiscard]] MaterialPassivityResult passivity(Real wavelengthUm = 1.0) const;
     [[nodiscard]] Complex refractiveIndex(Real wavelengthUm = 1.0) const;
     [[nodiscard]] bool isDispersive() const noexcept {
-        return static_cast<bool>(mDispersion) || static_cast<bool>(mTensorDispersion);
+        return static_cast<bool>(mDispersion);
     }
 
 private:
-    struct TensorCache;
+    // Copies share immutable dispersion input and its synchronized wavelength cache.
+    struct DispersionData;
 
     Material(std::string n, Complex e, Complex m);
     Material(std::string n, DispersionFn fn);
@@ -145,11 +147,9 @@ private:
     std::string mName{"unnamed"};
     Complex mEps{1.0, 0.0};
     Complex mMu{1.0, 0.0};
-    DispersionFn mDispersion{};
+    std::shared_ptr<const DispersionData> mDispersion;
     Tensor3 mEpsTensor{Tensor3::isotropic({1.0, 0.0})};
     Tensor3 mMuTensor{Tensor3::isotropic({1.0, 0.0})};
-    TensorDispersionFn mTensorDispersion{};
-    std::shared_ptr<TensorCache> mTensorCache{};
     bool mTensorMaterial{false};
 };
 
@@ -337,6 +337,27 @@ struct BismuthIronGarnetParameters {
     Real refractiveIndexA{2.36}, refractiveIndexBNm{413}, extinctionANm{1660}, extinctionB{15.2};
     Real gyrationPrefactor{100}, gyrationDecayPerNm{.011}, gyrationFloor{}, magnetizationSign{1};
 };
+// Cited dispersion equations and tables; complex continuation is explicit.
+struct CatalogMaterial {
+    std::string name,citation,version{"2026-10-10"},sourceFile,sourceSha256;
+    std::array<Real,2> validRange{};
+    std::vector<Real> strengths,polesSquared,wavelengths,n,k;
+    std::optional<std::array<Real,3>> alloyParameters;
+    std::optional<Real> temperature,composition;
+    [[nodiscard]] Complex epsilon(Real wavelength) const;
+    [[nodiscard]] Complex index(Real wavelength) const;
+    [[nodiscard]] Complex epsilonK0(Complex k0) const;
+    [[nodiscard]] Complex equation(Complex wavelength) const;
+};
+[[nodiscard]] std::vector<std::string> analyticMaterialCatalog();
+[[nodiscard]] CatalogMaterial catalogMaterial(const std::string& name,
+    std::optional<Real> temperature={},std::optional<Real> composition={});
+[[nodiscard]] CatalogMaterial tabulatedCatalogMaterial(
+    std::string name,
+    const std::filesystem::path& path,
+    std::string citation,
+    std::string sourceFile,
+    std::string sourceSha256);
 [[nodiscard]] Tensor3 bismuthIronGarnetEpsilon(Real wavelengthUm,
                                                const BismuthIronGarnetParameters &parameters = {});
 [[nodiscard]] std::vector<Real> materialTensorComponentRatio(const Material &material,

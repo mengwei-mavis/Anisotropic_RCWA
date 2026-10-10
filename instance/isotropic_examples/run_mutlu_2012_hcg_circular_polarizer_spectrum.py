@@ -15,7 +15,7 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
+import sRCWA
 
 
 # Mutlu, Akosman, and Ozbay, Fig. 1 and the paragraph below Eqs. (5)-(6).
@@ -80,16 +80,16 @@ def build_simulation(rcwa: object) -> object:
     ):
         raise ValueError("ridge_width_um + groove_width_um must equal period_um")
 
-    sim = rcwa.New(
+    sim = rcwa.new(
         Lattice=period_um,
         Orders=orders,
     )
-    sim.SetMaterialModel("Si", "Si")
-    sim.SetMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    sim.SetSuperstrate("SiO2")
-    sim.SetSubstrate("SiO2")
-    sim.AddLayer("Si_SiO2_HCG", grating_height_um, "SiO2")
-    sim.SetRegionRectangle(
+    sim.setMaterialModel("Si", "Si")
+    sim.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
+    sim.setSuperstrate("SiO2")
+    sim.setSubstrate("SiO2")
+    sim.addLayer("Si_SiO2_HCG", grating_height_um, "SiO2")
+    sim.setRegionRectangle(
         "Si_SiO2_HCG",
         "Si",
         Center=(0.0, 0.0),
@@ -168,8 +168,8 @@ def bandwidth_percent(lower_um: float, upper_um: float) -> float:
 
 
 def solve_spectrum() -> dict[str, np.ndarray | float | tuple[float, float]]:
-    simulation = build_simulation(asyrcwa)
-    amplitude_rows = simulation.GetZeroOrderAmplitudes(
+    simulation = build_simulation(sRCWA)
+    amplitude_rows = simulation.getZeroOrderAmplitudes(
         wavelengths_um,
         Theta=theta_deg,
         Phi=phi_deg,
@@ -375,17 +375,17 @@ def plot_spectrum(
 
 
 def main() -> dict[str, np.ndarray | float | tuple[float, float]]:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"period={period_um * 1000:.0f} nm, ridge/groove="
         f"{ridge_width_um * 1000:.0f}/{groove_width_um * 1000:.0f} nm, "
         f"height={grating_height_um * 1000:.0f} nm, "
         f"polarizations={'/'.join(polarizations)}, orders={orders}"
     )
-    with asyrcwa.timer("solve Mutlu et al. Figs. 3-4 Jones spectrum"):
+    with sRCWA.timer("solve Mutlu et al. Figs. 3-4 Jones spectrum"):
         spectrum = solve_spectrum()
         print_paper_comparison(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

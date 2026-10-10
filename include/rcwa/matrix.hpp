@@ -6,6 +6,8 @@
 #include <iosfwd>
 #include <optional>
 #include <vector>
+#include <atomic>
+#include <memory>
 
 #include "rcwa/types.hpp"
 
@@ -14,12 +16,36 @@ namespace rcwa {
 [[nodiscard]] const char* linearAlgebraBackendDetail();
 [[nodiscard]] const char* matrixMultiplyBackendDetail();
 
+// Shared by workers and retained by matrices that outlive their solve.
+// External BLAS workspaces and Python arrays are outside this account.
+struct MatrixMemoryAccount {
+    std::atomic<std::size_t> limit{}, live{}, peak{}, rejected{};
+    void acquire(std::size_t bytes);
+};
+[[nodiscard]] std::shared_ptr<MatrixMemoryAccount> currentMatrixMemoryAccount();
+
+class MatrixAllocation {
+public:
+    MatrixAllocation() = default;
+    explicit MatrixAllocation(std::size_t elements);
+    MatrixAllocation(const MatrixAllocation&);
+    MatrixAllocation(MatrixAllocation&&) noexcept;
+    MatrixAllocation& operator=(MatrixAllocation other) noexcept;
+    ~MatrixAllocation();
+private:
+    std::shared_ptr<MatrixMemoryAccount> mAccount;
+    std::size_t mBytes{};
+};
+
 class Matrix {
 public:
     Matrix() = default;
     Matrix(std::size_t rows, std::size_t cols);
     Matrix(std::size_t rows, std::size_t cols, Complex fill);
     Matrix(std::size_t rows, std::size_t cols, std::vector<Complex> data);
+    Matrix(const Matrix&) = default;
+    Matrix(Matrix&&) noexcept = default;
+    Matrix& operator=(Matrix other) noexcept;
 
     static Matrix zeros(std::size_t rows, std::size_t cols);
     static Matrix identity(std::size_t n);
@@ -34,6 +60,7 @@ public:
     Complex& operator()(std::size_t r, std::size_t c);
     const Complex& operator()(std::size_t r, std::size_t c) const;
 
+    // Mutate elements only; change storage through reset/resizeForOverwrite.
     [[nodiscard]] std::vector<Complex>& data() noexcept { return mData; }
     [[nodiscard]] const std::vector<Complex>& data() const noexcept { return mData; }
 
@@ -52,6 +79,7 @@ public:
 private:
     std::size_t mRows{};
     std::size_t mCols{};
+    MatrixAllocation mAllocation;
     std::vector<Complex> mData{};
 };
 
@@ -175,6 +203,8 @@ void multiplyAccumulate(Matrix& target,
     const Matrix& B,
     Real minimumReciprocalCondition);
 [[nodiscard]] Matrix inverse(const Matrix& A);
+// Scaling/squaring with the order-13 Pade approximant; no modal inverse.
+[[nodiscard]] Matrix matrixExponential(const Matrix& A);
 
 struct LuPanel {
     Matrix factors;
@@ -192,6 +222,13 @@ struct LeastSquaresResult {
 };
 [[nodiscard]] LeastSquaresResult leastSquares(const Matrix &a, const Matrix &b, Real rcond = -1);
 [[nodiscard]] Real conditionNumber(const Matrix &a);
+// Orthonormal rows spanning {v^H : v^H A=0}; SVD, without forming A*A^H.
+[[nodiscard]] Matrix leftNullspace(const Matrix& a, Real rcond = -1);
+struct SingularSystem {
+    Matrix left, rightAdjoint;
+    std::vector<Real> values;
+};
+[[nodiscard]] SingularSystem singularSystem(const Matrix& a);
 
 struct Eigensystem {
     std::vector<Complex> values;

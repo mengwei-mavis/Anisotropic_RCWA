@@ -1,0 +1,48 @@
+"""Concise public Python API backed by the native RCWA library."""
+from ._version import __version__
+from .runtime import setupEnv, buildDir, loadBackend, extDir, timer
+
+_backend = loadBackend()
+
+Simulation = _backend.Simulation
+new = _backend.new
+PreparedStack = _backend.PreparedStack
+ModeSolution = _backend.ModeSolution
+SparseMatrix = _backend.SparseMatrix
+PerfectBoundary = _backend.PerfectBoundary
+PEC = _backend.PEC
+PMC = _backend.PMC
+wavelengthGrid = _backend.wavelengthGrid
+
+from .analysis import (
+    projModes, projField, overlap, srcResponse, feedback,
+    RootResult, root, zerosPoles, winding, qFactor, qThickness, PeakMetrics, peak,
+)
+tensors = _backend.materialModelTensors
+tensorsBatch = _backend.materialModelTensorsBatch
+epsRatio = _backend.materialTensorComponentRatio
+bigEps = _backend.bismuthIronGarnetEpsilonTensor
+mappedBalance = _backend.mappedBalance
+ResonanceProblem = _backend.ResonanceProblem
+ResonanceMode = _backend.ResonanceMode
+uniformFourier = _backend.uniformFourier
+from .catalog import CatalogMaterial, TabulatedCatalogMaterial, materialCatalog, catalogMaterial
+from .modes import CoordinateMap, conv1D, invOp, invS, cascade, sToG, gToS, cascadeG, translateS, translateG, mapK, maxwell, MappedModes, mapModes, MappedStack, MappedFieldSolution
+from .spectrum import solveFr, combineFr, summarizeFr, plotFr, converge
+from .workflow import fileHash, fingerprint, interpS, MaterialProvenance, ScanCheckpoint, DiskMatrix, DiskWorkspace
+
+__all__ = [
+    "__version__", "new", "Simulation", "PreparedStack", "ModeSolution",
+    "SparseMatrix", "PerfectBoundary", "PEC", "PMC", "wavelengthGrid",
+    "setupEnv", "buildDir", "loadBackend", "extDir", "timer", "converge",
+    "tensors", "tensorsBatch", "epsRatio", "bigEps",
+    "solveFr", "combineFr", "summarizeFr", "plotFr", "PeakMetrics", "peak",
+    "projModes", "projField", "overlap", "srcResponse", "feedback",
+    "RootResult", "root", "zerosPoles", "winding", "qFactor", "qThickness",
+    "CoordinateMap", "conv1D", "invOp", "invS", "cascade", "sToG", "gToS", "cascadeG", "translateS", "translateG", "mapK", "maxwell",
+    "MappedModes", "mapModes", "MappedStack", "MappedFieldSolution", "fileHash", "fingerprint", "interpS",
+    "mappedBalance",
+    "ResonanceProblem", "ResonanceMode", "uniformFourier", "CatalogMaterial", "materialCatalog", "catalogMaterial",
+    "TabulatedCatalogMaterial",
+    "MaterialProvenance", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace",
+]

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <sstream>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -111,7 +112,7 @@ ModalCache::ModalCache(const TensorFourierMatrices* t, const Tensor3* eps, const
         throw std::invalid_argument("layer thickness must be finite and non-negative");
     // A rebuild intentionally invalidates previous entries, including changes
     // in compiler/backend/algorithm. Cache files are not an interchange format.
-    const std::string version = "rcwa-modal-v3:" RCWA_CACHE_BUILD_ID;
+    constexpr std::string_view version = "rcwa-modal-v3:" RCWA_CACHE_BUILD_ID;
     key.insert(key.end(), version.begin(), version.end());
     put(key, std::uint32_t(0x01020304));
     put(key, std::uint32_t(sizeof(Real)));
@@ -163,6 +164,10 @@ ModalCache::ModalCache(const TensorFourierMatrices* t, const Tensor3* eps, const
         put(key, std::uint64_t(m.harmonicCount));
         put(key, m.commonScalarMu);
         put(key, int(m.formulation));
+        put(key, int(m.liOrder));
+        put(key, std::uint8_t(m.liOperatorOrders.has_value()));
+        if (m.liOperatorOrders)
+            for (auto order : *m.liOperatorOrders) put(key, int(order));
         put(key, int(m.tensorFactorizationApplicability));
         put(key, m.formulationResolution);
     } else {

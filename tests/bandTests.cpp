@@ -100,3 +100,92 @@ TEST_CASE("Cell group velocity matches homogeneous dispersion", "[bands]") {
         }
     }
 }
+
+TEST_CASE("Cell group velocity includes electric and magnetic dispersion", "[bands]") {
+    using namespace rcwa;
+    const Vec2 period{1.2, 1.1};
+    const Real wavelength = 1.37, k0 = twoPi / wavelength;
+    for (const Real loss : {Real{0}, Real{.04}}) {
+        RcwaSolver solver;
+        solver.setWavelength(wavelength);
+        solver.setHarmonicOrders(0, 0);
+        solver.addUniformLayer(Material::dispersive("dispersive film", [=](Real w) {
+            const Real ratio = wavelength / w;
+            return std::pair{Complex{2 + Real{.4} * ratio * ratio, loss},
+                             Complex{1 + Real{.1} * ratio * ratio}};
+        }), .2);
+        for (const Real decay : {Real{0}, Real{.02}}) {
+            const Complex bx{.13, decay}, by{-.07};
+            const auto modes = solver.getBlochModes(period, bx, by, 0, false, true);
+            const auto velocity = cellGroupVelocity(solver.state(), period, bx, by, modes);
+            const Complex epsilon{2.4, loss}, mu{1.1};
+            // Differentiate k.k = epsilon(k0) * mu(k0) * k0^2 independently.
+            const Complex denominator = k0 * (epsilon * mu + Real{.4} * mu + Real{.1} * epsilon);
+            for (std::size_t i = 0; i < modes.effectiveIndices.size(); ++i) {
+                CAPTURE(loss, decay, i, velocity.status[i]);
+                REQUIRE(velocity.derivativeValid[i]);
+                const std::array<Complex, 3> expected{twoPi * bx / period.x / denominator,
+                    twoPi * by / period.y / denominator, k0 * modes.effectiveIndices[i] / denominator};
+                const bool realVelocity = loss == 0 && decay == 0;
+                REQUIRE(velocity.propagating[i] == realVelocity);
+                REQUIRE(velocity.status[i] == (realVelocity ? "ok" : "complex_dispersion"));
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    REQUIRE(std::abs(velocity.dispersionVelocityOverC(i, axis) - expected[axis]) < 2e-7);
+                    if (realVelocity)
+                        REQUIRE(std::abs(velocity.groupVelocityOverC(i, axis) - expected[axis]) < 2e-7);
+                    else
+                        REQUIRE(std::isnan(velocity.groupVelocityOverC(i, axis).real()));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Cell group velocity rejects a material table kink", "[bands]") {
+    using namespace rcwa;
+    RcwaSolver solver;
+    solver.setWavelength(1.37);
+    solver.setHarmonicOrders(0, 0);
+    solver.addUniformLayer(Material::tabulatedIndex("kink", {1, 1.37, 2}, {1.4, 1.5, 2}), .2);
+    const auto modes = solver.getBlochModes({1, 1}, .13, -.07, 0, false, true);
+    const auto velocity = cellGroupVelocity(solver.state(), {1, 1}, .13, -.07, modes);
+    for (std::size_t i = 0; i < modes.effectiveIndices.size(); ++i) {
+        REQUIRE_FALSE(velocity.derivativeValid[i]);
+        REQUIRE(velocity.status[i] == "derivative_not_converged");
+        REQUIRE(std::isnan(velocity.groupVelocityOverC(i, 2).real()));
+    }
+}
+
+TEST_CASE("Bloch pencil derivatives retain their own cascade policy", "[bands][disk]") {
+    using namespace rcwa;
+    DiskWorkspace temporary;
+    RcwaSolver solver;
+    solver.setWavelength(1.37);
+    solver.setHarmonicOrders(1, 0);
+    GratingLayer layer;
+    layer.periodUm = 1;
+    layer.fillFactor = .4;
+    layer.thicknessUm = .2;
+    layer.materialRidge = Material::constant("ridge", 2.25);
+    layer.materialGroove = Material::air();
+    solver.addGratingLayer(layer);
+    ComputationOptions options;
+    options.symmetry.automatic = false;
+    solver.setComputationOptions(options);
+    const auto expected = cellBlochPencil(solver.state(), {1, 1}, .13, -.07);
+    options.statistics = std::make_shared<ComputationStatistics>();
+    options.scatteringMemory = {4096, 4, temporary.directory()};
+    solver.setComputationOptions(options);
+    ComputationOptions ambient;
+    ambient.statistics = std::make_shared<ComputationStatistics>();
+    const ComputationScope outer(ambient);
+    const auto actual = cellBlochPencil(solver.state(), {1, 1}, .13, -.07);
+    REQUIRE(maxAbs(actual.first - expected.first) < 1e-11);
+    REQUIRE(maxAbs(actual.second - expected.second) < 1e-11);
+    REQUIRE(options.statistics->diskCascades > 0);
+    REQUIRE(ambient.statistics->diskCascades == 0);
+    REQUIRE(&computationOptions() == &ambient);
+    REQUIRE(std::filesystem::is_empty(temporary.directory()));
+    REQUIRE_THROWS(cellBlochPencil(solver.state(), {0, 1}, .13, -.07));
+    REQUIRE(&computationOptions() == &ambient);
+}

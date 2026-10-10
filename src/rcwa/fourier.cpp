@@ -46,6 +46,70 @@
 
 namespace rcwa {
 
+void validateMaterialGrid(const PiecewiseMaterialGrid& grid) {
+    for (const auto* axis : {&grid.x,&grid.y}) {
+        if (axis->size()<2 || axis->front()!=Real{-.5} || axis->back()!=Real{.5})
+            throw std::invalid_argument("material grid must span [-.5,.5] on each axis");
+        for (std::size_t i=0;i<axis->size();++i) {
+            requireFinite((*axis)[i],"material boundary");
+            if (i && (*axis)[i]<=(*axis)[i-1]) throw std::invalid_argument("material boundaries must increase");
+        }
+    }
+    const auto count=(grid.x.size()-1)*(grid.y.size()-1);
+    for (const auto* material : {&grid.epsilon,&grid.mu}) {
+        if (material->size()!=count) throw std::invalid_argument("material tensors must match grid cells");
+        for (const auto& tensor : *material) for (auto v : tensor.v) requireFinite(v,"material tensor");
+    }
+    requireFinite(grid.originFraction.x,"material grid origin");
+    requireFinite(grid.originFraction.y,"material grid origin");
+}
+
+TensorFourierMatrices translateTensorFourierMatrices(
+    TensorFourierMatrices tensors, const HarmonicBasis& basis, Vec2 shift) {
+    requireFinite(shift.x, "texture shift");
+    requireFinite(shift.y, "texture shift");
+    shift.x = std::remainder(shift.x, Real{1});
+    shift.y = std::remainder(shift.y, Real{1});
+    if (shift.x == 0 && shift.y == 0) return tensors;
+
+    const auto n = basis.size();
+    std::vector<Complex> phases(n), factors(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto order = basis.orders[i];
+        phases[i] = std::exp(-iu * twoPi * (order.m * shift.x + order.n * shift.y));
+    }
+    std::array<Matrix*, 4 * 3 * 3 + 2> blocks{};
+    std::size_t count = 0;
+    for (auto* tensor : {&tensors.eps, &tensors.mu, &tensors.liEpsQ, &tensors.liMuQ})
+        for (auto& row : *tensor)
+            for (auto& block : row) blocks[count++] = &block;
+    blocks[count++] = &tensors.liEpsQZzInverse;
+    blocks[count++] = &tensors.liMuQZzInverse;
+    for (const auto* block : blocks) {
+        if (!block->empty() && (block->rows() != n || block->cols() != n))
+            throw std::invalid_argument("translated Fourier block must match the harmonic basis");
+    }
+    // All direct and factorized operators use the same D A D*. Reuse one
+    // row of factors across blocks, retaining O(N) temporary storage.
+    for (std::size_t r = 0; r < n; ++r) {
+        for (std::size_t c = 0; c < n; ++c) factors[c] = phases[r] * std::conj(phases[c]);
+        for (auto* block : blocks) {
+            if (block->empty()) continue;
+            auto* row = block->data().data() + r * n;
+            for (std::size_t c = 0; c < r; ++c) row[c] *= factors[c];
+            for (std::size_t c = r + 1; c < n; ++c) row[c] *= factors[c];
+        }
+    }
+    if (tensors.fieldGrid) {
+        auto grid = std::make_shared<PiecewiseMaterialGrid>(*tensors.fieldGrid);
+        grid->originFraction.x = std::remainder(grid->originFraction.x + shift.x, Real{1});
+        grid->originFraction.y = std::remainder(grid->originFraction.y + shift.y, Real{1});
+        tensors.fieldGrid = std::move(grid);
+    }
+    tensors.metadata.fingerprint = 0; // Re-annotate if later used to build modal-cache keys.
+    return tensors;
+}
+
 namespace {
 
 void requireFiniteSamples(const std::vector<Complex>& samples, const char* context) {
@@ -131,18 +195,15 @@ std::vector<Complex> coeffsForBinary(Real fillFactor,
     }
     const int M = halfOrder(N);
     std::vector<Complex> coeffs(static_cast<std::size_t>(N));
-    for (int p = -M; p <= M; ++p) {
-        Complex value{};
-        if (p == 0) {
-            value = groove + (ridge - groove) * fillFactor;
-        } else {
-            const Real x = pi * static_cast<Real>(p) * fillFactor;
-            const Real sinc = std::sin(x) / (pi * static_cast<Real>(p));
-            value = (ridge - groove) * sinc;
-            const Real phase = -twoPi * static_cast<Real>(p) * centerOffsetFraction;
-            value *= std::exp(Complex{0.0, phase});
-        }
-        coeffs[static_cast<std::size_t>(p + M)] = value;
+    const Complex contrast = ridge - groove;
+    coeffs[static_cast<std::size_t>(M)] = groove + contrast * fillFactor;
+    for (int p = 1; p <= M; ++p) {
+        const Real x = pi * static_cast<Real>(p) * fillFactor;
+        const Complex value = contrast * (std::sin(x) / (pi * static_cast<Real>(p)));
+        const Complex phase = std::exp(Complex{0.0, -twoPi * static_cast<Real>(p) * centerOffsetFraction});
+        coeffs[static_cast<std::size_t>(M + p)] = value * phase;
+        // Only the geometric phase is conjugated; the material can be lossy.
+        coeffs[static_cast<std::size_t>(M - p)] = value * std::conj(phase);
     }
     return coeffs;
 }
@@ -521,14 +582,32 @@ void fillSampledMaterialFactorization(
     bool factorizeY,
     const char* tensorName,
     ConvFromSamples& convFromSamples,
-    bool* sequentialLiApplied) {
+    bool* sequentialLiApplied,
+    LiOrder order,
+    const std::optional<detail::LiComponentOrders>& componentOrders) {
     if (sequentialLiApplied != nullptr) {
         *sequentialLiApplied = false;
+    }
+    if (order == LiOrder::Auto || componentOrders) {
+        for (const auto& tensor : samples)
+            detail::validateLiOrderMaterial(tensor, order, componentOrders.has_value());
     }
     Tensor3 uniform;
     if (tensorSamplesAreConstant(samples, &uniform)) {
         buildUniformMaterial(
             direct, q, zzInverse, uniform, retainedSize, tensorName);
+        return;
+    }
+
+    if (order == LiOrder::Auto || componentOrders) {
+        for (std::size_t r = 0; r < 3; ++r)
+            for (std::size_t c = 0; c < 3; ++c)
+                direct[r][c] = r == c
+                    ? convFromSamples(tensorComponentSamples(samples, r, c))
+                    : Matrix(retainedSize, retainedSize);
+        storeLiFactorization(q, zzInverse, detail::liFactorizeTensor2dReticolo(
+            samples, sampleCountX, sampleCountY, basis, tensorName, order, componentOrders));
+        if (sequentialLiApplied != nullptr) *sequentialLiApplied = true;
         return;
     }
 
@@ -562,7 +641,8 @@ void fillSampledMaterialFactorization(
                     sampleCountX,
                     sampleCountY,
                     basis,
-                    tensorName));
+                    tensorName,
+                    order));
             if (sequentialLiApplied != nullptr) {
                 *sequentialLiApplied = true;
             }
@@ -633,7 +713,8 @@ void fillSampledMaterialFactorization(
                 sampleCountX,
                 sampleCountY,
                 basis,
-                tensorName));
+                tensorName,
+                order));
         if (sequentialLiApplied != nullptr) {
             *sequentialLiApplied = true;
         }
@@ -655,7 +736,13 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
     const HarmonicBasis& basis,
     bool factorizeX,
     bool factorizeY,
-    ConvFromSamples&& convFromSamples) {
+    ConvFromSamples&& convFromSamples,
+    LiOrder order,
+    const std::optional<LiOperatorOrders>& operatorOrders) {
+    FourierConvergenceOptions options;
+    options.liOrder = order;
+    options.liOperatorOrders = operatorOrders;
+    validateFourierConvergenceOptions(options);
     if (epsSamples.empty() || muSamples.empty()) {
         throw std::invalid_argument("2D tensor samples must not be empty");
     }
@@ -681,7 +768,8 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
         factorizeY,
         "epsilon",
         convFromSamples,
-        &sequentialEpsilon);
+        &sequentialEpsilon,
+        order, detail::materialLiOrders(operatorOrders, false));
     fillSampledMaterialFactorization(
         out.mu,
         out.liMuQ,
@@ -695,8 +783,11 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
         factorizeY,
         "mu",
         convFromSamples,
-        &sequentialMu);
+        &sequentialMu,
+        order, detail::materialLiOrders(operatorOrders, true));
     out.metadata.sequentialLiFactorization2d = sequentialEpsilon || sequentialMu;
+    out.metadata.liOrder = order;
+    out.metadata.liOperatorOrders = operatorOrders;
     Tensor3 uniformEpsilon;
     Tensor3 uniformMu;
     const bool uniformMaterial =
@@ -1264,6 +1355,17 @@ Real lanczosFactorFromRadius(Real radius,
 } // namespace
 
 void validateFourierConvergenceOptions(const FourierConvergenceOptions& options) {
+    if (options.liOrder != LiOrder::YThenX && options.liOrder != LiOrder::XThenY &&
+        options.liOrder != LiOrder::Auto)
+        throw std::invalid_argument("invalid ordered Li transform sequence");
+    if (options.liOperatorOrders)
+        for (auto order : *options.liOperatorOrders)
+            if (order != LiOrder::YThenX && order != LiOrder::XThenY && order != LiOrder::Auto)
+                throw std::invalid_argument("invalid component Li transform sequence");
+    if ((options.liOrder != LiOrder::YThenX || options.liOperatorOrders) &&
+        (options.polarizationDecomposition || options.subpixelSmoothing ||
+         options.lanczosSmoothing || options.analyticCircularGeometry))
+        throw std::invalid_argument("Li order selection requires the default unsmoothed Fourier formulation");
     if (options.resolution < 2 || options.resolution > 4096) {
         throw std::invalid_argument("Fourier formulation resolution must be in [2, 4096]");
     }
@@ -1761,6 +1863,9 @@ TensorFourierMatrices tensorFourierMatricesUniform(
         out.mu, out.liMuQ, out.liMuQZzInverse, mu, size, "mu");
     out.metadata.tensorFactorizationApplicability =
         TensorFactorizationApplicability::NotApplicable;
+    auto grid=std::make_shared<PiecewiseMaterialGrid>();
+    grid->x={-.5,.5}; grid->y={-.5,.5}; grid->epsilon={eps}; grid->mu={mu};
+    out.fieldGrid=std::move(grid);
     return out;
 }
 
@@ -1785,6 +1890,9 @@ TensorFourierMatrices tensorFourierMatricesUniform(
         "mu");
     out.metadata.tensorFactorizationApplicability =
         TensorFactorizationApplicability::NotApplicable;
+    auto grid=std::make_shared<PiecewiseMaterialGrid>();
+    grid->x={-.5,.5}; grid->y={-.5,.5}; grid->epsilon={eps}; grid->mu={mu};
+    out.fieldGrid=std::move(grid);
     return out;
 }
 
@@ -2018,14 +2126,42 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     Real periodYUm,
     const FourierConvergenceOptions& options) {
     validateFourierConvergenceOptions(options);
+    for (const auto* tensor : {&epsRidge, &epsGroove, &muRidge, &muGroove})
+        detail::validateLiOrderMaterial(*tensor, options.liOrder, options.liOperatorOrders.has_value());
+    const bool componentOrdering = options.liOrder == LiOrder::Auto || options.liOperatorOrders;
+    const auto envelope = componentOrdering
+        ? makeHarmonicBasisRanges(harmonicRanges(basis)) : HarmonicBasis{};
+    const auto& fullBasis = componentOrdering ? envelope : basis;
     TensorFourierMatrices out = tensorFourierMatricesBinaryGrating(
         fillFactor,
         epsRidge,
         epsGroove,
         muRidge,
         muGroove,
-        basis,
+        fullBasis,
         centerOffsetFraction);
+
+    if (componentOrdering && !std::equal(
+            fullBasis.orders.begin(), fullBasis.orders.end(), basis.orders.begin(), basis.orders.end(),
+            [](auto a, auto b) { return a.m == b.m && a.n == b.n; })) {
+        const auto bounds = harmonicRanges(basis);
+        const std::size_t countX = static_cast<std::size_t>(bounds.maxX - bounds.minX + 1);
+        std::vector<std::size_t> indices;
+        indices.reserve(basis.size());
+        for (const auto h : basis.orders)
+            indices.push_back(static_cast<std::size_t>(h.n - bounds.minY) * countX +
+                static_cast<std::size_t>(h.m - bounds.minX));
+        for (auto* blocks : {&out.eps, &out.mu, &out.liEpsQ, &out.liMuQ})
+            for (auto& row : *blocks) for (auto& block : row) {
+                Matrix projected(basis.size(), basis.size());
+                for (std::size_t r = 0; r < indices.size(); ++r)
+                    for (std::size_t c = 0; c < indices.size(); ++c)
+                        projected(r,c) = block(indices[r],indices[c]);
+                block = std::move(projected);
+            }
+        out.liEpsQZzInverse = inverse(out.liEpsQ[2][2]);
+        out.liMuQZzInverse = inverse(out.liMuQ[2][2]);
+    }
 
     if (options.lanczosSmoothing) {
         for (std::size_t row = 0; row < 3; ++row) {
@@ -2078,6 +2214,8 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     }
 
     out.metadata.formulation = effectiveFourierFormulation(options);
+    out.metadata.liOrder = options.liOrder;
+    out.metadata.liOperatorOrders = options.liOperatorOrders;
     out.metadata.lanczosSmoothingApplied = options.lanczosSmoothing;
     out.metadata.formulationResolution = options.resolution;
     return out;
@@ -2089,7 +2227,9 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
     int sampleCountX,
     int sampleCountY,
     int Nx,
-    int Ny) {
+    int Ny,
+    LiOrder order,
+    const std::optional<LiOperatorOrders>& operatorOrders) {
     const int coeffCountX = convolutionCoeffCount(Nx);
     const int coeffCountY = convolutionCoeffCount(Ny);
     const HarmonicBasis basis = makeHarmonicBasisOrders(
@@ -2117,7 +2257,7 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
                 coeffCountY,
                 Nx,
                 Ny);
-        });
+        }, order, operatorOrders);
 }
 
 TensorFourierMatrices tensorFourierMatricesFromSamples2d(
@@ -2125,7 +2265,9 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
     const std::vector<Tensor3>& muSamples,
     int sampleCountX,
     int sampleCountY,
-    const HarmonicBasis& basis) {
+    const HarmonicBasis& basis,
+    LiOrder order,
+    const std::optional<LiOperatorOrders>& operatorOrders) {
     const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
     const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
     return tensorFourierMatricesFromSamples2dImpl(
@@ -2148,7 +2290,7 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2d(
                 coeffCountX,
                 coeffCountY,
                 basis);
-        });
+        }, order, operatorOrders);
 }
 
 std::pair<DiagonalOperator, DiagonalOperator>

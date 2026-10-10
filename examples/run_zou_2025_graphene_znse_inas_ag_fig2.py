@@ -20,8 +20,8 @@ project_root = Path(__file__).resolve().parents[1]
 import matplotlib
 import numpy as np
 
-import asyrcwa
-from asyrcwa import solve_fr, summarize_fr
+import sRCWA
+from sRCWA import solveFr, summarizeFr
 
 
 # Paper Fig. 1, Fig. 2, Table 1, and Eqs. (1)-(7).
@@ -97,37 +97,37 @@ import matplotlib.pyplot as plt
 
 
 def build_simulation(rcwa: object) -> object:
-    simulation = rcwa.New(
+    simulation = rcwa.new(
         Lattice=(period_um, period_um),
         Orders=orders,
     )
-    simulation.SetMaterial("Air", 1.0 + 0.0j)
-    simulation.SetMaterial("ZnSe", znse_epsilon + 0.0j)
-    simulation.SetMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    simulation.SetMaterialModel("InAs", "Drude", inas_parameters)
-    simulation.SetMaterialModel("Ag", "Drude", ag_parameters)
+    simulation.setMaterial("Air", 1.0 + 0.0j)
+    simulation.setMaterial("ZnSe", znse_epsilon + 0.0j)
+    simulation.setMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
+    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("Ag", "Drude", ag_parameters)
 
-    simulation.SetSuperstrate("Air")
-    simulation.SetSubstrate("Air")
+    simulation.setSuperstrate("Air")
+    simulation.setSubstrate("Air")
 
-    simulation.AddLayer("ZnSe_grating", znse_ridge_height_um, "Air")
-    simulation.SetRegionRectangle(
+    simulation.addLayer("ZnSe_grating", znse_ridge_height_um, "Air")
+    simulation.setRegionRectangle(
         "ZnSe_grating",
         "ZnSe",
         Center=(0.0, 0.0),
         Angle=0.0,
         Halfwidths=(0.5 * znse_ridge_width_um, 0.5 * period_um),
     )
-    simulation.AddLayer("ZnSe_waveguide", znse_waveguide_height_um, "ZnSe")
-    simulation.AddLayer("Graphene", graphene_height_um, "Graphene")
-    simulation.AddLayer("InAs", inas_height_um, "InAs")
-    simulation.AddLayer("Ag_reflector", ag_height_um, "Ag")
+    simulation.addLayer("ZnSe_waveguide", znse_waveguide_height_um, "ZnSe")
+    simulation.addLayer("Graphene", graphene_height_um, "Graphene")
+    simulation.addLayer("InAs", inas_height_um, "InAs")
+    simulation.addLayer("Ag_reflector", ag_height_um, "Ag")
     return simulation
 
 
 def solve_spectrum() -> np.ndarray:
-    return solve_fr(
-        rcwa=asyrcwa,
+    return solveFr(
+        rcwa=sRCWA,
         build_simulation=build_simulation,
         wavelengths_um=wavelengths_um,
         polarizations=polarizations,
@@ -240,7 +240,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
     axis.set_title(
         r"ZnSe grating / graphene / InAs / Ag, TE, "
         rf"$\theta={theta_deg:g}^\circ$, $\beta={phi_deg:g}^\circ$, "
-        rf"$B={abs(inas_parameters['b']):g}$ T"
+        rf"$B={abs(inas_parameters['B_T']):g}$ T"
     )
     axis.grid(True, color="#dddddd", linewidth=0.7, alpha=0.75)
     axis.legend(frameon=False, loc="upper right")
@@ -252,18 +252,18 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 
 
 def main() -> np.ndarray:
-    print(f"Using asyrcwa backend from {asyrcwa.ext_dir()}.")
+    print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"Orders={orders}, workers={workers}, theta=+/-{theta_deg:g} deg, "
         f"phi={phi_deg:g} deg, B_solver="
-        f"{inas_parameters['b']:g} T."
+        f"{inas_parameters['B_T']:g} T."
     )
-    with asyrcwa.timer("solve Zou et al. Fig. 2 spectrum"):
+    with sRCWA.timer("solve Zou et al. Fig. 2 spectrum"):
         spectrum = solve_spectrum()
-        summarize_fr(spectrum, polarizations, include_peak_values=True)
+        summarizeFr(spectrum, polarizations, include_peak_values=True)
         print_paper_comparison(spectrum)
     export_spectrum(spectrum)
-    with asyrcwa.timer("plot spectrum"):
+    with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum
 

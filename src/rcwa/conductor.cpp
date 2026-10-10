@@ -9,6 +9,8 @@
 #include "rcwa/physics.hpp"
 
 namespace rcwa {
+
+
 namespace {
 
 Complex sinc(Complex x) {
@@ -20,9 +22,9 @@ Complex sinc(Complex x) {
 }
 
 // (exp(i*k0*g*z)-exp(i*k0*g*(d-z)))/g, including exact cutoff.
-Complex phaseDifference(Complex g, Real k0, Real z, Real d) {
+Complex phaseDifference(Complex g, Real k0, Real z, Complex d) {
     if (std::abs(g * k0 * d) < 1e-4) {
-        const Complex u = g * k0 * (z - d / 2);
+        const Complex u = g * k0 * (z - d / Real{2});
         const Complex u2 = u * u;
         return iu * k0 * (2 * z - d) * (Complex{1} - u2 / Real{6} + u2 * u2 / Real{120}) *
             std::exp(iu * g * k0 * d / Real{2});
@@ -125,6 +127,7 @@ Matrix electricOverlap(const ConductorModalData& data, const HarmonicBasis& basi
     for (std::size_t j = 0; j < data.modes.size(); ++j) {
         const auto& mode = data.modes[j];
         const auto& hole = data.layer.apertures[mode.aperture];
+        const Complex normalization = mode.normalization / area;
         for (std::size_t h = 0; h < n; ++h) {
             const auto x = axisTransform(hole.widthsUm.x, data.layer.periodXUm, hole.center.x,
                 mode.mx, mode.kx, kx[h] * k0, mode.te);
@@ -132,11 +135,11 @@ Matrix electricOverlap(const ConductorModalData& data, const HarmonicBasis& basi
                 mode.my, mode.ky, ky[h] * k0, mode.te);
             if (mode.tem) {
                 result(hole.widthsUm.x > data.layer.periodXUm ? n + h : h, j) =
-                    mode.normalization / area * x.value * y.value;
+                    normalization * x.value * y.value;
             } else {
-                result(h, j) = mode.normalization / area *
+                result(h, j) = normalization *
                     (mode.te ? -x.value * y.derivative : x.derivative * y.value);
-                result(n + h, j) = mode.normalization / area *
+                result(n + h, j) = normalization *
                     (mode.te ? x.derivative * y.value : x.value * y.derivative);
             }
         }
@@ -167,11 +170,11 @@ Matrix electricDual(const ConductorModalData& data, const Matrix& overlap) {
         mode.kx=std::conj(mode.kx); mode.ky=std::conj(mode.ky);
         mode.normalization=std::conj(mode.normalization);
     }
-    std::vector<Complex> kx,ky;
+    std::vector<Complex> kx(data.basis.size()), ky(data.basis.size());
     for (std::size_t h=0; h<data.basis.size(); ++h) {
-        kx.push_back(std::conj(data.kx[h])); ky.push_back(std::conj(data.ky[h]));
+        kx[h] = std::conj(data.kx[h]); ky[h] = std::conj(data.ky[h]);
     }
-    return adjoint(electricOverlap(test,data.basis,DiagonalOperator(kx),DiagonalOperator(ky)));
+    return adjoint(electricOverlap(test,data.basis,DiagonalOperator(std::move(kx)),DiagonalOperator(std::move(ky))));
 }
 
 struct FaceFactors { std::vector<Complex> ep, em, gp, gm; };
@@ -179,8 +182,10 @@ FaceFactors faceFactors(const ConductorModalData& data) {
     FaceFactors f;
     const Real k0 = twoPi / data.wavelengthUm;
     for (const auto& m : data.modes) {
-        const Complex sum = Complex{1} + std::exp(iu * m.gamma * k0 * data.layer.thicknessUm);
-        const Complex delta = phaseDifference(m.gamma, k0, 0, data.layer.thicknessUm);
+        const Complex sum = Complex{1} + std::exp(iu * m.gamma * k0 * data.propagationThicknessUm);
+        const Complex delta = phaseDifference(m.gamma, k0, 0, data.propagationThicknessUm);
+        requireFinite(sum, "conductor propagation sum");
+        requireFinite(delta, "conductor propagation difference");
         f.ep.push_back(sum);
         f.em.push_back(m.te ? delta : m.gamma * m.gamma * delta);
         f.gp.push_back(m.te ? m.gamma * m.gamma * delta / m.mu : m.epsilon * delta);
@@ -208,15 +213,14 @@ void connectRun(std::vector<LayerModes>& media, std::size_t start, std::size_t e
     const std::size_t layers = end - start, ports = layerStateSize(media[start]) / 2;
     std::vector<std::size_t> offsets(layers);
     std::vector<FaceFactors> factors;
-    std::vector<Matrix> overlaps, duals;
+    std::vector<const ConductorCoupling*> couplings;
     std::size_t size = 2 * ports;
     for (std::size_t i = 0; i < layers; ++i) {
         const auto& data = *media[start + i].conductor;
         offsets[i] = size;
         size += 2 * data.modes.size();
         factors.push_back(faceFactors(data));
-        overlaps.push_back(electricOverlap(data, data.basis, data.kx, data.ky));
-        duals.push_back(electricDual(data, overlaps.back()));
+        couplings.push_back(data.coupling.get());
     }
     const auto junctionStart = size;
     size += 2 * ports * (layers - 1);
@@ -228,14 +232,14 @@ void connectRun(std::vector<LayerModes>& media, std::size_t start, std::size_t e
         const auto m = media[start + i].conductor->modes.size();
         const auto& f = factors[i];
         system.setBlock(row, column, maps.e);
-        system.setBlock(row, offsets[i], -rightScaleColumns(overlaps[i], f.ep));
-        system.setBlock(row, offsets[i] + m, (bottom ? Real{1} : Real{-1}) * rightScaleColumns(overlaps[i], f.em));
+        system.setBlock(row, offsets[i], -rightScaleColumns(couplings[i]->overlap, f.ep));
+        system.setBlock(row, offsets[i] + m, (bottom ? Real{1} : Real{-1}) * rightScaleColumns(couplings[i]->overlap, f.em));
         if (incident) { rhs.setBlock(row, column, -incident->e); }
         row += ports;
-        system.setBlock(row, column, duals[i] * maps.g);
+        system.setBlock(row, column, couplings[i]->dual * maps.g);
         system.setBlock(row, offsets[i], (bottom ? Real{1} : Real{-1}) * Matrix::diagonal(f.gp));
         system.setBlock(row, offsets[i] + m, -Matrix::diagonal(f.gm));
-        if (incident) { rhs.setBlock(row, column, -duals[i] * incident->g); }
+        if (incident) { rhs.setBlock(row, column, -couplings[i]->dual * incident->g); }
         row += m;
     };
     for (const bool bottom : {false, true}) {
@@ -281,6 +285,20 @@ void connectConductorLayers(std::vector<LayerModes>& media) {
         if (end > start + 1) { connectRun(media, start, end); }
         start = end;
     }
+}
+
+std::pair<Matrix,Matrix> conductorFaceConstraints(const ConductorModalData& data, bool bottom) {
+    const auto p = 2*data.basis.size(), m = data.modes.size();
+    const auto maps = tangentialMaps(Matrix::identity(2*p), data.layer.boundary);
+    const auto f = faceFactors(data);
+    Matrix c(p+m,2*p), v(p+m,2*m);
+    c.setBlock(0,0,maps.e);
+    c.setBlock(p,0,data.coupling->dual*maps.g);
+    v.setBlock(0,0,rightScaleColumns(data.coupling->overlap,f.ep));
+    v.setBlock(0,m,(bottom ? Real{-1} : Real{1})*rightScaleColumns(data.coupling->overlap,f.em));
+    v.setBlock(p,0,(bottom ? Real{1} : Real{-1})*Matrix::diagonal(f.gp));
+    v.setBlock(p,m,Matrix::diagonal(f.gm));
+    return {std::move(c),std::move(v)};
 }
 
 void validateConductorLayer(const ConductorLayer& layer) {
@@ -332,6 +350,7 @@ LayerModes computeConductorModes(const ConductorLayer& layer, const HarmonicBasi
     }
     auto data = std::make_shared<ConductorModalData>();
     data->layer = layer;
+    data->propagationThicknessUm = layer.thicknessUm;
     data->wavelengthUm = wavelengthUm;
     data->basis = basis;
     data->kx = kx;
@@ -353,40 +372,23 @@ LayerModes computeConductorModes(const ConductorLayer& layer, const HarmonicBasi
     gd.setBlock(n, 0, -w.block(2 * n, 0, n, ports));
     gu.setBlock(0, 0, w.block(3 * n, ports, n, ports));
     gu.setBlock(n, 0, -w.block(2 * n, ports, n, ports));
-    auto scattering = std::make_shared<SMatrix>();
-    const Matrix wallTop = -solveLinear(eu, ed), wallBottom = -solveLinear(ed, eu);
-    scattering->S11 = wallTop;
-    scattering->S22 = wallBottom;
-    scattering->S12 = Matrix(ports, ports);
-    scattering->S21 = Matrix(ports, ports);
+    auto coupling = std::make_shared<ConductorCoupling>();
+    coupling->wallTop = -solveLinear(eu, ed);
+    coupling->wallBottom = -solveLinear(ed, eu);
+    coupling->overlap = electricOverlap(*data, basis, kx, ky);
+    coupling->dual = electricDual(*data, coupling->overlap);
     if (count != 0) {
-        const Matrix overlap = electricOverlap(*data, basis, kx, ky);
-        const Matrix dual = electricDual(*data, overlap);
-        const Matrix upOverlap = solveLinear(eu, overlap);
-        const Matrix downOverlap = solveLinear(ed, overlap);
-        const Matrix admittance = dual * gd * downOverlap;
-        Matrix plusRhs(count, 2 * ports), minusRhs(count, 2 * ports);
-        const Matrix topDrive = dual * (gd + gu * wallTop) * Real{0.5};
-        const Matrix bottomDrive = dual * (gu + gd * wallBottom) * Real{0.5};
-        plusRhs.setBlock(0, 0, topDrive);
-        plusRhs.setBlock(0, ports, -bottomDrive);
-        minusRhs.setBlock(0, 0, topDrive);
-        minusRhs.setBlock(0, ports, bottomDrive);
-        // Match E globally and g=(Hy,-Hx) tested on the aperture basis.
-        // Pair the two faces into even/odd systems. TE odd amplitudes are
-        // scaled by 1/gamma and TM even amplitudes by gamma, so both systems
-        // and the reconstructed fields have finite limits at gamma=0.
-        const auto f = faceFactors(*data);
-        data->plus = solveConsistentLinear(rightScaleColumns(admittance, f.ep) + Matrix::diagonal(f.gp), plusRhs);
-        data->minus = solveConsistentLinear(rightScaleColumns(admittance, f.em) + Matrix::diagonal(f.gm), minusRhs);
-        const Matrix even = leftScaleRows(f.ep, data->plus);
-        const Matrix odd = leftScaleRows(f.em, data->minus);
-        const Matrix top = upOverlap * (even + odd);
-        const Matrix bottom = downOverlap * (even - odd);
-        scattering->S11 = scattering->S11 + top.block(0, 0, ports, ports);
-        scattering->S12 = top.block(0, ports, ports, ports);
-        scattering->S21 = bottom.block(0, 0, ports, ports);
-        scattering->S22 = scattering->S22 + bottom.block(0, ports, ports, ports);
+        coupling->upOverlap = solveLinear(eu, coupling->overlap);
+        coupling->downOverlap = solveLinear(ed, coupling->overlap);
+        coupling->admittance = coupling->dual * gd * coupling->downOverlap;
+        coupling->plusRhs = Matrix(count, 2 * ports);
+        coupling->minusRhs = Matrix(count, 2 * ports);
+        const Matrix topDrive = coupling->dual * (gd + gu * coupling->wallTop) * Real{0.5};
+        const Matrix bottomDrive = coupling->dual * (gu + gd * coupling->wallBottom) * Real{0.5};
+        coupling->plusRhs.setBlock(0, 0, topDrive);
+        coupling->plusRhs.setBlock(0, ports, -bottomDrive);
+        coupling->minusRhs.setBlock(0, 0, topDrive);
+        coupling->minusRhs.setBlock(0, ports, bottomDrive);
     }
     result.W = w;
     result.uniformBlocks.clear();
@@ -395,9 +397,47 @@ LayerModes computeConductorModes(const ConductorLayer& layer, const HarmonicBasi
         result.W.setBlock(2 * n, 0, w.block(0, 0, ports, 2 * ports));
     }
     result.kind = LayerComputationKind::Conductor;
-    result.scattering = std::move(scattering);
+    coupling->portModes = result.W;
+    data->coupling = std::move(coupling);
     result.conductor = std::move(data);
+    updateConductorPropagation(result, layer.thicknessUm);
     return result;
+}
+
+void updateConductorPropagation(LayerModes& modes, Complex thicknessUm) {
+    requireFinite(thicknessUm, "conductor thickness");
+    if (!modes.conductor || !modes.conductor->coupling)
+        throw std::invalid_argument("conductor propagation requires a prepared aperture basis");
+    auto data = std::make_shared<ConductorModalData>(*modes.conductor);
+    data->propagationThicknessUm = thicknessUm;
+    // Field sampling is available only through real, nonnegative thickness APIs.
+    data->layer.thicknessUm = thicknessUm.real();
+    const auto& c = *data->coupling;
+    const auto ports = c.wallTop.rows();
+    auto scattering = std::make_shared<SMatrix>(SMatrix{
+        c.wallTop, Matrix(ports,ports), Matrix(ports,ports), c.wallBottom});
+    if (!data->modes.empty()) {
+        // Pair the faces into even/odd systems, regularized at gamma=0.
+        const auto f = faceFactors(*data);
+        data->plus = solveConsistentLinear(
+            rightScaleColumns(c.admittance,f.ep) + Matrix::diagonal(f.gp), c.plusRhs);
+        data->minus = solveConsistentLinear(
+            rightScaleColumns(c.admittance,f.em) + Matrix::diagonal(f.gm), c.minusRhs);
+        const Matrix even = leftScaleRows(f.ep,data->plus);
+        const Matrix odd = leftScaleRows(f.em,data->minus);
+        const Matrix top = c.upOverlap * (even + odd);
+        const Matrix bottom = c.downOverlap * (even - odd);
+        scattering->S11 = scattering->S11 + top.block(0,0,ports,ports);
+        scattering->S12 = top.block(0,ports,ports,ports);
+        scattering->S21 = bottom.block(0,0,ports,ports);
+        scattering->S22 = scattering->S22 + bottom.block(0,ports,ports,ports);
+    }
+    // A texture taken from a touching run must regain its own reference basis.
+    // connectConductorLayers rebuilds the new run after all heights are updated.
+    modes.W = c.portModes;
+    modes.conductorGroupOffset = 0;
+    modes.scattering = std::move(scattering);
+    modes.conductor = std::move(data);
 }
 
 Matrix conductorAmplitudes(const ConductorModalData& data,
@@ -415,6 +455,8 @@ Matrix conductorAmplitudes(const ConductorModalData& data,
 
 std::array<Complex, 6> conductorFieldAt(const ConductorModalData& data,
     const Matrix& amplitudes, Real xUm, Real yUm, Real z) {
+    if (data.propagationThicknessUm.imag() != 0)
+        throw std::invalid_argument("physical aperture fields require real thickness");
     std::array<Complex, 6> field{};
     const auto& layer = data.layer;
     const Real k0 = twoPi / data.wavelengthUm;
@@ -464,6 +506,8 @@ std::array<Complex, 6> conductorFieldAt(const ConductorModalData& data,
 
 std::array<Real, 3> conductorPowerFlux(const ConductorModalData& data,
     const Matrix& amplitudes, Real z) {
+    if (data.propagationThicknessUm.imag() != 0)
+        throw std::invalid_argument("physical aperture flux requires real thickness");
     if (data.blochKx.imag()!=0 || data.blochKy.imag()!=0) {
         throw std::invalid_argument("orthogonal aperture power integration requires real transverse Bloch wavevectors");
     }

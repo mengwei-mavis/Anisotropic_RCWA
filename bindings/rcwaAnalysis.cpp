@@ -2,6 +2,7 @@
 #include "rcwa/fourier.hpp"
 #include "rcwa/field.hpp"
 #include "rcwa/excitation.hpp"
+#include "rcwa/material.hpp"
 #include "rcwa/smatrix.hpp"
 
 #include "rcwa/computation.hpp"
@@ -53,11 +54,102 @@ std::vector<rcwa::Complex> rootSeeds(py::object initial) {
         return {initial.cast<rcwa::Complex>()};
     return initial.cast<std::vector<rcwa::Complex>>();
 }
+
+template <typename Input, typename Evaluate>
+py::array_t<rcwa::Complex> catalogValues(
+    const py::array_t<Input, py::array::c_style | py::array::forcecast>& input,
+    Evaluate evaluate) {
+    if (input.ndim() != 1)
+        throw std::invalid_argument("catalog evaluation expects a one-dimensional array");
+    py::array_t<rcwa::Complex> output(input.size());
+    {
+        py::gil_scoped_release release;
+        for (py::ssize_t j = 0; j < input.size(); ++j)
+            output.mutable_data()[j] = evaluate(input.data()[j]);
+    }
+    return output;
+}
 } // namespace
 
 void bindRcwaAnalysis(py::module_ &module) {
+    py::class_<rcwa::CatalogMaterial>(module, "_CatalogMaterial")
+        .def_readonly("name", &rcwa::CatalogMaterial::name)
+        .def_readonly("citation", &rcwa::CatalogMaterial::citation)
+        .def_readonly("version", &rcwa::CatalogMaterial::version)
+        .def_readonly("source_file", &rcwa::CatalogMaterial::sourceFile)
+        .def_readonly("source_sha256", &rcwa::CatalogMaterial::sourceSha256)
+        .def_readonly("strengths", &rcwa::CatalogMaterial::strengths)
+        .def_readonly("poles_squared", &rcwa::CatalogMaterial::polesSquared)
+        .def_readonly("wavelength_um", &rcwa::CatalogMaterial::wavelengths)
+        .def_readonly("n", &rcwa::CatalogMaterial::n)
+        .def_readonly("k", &rcwa::CatalogMaterial::k)
+        .def_readonly("alloy_parameters", &rcwa::CatalogMaterial::alloyParameters)
+        .def_readonly("temperature_k", &rcwa::CatalogMaterial::temperature)
+        .def_readonly("composition", &rcwa::CatalogMaterial::composition)
+        .def_property_readonly("valid_range_um", [](const rcwa::CatalogMaterial& material) {
+            return std::make_pair(material.validRange[0], material.validRange[1]);
+        })
+        .def("index", &rcwa::CatalogMaterial::index,
+             py::call_guard<py::gil_scoped_release>())
+        .def("epsilon", &rcwa::CatalogMaterial::epsilon,
+             py::call_guard<py::gil_scoped_release>())
+        .def("epsilonK0", &rcwa::CatalogMaterial::epsilonK0,
+             py::call_guard<py::gil_scoped_release>())
+        .def("indexBatch", [](const rcwa::CatalogMaterial& material,
+            const py::array_t<rcwa::Real, py::array::c_style | py::array::forcecast>& values) {
+            return catalogValues(values, [&](rcwa::Real wavelength) {
+                return material.index(wavelength);
+            });
+        })
+        .def("epsilonBatch", [](const rcwa::CatalogMaterial& material,
+            const py::array_t<rcwa::Real, py::array::c_style | py::array::forcecast>& values) {
+            return catalogValues(values, [&](rcwa::Real wavelength) {
+                return material.epsilon(wavelength);
+            });
+        })
+        .def("epsilonK0Batch", [](const rcwa::CatalogMaterial& material,
+            const ComplexArray& values) {
+            return catalogValues(values, [&](rcwa::Complex k0) {
+                return material.epsilonK0(k0);
+            });
+        });
+    module.def("_analyticMaterialCatalog", &rcwa::analyticMaterialCatalog);
+    module.def("_catalogMaterial", &rcwa::catalogMaterial,
+               py::arg("name"), py::arg("temperature_k") = py::none(),
+               py::arg("composition") = py::none());
+    module.def("_tabulatedCatalogMaterial", &rcwa::tabulatedCatalogMaterial,
+               py::arg("name"), py::arg("path"), py::arg("citation"),
+               py::arg("source_file"), py::arg("source_sha256"));
+
+    module.def("convergenceScan", [](py::function evaluate, std::size_t levels, rcwa::Real atol,
+        rcwa::Real rtol, std::size_t stableSteps, bool stop) {
+        rcwa::ConvergenceResult result;
+        {
+            py::gil_scoped_release release;
+            result = rcwa::convergenceScan([&](std::size_t i) {
+                py::gil_scoped_acquire acquire;
+                const auto values = evaluate(i).cast<ComplexArray>();
+                if (values.ndim() != 1)
+                    throw std::invalid_argument("convergence callback must return a flat vector");
+                return std::vector<rcwa::Complex>(values.data(), values.data() + values.size());
+            }, levels, atol, rtol, stableSteps, stop);
+        }
+        py::dict out;
+        out["converged"] = result.converged;
+        py::list history;
+        for (const auto& step : result.history) {
+            py::dict entry;
+            entry["absolute_change"] = step.absoluteChange;
+            entry["scaled_change"] = step.scaledChange;
+            entry["accepted"] = step.accepted;
+            history.append(std::move(entry));
+        }
+        out["history"] = std::move(history);
+        return out;
+    }, py::arg("evaluate"), py::arg("levels"), py::arg("atol") = 1e-4, py::arg("rtol") = 1e-3,
+       py::arg("stable_steps") = 2, py::arg("stop_on_convergence") = true);
     module.def(
-        "PiecewiseConvolution",
+        "piecewiseConvolution",
         [](const std::vector<rcwa::Real> &boundaries, const ComplexArray &values, int order,
            rcwa::Real period) {
             if (values.ndim() != 1) {
@@ -74,7 +166,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         py::arg("Boundaries"), py::arg("Values"), py::arg("Order"), py::arg("Period"));
 
     module.def(
-        "FieldOverlap",
+        "fieldOverlap",
         [](const ComplexArray &first, const ComplexArray &second,
            const py::array_t<rcwa::Real, py::array::c_style | py::array::forcecast> &weights,
            std::array<rcwa::Real, 3> normal, bool reciprocity) {
@@ -97,7 +189,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         py::arg("normal") = std::array<rcwa::Real, 3>{0, 0, 1}, py::arg("reciprocity") = false);
 
     module.def(
-        "SolveSourceFeedback",
+        "solveSourceFeedback",
         [](const ComplexArray &response, const ComplexArray &susceptibility, const ComplexArray &drive) {
             if (response.ndim() != 2 || susceptibility.ndim() != 2 || drive.ndim() != 1)
                 throw std::invalid_argument("feedback arrays have invalid dimensions");
@@ -127,7 +219,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         },
         py::arg("response"), py::arg("susceptibility"), py::arg("drive"));
     module.def(
-        "project_modes",
+        "projectModes",
         [](const ComplexArray &samples, const ComplexArray &basis,
            std::optional<std::vector<rcwa::Real>> weights, std::optional<rcwa::Real> rcond) {
             auto field = toMatrix(samples);
@@ -148,13 +240,15 @@ void bindRcwaAnalysis(py::module_ &module) {
         py::arg("samples"), py::arg("basis"), py::kw_only(), py::arg("weights") = py::none(),
         py::arg("rcond") = py::none());
     module.def(
-        "project_field_samples",
+        "projectFieldSamples",
         [](const std::vector<std::array<rcwa::Real, 2>> &points, const ComplexArray &electric,
            const py::array_t<rcwa::Real, py::array::c_style | py::array::forcecast> &orders,
            std::array<rcwa::Real, 2> period, std::array<rcwa::Complex, 2> bloch,
            std::optional<std::vector<rcwa::Real>> weights, std::string method, rcwa::Real reference,
            bool bottom) {
             auto field = toMatrix(electric);
+            if (field.cols() != 2)
+                throw std::invalid_argument("electric samples must have two columns: Ex, Ey");
             std::vector<rcwa::Vec2> xy;
             for (auto p : points)
                 xy.push_back({p[0], p[1]});
@@ -211,7 +305,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         .def_readonly("status", &rcwa::RootResult::status)
         .def_readonly("history", &rcwa::RootResult::history);
     module.def(
-        "find_complex_root",
+        "findComplexRoot",
         [](rcwa::ComplexFunction function, py::object initial, rcwa::Real tolerance, rcwa::Real residual,
            int iterations, std::optional<std::array<rcwa::Real, 4>> bounds, bool analytic) {
             auto seeds = rootSeeds(initial);
@@ -223,7 +317,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         py::arg("residual_tolerance") = 1e-10, py::arg("max_iterations") = 60,
         py::arg("bounds") = py::none(), py::arg("analytic") = true);
     module.def(
-        "find_zeros_poles",
+        "findZerosPoles",
         [](rcwa::ComplexFunction function, std::array<rcwa::Real, 4> bounds, int zeros, int poles,
            unsigned seed, rcwa::Real tolerance, rcwa::Real residual, int iterations, bool analytic) {
             rcwa::ZerosPolesResult result;
@@ -250,11 +344,11 @@ void bindRcwaAnalysis(py::module_ &module) {
         py::arg("pole_attempts") = 12, py::arg("seed") = 0, py::arg("tolerance") = 1e-11,
         py::arg("residual_tolerance") = 1e-10, py::arg("max_iterations") = 60,
         py::arg("analytic") = true);
-    module.def("contour_count", &rcwa::contourCount, py::arg("function"), py::arg("contour"),
+    module.def("contourCount", &rcwa::contourCount, py::arg("function"), py::arg("contour"),
                py::kw_only(), py::arg("max_phase_step") = rcwa::pi / 2,
                py::call_guard<py::gil_scoped_release>());
     module.def(
-        "quality_factor",
+        "qualityFactor",
         [](rcwa::Complex pole, std::string variable) {
             if (variable != "frequency" && variable != "wavelength")
                 throw std::invalid_argument("variable must be frequency or wavelength");
@@ -262,7 +356,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         },
         py::arg("pole"), py::kw_only(), py::arg("variable") = "frequency");
     module.def(
-        "quality_from_thickness_poles",
+        "qualityFromThicknessPoles",
         [](std::vector<rcwa::Complex> waves, std::vector<rcwa::Complex> poles,
            std::optional<rcwa::Real> h) {
             auto [wave, height] = rcwa::qualityFromThicknessPoles(waves, poles, h);
@@ -279,12 +373,12 @@ void bindRcwaAnalysis(py::module_ &module) {
         .def_readonly("fwhm_um", &rcwa::PeakMetrics::fwhmUm)
         .def_readonly("left_half_max_um", &rcwa::PeakMetrics::leftHalfMaxUm)
         .def_readonly("right_half_max_um", &rcwa::PeakMetrics::rightHalfMaxUm);
-    module.def("measure_peak", &rcwa::measurePeak, py::arg("wavelengths_um"), py::arg("values"),
+    module.def("measurePeak", &rcwa::measurePeak, py::arg("wavelengths_um"), py::arg("values"),
                py::kw_only(), py::arg("window_um") = py::none(),
                py::call_guard<py::gil_scoped_release>());
 
     module.def(
-        "bismuth_iron_garnet_epsilon_tensor",
+        "bismuthIronGarnetEpsilonTensor",
         [](rcwa::Real wavelength, rcwa::Real nA, rcwa::Real nB, rcwa::Real kA, rcwa::Real kB,
            rcwa::Real g, rcwa::Real decay, rcwa::Real floor, rcwa::Real sign) {
             auto t = rcwa::bismuthIronGarnetEpsilon(wavelength, {nA, nB, kA, kB, g, decay, floor, sign});
@@ -396,7 +490,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         });
 
     module.def(
-        "combine_forward_reverse_spectrum",
+        "combineForwardReverseSpectrum",
         [](py::array spectrum, py::array forward, py::array reverse, rcwa::Real fa, rcwa::Real ra) {
             auto rows = [](py::array a, bool thermal) {
                 if (a.ndim() != 1)
@@ -444,7 +538,7 @@ void bindRcwaAnalysis(py::module_ &module) {
         py::arg("forward_angle_deg"), py::arg("reverse_angle_deg"));
 
     module.def(
-        "interpolate_scattering",
+        "interpolateScattering",
         [](const std::vector<rcwa::Real> &x, const ComplexArray &input,
            const py::array_t<rcwa::Real, py::array::c_style | py::array::forcecast> &points, int axis,
            std::string method, std::string representation, std::optional<std::size_t> reference) {
@@ -484,9 +578,9 @@ void bindRcwaAnalysis(py::module_ &module) {
         py::arg("method") = "cubic", py::arg("representation") = "reciprocal",
         py::arg("reference") = py::none());
 
-    module.def("file_sha256", &rcwa::fileSha256, py::call_guard<py::gil_scoped_release>());
-    module.def("solver_fingerprint", &rcwa::solverFingerprint, py::call_guard<py::gil_scoped_release>());
-    module.def("validate_material_provenance", &rcwa::validateMaterialProvenance,
+    module.def("fileSha256", &rcwa::fileSha256, py::call_guard<py::gil_scoped_release>());
+    module.def("solverFingerprint", &rcwa::solverFingerprint, py::call_guard<py::gil_scoped_release>());
+    module.def("validateMaterialProvenance", &rcwa::validateMaterialProvenance,
                py::call_guard<py::gil_scoped_release>());
     py::class_<rcwa::ScanStore>(module, "ScanStore")
         .def(py::init<std::filesystem::path, std::string, std::string>(),

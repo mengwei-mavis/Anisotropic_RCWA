@@ -742,6 +742,30 @@ std::vector<Complex> intervalCoefficients2d(const std::vector<Interval1D>& inter
     return coeffs;
 }
 
+std::shared_ptr<const PiecewiseMaterialGrid> lamellarFieldGrid(
+    const std::vector<Interval1D>& intervals, Real period, LamellarAxis axis,
+    const Tensor3& backgroundEps, const Tensor3& regionEps,
+    const Tensor3& backgroundMu, const Tensor3& regionMu) {
+    auto grid=std::make_shared<PiecewiseMaterialGrid>();
+    grid->x=grid->y={-.5,.5};
+    auto& bounds=axis==LamellarAxis::X ? grid->x : grid->y;
+    for (const auto& interval : intervals) {
+        bounds.push_back(std::clamp(interval.start/period,Real{-.5},Real{.5}));
+        bounds.push_back(std::clamp(interval.end/period,Real{-.5},Real{.5}));
+    }
+    std::sort(bounds.begin(),bounds.end());
+    bounds.erase(std::unique(bounds.begin(),bounds.end()),bounds.end());
+    for (std::size_t i=0; i+1<bounds.size(); ++i) {
+        const auto coordinate=Real{.5}*(bounds[i]+bounds[i+1])*period;
+        const bool inside=std::any_of(intervals.begin(),intervals.end(),[&](const auto& interval) {
+            return coordinate>=interval.start && coordinate<interval.end;
+        });
+        grid->epsilon.push_back(inside ? regionEps : backgroundEps);
+        grid->mu.push_back(inside ? regionMu : backgroundMu);
+    }
+    return grid;
+}
+
 bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
                                    const HarmonicBasis& basis,
                                    Real wavelengthUm,
@@ -807,6 +831,8 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
                         backgroundMu,
                         basis,
                         centerOffset);
+                out->fieldGrid=lamellarFieldGrid({{intervalStart,intervalEnd}},normalPeriod,axis,
+                    backgroundEps,regionEps,backgroundMu,regionMu);
                 return true;
             }
         }
@@ -954,6 +980,9 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
         "mu");
     out->liMuQ = std::move(muLi.q);
     out->liMuQZzInverse = std::move(muLi.zzInverse);
+    out->fieldGrid=lamellarFieldGrid(intervals,period,axis,
+        backgroundEpsTensor,Tensor3::diagonal(epsInclusion,epsInclusion,epsInclusion),
+        backgroundMuTensor,Tensor3::diagonal(muInclusion,muInclusion,muInclusion));
     return true;
 }
 
@@ -1304,6 +1333,53 @@ PatternRegion PatternRegion::polygon(Material material,
     }
     validateRegion(out);
     return out;
+}
+
+PatternRegion PatternRegion::functionBand(Material material, Vec2 center, Real angleDeg,
+    const std::vector<Real>& x, const std::vector<Real>& lower, const std::vector<Real>& upper) {
+    if (x.size() < 2 || x.size() > 2048 || lower.size() != x.size() || upper.size() != x.size())
+        throw std::invalid_argument("function band requires 2 to 2048 matching x/lower/upper samples");
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        if (!std::isfinite(x[i]) || !std::isfinite(lower[i]) || !std::isfinite(upper[i]))
+            throw std::invalid_argument("function band samples must be finite");
+        if (i > 0 && !(x[i] > x[i - 1]))
+            throw std::invalid_argument("function band x samples must be strictly increasing");
+        if (lower[i] > upper[i] || (i > 0 && i + 1 < x.size() && lower[i] == upper[i]))
+            throw std::invalid_argument("function band boundaries must not cross or touch internally");
+    }
+    const auto constant = [](const std::vector<Real>& values) {
+        return std::all_of(values.begin(), values.end(), [&](Real v) { return v == values.front(); });
+    };
+    if (constant(lower) && constant(upper) && upper.front() > lower.front()) {
+        // Preserve the analytic rectangle Li path when the function describes
+        // exactly that geometry, including local translation before rotation.
+        const Real cx = x.front() / 2 + x.back() / 2;
+        const Real cy = lower.front() / 2 + upper.front() / 2;
+        const Real theta = degToRad(angleDeg);
+        return rectangle(std::move(material),
+            {center.x + cx * std::cos(theta) - cy * std::sin(theta),
+             center.y + cx * std::sin(theta) + cy * std::cos(theta)}, angleDeg,
+            {x.back() / 2 - x.front() / 2, upper.front() / 2 - lower.front() / 2});
+    }
+    std::vector<Vec2> vertices;
+    vertices.reserve(2 * x.size());
+    const auto append = [&](Vec2 point) {
+        // Remove exactly collinear intermediate samples without changing the
+        // polygon. Flat/linear functions should cost the same as a rectangle.
+        while (vertices.size() >= 2) {
+            const auto& a = vertices[vertices.size() - 2];
+            const auto& b = vertices.back();
+            if ((b.x - a.x) * (point.y - b.y) != (b.y - a.y) * (point.x - b.x)) break;
+            vertices.pop_back();
+        }
+        vertices.push_back(point);
+    };
+    for (std::size_t i = 0; i < x.size(); ++i) append({x[i], lower[i]});
+    for (std::size_t i = x.size(); i-- > 0;) {
+        if ((i == 0 || i + 1 == x.size()) && lower[i] == upper[i]) continue;
+        append({x[i], upper[i]});
+    }
+    return polygon(std::move(material), center, angleDeg, std::move(vertices));
 }
 
 bool pointInsideRegion(const PatternRegion& region, Real xUm, Real yUm) {
@@ -1709,11 +1785,15 @@ TensorFourierMatrices reticoloCellTensors(
     const std::vector<Real>& normalizedX,
     const std::vector<Real>& normalizedY,
     const HarmonicBasis& basis,
-    bool approximatedGeometry) {
+    bool approximatedGeometry,
+    LiOrder order,
+    const std::optional<LiOperatorOrders>& operatorOrders) {
     detail::LiFactorization epsLi = detail::liFactorizeTensor2dReticoloCells(
-        epsCells, normalizedX, normalizedY, basis, "epsilon");
+        epsCells, normalizedX, normalizedY, basis, "epsilon", order,
+        detail::materialLiOrders(operatorOrders, false));
     detail::LiFactorization muLi = detail::liFactorizeTensor2dReticoloCells(
-        muCells, normalizedX, normalizedY, basis, "mu");
+        muCells, normalizedX, normalizedY, basis, "mu", order,
+        detail::materialLiOrders(operatorOrders, true));
 
     TensorFourierMatrices out;
     out.eps = rectilinearTensorConvolution(
@@ -1728,6 +1808,8 @@ TensorFourierMatrices reticoloCellTensors(
         basis.orderX > 0 && basis.orderY > 0;
     out.metadata.factorizationUsesSampledGeometry = approximatedGeometry;
     out.metadata.requiresJointConvergence = approximatedGeometry;
+    out.metadata.liOrder = order;
+    out.metadata.liOperatorOrders = operatorOrders;
     out.fieldGrid = std::make_shared<PiecewiseMaterialGrid>(
         PiecewiseMaterialGrid{normalizedX, normalizedY, epsCells, muCells});
     return out;
@@ -1970,11 +2052,13 @@ Complex polygonTransform(const std::vector<Vec2>& vertices, Real qx, Real qy) {
         const Real halfEdge = (qx * (b.x - a.x) + qy * (b.y - a.y)) / Real{2};
         const Real phase = (qx * (a.x + b.x) + qy * (a.y + b.y)) / Real{2};
         const Real sinc = analyticSinc(halfEdge);
+        const Real halfEdgeSquared = halfEdge * halfEdge;
+        const Real halfPhaseSine = std::sin(phase / Real{2});
         const Real sincMinusOne = std::abs(halfEdge) < Real{1e-4}
-            ? -halfEdge * halfEdge / Real{6} + std::pow(halfEdge, 4) / Real{120}
+            ? -halfEdgeSquared / Real{6} + halfEdgeSquared * halfEdgeSquared / Real{120}
             : sinc - Real{1};
         const Complex edge{sincMinusOne - Real{2} * sinc *
-                               std::pow(std::sin(phase / Real{2}), 2),
+                               halfPhaseSine * halfPhaseSine,
                            -sinc * std::sin(phase)};
         sum += (qx * (b.y - a.y) - qy * (b.x - a.x)) * edge;
     }
@@ -2185,7 +2269,8 @@ bool tryRectilinearReticolo(
     }
 
     *out = reticoloCellTensors(
-        epsCells, muCells, normalizedX, normalizedY, basis, false);
+        epsCells, muCells, normalizedX, normalizedY, basis, false,
+        layer.fourierOptions.liOrder, layer.fourierOptions.liOperatorOrders);
     out->metadata.analyticDirectConvolution = std::all_of(
         layer.regions.begin(), layer.regions.end(), [](const PatternRegion& region) {
             return region.shape == PatternRegionShape::Rectangle ||
@@ -2283,7 +2368,6 @@ PeriodicLayer2D samplePatternedLayer2dWithCounts(const PatternedLayer2D& layer,
     for (const auto& region : layer.regions) {
         validateRegion(region);
     }
-
     forEachPatternSample(
         layer,
         samplesX,
@@ -2333,7 +2417,8 @@ TensorFourierMatrices rectilinearPatternApproximationTensors(
         uniformCellBoundaries(samplesX),
         uniformCellBoundaries(samplesY),
         basis,
-        true);
+        true,
+        layer.fourierOptions.liOrder, layer.fourierOptions.liOperatorOrders);
 }
 
 PatternedLayer2DGeometryCache precomputePatternedLayer2dGeometry(
@@ -2382,6 +2467,13 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2dDefault(
     if (!std::isfinite(layer.thicknessUm) || layer.thicknessUm < 0.0) {
         throw std::invalid_argument("patterned layer thickness must be finite and non-negative");
     }
+    const bool componentOrdering = layer.fourierOptions.liOrder == LiOrder::Auto ||
+        layer.fourierOptions.liOperatorOrders;
+    if (componentOrdering) {
+        const auto [eps, mu] = patternedSlotTensors(layer, wavelengthUm);
+        for (const auto& tensor : eps) detail::validateLiOrderMaterial(tensor, LiOrder::Auto);
+        for (const auto& tensor : mu) detail::validateLiOrderMaterial(tensor, LiOrder::Auto);
+    }
 
     for (const auto& region : layer.regions) {
         validateRegion(region);
@@ -2393,7 +2485,7 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2dDefault(
 
     if (layer.preferAnalytic) {
         TensorFourierMatrices lamellarTensors;
-        if (tryFullCellLamellarRectangles(
+        if (!componentOrdering && tryFullCellLamellarRectangles(
                 layer,
                 basis,
                 wavelengthUm,
@@ -2401,7 +2493,7 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2dDefault(
                 &lamellarTensors)) {
             return lamellarTensors;
         }
-        if (tryFullCellLamellarRectangles(
+        if (!componentOrdering && tryFullCellLamellarRectangles(
                 layer,
                 basis,
                 wavelengthUm,
@@ -3723,6 +3815,8 @@ TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
         tensorFourierMatricesPatternedLayer2dDefault(layer, basis, wavelengthUm);
     annotateApplicability(out);
     out.metadata.formulation = formulation;
+    out.metadata.liOrder = layer.fourierOptions.liOrder;
+    out.metadata.liOperatorOrders = layer.fourierOptions.liOperatorOrders;
     out.metadata.formulationResolution = layer.fourierOptions.resolution;
     const bool analyticCirclePath =
         layer.preferAnalytic && layer.fourierOptions.analyticCircularGeometry &&

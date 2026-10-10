@@ -35,6 +35,13 @@ struct ConductorMode {
     Complex epsilon{}, mu{}, gamma{};
 };
 
+struct ConductorCoupling {
+    Matrix overlap, dual;
+    Matrix upOverlap, downOverlap, admittance;
+    Matrix plusRhs, minusRhs;
+    Matrix wallTop, wallBottom, portModes;
+};
+
 // Internal port amplitudes use a nonsingular homogeneous reference medium.
 // plus/minus map these port inputs to cutoff-regularized waveguide amplitudes.
 struct ConductorModalData {
@@ -44,6 +51,8 @@ struct ConductorModalData {
     HarmonicBasis basis;
     DiagonalOperator kx, ky;
     std::vector<ConductorMode> modes;
+    Complex propagationThicknessUm{};
+    std::shared_ptr<const ConductorCoupling> coupling;
     Matrix plus;
     Matrix minus;
 };
@@ -52,9 +61,16 @@ void validateConductorLayer(const ConductorLayer& layer);
 [[nodiscard]] LayerModes computeConductorModes(
     const ConductorLayer& layer, const HarmonicBasis& basis,
     const DiagonalOperator& kx, const DiagonalOperator& ky, Real wavelengthUm);
+// Reuse aperture modes and transverse overlaps; detach per-call field maps.
+// Complex thickness is an analytic S continuation, not a physical field domain.
+void updateConductorPropagation(LayerModes& modes, Complex thicknessUm);
 // Replace runs of touching conductors by one Fourier-field constraint solve.
 // Layer entries and per-layer field maps are retained for depth reconstruction.
 void connectConductorLayers(std::vector<LayerModes>& media);
+// C F = V a at a physical aperture face, a=(plus,minus). Both faces
+// retain cutoff-regularized amplitudes and the same Fourier test space.
+[[nodiscard]] std::pair<Matrix,Matrix> conductorFaceConstraints(
+    const ConductorModalData& data, bool bottom);
 [[nodiscard]] Matrix conductorAmplitudes(const ConductorModalData& data,
     const Matrix& topIncident, const Matrix& bottomIncident);
 // Ex, Ey, Ez, Hx, Hy, Hz; fields in the conductor are identically zero.

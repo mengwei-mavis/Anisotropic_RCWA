@@ -3,10 +3,45 @@
 #include <cmath>
 #include <limits>
 #include "rcwa/solver.hpp"
+#include "rcwa/spectrum.hpp"
+#include <atomic>
 
 using namespace rcwa;
 
 namespace {
+TEST_CASE("internal PEC and PMC aperture currents conserve supplied power", "[conductor][source]") {
+    for (const auto boundary:{PerfectBoundary::PEC,PerfectBoundary::PMC}) {
+        RcwaSolver solver;
+        solver.setWavelength(.73);
+        solver.setHarmonicOrders(1,0,LatticeTruncation::Parallelogramic);
+        ConductorLayer layer;
+        layer.thicknessUm=.4;
+        layer.boundary=boundary;
+        layer.apertures={{Material::vacuum(),{}, {.6,std::numeric_limits<Real>::infinity()},2,1}};
+        solver.addConductorLayer(layer);
+        CurrentSource source;
+        source.positionUm={0,0,.17};
+        (boundary==PerfectBoundary::PEC ? source.electric : source.magnetic)={1,0,0};
+        const auto result=solver.solveSourceObservables({source},{},{},false);
+        REQUIRE(result.suppliedPower>0);
+        REQUIRE(std::abs(result.balanceResidual)<1e-9);
+        REQUIRE(std::abs(result.absorbed)<1e-9);
+        auto second=source;
+        (boundary==PerfectBoundary::PEC ? second.electric : second.magnetic)={-1,0,0};
+        const auto cancel=solver.solveSourceObservables({source,second},{},{},false);
+        REQUIRE(std::abs(cancel.suppliedPower)<1e-10);
+        REQUIRE(std::abs(cancel.topOutgoing)+std::abs(cancel.bottomOutgoing)<1e-10);
+        source.positionUm.x=.49;
+        REQUIRE_THROWS_AS(solver.solveSourceObservables({source},{},{},false),std::invalid_argument);
+        source.positionUm.x=0;
+        source.positionUm.z=0;
+        REQUIRE_THROWS_AS(solver.solveSourceObservables({source},{},{},false),std::invalid_argument);
+        source.positionUm.z=.17;
+        (boundary==PerfectBoundary::PEC ? source.magnetic : source.electric)={1,0,0};
+        REQUIRE_THROWS_AS(solver.solveSourceObservables({source},{},{},false),std::invalid_argument);
+    }
+}
+
 RcwaSolver conductorSolver(const ConductorLayer& layer, int nx = 2, int ny = 2) {
     RcwaSolver solver;
     solver.setSuperstrate(Material::vacuum());
@@ -15,6 +50,185 @@ RcwaSolver conductorSolver(const ConductorLayer& layer, int nx = 2, int ny = 2) 
     solver.setHarmonicOrders(nx, ny, LatticeTruncation::Parallelogramic);
     solver.addConductorLayer(layer);
     return solver;
+}
+
+TEST_CASE("prepared conductor thickness continuation matches the analytic TEM slit", "[conductor][prepared]") {
+    const Real width=.31, wavelength=1.37;
+    for (const auto boundary : {PerfectBoundary::PEC,PerfectBoundary::PMC}) {
+        ConductorLayer layer;
+        layer.boundary=boundary;
+        layer.apertures={{Material::vacuum(),{}, {width,std::numeric_limits<Real>::infinity()},1,1}};
+        const auto prepared=conductorSolver(layer,0,0).prepareStackSolver();
+        const std::size_t polarization=boundary==PerfectBoundary::PEC?1:0;
+        for (Complex height : {Complex{},Complex{.29},Complex{40},Complex{.2,.03},Complex{.685,-.13}}) {
+            const Complex phase=twoPi*height/wavelength;
+            const Complex expected=Real{1}/(std::cos(phase)-iu*Real{.5}*(width+Real{1}/width)*std::sin(phase));
+            const auto actual=prepared.solveComplexThickness({height});
+            REQUIRE(std::abs(actual.S21(polarization,polarization)-expected) < 2e-9);
+            if (height.imag()==0) {
+                const auto power=prepared.solveSpectrum({height.real()},
+                    {boundary==PerfectBoundary::PEC?Polarization::TM:Polarization::TE});
+                REQUIRE(std::abs(power[0].tTotal-std::norm(expected)) < 2e-10);
+            }
+        }
+        // Locate the inverse-transmission zero near the first thickness pole.
+        RootOptions options;options.residualTolerance=1e-8;options.tolerance=1e-8;
+        const auto pole=findComplexRoot([&](Complex h) {
+            return Real{1}/prepared.solveComplexThickness({h}).S21(polarization,polarization);
+        },{Complex{.67,-.13}},options);
+        const Complex expectedPole{wavelength/2,-wavelength/twoPi*std::log((1+width)/(1-width))};
+        REQUIRE(pole.converged);
+        REQUIRE(std::abs(pole.root-expectedPole) < 1e-7);
+        REQUIRE_THROWS(prepared.solveSParameters({-.1}));
+        REQUIRE_THROWS(prepared.solveComplexThickness({{0,std::numeric_limits<Real>::infinity()}}));
+        REQUIRE_THROWS(prepared.solveTruncated({.2},1e-6));
+        const auto untruncated=prepared.solveTruncated({.2},0);
+        REQUIRE(maxAbs(untruncated.scattering.S21-prepared.solveSParameters({.2}).S21) < 1e-12);
+    }
+}
+
+TEST_CASE("prepared touching conductors retain fields and constraints after profile changes", "[conductor][prepared]") {
+    ConductorLayer a,b;
+    a.apertures={{Material::constant("fill",{2.1,.05}),{.03,-.02},{.46,.54},1,1}};
+    b=a;b.boundary=PerfectBoundary::PMC;b.apertures[0].widthsUm={.52,.38};
+    const auto make=[&](const std::vector<std::size_t>& ids,const std::vector<Real>& heights) {
+        RcwaSolver s;s.setWavelength(1.13);s.setIncidence(17,23);
+        s.setHarmonicOrders(1,1,LatticeTruncation::Parallelogramic);
+        s.setSubstrate(Material::constant("substrate",1.69));
+        for (std::size_t i=0;i<ids.size();++i) {
+            if(ids[i]==2) s.addUniformLayer(Material::constant("spacer",{1.4,.01}),heights[i]);
+            else {auto layer=ids[i]==0?a:b;layer.thicknessUm=heights[i];s.addConductorLayer(layer);}
+        }
+        return s;
+    };
+    const auto prepared=make({0,1,2},{.1,.2,.1}).prepareStackSolver();
+    const std::vector<std::vector<std::size_t>> profiles{{0,1,2},{1,0},{1},{0,2,1},{1,0,1},{0,1,2}};
+    for (std::size_t profile=0;profile<profiles.size();++profile) {
+        const auto& ids=profiles[profile];
+        std::vector<Real> heights(ids.size(),.17);
+        if (profile+1==profiles.size()) heights={0,0,0};
+        const auto direct=make(ids,heights);
+        const auto composed=prepared.withProfile(ids,heights);
+        const auto expected=direct.solveSParameters(),actual=composed.solveSParameters(heights);
+        REQUIRE(maxAbs(actual.S11-expected.S11) < 2e-9);
+        REQUIRE(maxAbs(actual.S12-expected.S12) < 2e-9);
+        REQUIRE(maxAbs(actual.S21-expected.S21) < 2e-9);
+        REQUIRE(maxAbs(actual.S22-expected.S22) < 2e-9);
+        if (heights.front()==0) continue;
+        FieldPlaneRequest request;request.uMinUm=request.uMaxUm=.03;
+        request.vMinUm=.08;request.vMaxUm=.17*ids.size()-.08;
+        request.vPoints=static_cast<int>(ids.size());request.plane=FieldPlane::XZ;request.fixedUm=-.02;
+        request.components={FieldComponent::Ex,FieldComponent::Ey,FieldComponent::Ez,
+                            FieldComponent::Hx,FieldComponent::Hy,FieldComponent::Hz};
+        for (bool bottom : {false,true}) {
+            const PlaneWaveExcitation excitation{{.8,.2},{.1,.3},bottom};
+            const auto f=direct.solveFieldGrid(request,excitation);
+            const auto g=composed.solveFieldGrid(heights,request,excitation);
+            for (std::size_t i=0;i<f.values.size();++i) REQUIRE(std::abs(f.values[i]-g.values[i]) < 2e-9);
+            const auto loss=direct.solveLayerAbsorption(3,3,5,excitation);
+            const auto reused=composed.solveLayerAbsorption(heights,3,3,5,excitation);
+            for (std::size_t i=0;i<ids.size();++i) {
+                REQUIRE(std::abs(loss[i].absorbed-reused[i].absorbed) < 2e-9);
+                REQUIRE(std::abs(loss[i].volumeIntegral-reused[i].volumeIntegral) < 2e-9);
+            }
+        }
+    }
+    for (const auto& modules : {std::vector<ProfileModule>{{{0,1},{.13,.21},2}},
+             std::vector<ProfileModule>{{{0,2},{.1,.12},2},{{1},{.19},1}},
+             std::vector<ProfileModule>{{{1},{.1},1},{{0},{.2},1}}}) {
+        const auto expanded=prepared.withModules(modules);
+        const auto expected=expanded.solveSParameters(expanded.thicknesses());
+        const auto actual=prepared.solveModules(modules);
+        REQUIRE(maxAbs(actual.S11-expected.S11) < 2e-9);
+        REQUIRE(maxAbs(actual.S21-expected.S21) < 2e-9);
+    }
+}
+
+TEST_CASE("shifted conductor modules preserve internal aperture junctions", "[conductor][prepared][translation]") {
+    ConductorLayer a, b;
+    a.apertures = {{Material::constant("fill", {2.1,.05}), {.03,-.02}, {.46,.54}, 1, 1}};
+    b = a; b.boundary = PerfectBoundary::PMC; b.apertures[0].widthsUm = {.52,.38};
+    auto solver = conductorSolver(a, 1, 1);
+    solver.setIncidence(17,23);
+    solver.setSubstrate(Material::constant("substrate", 1.69));
+    solver.addConductorLayer(b);
+    solver.addUniformLayer(Material::vacuum(), .12);
+    const auto prepared = solver.prepareStackSolver();
+    const std::vector<ProfileModule> modules{
+        {{0,1,2}, {.13,.21,.12}, 2, {.13,-.17}}, {{1}, {.19}, 1, {-.11,.07}}};
+    auto direct = solver;
+    direct.clearLayers();
+    for (const auto& module : modules) for (std::uint64_t r = 0; r < module.repetitions; ++r) {
+        for (std::size_t i = 0; i < module.textures.size(); ++i) {
+            const auto id = module.textures[i];
+            if (id == 2) direct.addUniformLayer(Material::vacuum(), module.thicknessesUm[i]);
+            else {
+                auto moved = id == 0 ? a : b;
+                moved.thicknessUm = module.thicknessesUm[i];
+                moved.apertures[0].center.x += module.shiftUm.x;
+                moved.apertures[0].center.y += module.shiftUm.y;
+                direct.addConductorLayer(moved);
+            }
+        }
+    }
+    const auto actual = prepared.solveModules(modules), expected = direct.solveSParameters();
+    REQUIRE(maxAbs(actual.S11-expected.S11) < 2e-9);
+    REQUIRE(maxAbs(actual.S12-expected.S12) < 2e-9);
+    REQUIRE(maxAbs(actual.S21-expected.S21) < 2e-9);
+    REQUIRE(maxAbs(actual.S22-expected.S22) < 2e-9);
+    for (const auto& seams:std::vector<std::vector<ProfileModule>>{
+            {{{0,1,0},{.13,.21,.09},2,{.13,-.17}}}, {{{0},{.13},1},{{1},{.21},1,{.13,-.17}}}}) {
+        auto reference=solver;reference.clearLayers();
+        for (const auto& module:seams) for (std::uint64_t r=0;r<module.repetitions;++r)
+            for (std::size_t i=0;i<module.textures.size();++i) {
+                auto layer=module.textures[i]==0?a:b;
+                layer.thicknessUm=module.thicknessesUm[i];
+                layer.apertures[0].center.x+=module.shiftUm.x;
+                layer.apertures[0].center.y+=module.shiftUm.y;
+                reference.addConductorLayer(layer);
+            }
+        const auto expanded=prepared.withModules(seams);
+        const auto directS=reference.solveSParameters(),moduleS=prepared.solveModules(seams);
+        REQUIRE(maxAbs(moduleS.S11-directS.S11)<2e-9);
+        REQUIRE(maxAbs(moduleS.S21-directS.S21)<2e-9);
+        FieldPlaneRequest request;request.fixedUm=.06;request.uPoints=request.vPoints=3;
+        request.uMinUm=request.vMinUm=-.12;request.uMaxUm=request.vMaxUm=.12;
+        request.components={FieldComponent::Ex,FieldComponent::Ey,FieldComponent::Ez,
+                            FieldComponent::Hx,FieldComponent::Hy,FieldComponent::Hz};
+        const auto excitation=planeWavePolarization(Polarization::TE);
+        const auto fields=expanded.solveFieldGrid(expanded.thicknesses(),request,excitation);
+        const auto expectedFields=reference.solveFieldGrid(request,excitation);
+        for (std::size_t j=0;j<fields.values.size();++j)
+            REQUIRE(std::abs(fields.values[j]-expectedFields.values[j])<2e-9);
+        const auto loss=expanded.solveLayerAbsorption(expanded.thicknesses(),3,3,5,excitation);
+        const auto expectedLoss=reference.solveLayerAbsorption(3,3,5,excitation);
+        for (std::size_t j=0;j<loss.size();++j)
+            REQUIRE(loss[j].volumeIntegral==Catch::Approx(expectedLoss[j].volumeIntegral).margin(2e-9));
+    }
+    // A skipped shifted module must not disable the unshifted seam solver.
+    const std::vector<ProfileModule> periodic{{{0,1},{.13,.21},2,{1,-1}},{{0},{.1},0,{.13,-.17}}};
+    const auto expanded = prepared.withModules(periodic);
+    REQUIRE(maxAbs(prepared.solveModules(periodic).S21-expanded.solveSParameters(expanded.thicknesses()).S21) < 2e-9);
+}
+
+TEST_CASE("prepared aperture bases freeze dispersive fills and preserve cutoff", "[conductor][prepared]") {
+    auto enabled=std::make_shared<std::atomic<bool>>(true);
+    ConductorLayer layer;
+    layer.apertures={{Material::dispersive("fill",[enabled](Real) {
+        if(!enabled->load()) throw std::runtime_error("aperture fill resampled");
+        return std::pair{Complex{1},Complex{1}};
+    }),{},{.4,.3},1,1}};
+    auto solver=conductorSolver(layer,1,1);solver.setWavelength(.8);
+    const auto prepared=solver.prepareStackSolver();enabled->store(false);
+    const auto batch=prepared.solveSpectrumBatch({{0},{.1},{.2},{1}}, {Polarization::TE,Polarization::TM},3);
+    for (const auto& row : batch) REQUIRE(std::abs(row.rTotal+row.tTotal-1) < 2e-9);
+    const auto loss=prepared.solveLayerAbsorption({.2},3,3,5,planeWavePolarization(Polarization::TE));
+    REQUIRE(std::abs(loss[0].absorbed) < 2e-9);
+    REQUIRE(std::abs(loss[0].volumeIntegral) < 2e-9);
+    for (auto z : {Complex{.2},Complex{.2,.01}}) {
+        const auto s=prepared.solveComplexThickness({z});
+        REQUIRE(std::isfinite(maxAbs(s.S11)));
+    }
 }
 
 FieldGridResult pointField(const RcwaSolver& solver, Real x, Real y, Real z) {
