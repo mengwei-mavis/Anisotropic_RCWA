@@ -128,11 +128,11 @@ permittivity is introduced. Empty `apertures` gives a solid plate with zero
 transmission from either side. Layers may have zero or positive thickness and
 may be interleaved with dielectric layers or other conductor layers.
 Touching layers impose both layers' aperture constraints on a common Fourier
-tangential field, following V10's `retcouche`/`retc`/`retss` G-matrix equations.
+tangential field, following the internal G-matrix interface equations.
 This includes direct PEC-to-PMC contact. No additional modes are introduced on
 the geometric aperture intersection. At low truncations, different-size holes
 can consequently give total reflection despite having a geometric overlap;
-agreement with V10 at fixed orders does not establish physical convergence.
+agreement at fixed orders does not establish physical convergence.
 The ordinary scatter cascade handles separated layers.
 
 Each aperture has `material`, `center`, full `widthsUm`, `modeOrderX`, and
@@ -149,7 +149,7 @@ Complex exterior Bloch wavevectors are supported through direct S parameters
 and `getExcitedFieldGrid` (`Waves.KParallel` or `SourceBloch`). The two
 halfspaces must have finite nonzero isotropic epsilon/mu; finite dielectric
 layers may have anisotropic tensors. For complex wavevectors the forward and
-dual aperture Fourier integrals are evaluated independently, as in V10's
+dual aperture Fourier integrals are evaluated independently,
 `sc/scm` formulation, rather than taking a Hermitian adjoint at the same Bloch
 wavevector. The exceptional nonzero slit waveguide vector satisfying
 `kx^2+ky^2=0` is rejected because the present aperture TE/TM basis coalesces
@@ -160,14 +160,14 @@ The solver uses TE/TM waveguide modes (including the slit TEM mode), analytic
 sine/cosine-to-Fourier overlaps, and stable two-port scattering. Exact aperture
 cutoff is evaluated with a regularized limiting expression. `modeOrderX/Y`
 specify the maximum standing-wave index; zero automatically selects
-`2 * corresponding Fourier order + 1`, matching V10's count of Fourier orders
+`2 * corresponding Fourier order + 1`, matching the retained Fourier orders
 along that axis (for example, `Orders=(2,2)` selects maximum indices `(5,5)`).
 Infinite directions use the retained
 Bloch harmonics. Increase both Fourier orders and aperture mode orders when
 checking convergence. Zero-thickness screens also allow more aperture modes
 than exterior channels; redundant constraints use a consistent minimum-norm
 solve. If the aperture Fourier span fills all exterior channels, a screen can
-become fully transmitting at that truncation, as in V10. Inspect convergence
+become fully transmitting at that truncation. Inspect convergence
 of both bases before interpreting a screen or a touching-layer junction.
 
 ```python
@@ -218,7 +218,7 @@ harmonic convergence study. Kottke uses its own subpixel averaging formulation.
 
 Axis-aligned rectangles and crosses keep exact cell partitions for both direct
 convolution and ordered Li factorization. Circles keep the
-existing area-normalized RETICOLO rectangle route by default; their explicit
+existing area-normalized nested-rectangle route by default; their explicit
 `analyticCircularGeometry` option remains available.
 
 ```cpp
@@ -646,7 +646,7 @@ C++ 方法必须显式传入完整厚度向量；输入约束和适用边界同 
 | 几何与离散 | `pattern.hpp` / `pattern.cpp` | 横截面形状、区域覆盖、周期包裹、采样、几何预计算以及形状相关的 Fourier 积分和法向场构造；调用公共 Li 分解。 |
 | 几何与离散 | `geometry.hpp` / `geometry.cpp` | `LayerSpec`、渐变层切片、晶格推断、深度定位、`StackBuilder` 和 `PreparedStack`；按材料/几何调度单层模态与缓存，不求解整栈边界振幅。 |
 | 几何与离散 | `fourier.hpp` / `fourier.cpp` | 谐波基和截断、FFT 计划、Fourier 系数、Toeplitz 卷积、分段卷积、张量算子组装与 Lanczos 平滑。形状积分留在 `pattern`。 |
-| 几何与离散 | `li_factorization.hpp` / `li_factorization.cpp` | 均匀、层状、二维标量/张量 Li 因子分解；统一 Q 块、逆规则和 RETICOLO 有序 L2L1 算法。 |
+| 几何与离散 | `li_factorization.hpp` / `li_factorization.cpp` | 均匀、层状、二维标量/张量 Li 因子分解；统一 Q 块、逆规则和有序 L2L1 算法。 |
 | 模态与能带 | `layer.hpp` / `layer.cpp` | 单层 Maxwell/Berreman 本征求解、标量/张量降阶、通量归一化、模式方向、传播相位与 `LayerModes`；包含紧耦合的局部对称降阶快路径。 |
 | 模态与能带 | `modes.hpp` / `modes.cpp` | `ModeSolution` 求解快照、周期单元 Bloch 模态、坐标映射、不变量层和 `MappedStack`。复用 `layer` 的单层求解；模态空间场重构实现在 `field.cpp`。 |
 | 模态与能带 | `conductor.hpp` / `conductor.cpp` | 理想导体内部板、矩形孔/无限狭缝、解析孔模、导体层连接及孔内场和功率。普通栈的外端口 PEC/PMC 终止运算位于 `smatrix`。 |

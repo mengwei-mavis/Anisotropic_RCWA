@@ -10,7 +10,7 @@ from .runtime import configPath
 
 
 # Provenance of the sampled nodes; evaluation does not depend on the source program.
-_SOURCE = "RETICOLO V10 V10_2025 reticolo_allege_v10/retindice.m"
+_SOURCE = "local material catalog tables"
 _TABLES = {
     "Ag-Johnson": "ARGENT P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
     "Au-Johnson": "OR P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",

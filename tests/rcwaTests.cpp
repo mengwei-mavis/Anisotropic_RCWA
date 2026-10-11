@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "rcwa/layer.hpp"
+#include "rcwa/fourier.hpp"
+#include "rcwa/pattern.hpp"
 #include "rcwa/physics.hpp"
 #include "rcwa/solver.hpp"
 
@@ -5771,6 +5773,148 @@ TEST_CASE("multi-strip full-height grating uses analytic lamellar Fourier blocks
     const auto result = solver.solveSpectrumOnly();
     REQUIRE(std::isfinite(result.rTotal));
     REQUIRE(std::isfinite(result.tTotal));
+}
+
+TEST_CASE("V10-style multi-material lamellar segments use exact Fourier and Li blocks") {
+    using namespace rcwa;
+
+    const Material background = Material::vacuum();
+    const Material first = Material::constant("first", {2.25, 0.04});
+    const Material second = Material::constant("second", {4.0, 0.0});
+    const Real period = 1.0;
+    const auto basis = makeHarmonicBasisOrders(3, 0, LatticeTruncation::Parallelogramic);
+
+    PatternedLayer2D layer;
+    layer.background = background;
+    layer.periodXUm = period;
+    layer.periodYUm = 0.8;
+    layer.regions.push_back(PatternRegion::rectangle(
+        first, {-0.325, 0.0}, 0.0, {0.125, 0.5 * layer.periodYUm}));
+    layer.regions.push_back(PatternRegion::rectangle(
+        second, {0.09, 0.0}, 0.0, {0.09, 0.5 * layer.periodYUm}));
+
+    const auto tensors = tensorFourierMatricesPatternedLayer2d(layer, basis, 1.55);
+    const Matrix expected = piecewiseConvolution(
+        {-0.5, -0.45, -0.2, 0.0, 0.18, 0.5},
+        {{1.0, 0.0}, {2.25, 0.04}, {1.0, 0.0}, {4.0, 0.0}, {1.0, 0.0}},
+        3,
+        period);
+    const Matrix expectedInverse = piecewiseConvolution(
+        {-0.5, -0.45, -0.2, 0.0, 0.18, 0.5},
+        {{1.0, 0.0}, Complex{1.0, 0.0} / Complex{2.25, 0.04},
+         {1.0, 0.0}, {0.25, 0.0}, {1.0, 0.0}},
+        3,
+        period);
+    requireMatrixClose(tensors.eps[0][0], expected, 1e-12);
+    requireMatrixClose(tensors.liEpsQ[1][1], expected, 1e-12);
+    requireMatrixClose(tensors.liEpsQ[0][0], inverse(expectedInverse), 1e-11);
+    REQUIRE(tensors.fieldGrid);
+    REQUIRE(tensors.fieldGrid->x.size() == 6);
+    REQUIRE(tensors.fieldGrid->y.size() == 2);
+    REQUIRE(tensors.fieldGrid->epsilon.size() == 5);
+
+    PatternedLayer2D yLayer = layer;
+    yLayer.periodXUm = 0.8;
+    yLayer.periodYUm = period;
+    yLayer.regions.clear();
+    yLayer.regions.push_back(PatternRegion::rectangle(
+        first, {0.0, -0.325}, 0.0, {0.5 * yLayer.periodXUm, 0.125}));
+    yLayer.regions.push_back(PatternRegion::rectangle(
+        second, {0.0, 0.09}, 0.0, {0.5 * yLayer.periodXUm, 0.09}));
+    const auto yTensors = tensorFourierMatricesPatternedLayer2d(
+        yLayer,
+        makeHarmonicBasisOrders(0, 3, LatticeTruncation::Parallelogramic),
+        1.55);
+    const Matrix expectedY = piecewiseConvolution(
+        {-0.5, -0.45, -0.2, 0.0, 0.18, 0.5},
+        {{1.0, 0.0}, {2.25, 0.04}, {1.0, 0.0}, {4.0, 0.0}, {1.0, 0.0}},
+        3,
+        period);
+    requireMatrixClose(yTensors.eps[0][0], expectedY, 1e-12);
+
+    const Tensor3 backgroundEps = Tensor3::diagonal(
+        {1.0, 0.0}, {1.1, 0.0}, {1.2, 0.0});
+    const Tensor3 firstEps = Tensor3::diagonal(
+        {2.25, 0.04}, {2.5, 0.02}, {2.75, 0.01});
+    const Tensor3 secondEps = Tensor3::diagonal(
+        {4.0, 0.0}, {4.5, 0.0}, {5.0, 0.0});
+    const Tensor3 backgroundMu = Tensor3::diagonal(
+        {1.0, 0.0}, {1.05, 0.0}, {1.1, 0.0});
+    const Tensor3 firstMu = Tensor3::diagonal(
+        {1.2, 0.0}, {1.3, 0.0}, {1.4, 0.0});
+    const Tensor3 secondMu = Tensor3::diagonal(
+        {1.5, 0.0}, {1.6, 0.0}, {1.7, 0.0});
+    PatternedLayer2D tensorLayer;
+    tensorLayer.background = Material::anisotropic(
+        "tensor background", backgroundEps, backgroundMu);
+    tensorLayer.periodXUm = period;
+    tensorLayer.periodYUm = 0.8;
+    tensorLayer.regions.push_back(PatternRegion::rectangle(
+        Material::anisotropic("tensor first", firstEps, firstMu),
+        {-0.325, 0.0}, 0.0, {0.125, 0.4}));
+    tensorLayer.regions.push_back(PatternRegion::rectangle(
+        Material::anisotropic("tensor second", secondEps, secondMu),
+        {0.09, 0.0}, 0.0, {0.09, 0.4}));
+    const auto tensorTensors = tensorFourierMatricesPatternedLayer2d(
+        tensorLayer, basis, 1.55);
+    const std::vector<Real> tensorBounds{
+        -0.5, -0.45, -0.2, 0.0, 0.18, 0.5};
+    const Matrix tensorEpsX = piecewiseConvolution(
+        tensorBounds,
+        {{1.0, 0.0}, {2.25, 0.04}, {1.0, 0.0}, {4.0, 0.0}, {1.0, 0.0}},
+        3,
+        period);
+    const Matrix tensorEpsY = piecewiseConvolution(
+        tensorBounds,
+        {{1.1, 0.0}, {2.5, 0.02}, {1.1, 0.0}, {4.5, 0.0}, {1.1, 0.0}},
+        3,
+        period);
+    const Matrix tensorEpsZ = piecewiseConvolution(
+        tensorBounds,
+        {{1.2, 0.0}, {2.75, 0.01}, {1.2, 0.0}, {5.0, 0.0}, {1.2, 0.0}},
+        3,
+        period);
+    const Matrix tensorEpsXInverse = piecewiseConvolution(
+        tensorBounds,
+        {{1.0, 0.0}, 1.0 / Complex{2.25, 0.04}, {1.0, 0.0},
+         {0.25, 0.0}, {1.0, 0.0}},
+        3,
+        period);
+    const Matrix tensorEpsYInverse = piecewiseConvolution(
+        tensorBounds,
+        {{1.0 / 1.1, 0.0}, 1.0 / Complex{2.5, 0.02},
+         {1.0 / 1.1, 0.0}, {1.0 / 4.5, 0.0}, {1.0 / 1.1, 0.0}},
+        3,
+        period);
+    requireMatrixClose(tensorTensors.eps[0][0], tensorEpsX, 1e-12);
+    requireMatrixClose(tensorTensors.eps[1][1], tensorEpsY, 1e-12);
+    requireMatrixClose(tensorTensors.eps[2][2], tensorEpsZ, 1e-12);
+    requireMatrixClose(tensorTensors.liEpsQ[0][0], inverse(tensorEpsXInverse), 1e-11);
+    requireMatrixClose(tensorTensors.liEpsQ[1][1], tensorEpsY, 1e-12);
+    requireMatrixClose(tensorTensors.liEpsQ[2][2], tensorEpsZ, 1e-12);
+    REQUIRE(tensorTensors.fieldGrid);
+    REQUIRE(tensorTensors.fieldGrid->epsilon.size() == 5);
+
+    PatternedLayer2D tensorYLayer = tensorLayer;
+    tensorYLayer.periodXUm = 0.8;
+    tensorYLayer.periodYUm = period;
+    tensorYLayer.regions.clear();
+    tensorYLayer.regions.push_back(PatternRegion::rectangle(
+        Material::anisotropic("tensor first y", firstEps, firstMu),
+        {0.0, -0.325}, 0.0, {0.4, 0.125}));
+    tensorYLayer.regions.push_back(PatternRegion::rectangle(
+        Material::anisotropic("tensor second y", secondEps, secondMu),
+        {0.0, 0.09}, 0.0, {0.4, 0.09}));
+    const auto tensorYTensors = tensorFourierMatricesPatternedLayer2d(
+        tensorYLayer,
+        makeHarmonicBasisOrders(0, 3, LatticeTruncation::Parallelogramic),
+        1.55);
+    requireMatrixClose(tensorYTensors.eps[0][0], tensorEpsX, 1e-12);
+    requireMatrixClose(tensorYTensors.eps[1][1], tensorEpsY, 1e-12);
+    requireMatrixClose(
+        tensorYTensors.liEpsQ[1][1], inverse(tensorEpsYInverse), 1e-11);
+    requireMatrixClose(tensorYTensors.liEpsQ[0][0], tensorEpsX, 1e-12);
+
 }
 
 TEST_CASE("tensor permeability patterned layers solve instead of using scalar-mu shortcuts") {

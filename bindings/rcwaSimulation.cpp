@@ -560,6 +560,82 @@ public:
         invalidateLayerCache(target);
     }
 
+    void setRegionSegments(const std::string& layer,
+                           py::object segments,
+                           std::string axis) {
+        auto& target = layerByName(layer);
+        if (target.conductorBoundary) {
+            throw std::invalid_argument(
+                "conductor layers use AddConductorAperture, not SetRegionSegments");
+        }
+        axis = lowercase(std::move(axis));
+        const bool alongX = axis == "x";
+        if (!alongX && axis != "y") {
+            throw std::invalid_argument("Axis must be X or Y");
+        }
+        if (!py::isinstance<py::sequence>(segments)) {
+            throw std::invalid_argument(
+                "Segments must be a sequence of (Start, End, Material) records");
+        }
+
+        struct Segment {
+            Real start{};
+            Real end{};
+            std::string material;
+        };
+        std::vector<Segment> parsed;
+        const Real period = alongX ? mPeriodXUm : mPeriodYUm;
+        const Real lower = -Real{0.5} * period;
+        const Real upper = Real{0.5} * period;
+        const Real tolerance = Real{128} * std::numeric_limits<Real>::epsilon() *
+            std::max(Real{1.0}, period);
+        for (py::handle item : segments) {
+            if (!py::isinstance<py::sequence>(item)) {
+                throw std::invalid_argument(
+                    "each segment must be (Start, End, Material)");
+            }
+            const py::sequence record = py::reinterpret_borrow<py::sequence>(item);
+            if (record.size() != 3) {
+                throw std::invalid_argument(
+                    "each segment must be (Start, End, Material)");
+            }
+            const Real start = record[0].cast<Real>();
+            const Real end = record[1].cast<Real>();
+            const std::string material = record[2].cast<std::string>();
+            if (!std::isfinite(start) || !std::isfinite(end) || !(end > start)) {
+                throw std::invalid_argument(
+                    "segment bounds must be finite and strictly increasing");
+            }
+            if (start < lower - tolerance || end > upper + tolerance) {
+                throw std::invalid_argument(
+                    "segment bounds must lie inside the periodic cell");
+            }
+            if (!parsed.empty() && start < parsed.back().end - tolerance) {
+                throw std::invalid_argument(
+                    "segments must be sorted and non-overlapping");
+            }
+            requireMaterial(material);
+            parsed.push_back({std::max(start, lower), std::min(end, upper), material});
+        }
+        if (parsed.empty()) {
+            throw std::invalid_argument("at least one segment is required");
+        }
+
+        for (const auto& segment : parsed) {
+            Region region;
+            region.shape = Region::Shape::Rectangle;
+            region.material = segment.material;
+            const Real center = Real{0.5} * (segment.start + segment.end);
+            const Real halfwidth = Real{0.5} * (segment.end - segment.start);
+            region.x = alongX ? center : Real{0.0};
+            region.y = alongX ? Real{0.0} : center;
+            region.halfwidthX = alongX ? halfwidth : Real{0.5} * mPeriodXUm;
+            region.halfwidthY = alongX ? Real{0.5} * mPeriodYUm : halfwidth;
+            target.regions.push_back(std::move(region));
+        }
+        invalidateLayerCache(target);
+    }
+
     void setRegionPolygon(const std::string& layer,
                           const std::string& material,
                           py::object center,
@@ -3911,6 +3987,11 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Center"),
              py::arg("Angle"),
              py::arg("Halfwidths"))
+        .def("setRegionSegments",
+             &Simulation::setRegionSegments,
+             py::arg("Layer"),
+             py::arg("Segments"),
+             py::arg("Axis") = "X")
         .def("setRegionPolygon",
              &Simulation::setRegionPolygon,
              py::arg("Layer"),

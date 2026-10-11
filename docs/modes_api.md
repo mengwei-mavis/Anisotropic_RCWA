@@ -40,8 +40,8 @@ G 的本地约定为
 `G1 @ [top_in; bottom_out] = G2 @ [top_out; bottom_in]`；
 `n1/n2` 是顶部/底部入射通道数，`n3/n4` 是顶部/底部出射通道数。
 因此 `G1.shape=(constraints,n1+n4)`，`G2.shape=(constraints,n3+n2)`。
-V10 `retgs/retss` 使用传输方向的端口排列，不能直接把它的 cell-array 当成本地字典。
-算法沿用 V10 G 路径消去内部约束的思想，使用复 SVD 判秩及行均衡；
+端口排列按传输方向定义，不能直接把内部数组当成本地字典。
+算法使用 G 矩阵路径消去内部约束，并使用复 SVD 判秩及行均衡；
 内部封闭共振的振幅不唯一时，外部 S 仍可能唯一。该低层接口不自动更换常规整栈求解器。
 
 ```python
@@ -50,7 +50,7 @@ from sRCWA import sToG, cascadeG, gToS
 combined = gToS(cascadeG(sToG(upper_s), sToG(lower_s)))
 ```
 
-`translateS/translateG` 对应 V10 `rettr(init,S,t)`，沿本地 x/y 正方向移动物体，
+`translateS/translateG` 使用平移矩阵更新 S 与 G，沿本地 x/y 正方向移动物体，
 不移动参考面或改变 z 约定。`orders` 接受 `(N,2)` 整数数组或 `getHarmonicBasis()`
 的结构化数组，保留原顺序且不允许重复。四个端口须使用同一完整 Fourier 谐波列表，
 通道数可为标量的 `N` 或双偏振的 `2N`；后者排列为 `[偏振1全部谐波; 偏振2全部谐波]`。
@@ -99,7 +99,7 @@ TM 通过 ε/μ 对偶，F=Hy。`top/bottom=(epsilon,mu)` 为外部标量介质�
 倾斜使用旋转后的各向异性算子和底面 Fourier 平移，没有将层离散成 staircase。
 倾斜与坐标映射联用会拒绝；截止或增益导致方向无法可靠划分时也会报错。
 `CoordinateMap` 的 center 是物理无穷远的数值像，width 是实映射区间长度，strength 对应
-V10 的复映射强度。`physical/numerical` 提供坐标正反变换；材料几何应在数值坐标中指定。
+复映射强度。`physical/numerical` 提供坐标正反变换；材料几何应在数值坐标中指定。
 
 二维矢量映射复用现有 Li Fourier 块：
 
@@ -311,7 +311,7 @@ The low-level C++ `computeBlochModes` now returns this QZ solution, including
 homogeneous `alpha`/`beta` and backward `residuals`. Its legacy `transfer` member
 is left empty. `sMatrixToTransferMatrix` remains available explicitly and uses
 the corrected forward ordering `[a_bottom;b_bottom]=T*[a_top;b_top]`, requiring
-invertible transmission `S12`. Its blocks are not RETICOLO's internal port
+invertible transmission `S12`. Its blocks are not an internal port
 layout; callers should use the documented field/port ordering.
 
 The convention is `exp(-i*omega*t)` and positive z downwards:

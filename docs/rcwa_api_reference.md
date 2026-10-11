@@ -49,7 +49,7 @@ Current material and patterning support:
   normal direction.
 - `PatternedLayer2D` uses exact cell partitions for direct and factorized blocks
   of axis-aligned tensor rectangles and crosses;
-  circles use area-normalized RETICOLO rectangles by default, while
+  circles use area-normalized nested rectangles by default, while
   `analyticCircularGeometry` retains the legacy scalar disk option.
   Native ellipses, rings, rounded rectangles, capsules and polygons prefer analytic direct convolution while
   their ordered-Li blocks retain the geometry convergence requirement. Other shapes converge

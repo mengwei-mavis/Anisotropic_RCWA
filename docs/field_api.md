@@ -172,7 +172,7 @@ unit direction. `E` and `H` are the physical Cartesian complex field vectors
 at the top (reflected) or bottom (transmitted) interface at x=y=0. They obey
 `k x E=mu*H`, `k x H=-epsilon*E` with normalized H. `Jones=(s,p)` are physical
 electric amplitudes in `s=(-ky,kx,0)/kt`, `p=s x k/sqrt(epsilon*mu)`; at normal
-incidence s=(0,1,0). Thus `E=Jones[0]*s+Jones[1]*p`. These are not V10's
+incidence s=(0,1,0). Thus `E=Jones[0]*s+Jones[1]*p`. These are not internal
 flux-normalized amplitudes. `theta_deg` is measured from the outward normal
 and `phi_deg` from +x; theta is NaN for evanescent or attenuated waves.
 `propagating` requires a nonzero real kz. `efficiency` is signed outward
@@ -199,7 +199,7 @@ order at that same Bloch momentum. Jones conversion requires isotropic exterior
 media, a positive lossless incident medium, and no exact exterior Rayleigh
 cutoff. Normal-incidence s is +y; p is `s x k/n` for each wave, including upward
 waves. These basis and coordinate conventions must be converted before comparing
-complex entries directly with V10. C++: `solveDiffractionJones(fromBottom,
+complex entries directly with another solver. C++: `solveDiffractionJones(fromBottom,
 incidentOrder)` and `DiffractionJonesResult` in `results.hpp`.
 
 `getRepeatedSParameters(Repetitions, Wavelength=None)` returns the same structured
@@ -411,7 +411,7 @@ components away from exact exterior Rayleigh cutoff.
 
 Explicit `Waves.KParallel` and `SourceBloch` accept complex pairs; the
 finite-beam carrier and its propagating-disk quadrature remain real. Complex
-transverse continuation uses V10's default Maystre sheet in isotropic
+transverse continuation uses the default analytic sheet in isotropic
 halfspaces: `q=exp(i*pi/4)*sqrt(-i*(epsilon*mu-kx^2-ky^2))`, where q and kx/ky
 are normalized by k0. In particular, a continued propagating wave may have
 `Im(q)<0`; replacing it by a decaying root changes the boundary condition.
@@ -429,9 +429,9 @@ For example, normalized wavevector `(.17+.035j,.11-.02j)` at wavelength 1.37
 and lattice `(1.2,1.1)` corresponds to
 `BlochWavevector=((.17+.035j)*1.2/1.37,(.11-.02j)*1.1/1.37)`.
 
-This is the exact vector angular-spectrum principle used by V10's plane-wave
+This is the exact vector angular-spectrum principle used by the plane-wave
 superposition paths. It does **not** reproduce the scalar-waist Fresnel approximation
-in `retfaisceau` or automatically select its special vortex/polarization presets;
+or automatically select special vortex/polarization presets;
 those are different field definitions. Arbitrary such vector spectra can be
 expressed through `Waves`.
 
@@ -466,7 +466,7 @@ to below are
 `(kx*jz+mu_yz*mz-My, ky*jz-mu_xz*mz+Mx,
 kx*mz-epsilon_yz*jz+Jy, ky*mz+epsilon_xz*jz-Jx)` in `(Ex,Ey,Hx,Hy)` order,
 where kx/ky are normalized by k0. Point-source Fourier factors are
-`exp(-i*k_parallel*r_source)/cell_area`. These are V10 `rets`' Maxwell jump
+`exp(-i*k_parallel*r_source)/cell_area`. These are the Maxwell jump
 equations after its coordinate, magnetic-source sign and area conventions are
 converted explicitly; no large-permittivity source approximation is used.
 
@@ -488,9 +488,9 @@ Internal ideal-conductor aperture sources and injection between touching ideal
 conductors require an aperture Green-function extension and are rejected.
 Source power and spectral self response are available through `getSourceObservables`
 below; the pointwise field API still rejects source planes. PML coordinate maps
-and V10 `retoc` plasmon/asymptotic decomposition are not provided by this API.
+and plasmon/asymptotic decomposition are not provided by this API.
 In patterned media this API follows `setFieldReconstruction`, consistently
-with `getFieldGrid`. The default Fourier fields can differ from V10's local
+with `getFieldGrid`. The default Fourier fields can differ from local
 D/epsilon postprocessing at finite truncation; Continuous enables that
 reconstruction for supported lamellar and 2D piecewise-grid media.
 
@@ -720,7 +720,7 @@ loss = sim.getLayerAbsorption(Wavelength=.83, Quadrature=(12, 12, 16))
 print(loss[0]["volume_integral"], loss[0]["integration_residual"])
 ```
 
-Scalar/diagonal tensors retain the existing V10 strip recovery. Coupled tensors
+Scalar/diagonal tensors retain the existing strip recovery. Coupled tensors
 use the modal `YThenX` or `XThenY` sequence: synthesize the outer mixed field
 `(D_outer, E_inner, E_z)`, undo its local strip transform, then recover
 `E_inner = (D_inner - epsilon[inner,outer]*E_outer - epsilon[inner,z]*E_z)/epsilon[inner,inner]`.

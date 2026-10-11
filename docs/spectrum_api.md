@@ -453,7 +453,7 @@ q = qFactor(result.root, variable='frequency')
 
 `prepared.getSParametersComplexThickness(Thicknesses)` 接受每层复厚度，保持已准备的
 材料和本征分支。以某个耦合到极点的透射元素的倒数为目标，可以搜索厚度极点。
-`qThickness(wavelengths, thickness_poles, height=None)` 按 V10 `retq`
+`qThickness(wavelengths, thickness_poles, height=None)` 按固定频率厚度极点关系
 从 2 或 3 个不同实波长对应的复厚度极点插值得到目标实厚度的波长极点和 Q。
 
 轮廓计数须加密轮廓检查稳定性，有限相位步长检查不能排除采样间漏掉绕转。

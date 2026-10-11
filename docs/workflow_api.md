@@ -53,8 +53,8 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python �
 
 `sim.prepareStack(Wavelength=None, Theta=None, Phi=None)` 返回独立的 `PreparedStack`
 对象；`None` 使用仿真当前波长或角度。它冻结当前材料在该波长处的取值、横向纹理、
-周期、谐波、计算选项、入射角和有限层顺序。该工作流对应 V10 的 `res1` 准备纹理、
-`res2/retc` 改变传播厚度：扫描时更新传播相位和 S 级联，不重新计算材料/Fourier
+周期、谐波、计算选项、入射角和有限层顺序。该工作流负责准备冻结纹理、
+厚度扫描只更新传播相位和 S 级联，不重新计算材料/Fourier
 矩阵或求层本征模。普通材料层复用界面；导体孔层需重新求孔面匹配及相接约束。
 
 ```python
@@ -110,7 +110,7 @@ Fourier 算子或本征模；可继续改厚度、重组纹理/外端口、求�
 波长仍冻结，归档不会恢复原色散回调以便改变频率；原本不支持的场/材料采样组合仍不支持。
 
 格式含版本、数值精度、字节序、索引宽度、载荷长度及校验和；不兼容、截断或损坏文件抛异常，
-不会静默重新计算。要求这些格式属性兼容，不是 RETICOLO 文件互换格式。流式写入避免复制整套
+不会静默重新计算。要求这些格式属性兼容，不是外部软件文件互换格式。流式写入避免复制整套
 稠密数据；临时文件完整写入后再原子发布。缓存路径、磁盘临时目录和统计计数是进程资源，
 加载时重置；级联预算和块大小保留，临时目录回到系统默认。Python 归档另保存层名、偏振标签、
 复 s/p、方向和级次；不使用 pickle 执行对象构造。Python load 要求 Python save 的元数据，
@@ -243,7 +243,7 @@ shifted_s = base.getModuleSParameters([
 ])
 ```
 
-实现先在共同的上半空间参考端口求模块 S，再按 V10 `rettr` 的 `D⁻¹ S D`
+实现先在共同的上半空间参考端口求模块 S，再按端口平移矩阵的 `D⁻¹ S D`
 施加 Fourier 相位，重复并级联后接回实际下半空间。复用冻结纹理，无需重新求本征模；
 支持非对称/圆形谐波集、全张量材料和原纹理的镜像加速（相位变换在完整端口上执行）。
 `withProfile/withModules` 同时移动物理材料几何、局部采样坐标、Fourier/Li 算子及模态相位，
@@ -357,7 +357,7 @@ LU 所需最小 panel 也放不下时会报 `RuntimeError`。
 
 `interpS(x, scattering, points, axis=0, method='cubic',
 representation='reciprocal', reference=None)` 默认用于末两维为 `(2,2)` 且 `S12=S21` 的
-标量互易端口，用 V10 的 `t0/t`、`t0*rh/t`、`t0*rb/t` 表示。
+标量互易端口，用参考透射幅度及其归一化反射量表示。
 不同外阻抗应先使用合适的功率端口归一化；透射零点需拆分区间或换表示。
 `representation='phase'` 按矩阵元素插值幅值和 unwrap 相位，也支持更大矩阵。
 两种表示均不保证采样间的被动性，应加密尖锐共振区间；不允许外插。
@@ -422,8 +422,8 @@ their existing complete waveguide solver without additional mirror splitting.
 It does not delete modes. A later `setExcitationPlanewave` may replace these
 amplitudes. With no explicit planes, `Automatic=True` retains the existing
 automatic y-mirror split and angle reuse. `Automatic=False` disables automatic
-optimizations; explicit planes remain active. These conditions follow RETICOLO
-V10 `res0.m` (`parm.sym.x/y/pol`) without requiring its internal sector layout.
+optimizations; explicit planes remain active. These conditions follow the
+solver's symmetry policy without requiring an internal sector layout.
 
 `setCache(Directory="", ReadOnly=False)` disables disk caching by default.
 A nonempty directory enables persistent modal records for ordinary dielectric
@@ -448,7 +448,7 @@ file publication; geometry schedules reuse and the layer module owns propagation
 Uniform scalar
 **spectrum** calculations retain their Fresnel shortcut and do not populate
 modal files. Caches include a source/header/build-configuration fingerprint,
-including incremental rebuild changes; they are not RETICOLO `aa` interchange files.
+including incremental rebuild changes; they are not external interchange files.
 `getComputationInfo()` returns cumulative `cache_hits`, `cache_misses`,
 `cache_writes`, `cache_rejected`, `symmetry_blocks`, and `sparse_products`, plus
 active options. Worker copies share counters; execution policies are scoped per

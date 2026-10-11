@@ -88,7 +88,7 @@ sequence. `Orders=(Nx, Ny)` selects the symmetric rectangular range. Use
 
 Configuration methods and defaults are listed in the [Python signature index](#完整-python-签名索引).
 
-The Python frontend defaults to RETICOLO rectangular `li=1` ordered
+The Python frontend defaults to rectangular `li=1` ordered
 factorization with no Lanczos smoothing and the stable scattering-matrix stack
 recurrence. `setFourierConvergenceOptions` exposes the optional S4-style
 convergence controls; geometry-cell resolution remains automatic unless an
@@ -168,6 +168,27 @@ sim.setRegionRectangle(
 )
 ```
 
+For a one-dimensional texture, use ordered non-overlapping segments. Each
+record is `(start_um, end_um, material)` in the periodic cell; uncovered parts
+keep the layer background material. The backend builds exact piecewise Fourier
+coefficients and Li inverse-rule blocks, including when different segments use
+different scalar materials or full tensor materials with a fixed Li order:
+
+```python
+sim.addLayer("multimaterial_grating", 0.65, "Air")
+sim.setRegionSegments(
+    "multimaterial_grating",
+    [(-2.75, -1.20, "Si"), (-0.55, 0.40, "Ge"), (1.10, 2.10, "Si")],
+    Axis="X",
+)
+```
+
+`Axis="Y"` selects the equivalent texture invariant along x. Segment bounds
+must be sorted, strictly increasing within each record, non-overlapping, and
+inside `[-period/2, period/2]`. This path remains analytic for conical
+incidence when the retained y order is zero, matching the one-dimensional
+texture construction.
+
 The rectangle center is the former ridge offset. Tapered or profiled structures
 are expressed explicitly as multiple `addLayer` slices, each followed by its
 own `setRegionRectangle` or `setRegionCircle`. This keeps one visible stack
@@ -195,7 +216,7 @@ Full signatures and geometry constraints are listed once in [region methods](#�
 Angles are in degrees. Polygon vertices are local coordinates before rotation
 and translation by `Center`.
 
-`setRegionCircle(..., Rectangles=N)` follows the RETICOLO V9 `res0` default:
+`setRegionCircle(..., Rectangles=N)` uses the default nested-rectangle rule:
 `N >= 2` equal-angle nested rectangles approximate the circle and are
 normalized so their union has exactly the circle area. Increasing `N` is the
 circle-geometry convergence control and does not change the retained basis.
@@ -251,10 +272,10 @@ Full-height or full-width scalar lamellar rectangles use analytic 1D Li
 factorization. A single full-height or full-width tensor rectangle also
 delegates to the corresponding x-normal or y-normal analytic tensor lamellar
 Li route. Genuinely 2D axis-aligned rectangle and cross tensors use exact cell Fourier
-integrals and ordered Li factorization (default RETICOLO `li=1`, y then x;
-`LiOrder="XThenY"` selects the reverse sequence, and `"Auto"` selects V10
+integrals and ordered Li factorization (default `li=1`, y then x;
+`LiOrder="XThenY"` selects the reverse sequence, and `"Auto"` selects the
 `li=0` continuity ordering for scalar/diagonal materials). Circles use the same path
-after RETICOLO's area-normalized nested-rectangle construction. Rotated
+after area-normalized nested-rectangle construction. Rotated
 rectangles and oblique polygons prefer exact direct Fourier integration when
 contained and disjoint; their ordered Li blocks still use a uniform cell grid.
 For these arbitrary shapes, increase the layer cell grid and
@@ -264,19 +285,19 @@ harmonic orders together and verify convergence of R/T/A and requested fields.
 
 本节逐项列出 `sRCWA` 当前导出的应用接口。签名来自实际编译后的 pybind11
 模块；大写参数名与绑定保持一致。`Simulation` 没有公开构造器，必须通过下列工厂
-函数创建。修改材料、几何或谐波阶数会使相关层缓存失效；RETICOLO Fourier
+函数创建。修改材料、几何或谐波阶数会使相关层缓存失效；Fourier
 策略由后端固定，不作为 Python 输入参数。
 
 ## 顶层构造与函数
 
 | 签名 | 返回值与用途 |
 | --- | --- |
-| `new(Lattice=1.0, Orders=None)` | 唯一仿真工厂；均匀多层、光栅和二维超表面均返回同一个 `Simulation`。`Orders` 使用 RETICOLO 矩形阶数范围。 |
+| `new(Lattice=1.0, Orders=None)` | 唯一仿真工厂；均匀多层、光栅和二维超表面均返回同一个 `Simulation`。`Orders` 使用矩形阶数范围。 |
 | `tensors(Model, Wavelength_um, Parameters=None)` | 计算内置色散模型，返回 `{"epsilon": complex[3,3], "mu": complex[3,3]}`。 |
 | `tensorsBatch(Model, Wavelengths_um, Parameters=None)` | 一次构造模型并批量求张量，返回 `epsilon/mu` 两个 `complex128[L,3,3]` 数组。 |
 | `wavelengthGrid(start_um, stop_um, points)` | 返回等间距 `float64` 一维数组；`points>=1`，等于 1 时仅含 start，否则含两端点。允许递减范围；求解器另行要求正波长。 |
 
-`Orders` 传入时应写成 `(OrderX, OrderY)`；后端固定使用 RETICOLO 的矩形索引范围。
+`Orders` 传入时应写成 `(OrderX, OrderY)`；后端固定使用矩形索引范围。
 
 ## 状态、材料与激励
 
@@ -327,8 +348,9 @@ C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收�
 
 | `Simulation` 方法 | 说明 |
 | --- | --- |
-| `setRegionCircle(Layer, Material, Center, Radius, Rectangles=10)` | 添加圆，`Radius > 0`；`Rectangles` 为 RETICOLO V9 默认等角嵌套矩形数，范围 `[2,4096]`。 |
+| `setRegionCircle(Layer, Material, Center, Radius, Rectangles=10)` | 添加圆，`Radius > 0`；`Rectangles` 为默认等角嵌套矩形数，范围 `[2,4096]`。 |
 | `setRegionRectangle(Layer, Material, Center, Angle, Halfwidths)` | 添加旋转矩形，`Halfwidths=(hx, hy)`。 |
+| `setRegionSegments(Layer, Segments, Axis="X")` | 一维分段纹理；`Segments` 为 `(Start, End, Material)` 列表，空白区沿用层背景材料，分段不得重叠且必须位于周期单胞内。 |
 | `setRegionPolygon(Layer, Material, Center, Angle, Vertices)` | 添加简单多边形；顶点至少 3 个，不应自相交。 |
 | `setRegionFunction(Layer, Material, X, Lower, Upper, *, Samples=129, Center=(0,0), Angle=0)` | 在已有层上添加采样函数边界图案；返回几何采样及表示方式，详见[函数边界图案](#函数边界图案)。 |
 | `setRegionEllipse(Layer, Material, Center, Angle, Radii, Vertices=96)` | 原生椭圆，`Radii=(rx, ry)`，优先解析直接卷积；Vertices 仅控制边界辅助近似。 |
@@ -348,7 +370,7 @@ C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收�
 `setFourierConvergenceOptions(PolarizationDecomposition=False, PolarizationBasis="VectorField", SubpixelSmoothing=False, LanczosSmoothing=False, LanczosPower=1, LanczosWidth=1.0, Resolution=8, AnalyticCircularGeometry=False, LiOrder="YThenX", LiOrders=None)`
 设置收敛选项。
 
-Python 前端默认使用 RETICOLO `li=1` ordered-Li。调用
+Python 前端默认使用 `li=1` ordered-Li。调用
 `setFourierConvergenceOptions(...)` 可显式启用偏振分解、Lanczos 平滑和解析圆盘
 Fourier 变换。`AnalyticCircularGeometry=True` 保留原有圆形层的闭式圆盘选项。
 原生椭圆、圆环、圆角矩形、胶囊形和多边形默认优先解析直接卷积，重叠或跨单胞边界时保守回退。
@@ -358,11 +380,11 @@ Fourier 变换。`AnalyticCircularGeometry=True` 保留原有圆形层的闭式�
 
 `LiOrder` 指定 ε、μ 的分解顺序：
 
-| 值 | 内层 → 外层 Fourier/Li 变换 | V10 对应 |
+| 值 | 内层 → 外层 Fourier/Li 变换 | 作用 |
 | --- | --- | --- |
-| `YThenX`（默认） | 先 y，后 x | `res1.li=1` |
-| `XThenY` | 先 x，后 y | `res1.li=-1` |
-| `Auto` | x 法向分量先 x 后 y，y 法向分量先 y 后 x | `res1.li=0` |
+| `YThenX`（默认） | 先 y，后 x | 默认顺序 |
+| `XThenY` | 先 x，后 y | 反向顺序 |
+| `Auto` | x 法向分量先 x 后 y，y 法向分量先 y 后 x | 分量自适应顺序 |
 
 固定顺序在有限阶下通常不同，并无普遍更优的一种。
 `Auto` 仅支持本地坐标中的标量及对角 ε、μ：沿法向对倒数材料的条带
@@ -378,11 +400,11 @@ blocks = sim.getLayerFourierMatrices("grating", Wavelength=.83)
 assert blocks["metadata"]["li_order"] == "Auto"
 ```
 
-`LiOrders` 接受恰好 12 个整数，按 V10 `retcouche` 的位置排列；`1/-1/0`
+`LiOrders` 接受恰好 12 个整数，按算子位置排列；`1/-1/0`
 分别表示 `YThenX/XThenY/Auto`。提供时完整覆盖 `LiOrder`，仅支持标量和对角材料。
 默认 `None` 使用整体设置；再次调用 setter 时省略 `LiOrders` 会清除先前的逐算子设置。
 
-| 位置（从 1 开始） | V10 算子 | 本地用途 |
+| 位置（从 1 开始） | 算子 | 本地用途 |
 | --- | --- | --- |
 | 1、2 | `eepz`、`mmuz` | 模态纵向 ε、μ 消元 |
 | 3、4 | `muy`、`mux` | `Qμ_yy`、`Qμ_xx` |
@@ -392,7 +414,7 @@ assert blocks["metadata"]["li_order"] == "Auto"
 
 对上述材料，纵向算子始终为直接卷积的逆；局部场条带仅沿一个坐标变化，三种选序
 都化为同一个倒数材料 Toeplitz 矩阵的逆。因此 1、2、7–12 项在数学上与顺序无关，
-保留其设置与 V10 对应，不重复执行等价分解。横向 3–6 项独立改变有限阶 Li 块。
+保留其设置，不重复执行等价分解。横向 3–6 项独立改变有限阶 Li 块。
 非对角材料不允许此设置；`LiOrders` 也不能与偏振分解、子像素平滑、Lanczos 或旧解析圆盘选项组合。
 
 ```python
@@ -449,7 +471,7 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `eps`, `mu` | 普通卷积块字典；键为 `xx,xy,xz,yx,yy,yz,zx,zy,zz`，值为 `complex128[N,N]`。 |
 | `li_eps_q`, `li_mu_q` | Li 正确乘积规则后的 Q 块，键和尺寸同上。 |
 | `li_eps_q_zz_inverse`, `li_mu_q_zz_inverse` | 纵向消元使用的 `complex128[N,N]` 逆块。 |
-| `metadata` | `valid`、`harmonic_count`、`factorization_complete`、`li_order`、`li_orders`、标量/对角快路径、采样适用性及 formulation 信息；`li_order` 为整体顺序，`li_orders` 为覆盖它的 12 个 V10 值或 `None`。 |
+| `metadata` | `valid`、`harmonic_count`、`factorization_complete`、`li_order`、`li_orders`、标量/对角快路径、采样适用性及 formulation 信息；`li_order` 为整体顺序，`li_orders` 为覆盖它的 12 个算子值或 `None`。 |
 
 `getLayerModes` 的 `kind` 可能为 `UniformBerreman`、`LamellarRcwa`、
 `PatternedRcwa` 等后端路径名。`W` 的列是模态状态向量，`gamma` 是对应传播常数，
@@ -477,7 +499,7 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `getSParameters(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素。 |
 | `getDiffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices for every retained order. |
 | `getRepeatedSParameters(Repetitions, Wavelength=None)` | Logarithmic cascade of a finite cell with identical exterior materials. |
-| `getSParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的 Maystre 分支，不作为功率效率。 |
+| `getSParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的解析分支，不作为功率效率。 |
 | `getSParametersAnalyticContinuationAtGamma(Wavelength)` | 上一接口在 Gamma 点的便捷形式。 |
 | `getZeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
 | `getDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |

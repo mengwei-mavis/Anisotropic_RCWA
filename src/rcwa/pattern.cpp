@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -742,6 +743,37 @@ std::vector<Complex> intervalCoefficients2d(const std::vector<Interval1D>& inter
     return coeffs;
 }
 
+std::vector<Complex> lamellarCoefficients2d(
+    const std::vector<Interval1D>& intervals,
+    const std::vector<Complex>& values,
+    Real periodUm,
+    int coeffCountX,
+    int coeffCountY,
+    Complex background,
+    LamellarAxis axis) {
+    if (intervals.size() != values.size() || intervals.empty()) {
+        throw std::invalid_argument("lamellar intervals and material values must have equal non-zero size");
+    }
+    const int span = ((axis == LamellarAxis::X) ? coeffCountX : coeffCountY) / 2;
+    std::vector<Complex> coeffs(
+        static_cast<std::size_t>(coeffCountX * coeffCountY),
+        Complex{});
+    for (int h = -span; h <= span; ++h) {
+        Complex value = h == 0 ? background : Complex{};
+        for (std::size_t index = 0; index < intervals.size(); ++index) {
+            const auto& interval = intervals[index];
+            const Real width = interval.end - interval.start;
+            const Real center = Real{0.5} * (interval.start + interval.end);
+            value += (values[index] - background) *
+                centeredIntervalIndicatorCoefficient(h, center, width, periodUm);
+        }
+        const int p = axis == LamellarAxis::X ? h : 0;
+        const int q = axis == LamellarAxis::Y ? h : 0;
+        coeffs[localCoeffIndex2d(p, q, coeffCountX, coeffCountY)] = value;
+    }
+    return coeffs;
+}
+
 std::shared_ptr<const PiecewiseMaterialGrid> lamellarFieldGrid(
     const std::vector<Interval1D>& intervals, Real period, LamellarAxis axis,
     const Tensor3& backgroundEps, const Tensor3& regionEps,
@@ -762,6 +794,54 @@ std::shared_ptr<const PiecewiseMaterialGrid> lamellarFieldGrid(
         });
         grid->epsilon.push_back(inside ? regionEps : backgroundEps);
         grid->mu.push_back(inside ? regionMu : backgroundMu);
+    }
+    return grid;
+}
+
+std::shared_ptr<const PiecewiseMaterialGrid> lamellarFieldGrid(
+    const std::vector<Interval1D>& intervals,
+    const std::vector<Tensor3>& segmentEps,
+    const std::vector<Tensor3>& segmentMu,
+    Real period,
+    LamellarAxis axis,
+    const Tensor3& backgroundEps,
+    const Tensor3& backgroundMu) {
+    if (intervals.size() != segmentEps.size() ||
+        intervals.size() != segmentMu.size() || intervals.empty()) {
+        throw std::invalid_argument("lamellar field-grid segments are inconsistent");
+    }
+    auto grid = std::make_shared<PiecewiseMaterialGrid>();
+    grid->x = grid->y = {-.5, .5};
+    auto& bounds = axis == LamellarAxis::X ? grid->x : grid->y;
+    for (const auto& interval : intervals) {
+        bounds.push_back(std::clamp(interval.start / period, Real{-.5}, Real{.5}));
+        bounds.push_back(std::clamp(interval.end / period, Real{-.5}, Real{.5}));
+    }
+    std::sort(bounds.begin(), bounds.end());
+    bounds.erase(std::unique(bounds.begin(), bounds.end()), bounds.end());
+
+    const auto segmentAt = [&](Real coordinate) {
+        for (std::size_t index = 0; index < intervals.size(); ++index) {
+            if (coordinate >= intervals[index].start && coordinate < intervals[index].end) {
+                return index;
+            }
+        }
+        return intervals.size();
+    };
+    const auto tensorAt = [&](Real coordinate, const std::vector<Tensor3>& values,
+                              const Tensor3& background) -> const Tensor3& {
+        const std::size_t index = segmentAt(coordinate);
+        return index < values.size() ? values[index] : background;
+    };
+
+    for (std::size_t cellY = 0; cellY + 1 < grid->y.size(); ++cellY) {
+        const Real normalizedY = Real{0.5} * (grid->y[cellY] + grid->y[cellY + 1]);
+        for (std::size_t cellX = 0; cellX + 1 < grid->x.size(); ++cellX) {
+            const Real normalizedX = Real{0.5} * (grid->x[cellX] + grid->x[cellX + 1]);
+            const Real coordinate = (axis == LamellarAxis::X ? normalizedX : normalizedY) * period;
+            grid->epsilon.push_back(tensorAt(coordinate, segmentEps, backgroundEps));
+            grid->mu.push_back(tensorAt(coordinate, segmentMu, backgroundMu));
+        }
     }
     return grid;
 }
@@ -855,9 +935,8 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
     const Real transverseHalfCell = Real{0.5} *
         (alongX ? layer.periodYUm : layer.periodXUm);
     std::vector<Interval1D> intervals;
-    Complex epsInclusion{};
-    Complex muInclusion{};
-    bool hasInclusion = false;
+    std::vector<Tensor3> epsSegmentTensors;
+    std::vector<Tensor3> muSegmentTensors;
 
     for (const auto& region : layer.regions) {
         if (region.shape != PatternRegionShape::Rectangle ||
@@ -868,20 +947,6 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
             return false;
         }
         const auto [epsTensor, muTensor] = region.material.tensors(wavelengthUm);
-        Complex epsRegion{};
-        Complex muRegion{};
-        if (!tensorIsScalar(epsTensor, &epsRegion) ||
-            !tensorIsScalar(muTensor, &muRegion)) {
-            return false;
-        }
-        if (!hasInclusion) {
-            epsInclusion = epsRegion;
-            muInclusion = muRegion;
-            hasInclusion = true;
-        } else if (std::abs(epsRegion - epsInclusion) > tol ||
-                   std::abs(muRegion - muInclusion) > tol) {
-            return false;
-        }
         const Real center = alongX ? region.center.x : region.center.y;
         const Real halfwidth = alongX ? region.halfwidthXUm : region.halfwidthYUm;
         if (halfwidth == Real{0.0}) {
@@ -897,13 +962,31 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
         interval.start = std::max(interval.start, cellMin);
         interval.end = std::min(interval.end, cellMax);
         intervals.push_back(interval);
+        epsSegmentTensors.push_back(epsTensor);
+        muSegmentTensors.push_back(muTensor);
     }
     if (intervals.empty()) {
         return false;
     }
-    std::sort(intervals.begin(), intervals.end(), [](const Interval1D& a, const Interval1D& b) {
-        return a.start < b.start;
+    std::vector<std::size_t> sortedIndices(intervals.size());
+    std::iota(sortedIndices.begin(), sortedIndices.end(), std::size_t{0});
+    std::sort(sortedIndices.begin(), sortedIndices.end(), [&](std::size_t left, std::size_t right) {
+        return intervals[left].start < intervals[right].start;
     });
+    std::vector<Interval1D> sortedIntervals;
+    std::vector<Tensor3> sortedEpsSegments;
+    std::vector<Tensor3> sortedMuSegments;
+    sortedIntervals.reserve(intervals.size());
+    sortedEpsSegments.reserve(intervals.size());
+    sortedMuSegments.reserve(intervals.size());
+    for (const std::size_t index : sortedIndices) {
+        sortedIntervals.push_back(intervals[index]);
+        sortedEpsSegments.push_back(epsSegmentTensors[index]);
+        sortedMuSegments.push_back(muSegmentTensors[index]);
+    }
+    intervals = std::move(sortedIntervals);
+    epsSegmentTensors = std::move(sortedEpsSegments);
+    muSegmentTensors = std::move(sortedMuSegments);
     for (std::size_t i = 1; i < intervals.size(); ++i) {
         if (intervals[i].start < intervals[i - 1].end - tol) {
             return false;
@@ -912,21 +995,123 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
 
     const int coeffCountX = 4 * basis.orderX + 1;
     const int coeffCountY = 4 * basis.orderY + 1;
-    const auto epsCoeffs = intervalCoefficients2d(
+    const auto [backgroundEps, backgroundMu] =
+        layer.background.tensors(wavelengthUm);
+    const bool tensorMaterial = !tensorIsScalar(backgroundEps) ||
+        !tensorIsScalar(backgroundMu) ||
+        std::any_of(epsSegmentTensors.begin(), epsSegmentTensors.end(),
+                    [](const Tensor3& tensor) { return !tensorIsScalar(tensor); }) ||
+        std::any_of(muSegmentTensors.begin(), muSegmentTensors.end(),
+                    [](const Tensor3& tensor) { return !tensorIsScalar(tensor); });
+
+    if (tensorMaterial) {
+        const auto convolution = [&](const std::vector<Tensor3>& segments,
+                                     const Tensor3& background,
+                                     const detail::LiTensorFunction& component) {
+            std::vector<Complex> values;
+            values.reserve(segments.size());
+            for (const Tensor3& tensor : segments) {
+                values.push_back(component(tensor));
+            }
+            return convMatrix2d(
+                lamellarCoefficients2d(
+                    intervals,
+                    values,
+                    period,
+                    coeffCountX,
+                    coeffCountY,
+                    component(background),
+                    axis),
+                coeffCountX,
+                coeffCountY,
+                basis);
+        };
+        const auto build = [&](const std::vector<Tensor3>& segments,
+                               const Tensor3& background,
+                               std::array<std::array<Matrix, 3>, 3>& direct,
+                               std::array<std::array<Matrix, 3>, 3>& factorized,
+                               Matrix& zzInverse,
+                               std::string_view tensorName) {
+            const detail::LiConvolutionBuilder tensorConvolution =
+                [&](const detail::LiTensorFunction& component) {
+                    return convolution(segments, background, component);
+                };
+            for (std::size_t row = 0; row < 3; ++row) {
+                for (std::size_t column = 0; column < 3; ++column) {
+                    direct[row][column] = tensorConvolution(
+                        [row, column](const Tensor3& tensor) {
+                            return tensor(row, column);
+                        });
+                }
+            }
+            const auto li = detail::liFactorizeTensorLamellar(
+                axis == LamellarAxis::X
+                    ? detail::LiInterfaceAxis::X
+                    : detail::LiInterfaceAxis::Y,
+                tensorConvolution,
+                tensorName);
+            factorized = li.q;
+            zzInverse = li.zzInverse;
+        };
+        build(epsSegmentTensors, backgroundEps, out->eps, out->liEpsQ,
+              out->liEpsQZzInverse, "epsilon");
+        build(muSegmentTensors, backgroundMu, out->mu, out->liMuQ,
+              out->liMuQZzInverse, "mu");
+        out->fieldGrid = lamellarFieldGrid(
+            intervals,
+            epsSegmentTensors,
+            muSegmentTensors,
+            period,
+            axis,
+            backgroundEps,
+            backgroundMu);
+        out->metadata.analyticDirectConvolution = true;
+        out->metadata.factorizationUsesSampledGeometry = false;
+        out->metadata.requiresJointConvergence = false;
+        return true;
+    }
+
+    std::vector<Complex> epsSegments;
+    std::vector<Complex> muSegments;
+    epsSegments.reserve(epsSegmentTensors.size());
+    muSegments.reserve(muSegmentTensors.size());
+    for (const Tensor3& tensor : epsSegmentTensors) {
+        epsSegments.push_back(tensor(0, 0));
+    }
+    for (const Tensor3& tensor : muSegmentTensors) {
+        muSegments.push_back(tensor(0, 0));
+    }
+    const auto epsCoeffs = lamellarCoefficients2d(
         intervals,
+        epsSegments,
         period,
         coeffCountX,
         coeffCountY,
         epsBackground,
-        epsInclusion,
         axis);
-    const auto invEpsCoeffs = intervalCoefficients2d(
+    std::vector<Complex> invEpsSegments;
+    std::vector<Complex> invMuSegments;
+    invEpsSegments.reserve(epsSegments.size());
+    invMuSegments.reserve(muSegments.size());
+    for (const Complex value : epsSegments) {
+        if (std::abs(value) == Real{0.0}) {
+            throw std::invalid_argument("lamellar epsilon contains a singular scalar value");
+        }
+        invEpsSegments.push_back(Complex{1.0, 0.0} / value);
+    }
+    for (const Complex value : muSegments) {
+        if (std::abs(value) == Real{0.0}) {
+            throw std::invalid_argument("lamellar mu contains a singular scalar value");
+        }
+        invMuSegments.push_back(Complex{1.0, 0.0} / value);
+    }
+    const auto invEpsCoeffs = lamellarCoefficients2d(
         intervals,
+        invEpsSegments,
         period,
         coeffCountX,
         coeffCountY,
         Complex{1.0, 0.0} / epsBackground,
-        Complex{1.0, 0.0} / epsInclusion,
         axis);
 
     const Matrix epsConv = convMatrix2d(epsCoeffs, coeffCountX, coeffCountY, basis);
@@ -946,26 +1131,28 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
 
     Matrix muConv;
     Matrix invMuConv;
-    if (complexClose(muBackground, muInclusion)) {
+    if (std::all_of(muSegments.begin(), muSegments.end(), [&](Complex value) {
+            return complexClose(muBackground, value);
+        })) {
         muConv = Matrix::scaledIdentity(basis.size(), muBackground);
         invMuConv =
             Matrix::scaledIdentity(basis.size(), Complex{1.0, 0.0} / muBackground);
     } else {
-        const auto muCoeffs = intervalCoefficients2d(
+        const auto muCoeffs = lamellarCoefficients2d(
             intervals,
+            muSegments,
             period,
             coeffCountX,
             coeffCountY,
             muBackground,
-            muInclusion,
             axis);
-        const auto invMuCoeffs = intervalCoefficients2d(
+        const auto invMuCoeffs = lamellarCoefficients2d(
             intervals,
+            invMuSegments,
             period,
             coeffCountX,
             coeffCountY,
             Complex{1.0, 0.0} / muBackground,
-            Complex{1.0, 0.0} / muInclusion,
             axis);
         muConv = convMatrix2d(muCoeffs, coeffCountX, coeffCountY, basis);
         invMuConv = convMatrix2d(invMuCoeffs, coeffCountX, coeffCountY, basis);
@@ -980,9 +1167,22 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
         "mu");
     out->liMuQ = std::move(muLi.q);
     out->liMuQZzInverse = std::move(muLi.zzInverse);
-    out->fieldGrid=lamellarFieldGrid(intervals,period,axis,
-        backgroundEpsTensor,Tensor3::diagonal(epsInclusion,epsInclusion,epsInclusion),
-        backgroundMuTensor,Tensor3::diagonal(muInclusion,muInclusion,muInclusion));
+    std::vector<Tensor3> epsTensors;
+    std::vector<Tensor3> muTensors;
+    epsTensors.reserve(epsSegments.size());
+    muTensors.reserve(muSegments.size());
+    for (const Complex value : epsSegments) {
+        epsTensors.push_back(Tensor3::diagonal(value, value, value));
+    }
+    for (const Complex value : muSegments) {
+        muTensors.push_back(Tensor3::diagonal(value, value, value));
+    }
+    out->fieldGrid = lamellarFieldGrid(
+        intervals, epsTensors, muTensors, period, axis,
+        backgroundEpsTensor, backgroundMuTensor);
+    out->metadata.analyticDirectConvolution = true;
+    out->metadata.factorizationUsesSampledGeometry = false;
+    out->metadata.requiresJointConvergence = false;
     return true;
 }
 
