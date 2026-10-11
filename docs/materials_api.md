@@ -235,7 +235,7 @@ name; do not assume those generic names select the same model there.
 
 ## 材料目录
 
-`materialCatalog()` 列出 19 种材料条目，其中九种解析模型为 SiO2-Malitson、N-BK7、N-SF10、N-SF11、
+`materialCatalog()` 列出 39 种材料条目，其中九种解析模型为 SiO2-Malitson、N-BK7、N-SF10、N-SF11、
 Si-Frey、Ge-Frey、AlGaAs、GaAsP、InGaP。
 `catalogMaterial(name, *, temperature_k=None, composition=None)` 返回不可变 CatalogMaterial。
 Frey Si/Ge 支持 20–300 K，默认 293 K；合金 composition=x 为 AlxGa1-xAs、GaAs1-xPx、
@@ -244,9 +244,27 @@ In1-xGaxP 中相应组分，范围 0–1，按 Afromowitz 透明带隙下公式�
 模型方程的复频延拓；`metadata()` 返回出处、版本、范围、温度/成分及系数。
 `install(simulation, name=None, *, wavelengths=...)` 将显式波长网格采样后安装为原生 NK 表，
 节点间线性插值、禁止外插；采样精度需检查。
-另有 Ag/Au/Cu/Cr/Fe/Co/Ni/Pd/Ti-Johnson 和 Al-Freesnell 十张表，
-共保留 573 个原始 NK 节点，按材料名称保存在 `materials/*.txt`。
-文件严格采用无表头三列 `wavelength n k`，波长单位 µm，递增排列，保留原始节点数值。
+另有 30 张本地 NK 表，统一由根目录 `config.json` 的 `paths.RCWA_MATERIALS_DIR`
+定位，默认保存在 `materials/`，运行时不下载数据。
+命名规则为 `材料名_来源.txt`，各向异性主轴附加 `_o` 或 `_e`；不同来源分别保存。
+文件采用无表头三列 `wavelength n k`，波长单位 µm，按波长严格递增排列。
+
+| 目录名称 | 本地文件 | 数据说明 |
+| --- | --- | --- |
+| `Ag/Au/Cu/Cr/Fe/Co/Ni/Pd/Ti/V/Mn-Johnson` | 对应 `材料名_Johnson.txt` | 每种 49 个原始节点，约 0.188–1.937 µm |
+| `Ag-HOC`、`Au-Palik-HOC` | `Ag_HOC.txt`、`Au_Palik_HOC.txt` | 42/45 个节点；Ag 的 10 µm 端点为原表的外推值 |
+| `Al-Freesnell`、`W-Palik` | `Al_Freesnell.txt`、`W_Palik.txt` | 已有本地表 |
+| `Sapphire-o-Palik`、`Sapphire-e-Palik` | `Sapphire_o_Palik.txt`、`Sapphire_e_Palik.txt` | 普通光/非普通光各 6 点，1.01398–1.69320 µm；分别为主轴标量，安装时不会自动组合成张量 |
+| `MgO-Palik` | `MgO_Palik.txt` | 58 个原始节点，12.2–43.47 µm |
+| `SiC-Drude` | `SiC_Drude.txt` | 振子模型采样，0.1–100 µm；共振附近加密，非实测表 |
+| `water-OSLO` | `water_OSLO.txt` | OSLO Laurent 公式采样，0.4–0.7 µm，k=0；原公式未指定实验有效范围，不包含吸收谱 |
+| `resin-constant` | `resin_constant.txt` | 理想化 n=1.5、k=0；文件区间 0.2–100 µm 不代表实际树脂的实验有效范围 |
+
+已有 SiO2、BaF2、a-Si、GST 和 IST 文件也通过目录访问；`SiO2-Malitson-NK`
+对应本地表，`SiO2-Malitson` 仍为解析模型。模型采样表的端点仅限定可插值区间。
+SiC 使用 ε∞=6.7、ωL=969 cm⁻¹、ωT=793 cm⁻¹、γ=4.76 cm⁻¹ 的单振子公式。
+水使用 `n²=1.76755-0.015075λ²+0.0035λ⁻²+0.0006185λ⁻⁴-0.0000282λ⁻⁶`，λ 单位 µm。
+
 例如 `Ag_Johnson.txt` 与 `Au_Johnson.txt`；后者与已有
 `Au_Johnson-Christy.txt` 分开保存，不覆盖其不同的波长节点。
 wheel 将同一批文本安装到 `sRCWA/materials/`，无需依赖仓库或当前工作目录。
@@ -255,7 +273,7 @@ wheel 将同一批文本安装到 `sRCWA/materials/`，无需依赖仓库或当�
 `catalogMaterial` 对这些条目返回 TabulatedCatalogMaterial，提供 index/epsilon/metadata/install；
 metadata 包含原始参考说明、来源文件/版本、单个三列表的 SHA256、table_file 及范围。
 `install` 默认保留全部节点，也可显式重采样；当前使用线性 n/k 插值，
-节点值一致不代表节点间曲线与其他插值方法一致。这些实测表拒绝复波长，也不提供 epsilonK0。
+节点值一致不代表节点间曲线与其他插值方法一致。这些表拒绝复波长，也不提供 epsilonK0。
 保留的 Johnson 引文和导出来源信息可在 `metadata()` 中查看；它们不代表对实验条件重新审定。
 
 ```python

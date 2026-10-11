@@ -12,21 +12,41 @@ from .runtime import configPath
 # Provenance of the sampled nodes; evaluation does not depend on the source program.
 _SOURCE = "local material catalog tables"
 _TABLES = {
-    "Ag-Johnson": "ARGENT P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Au-Johnson": "OR P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Cu-Johnson": "Cu P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Cr-Johnson": "Chrome P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Fe-Johnson": "Fer P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Co-Johnson": "Cobalt P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Ni-Johnson": "Nickel P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Pd-Johnson": "Palladium P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Ti-Johnson": "Titane P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059",
-    "Al-Freesnell": "ALUMINIUM Savannah.",
+    "Ag-Johnson": ("Ag_Johnson.txt", "ARGENT P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Au-Johnson": ("Au_Johnson.txt", "OR P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Au-Johnson-Christy": ("Au_Johnson-Christy.txt", "Au, Johnson and Christy"),
+    "Cu-Johnson": ("Cu_Johnson.txt", "Cu P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Cr-Johnson": ("Cr_Johnson.txt", "Chrome P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Fe-Johnson": ("Fe_Johnson.txt", "Fer P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Co-Johnson": ("Co_Johnson.txt", "Cobalt P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Ni-Johnson": ("Ni_Johnson.txt", "Nickel P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Pd-Johnson": ("Pd_Johnson.txt", "Palladium P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "Ti-Johnson": ("Ti_Johnson.txt", "Titane P.B. Johnson. R.W. Christy. Phys. Rev. B6. 4370  et  5059"),
+    "V-Johnson": ("V_Johnson.txt", "V, Johnson and Christy"),
+    "Mn-Johnson": ("Mn_Johnson.txt", "Mn, Johnson and Christy"),
+    "Al-Freesnell": ("Al_Freesnell.txt", "ALUMINIUM Savannah."),
+    "Ag-HOC": ("Ag_HOC.txt", "Electronic Handbook of Optical Constants of Solids 1.0; 10 um endpoint extrapolated"),
+    "Au-Palik-HOC": ("Au_Palik_HOC.txt", "Palik and Electronic Handbook of Optical Constants of Solids 1.0"),
+    "W-Palik": ("W_Palik.txt", "W, Palik optical constants"),
+    "SiO2-Palik": ("SiO2_Palik.txt", "SiO2, Palik optical constants"),
+    "SiO2-Malitson-NK": ("SiO2_malitson.txt", "SiO2, Malitson local NK table"),
+    "BaF2-Querry": ("BaF2_Querry.txt", "BaF2, Querry optical constants"),
+    "a-Si-Shen2013": ("a-Si_Shen2013_digitized.txt", "amorphous silicon, Shen 2013"),
+    "GST-A": ("GST_A.txt", "GST phase A local optical constants"),
+    "GST-C": ("GST_C.txt", "GST phase C local optical constants"),
+    "IST-A": ("IST_A.txt", "IST phase A local optical constants"),
+    "IST-C": ("IST_C.txt", "IST phase C local optical constants"),
+    "Sapphire-o-Palik": ("Sapphire_o_Palik.txt", "Sapphire ordinary axis, Palik"),
+    "Sapphire-e-Palik": ("Sapphire_e_Palik.txt", "Sapphire extraordinary axis, Palik"),
+    "MgO-Palik": ("MgO_Palik.txt", "MgO, Palik optical constants"),
+    "SiC-Drude": ("SiC_Drude.txt", "J. Le Gall, M. Olivier, J.-J. Greffet, Phys. Rev. B 55 (1997); sampled oscillator model, not measured NK"),
+    "water-OSLO": ("water_OSLO.txt", "OSLO LT 6.1 Misc glass database Laurent series; sampled 0.4-0.7 um, k=0; empirical validity unspecified"),
+    "resin-constant": ("resin_constant.txt", "Idealized resin: n=1.5, k=0; sampling interval 0.2-100 um, not a measured validity range"),
 }
 
 
 def _table_path(name):
-    filename = name.replace("-", "_") + ".txt"
+    filename = _TABLES[name][0]
     path = configPath("RCWA_MATERIALS_DIR") / filename
     if path.is_file():
         return path
@@ -99,7 +119,7 @@ class TabulatedCatalogMaterial(CatalogMaterial):
 
 
 def materialCatalog():
-    """Names of the analytic models and ten tabulated optical materials."""
+    """Names of the analytic models and local tabulated optical materials."""
     return tuple(_backend._analyticMaterialCatalog()) + tuple(_TABLES)
 
 
@@ -109,7 +129,7 @@ def catalogMaterial(name, *, temperature_k=None, composition=None):
         if temperature_k is not None or composition is not None:
             raise ValueError("tabulated data provides no temperature/composition model")
         path = _table_path(name)
-        citation = _TABLES[name]
+        citation = _TABLES[name][1]
         native = _backend._tabulatedCatalogMaterial(
             name, path, citation, _SOURCE, _backend.fileSha256(str(path)))
         return TabulatedCatalogMaterial(native, path)
