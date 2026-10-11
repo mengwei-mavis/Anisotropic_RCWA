@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -52,7 +49,7 @@ paper_reference_wavelengths_um = {
     "without_defect": (15.760, 16.035),
     "with_defect": (14.750, 16.295),
 }
-plot_path = project_root / "images" / "chen_2024_defect_inas_multilayer_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "chen_2024_defect_inas_multilayer_fig2.png"
 figure_size = (10.5, 4.4)
 figure_dpi = 240
 show_plot = True

@@ -12,9 +12,6 @@ then places all nine panels in one output figure.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -91,7 +88,7 @@ paper_fwhm_um = 0.31
 paper_q_factor = 64.10
 
 plot_path = (
-    project_root / "images" / "wu_2024_twisted_moo3_spin_thermal_fig3.png"
+    sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2024_twisted_moo3_spin_thermal_fig3.png"
 )
 figure_size = (12.2, 8.0)
 figure_dpi = 240

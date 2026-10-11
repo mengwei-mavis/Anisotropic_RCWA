@@ -3,7 +3,7 @@
     "configurations": [
         {
             "name": "RCWA",
-            "compilerPath": "C:\\mingw64\\bin\\g++.exe",
+            "compilerPath": "g++.exe",
             "intelliSenseMode": "windows-gcc-x64",
             "cStandard": "c17",
             "cppStandard": "c++20",
@@ -12,10 +12,6 @@
                 "${workspaceFolder}/include",
                 "${workspaceFolder}/src",
                 "${workspaceFolder}/bindings",
-                "${workspaceFolder}/.venv/Include",
-                "${workspaceFolder}/.venv/Lib/site-packages/pybind11/include",
-                "${workspaceFolder}/.venv/Lib/site-packages/numpy/_core/include",
-                "C:/Program Files (x86)/Intel/oneAPI/mkl/latest/include",
                 "${workspaceFolder}"
             ],
             "defines": [

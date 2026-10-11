@@ -12,9 +12,6 @@ nonreciprocity eta = abs(alpha - emissivity) used for Fig. 2 and Table 2.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -94,7 +91,7 @@ paper_reference_peaks_um = {
     "TM": paper_absorption_peaks_um["TM"] + paper_emission_peaks_um["TM"],
 }
 
-plot_path = project_root / "images" / "peng_2026_graphene_znse_ge_inas_ag_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "peng_2026_graphene_znse_ge_inas_ag_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

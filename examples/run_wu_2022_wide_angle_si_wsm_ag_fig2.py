@@ -7,9 +7,6 @@ wavelength angular sweep are computed with the local exact thermal channels.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -89,7 +86,7 @@ paper_emission_peak_um = 15.98
 paper_emission_peak = 0.998
 paper_eta_at_emission_lower_bound = 0.935
 
-plot_path = project_root / "images" / "wu_2022_wide_angle_si_wsm_ag_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2022_wide_angle_si_wsm_ag_fig2.png"
 figure_size = (8.0, 8.6)
 figure_dpi = 240
 show_plot = True

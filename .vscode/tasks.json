@@ -48,10 +48,7 @@
                 "--output-on-failure"
             ],
             "options": {
-                "cwd": "${workspaceFolder}",
-                "env": {
-                    "Path": "C:\\Program Files (x86)\\Intel\\oneAPI\\mkl\\latest\\bin;C:\\Program Files (x86)\\Intel\\oneAPI\\compiler\\latest\\bin;${env:Path}"
-                }
+                "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
             "dependsOn": [

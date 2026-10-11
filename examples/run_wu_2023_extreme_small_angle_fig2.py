@@ -8,9 +8,6 @@ Only the TM channel is considered, as in the paper.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -72,8 +69,8 @@ paper_emissivity_upper_bound = 0.087
 paper_eta = 0.912
 paper_markers = {"TM": (paper_peak_um,)}
 
-plot_path = project_root / "images" / "wu_2023_extreme_small_angle_fig2.png"
-data_path = project_root / "data" / "wu_2023_extreme_small_angle_fig2_tm.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2023_extreme_small_angle_fig2.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "wu_2023_extreme_small_angle_fig2_tm.csv"
 figure_size = (7.4, 5.0)
 figure_dpi = 240
 show_plot = True

@@ -1,5 +1,6 @@
 """Concise public Python API backed by the native RCWA library."""
 from ._version import __version__
+from .runtime import CONFIG_FILE, configPath, configPaths, configValue
 from .runtime import setupEnv, buildDir, loadBackend, extDir, timer
 
 _backend = loadBackend()
@@ -35,6 +36,7 @@ __all__ = [
     "__version__", "new", "Simulation", "PreparedStack", "ModeSolution",
     "SparseMatrix", "PerfectBoundary", "PEC", "PMC", "wavelengthGrid",
     "setupEnv", "buildDir", "loadBackend", "extDir", "timer", "converge",
+    "CONFIG_FILE", "configPath", "configPaths", "configValue",
     "tensors", "tensorsBatch", "epsRatio", "bigEps",
     "solveFr", "combineFr", "summarizeFr", "plotFr", "PeakMetrics", "peak",
     "projModes", "projField", "overlap", "srcResponse", "feedback",

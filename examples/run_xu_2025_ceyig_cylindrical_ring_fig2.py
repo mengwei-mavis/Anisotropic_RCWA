@@ -12,9 +12,6 @@ nonreciprocity eta = abs(alpha - emissivity) needed for the paper spectrum.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -83,7 +80,7 @@ paper_emission_peaks_um = {
     "TM": (1.6565, 1.7084),
 }
 
-plot_path = project_root / "images" / "xu_2025_ceyig_cylindrical_ring_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "xu_2025_ceyig_cylindrical_ring_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

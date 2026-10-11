@@ -7,7 +7,6 @@ slab thickness=0.5a, and air on both sides.  Only a figure is written.
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import matplotlib
 
@@ -18,7 +17,7 @@ import numpy as np
 import sRCWA
 
 
-output_dir = Path(__file__).resolve().parent
+output_dir = sRCWA.configPath("RCWA_INSTANCE_DIR")
 period = 1.0
 slab_epsilon = 3.464**2
 air_epsilon = 1.0
@@ -90,6 +89,7 @@ def main() -> None:
     axes[1].set_ylim(-0.03, 1.05)
     axes[1].grid(True, alpha=0.28)
     axes[1].legend(loc="best", fontsize=8, ncol=2)
+    output_dir.mkdir(parents=True, exist_ok=True)
     figure.savefig(output_dir / "photonic_crystal_slab_rta.png", dpi=180)
     plt.close(figure)
 

@@ -1,0 +1,31 @@
+{
+  "paths": {
+    "MKLROOT": "C:/Program Files (x86)/Intel/oneAPI/mkl/latest",
+    "RCWA_ONEAPI_MKL_BIN": "C:/Program Files (x86)/Intel/oneAPI/mkl/latest/bin",
+    "RCWA_ONEAPI_COMPILER_BIN": "C:/Program Files (x86)/Intel/oneAPI/compiler/latest/bin",
+    "RCWA_MINGW_BIN": "C:/mingw64/bin",
+    "RCWA_PYTHON_EXECUTABLE": ".venv/Scripts/python.exe",
+    "RCWA_BUILD_DIR": "build",
+    "RCWA_EXTENSION_DIR": "build/python",
+    "RCWA_MATERIALS_DIR": "materials",
+    "RCWA_PUBLIC_DATA_DIR": "public_data",
+    "RCWA_DATA_DIR": "data",
+    "RCWA_IMAGES_DIR": "images",
+    "RCWA_INSTANCE_DIR": "instance",
+    "RCWA_ROOT_OUTPUT_DIR": ".",
+    "RCWA_DIST_DIR": "dist",
+    "FETCHCONTENT_SOURCE_DIR_FFTW3": "build/_deps/fftw3-src",
+    "FETCHCONTENT_SOURCE_DIR_CATCH2": "build/_deps/catch2-src"
+  },
+  "search_paths": {
+    "oneapi_roots": [
+      "C:/Program Files (x86)/Intel/oneAPI"
+    ],
+    "fftw_roots": [],
+    "build_dirs": ["build"]
+  },
+  "runtime": {
+    "blas_threads": 1,
+    "threading_layer": "SEQUENTIAL"
+  }
+}

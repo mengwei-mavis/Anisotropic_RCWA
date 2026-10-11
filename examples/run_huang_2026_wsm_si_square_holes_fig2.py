@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -84,9 +81,9 @@ paper_markers = {
     for polarization in polarizations
 }
 
-plot_path = project_root / "images" / "huang_2026_wsm_si_square_holes_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "huang_2026_wsm_si_square_holes_fig2.png"
 tm_spectrum_data_path = (
-    project_root / "data" / "huang_2026_wsm_si_square_holes_fig2_tm.csv"
+    sRCWA.configPath("RCWA_DATA_DIR") / "huang_2026_wsm_si_square_holes_fig2_tm.csv"
 )
 figure_size = (12.0, 4.8)
 figure_dpi = 240

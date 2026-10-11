@@ -6,9 +6,6 @@ and plotting parameter explicit in the script.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -59,7 +56,7 @@ ag_parameters = {
 
 
 
-plot_path = project_root / "images" / "Ag-wsm-ge-square-hole-local-period.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "Ag-wsm-ge-square-hole-local-period.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

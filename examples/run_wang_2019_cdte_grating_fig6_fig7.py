@@ -13,9 +13,6 @@ current project's full tensor LorentzDrude material in RCWA, with a finite
 from __future__ import annotations
 
 import csv
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -65,8 +62,8 @@ wavelengths_um = np.linspace(
 )
 
 paper_monitor_wavelength_um = 18.3
-plot_path = project_root / "images" / "wang_2019_cdte_grating_fig6_fig7.png"
-data_path = project_root / "data" / "wang_2019_cdte_grating_fig6_fig7.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wang_2019_cdte_grating_fig6_fig7.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "wang_2019_cdte_grating_fig6_fig7.csv"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

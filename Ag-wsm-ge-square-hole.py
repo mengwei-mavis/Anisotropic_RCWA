@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import csv
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parent
 
 import matplotlib
 import numpy as np
@@ -59,10 +56,10 @@ moo3_parameters = {
     "twist_deg": 0.0,
 }
 
-plot_path = project_root / "Ag-wsm-moo3-ge-square-hole.png"
+plot_path = sRCWA.configPath("RCWA_ROOT_OUTPUT_DIR") / "Ag-wsm-moo3-ge-square-hole.png"
 spectrum_data_paths = {
-    "TE": project_root / "data" / "Ag-wsm-moo3-ge-square-hole-te.csv",
-    "TM": project_root / "data" / "Ag-wsm-moo3-ge-square-hole-tm.csv",
+    "TE": sRCWA.configPath("RCWA_DATA_DIR") / "Ag-wsm-moo3-ge-square-hole-te.csv",
+    "TM": sRCWA.configPath("RCWA_DATA_DIR") / "Ag-wsm-moo3-ge-square-hole-tm.csv",
 }
 figure_size = (12.0, 4.8)
 figure_dpi = 240
@@ -166,5 +163,3 @@ def main() -> np.ndarray:
 
 if __name__ == "__main__":
     main()
-
-

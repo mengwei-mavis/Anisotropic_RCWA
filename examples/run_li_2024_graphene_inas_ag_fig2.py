@@ -12,10 +12,7 @@ negligible, so the script follows those definitions directly.
 
 from __future__ import annotations
 
-from pathlib import Path
 from time import perf_counter
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -81,7 +78,7 @@ paper_absorption_peak_um = 16.60
 paper_emission_peak_um = 16.02
 paper_nonreciprocity_at_16_6 = 0.91
 
-plot_path = project_root / "images" / "li_2024_graphene_inas_ag_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "li_2024_graphene_inas_ag_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

@@ -9,9 +9,6 @@ backend.
 from __future__ import annotations
 
 import math
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -74,7 +71,7 @@ paper_peak_values = {
     "TE": ((14.362, 0.826), (14.394, 0.839)),
     "TM": ((14.386, 0.877), (14.432, 0.902)),
 }
-plot_path = project_root / "images" / "yu_2026_cross_sector_si_inas_al_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "yu_2026_cross_sector_si_inas_al_fig2.png"
 figure_size = (13.0, 4.3)
 figure_dpi = 240
 show_plot = True

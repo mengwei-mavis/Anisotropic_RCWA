@@ -16,9 +16,6 @@ DOI: 10.1063/1.3684874.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -33,8 +30,8 @@ grating_width_um = grating_fill_factor * period_um
 grating_height_um = 0.060
 sio2_spacer_height_um = 0.060
 
-w_data_path = project_root / "materials" / "W_Palik.txt"
-sio2_data_path = project_root / "materials" / "SiO2_Palik.txt"
+w_data_path = sRCWA.configPath("RCWA_MATERIALS_DIR") / "W_Palik.txt"
+sio2_data_path = sRCWA.configPath("RCWA_MATERIALS_DIR") / "SiO2_Palik.txt"
 
 # The reference curve is for normal-incidence TM waves and reports 101
 # diffraction orders, i.e. harmonics from -50 through +50 for this backend.
@@ -60,8 +57,8 @@ paper_gasb_bandgap_um = 1.78
 paper_high_emittance_band_um = (0.62, 1.98)
 paper_long_wavelength_cutoff_um = 2.40
 
-data_path = project_root / "data" / "wang_zhang_2012_mp_enhanced_fig1b_tm.csv"
-plot_path = project_root / "images" / "wang_zhang_2012_mp_enhanced_fig1b.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "wang_zhang_2012_mp_enhanced_fig1b_tm.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wang_zhang_2012_mp_enhanced_fig1b.png"
 figure_dpi = 240
 show_plot = False
 

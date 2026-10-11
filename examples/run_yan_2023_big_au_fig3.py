@@ -22,7 +22,6 @@ previous example's figure without keeping a second legacy script or image.
 
 from concurrent.futures import ThreadPoolExecutor
 import os
-from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
@@ -32,8 +31,7 @@ import numpy as np
 
 import sRCWA
 
-project_root = Path(__file__).resolve().parents[1]
-plot_path = project_root / "images" / "yan_2023_big_au_fig3.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "yan_2023_big_au_fig3.png"
 period_um = 0.600
 ring_outer_radius_um = 0.300
 ring_inner_radius_um = 0.225

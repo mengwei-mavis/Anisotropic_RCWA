@@ -8,9 +8,6 @@ script.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -41,7 +38,7 @@ theta_deg = 0.0
 phi_deg = 0.0
 polarization = "TE"
 
-plot_path = project_root / "images" / "emlab_1d_grating_spectrum.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "emlab_1d_grating_spectrum.png"
 figure_dpi = 240
 show_plot = True
 

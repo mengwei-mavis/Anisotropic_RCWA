@@ -7,9 +7,6 @@ nonreciprocity at the paper's +/-4-degree incidence pair.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -79,8 +76,7 @@ paper_emission_peaks_um = (1.6593, 1.6922, 1.7405, 1.7778)
 paper_nonreciprocity_lower_bound = 0.70
 
 plot_path = (
-    project_root
-    / "images"
+    sRCWA.configPath("RCWA_IMAGES_DIR")
     / "fang_2024_te_multiband_si_square_rings_fig2.png"
 )
 figure_size = (9.5, 7.2)

@@ -10,13 +10,7 @@
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
             "MIMode": "gdb",
-            "miDebuggerPath": "C:\\mingw64\\bin\\gdb.exe",
-            "environment": [
-                {
-                    "name": "Path",
-                    "value": "C:\\Program Files (x86)\\Intel\\oneAPI\\mkl\\latest\\bin;C:\\Program Files (x86)\\Intel\\oneAPI\\compiler\\latest\\bin;${env:Path}"
-                }
-            ],
+            "miDebuggerPath": "gdb.exe",
             "console": "integratedTerminal",
             "preLaunchTask": "CMake: build RCWA"
         }

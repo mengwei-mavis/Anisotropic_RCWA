@@ -7,9 +7,6 @@ opaque Al reflector.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -92,8 +89,7 @@ paper_markers = {
 }
 
 plot_path = (
-    project_root
-    / "images"
+    sRCWA.configPath("RCWA_IMAGES_DIR")
     / "shi_2025_graphene_si_cross_inas_al_fig2.png"
 )
 figure_size = (7.2, 4.8)

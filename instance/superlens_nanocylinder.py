@@ -1,6 +1,5 @@
 ﻿"""Simple superlens nanocylinder calculation with the local RCWA backend."""
 
-from pathlib import Path
 
 import matplotlib
 import numpy as np
@@ -11,7 +10,7 @@ import matplotlib.pyplot as plt
 import sRCWA
 
 
-output_dir = Path(__file__).resolve().parent
+output_dir = sRCWA.configPath("RCWA_INSTANCE_DIR")
 
 period = 0.35
 height = 1.30
@@ -171,6 +170,7 @@ def main():
     figure.colorbar(image, ax=axes[1, 1], label="|E|^2")
 
     output = output_dir / "superlens_nanocylinder_show.png"
+    output.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output, dpi=180)
     plt.close(figure)
     print(f"figure: {output}")

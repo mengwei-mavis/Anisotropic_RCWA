@@ -7,10 +7,6 @@ constants followed by build, plot, and main functions.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
-
 import matplotlib
 import numpy as np
 import sRCWA
@@ -75,7 +71,7 @@ ag_parameters = {
 
 
 
-plot_path = project_root / "images" / "Ag-wsm-ge-gesquare.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "Ag-wsm-ge-gesquare.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

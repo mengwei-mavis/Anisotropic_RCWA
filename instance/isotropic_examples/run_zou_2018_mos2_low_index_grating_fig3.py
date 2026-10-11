@@ -13,9 +13,6 @@ that film.
 from __future__ import annotations
 
 import csv
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -56,8 +53,8 @@ paper_resonant_wavelength_um = {
     "TM": 0.69,
 }
 
-plot_path = project_root / "images" / "zou_2018_mos2_low_index_grating_fig3.png"
-data_path = project_root / "data" / "zou_2018_mos2_low_index_grating_fig3.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "zou_2018_mos2_low_index_grating_fig3.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "zou_2018_mos2_low_index_grating_fig3.csv"
 figure_size = (9.0, 6.8)
 figure_dpi = 240
 

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -61,7 +58,7 @@ paper_absorptivity = 0.18
 paper_eta_at_emission = 0.59
 paper_markers = {"TE": (paper_eta_peak_um, paper_emission_reference_um)}
 
-plot_path = project_root / "images" / "sun_2024_ge_zcg_wsm_ag_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "sun_2024_ge_zcg_wsm_ag_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

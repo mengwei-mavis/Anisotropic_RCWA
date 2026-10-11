@@ -24,16 +24,30 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 
 ## 安装
 
-Windows 源码安装需要 Python、CMake、支持 C++20 的编译器和 Intel oneAPI MKL。在仓库根目录的 PowerShell 中运行：
+Windows 源码安装使用本机已有的 Python、CMake、支持 C++20 的编译器、Intel oneAPI MKL 和 FFTW 源码。配置的 Python 环境需已安装 `pip`、`scikit-build-core`、`pybind11`、`numpy`；在仓库根目录的 PowerShell 中运行：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e .
-python -m sRCWA
+. ./tools/build_wheel.ps1 -EnvironmentOnly
+& $env:RCWA_PYTHON_EXECUTABLE -m pip install --no-index --no-build-isolation --no-deps -e .
+& $env:RCWA_PYTHON_EXECUTABLE -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"
 ```
 
-`pip install -e .` 会通过 CMake 构建 Python 扩展。MKL 不在默认 oneAPI 目录时，先设置 `MKLROOT`。绘制下方场图还需 `python -m pip install matplotlib`；C++ 构建、测试和 wheel 打包见[构建与验证](docs/workflow_api.md#构建与验证)。
+以上安装命令只使用当前环境中的本地依赖，通过 CMake 构建 Python 扩展。MKL 不在当前配置目录时，修改根目录 `config.json` 中的 `paths.MKLROOT` 和 `paths.RCWA_ONEAPI_MKL_BIN`。绘制下方场图还需当前 Python 环境已安装 Matplotlib；C++ 构建、测试和 wheel 打包见[构建与验证](docs/workflow_api.md#构建与验证)。
+
+## 外部配置
+
+项目的外部路径统一维护在根目录 `config.json`，Python、CMake、示例和 wheel 打包脚本共用此文件：
+
+- `paths`：MKL、oneAPI 编译器运行库、MinGW、Python、扩展、材料表、公共数据及结果输出目录。
+- `search_paths`：本机 oneAPI / FFTW 搜索目录与候选构建目录。当前 FFTW 使用本地源码，因此 `fftw_roots` 为空。
+- `paths.FETCHCONTENT_SOURCE_DIR_FFTW3` / `FETCHCONTENT_SOURCE_DIR_CATCH2`：已下载的本地源码，当前分别为 `build/_deps/fftw3-src` 和 `build/_deps/catch2-src`。依赖缺失时直接报错，不自动下载。
+- `runtime`：BLAS 线程数与 MKL 线程层默认值。
+
+配置文件中的相对路径以该文件所在目录为基准，不受运行时工作目录影响。已有同名环境变量仍可覆盖 `paths` 设置；跨 Python/CMake 使用时，环境变量中的路径建议填写绝对路径。`RCWA_BLAS_THREADS` 可覆盖线程数，`MKL_THREADING_LAYER` 可覆盖线程层。需要独立本机配置时，用 `$env:RCWA_CONFIG_FILE = "D:/local/rcwa-config.json"` 指定一份完整配置；CMake 也支持 `-DRCWA_CONFIG_FILE=...`。修改配置后重新启动 Python；构建依赖路径变更后重新配置 CMake，已有依赖缓存可用 `cmake --fresh --preset release` 清除（需要 CMake 3.24+）。
+
+Python 中使用 `sRCWA.configPath("RCWA_MATERIALS_DIR") / "Ag_Johnson.txt"` 获取材料路径，`sRCWA.CONFIG_FILE` 可检查实际配置文件。已有显式文件参数（例如 `setMaterialNK` 的文件名、命令行 `--output` 和缓存目录）仍由调用者指定，不会被全局配置强制覆盖。
+
+配置读取逻辑位于现有的 `sRCWA/runtime.py`、`cmake/deps.cmake` 和 `tools/build_wheel.ps1` 中。PowerShell 工具或 VS Code 调试需继承配置中的运行库环境时，执行 `. ./tools/build_wheel.ps1 -EnvironmentOnly`，再从该终端启动 `code .`；此选项仅加载环境，不执行打包。wheel 会携带包内配置及材料、公共数据，安装后无需原仓库目录。
 
 ## 三个基础案例
 

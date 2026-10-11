@@ -1,17 +1,13 @@
 {
-    "C_Cpp.default.compilerPath": "C:\\mingw64\\bin\\g++.exe",
+    "C_Cpp.default.compilerPath": "g++.exe",
     "C_Cpp.default.intelliSenseMode": "windows-gcc-x64",
     "C_Cpp.default.cppStandard": "c++20",
     "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
-    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+    "python.defaultInterpreterPath": "${env:RCWA_PYTHON_EXECUTABLE}",
     "C_Cpp.default.includePath": [
         "${workspaceFolder}/include",
         "${workspaceFolder}/src",
         "${workspaceFolder}/bindings",
-        "${workspaceFolder}/.venv/Include",
-        "${workspaceFolder}/.venv/Lib/site-packages/pybind11/include",
-        "${workspaceFolder}/.venv/Lib/site-packages/numpy/_core/include",
-        "C:/Program Files (x86)/Intel/oneAPI/mkl/latest/include",
         "${workspaceFolder}"
     ],
     "C_Cpp.default.defines": [
@@ -26,17 +22,13 @@
     "cmake.buildDirectory": "${workspaceFolder}/build",
     "cmake.configureSettings": {
         "RCWA_ENABLE_PYTHON_BINDINGS": "ON",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "Python3_EXECUTABLE": "${workspaceFolder}/.venv/Scripts/python.exe"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
     },
     "files.exclude": {
         "**/build-*": true
     },
     "code-runner.runInTerminal": true,
     "code-runner.saveFileBeforeRun": true,
-    "terminal.integrated.env.windows": {
-        "Path": "C:\\Program Files (x86)\\Intel\\oneAPI\\mkl\\latest\\bin;C:\\Program Files (x86)\\Intel\\oneAPI\\compiler\\latest\\bin;${env:Path}"
-    },
     "python.testing.unittestArgs": [
         "-v",
         "-s",

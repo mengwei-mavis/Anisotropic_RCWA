@@ -19,21 +19,19 @@
 
 ## 构建与验证
 
-Windows 源码构建使用 CMake 3.20+、支持 C++20 的 MinGW-w64 编译器、Python、Intel oneAPI MKL（含 LAPACKE、CBLAS、`mkl_rt`）和 FFTW3。缺少本地 FFTW3 时，CMake 会下载并构建它；首次配置可能需要网络获取构建依赖。若 MKL 不在默认安装位置，先在 PowerShell 中设置 `$env:MKLROOT`。
+Windows 源码构建使用本机已有的 CMake 3.20+、支持 C++20 的 MinGW-w64 编译器、Python、Intel oneAPI MKL（含 LAPACKE、CBLAS、`mkl_rt`）和 FFTW3。外部路径与运行库默认设置统一来自根目录 `config.json`。FFTW3 和 Catch2 使用配置中已下载的本地源码；缺失时直接报错，不联网下载。若 MKL 不在当前配置位置，修改 `paths.MKLROOT` 与 `paths.RCWA_ONEAPI_MKL_BIN`；原有 `$env:MKLROOT` 覆盖仍有效。
 
 Python 包安装命令见 [README](../README.md)。需要开发用的 C++ 构建与回归测试时，从仓库根目录运行：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+. ./tools/build_wheel.ps1 -EnvironmentOnly
 cmake --preset release
 cmake --build --preset release --parallel
 ctest --preset release --output-on-failure
-python -B -m sRCWA --self-test
+& $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"
 ```
 
-`release` 预设将编译产物写入 `build/`，并使用 `.venv` 中的 Python。若改用其他构建目录，可通过 `RCWA_BUILD_DIR` 指向它；`python -m sRCWA` 可检查实际加载的后端。仅构建 C++ 核心：
+`release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.RCWA_PYTHON_EXECUTABLE` 读取（默认 `.venv`，不存在时自动查找）。若改用其他构建目录，可在 `paths.RCWA_BUILD_DIR` 中指定它，或用同名环境变量覆盖；此项控制 Python 后端加载，CMake 输出目录仍由 `-B` 或预设决定。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
 
 ```powershell
 cmake -S . -B build-cpp -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DRCWA_ENABLE_PYTHON_BINDINGS=OFF
@@ -41,7 +39,7 @@ cmake --build build-cpp --parallel
 ctest --test-dir build-cpp --output-on-failure
 ```
 
-Windows wheel 可执行 `./tools/build_wheel.ps1`；版本号在 `sRCWA/_version.py`。下游 CMake 项目可用 `add_subdirectory` 引入本仓库并链接 `rcwa::rcwa`。
+Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python 环境中已安装的 `build`、`twine`、`scikit-build-core`、`pybind11` 和 `numpy`，通过 `--no-isolation` 构建，不安装或升级依赖。版本号在 `sRCWA/_version.py`。下游 CMake 项目可用 `add_subdirectory` 引入本仓库并链接 `rcwa::rcwa`。
 
 | CMake 选项 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -49,6 +47,7 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`；版本号在 `sRCWA/_version
 | `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数、复数与 FFTW3f；需重新验证数值误差。 |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO。 |
 | `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++ 测试。 |
+| `RCWA_CONFIG_FILE` | 根目录 `config.json` | 指定 Python/CMake 共用的完整配置文件；也可使用同名环境变量。 |
 
 ## Python prepared stack API
 
@@ -176,13 +175,17 @@ Jones 是本次激励的两个复振幅分量，不是完整的 2×2 Jones 矩�
 | 签名 | 说明 |
 | --- | --- |
 | `setupEnv()` | 配置 DLL 搜索目录以及 MKL/OMP 线程环境。导入 `sRCWA` 时已自动调用。 |
+| `CONFIG_FILE` | 实际读取的 `config.json` 的绝对路径。 |
+| `configPath(name)` | 读取 `paths` 中的路径，同名环境变量优先；JSON 相对路径以配置目录为基准，环境变量相对路径以 Python 工作目录为基准。可选路径为 `null` 时返回 `None`。 |
+| `configPaths(name)` | 读取 `search_paths` 中的路径列表，返回绝对路径列表。 |
+| `configValue(section, name)` | 读取原始配置值；配置项缺失时报告配置文件和键名。 |
 | `buildDir()` | 返回当前选择的 CMake 构建目录 `pathlib.Path`。优先读取 `RCWA_BUILD_DIR`。 |
 | `extDir()` | 返回包含 `rcwa_cpp` 扩展的目录。`RCWA_EXTENSION_DIR` 优先级最高。 |
 | `loadBackend()` | 加载并检查编译扩展；扩展过旧或缺少必需方法时抛出 `RuntimeError`。 |
 | `timer(label)` | 上下文管理器，退出时打印 `[time] label: ...s`。 |
 
-命令 `python -m sRCWA` 打印实际加载的后端文件和模块目录，适合排查加载了错误
-构建产物的问题。
+执行 `python -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"`
+可检查实际配置文件与扩展目录，适合排查加载了错误构建产物的问题。
 
 ## 纹理库、任意 profile 与模块近场
 

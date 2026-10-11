@@ -8,9 +8,6 @@ S matrix on the complex-frequency plane at Gamma.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -96,7 +93,7 @@ paper_mode_a_frequency = 0.38
 paper_low_fabry_perot_frequency = 0.31
 paper_high_fabry_perot_frequency = 0.59
 
-plot_path = project_root / "images" / "song_2018_pcsel_fig1.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "song_2018_pcsel_fig1.png"
 figure_size = (8.0, 10.5)
 figure_dpi = 240
 show_plot = True

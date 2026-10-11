@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -59,7 +56,7 @@ paper_peak_um = {"TE": 15.630, "TM": 15.658}
 paper_peak_eta = {"TE": 0.9232, "TM": 0.9146}
 paper_markers = {pol: (paper_peak_um[pol],) for pol in polarizations}
 
-plot_path = project_root / "images" / "liu_2025_ge_circular_hole_inas_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "liu_2025_ge_circular_hole_inas_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

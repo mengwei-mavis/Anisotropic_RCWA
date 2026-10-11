@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -82,7 +79,7 @@ paper_markers = {
     for polarization in polarizations
 }
 
-plot_path = project_root / "images" / "shi_2025_ge_hollow_array_inas_ag_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "shi_2025_ge_hollow_array_inas_ag_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

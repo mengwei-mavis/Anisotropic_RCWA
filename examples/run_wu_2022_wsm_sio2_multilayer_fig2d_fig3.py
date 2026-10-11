@@ -7,9 +7,6 @@ exact zero-order Berreman/TMM route.  The paper's spectrum and normalized
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -86,8 +83,7 @@ paper_nonreciprocity_fwhm_um = 0.075
 paper_reverse_field_peak = 8.0
 
 plot_path = (
-    project_root
-    / "images"
+    sRCWA.configPath("RCWA_IMAGES_DIR")
     / "wu_2022_wsm_sio2_multilayer_fig2d_fig3_combined.png"
 )
 figure_size = (10.5, 8.2)

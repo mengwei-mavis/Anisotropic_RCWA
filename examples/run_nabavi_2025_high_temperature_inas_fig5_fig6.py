@@ -17,9 +17,6 @@ only swaps the +theta and -theta curves.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -71,7 +68,7 @@ fig5_windows_um = {
 fig6_windows_um = fig5_windows_um
 spectral_point_count = 401
 
-combined_plot_path = project_root / "images" / "nabavi_2025_inas_fig5_fig6.png"
+combined_plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "nabavi_2025_inas_fig5_fig6.png"
 figure_dpi = 240
 show_plot = True
 

@@ -7,9 +7,6 @@ VO2 states for TM and TE polarization.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -23,7 +20,7 @@ grating_width_um = 5.0
 grating_fill_factor = grating_width_um / period_um
 vo2_height_um = 0.062
 baf2_height_um = 1.5
-baf2_data_path = project_root / "materials" / "BaF2_Querry.txt"
+baf2_data_path = sRCWA.configPath("RCWA_MATERIALS_DIR") / "BaF2_Querry.txt"
 
 # Metallic VO2, paper Eq. (2):
 # epsilon = -epsilon_inf*omega_p^2/(omega^2+i*gamma*omega).
@@ -81,8 +78,8 @@ paper_narrowband_peak_um = 8.29
 paper_narrowband_peak_emissivity = 0.99
 paper_narrowband_q = 619.0
 
-data_path = project_root / "data" / "wu_2026_vo2_grating_fig2.csv"
-plot_path = project_root / "images" / "wu_2026_vo2_grating_fig2.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "wu_2026_vo2_grating_fig2.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2026_vo2_grating_fig2.png"
 figure_dpi = 240
 show_plot = True
 

@@ -8,9 +8,6 @@ circular conversion amplitudes, and conversion efficiency.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -58,8 +55,7 @@ paper_fdtd_band_um = (1.40, 2.36)
 paper_fdtd_bandwidth_percent = 51.0
 
 plot_path = (
-    project_root
-    / "images"
+    sRCWA.configPath("RCWA_IMAGES_DIR")
     / "mutlu_2012_hcg_circular_polarizer_spectrum.png"
 )
 figure_size = (12.0, 8.0)

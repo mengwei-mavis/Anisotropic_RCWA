@@ -13,9 +13,6 @@ expensive complete directional thermal-channel matrix.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -76,7 +73,7 @@ paper_peak_wavelengths_um = (5.153, 5.430)
 paper_peak_nonreciprocity = (0.282, 0.206)
 paper_peak1_absorptivity = 0.954
 
-plot_path = project_root / "images" / "zhu_2026_insb_square_hole_cylinders_fig3.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "zhu_2026_insb_square_hole_cylinders_fig3.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

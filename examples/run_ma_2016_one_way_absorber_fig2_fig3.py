@@ -15,9 +15,6 @@ available.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -92,7 +89,7 @@ field_z_max_um = (
 )
 field_z_point_count = 1601
 
-combined_plot_path = project_root / "images" / "ma_2016_one_way_absorber_combined.png"
+combined_plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "ma_2016_one_way_absorber_combined.png"
 combined_figure_size = (14.0, 16.0)
 figure_dpi = 240
 show_plot = True

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -61,7 +58,7 @@ paper_emissivity_min = 0.9989
 paper_eta_min = 0.976
 paper_markers = {"TM": (paper_peak_um,)}
 
-plot_path = project_root / "images" / "wu_2023_graphene_wsm_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2023_graphene_wsm_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

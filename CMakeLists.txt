@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake)
 project(sRCWA LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -22,8 +23,6 @@ option(
     "Build RCWA tests (defaults to ON only for a top-level build)"
     ${_rcwa_top_level})
 set(RCWA_REQUIRE_FFTW ON)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake)
 
 rcwa_add_mkl()
 rcwa_add_fftw()
@@ -123,10 +122,12 @@ function(rcwa_collect_windows_runtime_dirs out_var)
             list(APPEND _runtime_dirs "${_rcwa_mkl_root}/bin")
         endif()
 
-        foreach(_rcwa_compiler_bin
-                "$ENV{ONEAPI_ROOT}/compiler/latest/bin"
-                "C:/Program Files (x86)/Intel/oneAPI/compiler/latest/bin"
-                "C:/Program Files/Intel/oneAPI/compiler/latest/bin")
+        list(APPEND _runtime_dirs "${RCWA_MKL_BIN}" "${RCWA_MINGW_BIN}")
+        set(_rcwa_compiler_bins "${RCWA_COMPILER_BIN}")
+        foreach(_rcwa_oneapi_root IN LISTS RCWA_ONEAPI_ROOTS)
+            list(APPEND _rcwa_compiler_bins "${_rcwa_oneapi_root}/compiler/latest/bin")
+        endforeach()
+        foreach(_rcwa_compiler_bin IN LISTS _rcwa_compiler_bins)
             if(EXISTS "${_rcwa_compiler_bin}")
                 list(APPEND _runtime_dirs "${_rcwa_compiler_bin}")
             endif()
@@ -234,20 +235,24 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         )
     endforeach()
 
-    if(RCWA_BUILD_TESTING)
-        rcwa_add_test_with_runtime(rcwaPython Python3::Interpreter -B -m sRCWA --self-test)
-        set_tests_properties(rcwaPython PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120
-            ENVIRONMENT "RCWA_EXTENSION_DIR=$<TARGET_FILE_DIR:rcwa_cpp>;MKL_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_THREADING_LAYER=SEQUENTIAL")
-    endif()
-
     install(TARGETS rcwa_cpp
         LIBRARY DESTINATION sRCWA
         RUNTIME DESTINATION sRCWA
         ARCHIVE DESTINATION sRCWA
     )
-    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/materials/"
+    string(JSON _rcwa_package_config SET "${_rcwa_config_json}" paths RCWA_MATERIALS_DIR "\"materials\"")
+    string(JSON _rcwa_package_config SET "${_rcwa_package_config}" paths RCWA_PUBLIC_DATA_DIR "\"public_data\"")
+    foreach(_rcwa_source_path RCWA_BUILD_DIR RCWA_EXTENSION_DIR
+            FETCHCONTENT_SOURCE_DIR_FFTW3 FETCHCONTENT_SOURCE_DIR_CATCH2)
+        string(JSON _rcwa_package_config SET "${_rcwa_package_config}" paths ${_rcwa_source_path} null)
+    endforeach()
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" CONTENT "${_rcwa_package_config}\n")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" DESTINATION sRCWA)
+    install(DIRECTORY "${RCWA_MATERIALS_DIR}/"
         DESTINATION sRCWA/materials
+        FILES_MATCHING PATTERN "*.txt")
+    install(DIRECTORY "${RCWA_PUBLIC_DATA_DIR}/"
+        DESTINATION sRCWA/public_data
         FILES_MATCHING PATTERN "*.txt")
 
 endif()

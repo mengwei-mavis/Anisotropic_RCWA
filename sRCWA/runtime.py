@@ -1,27 +1,66 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
-__all__ = ["setupEnv", "buildDir", "loadBackend", "extDir", "timer"]
+__all__ = [
+    "CONFIG_FILE", "configPath", "configPaths", "configValue",
+    "setupEnv", "buildDir", "loadBackend", "extDir", "timer",
+]
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
+_SOURCE_CONFIG = PACKAGE_DIR.parent / "config.json"
+CONFIG_FILE = Path(os.environ.get("RCWA_CONFIG_FILE") or (
+    _SOURCE_CONFIG if _SOURCE_CONFIG.is_file() else PACKAGE_DIR / "config.json"
+)).expanduser().resolve()
+
+try:
+    with CONFIG_FILE.open(encoding="utf-8-sig") as config_file:
+        _CONFIG = json.load(config_file)
+except (OSError, ValueError) as exc:
+    raise RuntimeError(f"Cannot read RCWA configuration {CONFIG_FILE}: {exc}") from exc
+
+
+def configValue(section: str, name: str):
+    """Read a required setting, reporting its configuration file on errors."""
+    try:
+        return _CONFIG[section][name]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"Missing RCWA setting {section}.{name} in {CONFIG_FILE}") from exc
+
+
+def _resolve_path(value: str, base: Path) -> Path:
+    path = Path(value).expanduser()
+    return path.resolve() if path.is_absolute() else (base / path).resolve()
+
+
+def configPath(name: str) -> Path | None:
+    """Resolve JSON paths relative to the file; environment overrides to cwd."""
+    override = os.environ.get(name)
+    value = override or configValue("paths", name)
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"RCWA path {name} must be a string or null in {CONFIG_FILE}")
+    return _resolve_path(value, Path.cwd() if override else CONFIG_FILE.parent)
+
+
+def configPaths(name: str) -> list[Path]:
+    """Resolve a configured list of dependency search directories."""
+    values = configValue("search_paths", name)
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise ValueError(f"RCWA search_paths.{name} must be a list of strings in {CONFIG_FILE}")
+    return [_resolve_path(value, CONFIG_FILE.parent) for value in values]
+
+
 ROOT = PACKAGE_DIR.parent
-DEFAULT_BUILD_DIR = ROOT / "build"
-ONEAPI_MKL_BIN = Path(os.environ.get(
-    "RCWA_ONEAPI_MKL_BIN",
-    r"C:\Program Files (x86)\Intel\oneAPI\mkl\latest\bin",
-))
-ONEAPI_COMPILER_BIN = Path(os.environ.get(
-    "RCWA_ONEAPI_COMPILER_BIN",
-    r"C:\Program Files (x86)\Intel\oneAPI\compiler\latest\bin",
-))
-MINGW_BIN = Path(os.environ.get("RCWA_MINGW_BIN", r"C:\mingw64\bin"))
+DEFAULT_BUILD_DIR = configPaths("build_dirs")[0]
 
 _DLL_DIRECTORY_HANDLES: list[object] = []
 _DLL_DIRECTORY_PATHS: set[str] = set()
@@ -74,17 +113,17 @@ def loadBackend():
     except ImportError as exc:
         raise RuntimeError(
             "rcwa_cpp Python extension is not available. Build target rcwa_cpp first, "
-            "run `python -m pip install -e .` from the project root, or set "
-            "RCWA_BUILD_DIR to the CMake build directory containing python/rcwa_cpp."
+            "run `python -m pip install -e .` from the project root, or configure "
+            "paths.RCWA_BUILD_DIR / paths.RCWA_EXTENSION_DIR in config.json."
         ) from exc
     requireSimulationApi(module)
     return module
 
 
 def extDir() -> Path:
-    configured_extension_dir = os.environ.get("RCWA_EXTENSION_DIR")
-    if configured_extension_dir:
-        return absolutePath(Path(configured_extension_dir))
+    configured_extension_dir = configPath("RCWA_EXTENSION_DIR")
+    if configured_extension_dir is not None:
+        return configured_extension_dir
 
     package_extension_dir = extensionDirectoryFrom(PACKAGE_DIR)
     if package_extension_dir is not None:
@@ -94,9 +133,9 @@ def extDir() -> Path:
 
 
 def buildDir() -> Path:
-    configured = os.environ.get("RCWA_BUILD_DIR")
-    if configured:
-        return absolutePath(Path(configured))
+    configured = configPath("RCWA_BUILD_DIR")
+    if configured is not None:
+        return configured
 
     candidates = [
         candidate
@@ -113,7 +152,7 @@ def buildDir() -> Path:
 
 
 def candidateBuildDirectories() -> list[Path]:
-    preferred = [DEFAULT_BUILD_DIR, ROOT / "build-debug"]
+    preferred = configPaths("build_dirs")
     discovered = sorted(
         (path for path in ROOT.glob("build-*") if path.is_dir()),
         key=lambda path: path.name.casefold(),
@@ -231,31 +270,32 @@ def _command_environment(runtime_dirs: list[Path]) -> dict[str, str]:
                 seen.add(key)
         env["PATH"] = os.pathsep.join(prepended + existing_parts)
     try:
-        blas_threads = int(env.get("RCWA_BLAS_THREADS", "1"))
+        blas_threads = int(env.get("RCWA_BLAS_THREADS", configValue("runtime", "blas_threads")))
     except (TypeError, ValueError):
-        # A malformed optional tuning variable should not prevent importing
-        # the package.  Keep the deterministic single-thread default.
-        blas_threads = 1
+        blas_threads = int(configValue("runtime", "blas_threads"))
     if blas_threads > 0:
         env["MKL_NUM_THREADS"] = str(blas_threads)
         env["OMP_NUM_THREADS"] = str(blas_threads)
-        env.setdefault("MKL_THREADING_LAYER", "SEQUENTIAL")
+        env.setdefault("MKL_THREADING_LAYER", configValue("runtime", "threading_layer"))
     return env
 
 
 def runtimeLibraryDirs(module_dir: Path | None = None) -> list[Path]:
     candidates = [
         extDir() if module_dir is None else module_dir,
-        ONEAPI_MKL_BIN,
-        ONEAPI_COMPILER_BIN,
-        MINGW_BIN,
+        configPath("RCWA_ONEAPI_MKL_BIN"),
+        configPath("RCWA_ONEAPI_COMPILER_BIN"),
+        configPath("RCWA_MINGW_BIN"),
         Path(sys.executable).parent,
     ]
+    mkl_root = configPath("MKLROOT")
+    if mkl_root is not None:
+        candidates.append(mkl_root / "bin")
     candidates.extend(_oneapi_bin_candidates())
     seen: set[str] = set()
     out: list[Path] = []
     for path in candidates:
-        if not path.exists():
+        if path is None or not path.is_dir():
             continue
         key = str(path.resolve())
         if key not in seen:
@@ -266,15 +306,9 @@ def runtimeLibraryDirs(module_dir: Path | None = None) -> list[Path]:
 
 def _oneapi_bin_candidates() -> list[Path]:
     candidates: list[Path] = []
-    roots = [
-        Path(value)
-        for value in (
-            os.environ.get("ONEAPI_ROOT"),
-            r"C:\Program Files (x86)\Intel\oneAPI",
-            r"C:\Program Files\Intel\oneAPI",
-        )
-        if value
-    ]
+    roots = configPaths("oneapi_roots")
+    if os.environ.get("ONEAPI_ROOT"):
+        roots.insert(0, absolutePath(Path(os.environ["ONEAPI_ROOT"])))
     for root in roots:
         if not root.exists():
             continue

@@ -7,9 +7,6 @@ uses exact nested-circle Fourier coefficients rather than a sampled mask.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -76,8 +73,7 @@ paper_peak_count_per_polarization = 3
 paper_peak_eta_lower_bound = 0.80
 
 plot_path = (
-    project_root
-    / "images"
+    sRCWA.configPath("RCWA_IMAGES_DIR")
     / "peng_2025_six_band_si_toroidal_inas_ag_fig2.png"
 )
 figure_size = (12.0, 4.8)

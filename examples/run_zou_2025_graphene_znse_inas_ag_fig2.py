@@ -13,9 +13,6 @@ the exact reverse incidence channel rather than from a scalar 1 - R surrogate.
 from __future__ import annotations
 
 import csv
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -85,8 +82,8 @@ paper_emission_peak_um = 15.542
 paper_emission_peak_value = 0.995
 paper_eta_reference = 0.90
 
-plot_path = project_root / "images" / "zou_2025_graphene_znse_inas_ag_fig2.png"
-data_path = project_root / "data" / "zou_2025_graphene_znse_inas_ag_fig2_te.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "zou_2025_graphene_znse_inas_ag_fig2.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "zou_2025_graphene_znse_inas_ag_fig2_te.csv"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

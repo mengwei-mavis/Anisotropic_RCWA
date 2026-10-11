@@ -27,9 +27,6 @@ complex-frequency S-matrix poles.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import matplotlib.patches as patches
@@ -83,8 +80,8 @@ direction_phi_deg = np.linspace(0.0, 360.0, 25)
 
 field_points = (101, 101)
 
-plot_path = project_root / "images" / "dyakov_2018_chiral_metasurface_summary.png"
-data_path = project_root / "data" / "dyakov_2018_chiral_metasurface_summary.npz"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "dyakov_2018_chiral_metasurface_summary.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "dyakov_2018_chiral_metasurface_summary.npz"
 figure_dpi = 220
 show_plot = False
 

@@ -7,9 +7,6 @@ paper's TE absorptivity, emissivity, and nonreciprocity under conical incidence.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -71,7 +68,7 @@ paper_emissivity = 0.993
 paper_eta_lower_bound = 0.94
 paper_markers = {"TE": (paper_peak_um,)}
 
-plot_path = project_root / "images" / "wu_2024_te_dielectric_wsm_grating_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2024_te_dielectric_wsm_grating_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

@@ -7,9 +7,6 @@ emissivity, and nonreciprocity at theta=1 deg using the local RCWA backend.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -76,8 +73,8 @@ paper_absorptivity_lower_bound = 0.9997
 paper_emissivity = 0.065
 paper_eta = 0.935
 
-data_path = project_root / "data" / "wu_2023_cascade_ge_wsm_grating_fig2_tm.csv"
-plot_path = project_root / "images" / "wu_2023_cascade_ge_wsm_grating_fig2.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "wu_2023_cascade_ge_wsm_grating_fig2_tm.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2023_cascade_ge_wsm_grating_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

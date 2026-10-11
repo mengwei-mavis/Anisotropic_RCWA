@@ -11,9 +11,6 @@ respectively.  The requested solver component is therefore H_y.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import matplotlib.patches as patches
@@ -77,8 +74,7 @@ ag_drude_parameters = {
 }
 
 plot_path = (
-    project_root
-    / "images"
+    sRCWA.configPath("RCWA_IMAGES_DIR")
     / "wang_2024_nonreciprocal_wide_angle_fig2_fields.png"
 )
 figure_size = (11.4, 7.0)

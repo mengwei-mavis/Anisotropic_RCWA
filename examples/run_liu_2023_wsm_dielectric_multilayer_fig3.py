@@ -10,9 +10,6 @@ reduces exactly to its zero-order Berreman/TMM route.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -129,7 +126,7 @@ plot_filenames = {
     ),
 }
 plot_filename = plot_filenames[wsm_parameter_mode]
-plot_path = project_root / "images" / plot_filename
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / plot_filename
 figure_size = (12.0, 8.0)
 figure_dpi = 240
 show_plot = True

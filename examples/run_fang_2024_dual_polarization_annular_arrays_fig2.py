@@ -7,9 +7,6 @@ emissivity, and nonreciprocity with the local RCWA backend.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -79,8 +76,7 @@ paper_markers = {
 }
 
 plot_path = (
-    project_root
-    / "images"
+    sRCWA.configPath("RCWA_IMAGES_DIR")
     / "fang_2024_dual_polarization_annular_arrays_fig2.png"
 )
 figure_size = (12.0, 4.8)

@@ -13,8 +13,7 @@
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "RCWA_ENABLE_PYTHON_BINDINGS": "ON",
-        "Python3_EXECUTABLE": "${sourceDir}/.venv/Scripts/python.exe"
+        "RCWA_ENABLE_PYTHON_BINDINGS": "ON"
       }
     },
     {
@@ -24,8 +23,7 @@
       "binaryDir": "${sourceDir}/build-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "RCWA_ENABLE_PYTHON_BINDINGS": "ON",
-        "Python3_EXECUTABLE": "${sourceDir}/.venv/Scripts/python.exe"
+        "RCWA_ENABLE_PYTHON_BINDINGS": "ON"
       }
     }
   ],

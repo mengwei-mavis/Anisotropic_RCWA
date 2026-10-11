@@ -12,9 +12,6 @@ alpha(theta) = 1 - R(theta) and e(theta) = 1 - R(-theta).
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -102,7 +99,7 @@ paper_reference_markers = {
     "TM": (paper_emission_peak_um, paper_absorption_peak_um),
 }
 
-plot_path = project_root / "images" / "zou_2025_embedded_inas_grating_fig3.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "zou_2025_embedded_inas_grating_fig3.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

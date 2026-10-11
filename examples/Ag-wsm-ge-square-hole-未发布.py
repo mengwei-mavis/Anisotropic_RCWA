@@ -6,9 +6,6 @@ plotting constants explicit and follows the paper-example script layout.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -52,7 +49,7 @@ ag_parameters = {
     "wp_rad_s": 1.39e16,
     "gamma_rad_s": 2.7e13,
 }
-plot_path = project_root / "images" / "Ag-wsm-ge-square-hole.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "Ag-wsm-ge-square-hole.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

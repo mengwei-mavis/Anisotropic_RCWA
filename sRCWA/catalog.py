@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from . import _backend
+from .runtime import configPath
 
 
 # Provenance of the sampled nodes; evaluation does not depend on the source program.
@@ -26,13 +27,10 @@ _TABLES = {
 
 def _table_path(name):
     filename = name.replace("-", "_") + ".txt"
-    package = Path(__file__).resolve().with_name("materials") / filename
-    source = Path(__file__).resolve().parents[1] / "materials" / filename
-    if package.is_file():
-        return package
-    if source.is_file():
-        return source
-    raise FileNotFoundError(f"catalog material table is missing: {filename}")
+    path = configPath("RCWA_MATERIALS_DIR") / filename
+    if path.is_file():
+        return path
+    raise FileNotFoundError(f"catalog material table is missing: {path}")
 
 
 @dataclass(frozen=True)

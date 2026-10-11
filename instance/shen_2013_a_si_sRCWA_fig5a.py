@@ -11,9 +11,8 @@ import numpy as np
 import sRCWA
 
 
-project_root = Path(__file__).resolve().parents[1]
-material_path = project_root / "materials" / "a-Si_Shen2013_digitized.txt"
-default_output = project_root / "instance" / "shen_2013_a_si_sRCWA_fig5a.png"
+material_path = sRCWA.configPath("RCWA_MATERIALS_DIR") / "a-Si_Shen2013_digitized.txt"
+default_output = sRCWA.configPath("RCWA_INSTANCE_DIR") / "shen_2013_a_si_sRCWA_fig5a.png"
 
 period_um = 1.0
 active_thickness_um = 2.0

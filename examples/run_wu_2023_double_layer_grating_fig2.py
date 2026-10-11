@@ -7,9 +7,6 @@ use the backend's analytic one-dimensional lamellar Fourier route.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -78,7 +75,7 @@ paper_markers = {
     "TM": tuple(sorted(paper_absorption_peaks_um + (paper_emission_peak_um,)))
 }
 
-plot_path = project_root / "images" / "wu_2023_double_layer_grating_fig2.png"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "wu_2023_double_layer_grating_fig2.png"
 figure_size = (7.4, 5.0)
 figure_dpi = 240
 show_plot = True

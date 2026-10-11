@@ -15,9 +15,6 @@ from the cited reference when a quantitative Q-factor match is required.
 
 from __future__ import annotations
 
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -30,8 +27,8 @@ from sRCWA import solveFr
 # Paper geometry and material parameters
 # ---------------------------------------------------------------------------
 
-gst_amorphous_path = project_root / "materials" / "GST_A.txt"
-gst_crystalline_path = project_root / "materials" / "GST_C.txt"
+gst_amorphous_path = sRCWA.configPath("RCWA_MATERIALS_DIR") / "GST_A.txt"
+gst_crystalline_path = sRCWA.configPath("RCWA_MATERIALS_DIR") / "GST_C.txt"
 
 inas_parameters = {
     "eps_inf": 12.37,
@@ -122,8 +119,8 @@ paper_peak_markers_um = {
     "TM": (14.131, 14.132),
 }
 
-data_path = project_root / "data" / "yu_2026_gst_vo2_inas_ge_multilayer_fig2.csv"
-plot_path = project_root / "images" / "yu_2026_gst_vo2_inas_ge_multilayer_fig2.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "yu_2026_gst_vo2_inas_ge_multilayer_fig2.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "yu_2026_gst_vo2_inas_ge_multilayer_fig2.png"
 figure_dpi = 240
 show_plot = False
 

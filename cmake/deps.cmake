@@ -1,23 +1,103 @@
-include(FetchContent)
+if(NOT RCWA_CONFIG_FILE)
+    if(DEFINED ENV{RCWA_CONFIG_FILE} AND NOT "$ENV{RCWA_CONFIG_FILE}" STREQUAL "")
+        set(RCWA_CONFIG_FILE "$ENV{RCWA_CONFIG_FILE}")
+    else()
+        set(RCWA_CONFIG_FILE "${CMAKE_CURRENT_LIST_DIR}/../config.json")
+    endif()
+endif()
+get_filename_component(RCWA_CONFIG_FILE "${RCWA_CONFIG_FILE}" ABSOLUTE)
+get_filename_component(_rcwa_config_dir "${RCWA_CONFIG_FILE}" DIRECTORY)
+file(READ "${RCWA_CONFIG_FILE}" _rcwa_config_json)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RCWA_CONFIG_FILE}")
+
+function(rcwa_config_value out_var section name)
+    string(JSON _value ERROR_VARIABLE _error GET "${_rcwa_config_json}" "${section}" "${name}")
+    if(_error)
+        message(FATAL_ERROR "RCWA: invalid ${section}.${name} in ${RCWA_CONFIG_FILE}: ${_error}")
+    endif()
+    set(${out_var} "${_value}" PARENT_SCOPE)
+endfunction()
+
+function(rcwa_config_path out_var name)
+    rcwa_config_value(_value paths "${name}")
+    if(DEFINED ENV{${name}} AND NOT "$ENV{${name}}" STREQUAL "")
+        set(_value "$ENV{${name}}")
+        set(_base "${CMAKE_SOURCE_DIR}")
+    else()
+        set(_base "${_rcwa_config_dir}")
+    endif()
+    if(NOT "${_value}" STREQUAL "")
+        get_filename_component(_value "${_value}" ABSOLUTE BASE_DIR "${_base}")
+        file(TO_CMAKE_PATH "${_value}" _value)
+    endif()
+    set(${out_var} "${_value}" PARENT_SCOPE)
+endfunction()
+
+function(rcwa_config_paths out_var name)
+    rcwa_config_value(_values search_paths "${name}")
+    string(JSON _length LENGTH "${_values}")
+    set(_paths)
+    if(_length GREATER 0)
+        math(EXPR _last "${_length} - 1")
+        foreach(_index RANGE 0 ${_last})
+            string(JSON _value GET "${_values}" ${_index})
+            get_filename_component(_value "${_value}" ABSOLUTE BASE_DIR "${_rcwa_config_dir}")
+            file(TO_CMAKE_PATH "${_value}" _value)
+            list(APPEND _paths "${_value}")
+        endforeach()
+    endif()
+    set(${out_var} "${_paths}" PARENT_SCOPE)
+endfunction()
+
+rcwa_config_path(RCWA_MKL_ROOT MKLROOT)
+rcwa_config_path(RCWA_MKL_BIN RCWA_ONEAPI_MKL_BIN)
+rcwa_config_path(RCWA_COMPILER_BIN RCWA_ONEAPI_COMPILER_BIN)
+rcwa_config_path(RCWA_MINGW_BIN RCWA_MINGW_BIN)
+rcwa_config_path(RCWA_PYTHON_EXECUTABLE RCWA_PYTHON_EXECUTABLE)
+rcwa_config_path(RCWA_MATERIALS_DIR RCWA_MATERIALS_DIR)
+rcwa_config_path(RCWA_PUBLIC_DATA_DIR RCWA_PUBLIC_DATA_DIR)
+rcwa_config_paths(RCWA_ONEAPI_ROOTS oneapi_roots)
+rcwa_config_paths(RCWA_FFTW_ROOTS fftw_roots)
+if(DEFINED ENV{ONEAPI_ROOT} AND NOT "$ENV{ONEAPI_ROOT}" STREQUAL "")
+    list(PREPEND RCWA_ONEAPI_ROOTS "$ENV{ONEAPI_ROOT}")
+endif()
+foreach(_dependency FFTW3 CATCH2)
+    rcwa_config_path(FETCHCONTENT_SOURCE_DIR_${_dependency} "FETCHCONTENT_SOURCE_DIR_${_dependency}")
+endforeach()
+if(NOT DEFINED Python3_EXECUTABLE AND EXISTS "${RCWA_PYTHON_EXECUTABLE}")
+    set(Python3_EXECUTABLE "${RCWA_PYTHON_EXECUTABLE}")
+endif()
+if(CMAKE_HOST_WIN32)
+    if(NOT DEFINED CMAKE_C_COMPILER AND EXISTS "${RCWA_MINGW_BIN}/gcc.exe")
+        set(CMAKE_C_COMPILER "${RCWA_MINGW_BIN}/gcc.exe")
+    endif()
+    if(NOT DEFINED CMAKE_CXX_COMPILER AND EXISTS "${RCWA_MINGW_BIN}/g++.exe")
+        set(CMAKE_CXX_COMPILER "${RCWA_MINGW_BIN}/g++.exe")
+    endif()
+endif()
 
 function(rcwa_add_mkl)
     set(RCWA_HAS_LAPACKE OFF PARENT_SCOPE)
     set(RCWA_LAPACKE_TARGET "" PARENT_SCOPE)
 
+    set(_rcwa_mkl_roots "${RCWA_MKL_ROOT}")
+    foreach(_rcwa_oneapi_root IN LISTS RCWA_ONEAPI_ROOTS)
+        list(APPEND _rcwa_mkl_roots "${_rcwa_oneapi_root}/mkl/latest")
+    endforeach()
     find_path(MKL_INCLUDE_DIR
         NAMES mkl_lapacke.h mkl_cblas.h
-        HINTS "$ENV{MKLROOT}" "C:/Program Files (x86)/Intel/oneAPI/mkl/latest" "C:/Program Files/Intel/oneAPI/mkl/latest"
+        HINTS ${_rcwa_mkl_roots}
         PATH_SUFFIXES include
     )
     find_library(MKL_RT_LIBRARY
         NAMES mkl_rt
-        HINTS "$ENV{MKLROOT}" "C:/Program Files (x86)/Intel/oneAPI/mkl/latest" "C:/Program Files/Intel/oneAPI/mkl/latest"
+        HINTS ${_rcwa_mkl_roots}
         PATH_SUFFIXES lib lib/intel64
     )
     if(NOT MKL_INCLUDE_DIR OR NOT MKL_RT_LIBRARY)
         message(FATAL_ERROR
             "RCWA: Intel oneAPI MKL is the only supported dense numerical backend. "
-            "Set MKLROOT or install oneAPI MKL so mkl_lapacke.h, mkl_cblas.h, and mkl_rt are available.")
+            "Configure paths.MKLROOT in config.json or set MKLROOT so mkl_lapacke.h, mkl_cblas.h, and mkl_rt are available.")
     endif()
 
     add_library(RCWA::LAPACKE INTERFACE IMPORTED GLOBAL)
@@ -66,7 +146,7 @@ function(rcwa_add_fftw)
 
     find_path(FFTW3_INCLUDE_DIR
         NAMES fftw3.h
-        HINTS /opt/local /opt/homebrew /usr/local C:/mingw64
+        HINTS ${RCWA_FFTW_ROOTS}
         PATH_SUFFIXES include
     )
     if(RCWA_SINGLE_PRECISION)
@@ -78,7 +158,7 @@ function(rcwa_add_fftw)
     endif()
     find_library(FFTW3_LIBRARY
         NAMES ${_rcwa_fftw_names}
-        HINTS /opt/local /opt/homebrew /usr/local C:/mingw64
+        HINTS ${RCWA_FFTW_ROOTS}
         PATH_SUFFIXES lib
     )
     if(FFTW3_INCLUDE_DIR AND FFTW3_LIBRARY)
@@ -104,21 +184,14 @@ function(rcwa_add_fftw)
     unset(FFTW3_LIBRARY CACHE)
     unset(FFTW3_LIBRARY)
 
-    message(STATUS "RCWA: FFTW3 not found locally; downloading FFTW 3.3.11")
-    if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_FFTW3)
-        set(_rcwa_existing_fftw_candidates
-            "${CMAKE_BINARY_DIR}/_deps/fftw3-src"
-        )
-        foreach(_rcwa_existing_fftw IN LISTS _rcwa_existing_fftw_candidates)
-            if(EXISTS "${_rcwa_existing_fftw}/api/fftw3.h")
-                set(FETCHCONTENT_SOURCE_DIR_FFTW3 "${_rcwa_existing_fftw}" CACHE PATH "" FORCE)
-                message(STATUS "RCWA: reusing previously downloaded FFTW3 source")
-                break()
-            endif()
-        endforeach()
+    if(NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_FFTW3}/CMakeLists.txt" OR
+       NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_FFTW3}/api/fftw3.h")
+        message(FATAL_ERROR
+            "RCWA: local FFTW3 source is missing at '${FETCHCONTENT_SOURCE_DIR_FFTW3}'. "
+            "Set paths.FETCHCONTENT_SOURCE_DIR_FFTW3 in ${RCWA_CONFIG_FILE} to an existing source directory. "
+            "Automatic downloads are disabled.")
     endif()
-    # Keep fetched-dependency settings scoped to this function so embedding
-    # RCWA does not overwrite the parent project's cache options.
+    message(STATUS "RCWA: using local FFTW3 source: ${FETCHCONTENT_SOURCE_DIR_FFTW3}")
     set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
     set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
     set(BUILD_SHARED_LIBS OFF)
@@ -133,13 +206,7 @@ function(rcwa_add_fftw)
     set(ENABLE_OPENMP OFF)
     set(DISABLE_FORTRAN ON)
     set(BUILD_TESTS OFF)
-    FetchContent_Declare(
-        fftw3
-        URL https://www.fftw.org/fftw-3.3.11.tar.gz
-        URL_HASH SHA256=5630c24cdeb33b131612f7eb4b1a9934234754f9f388ff8617458d0be6f239a1
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    )
-    FetchContent_MakeAvailable(fftw3)
+    add_subdirectory("${FETCHCONTENT_SOURCE_DIR_FFTW3}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/fftw3-build")
     if(MSVC)
         foreach(_rcwa_fftw_built_target fftw3 fftw3f)
             if(TARGET ${_rcwa_fftw_built_target})
@@ -158,38 +225,27 @@ function(rcwa_add_fftw)
     if(RCWA_SINGLE_PRECISION AND TARGET fftw3f)
         set(RCWA_HAS_FFTW ON PARENT_SCOPE)
         set(RCWA_FFTW_TARGET fftw3f PARENT_SCOPE)
-        set(RCWA_FFTW_INCLUDE_DIR ${fftw3_SOURCE_DIR}/api PARENT_SCOPE)
+        set(RCWA_FFTW_INCLUDE_DIR "${FETCHCONTENT_SOURCE_DIR_FFTW3}/api" PARENT_SCOPE)
     elseif((NOT RCWA_SINGLE_PRECISION) AND TARGET fftw3)
         set(RCWA_HAS_FFTW ON PARENT_SCOPE)
         set(RCWA_FFTW_TARGET fftw3 PARENT_SCOPE)
-        set(RCWA_FFTW_INCLUDE_DIR ${fftw3_SOURCE_DIR}/api PARENT_SCOPE)
+        set(RCWA_FFTW_INCLUDE_DIR "${FETCHCONTENT_SOURCE_DIR_FFTW3}/api" PARENT_SCOPE)
     elseif(RCWA_REQUIRE_FFTW)
-        message(FATAL_ERROR "RCWA: FFTW3 is required but could not be found or downloaded")
+        message(FATAL_ERROR "RCWA: the configured local FFTW3 source did not provide the required target")
     endif()
 endfunction()
 
 function(rcwa_add_catch2)
     find_package(Catch2 3 QUIET)
     if(NOT Catch2_FOUND)
-        message(STATUS "RCWA: Catch2 not found locally; downloading Catch2 3.7.1")
-        if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_CATCH2)
-            set(_rcwa_existing_catch2_candidates
-                "${CMAKE_BINARY_DIR}/_deps/catch2-src"
-            )
-            foreach(_rcwa_existing_catch2 IN LISTS _rcwa_existing_catch2_candidates)
-                if(EXISTS "${_rcwa_existing_catch2}/CMakeLists.txt")
-                    set(FETCHCONTENT_SOURCE_DIR_CATCH2 "${_rcwa_existing_catch2}" CACHE PATH "" FORCE)
-                    message(STATUS "RCWA: reusing previously downloaded Catch2 source")
-                    break()
-                endif()
-            endforeach()
+        if(NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_CATCH2}/CMakeLists.txt" OR
+           NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_CATCH2}/src/catch2/catch_all.hpp")
+            message(FATAL_ERROR
+                "RCWA: local Catch2 source is missing at '${FETCHCONTENT_SOURCE_DIR_CATCH2}'. "
+                "Set paths.FETCHCONTENT_SOURCE_DIR_CATCH2 in ${RCWA_CONFIG_FILE} to an existing source directory. "
+                "Automatic downloads are disabled.")
         endif()
-        FetchContent_Declare(
-            Catch2
-            URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz
-            URL_HASH SHA256=c991b247a1a0d7bb9c39aa35faf0fe9e19764213f28ffba3109388e62ee0269c
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-        )
-        FetchContent_MakeAvailable(Catch2)
+        message(STATUS "RCWA: using local Catch2 source: ${FETCHCONTENT_SOURCE_DIR_CATCH2}")
+        add_subdirectory("${FETCHCONTENT_SOURCE_DIR_CATCH2}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/catch2-build")
     endif()
 endfunction()

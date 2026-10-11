@@ -27,9 +27,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
-
-project_root = Path(__file__).resolve().parents[1]
 
 import matplotlib
 import numpy as np
@@ -85,8 +82,8 @@ cutoff_quadrature_order = 280
 intraband_theta_order = 180
 intraband_chebyshev_order = 360
 
-data_path = project_root / "data" / "tsurimaki_2020_wsm1_grating_fig4b.csv"
-plot_path = project_root / "images" / "tsurimaki_2020_wsm1_grating_fig4b.png"
+data_path = sRCWA.configPath("RCWA_DATA_DIR") / "tsurimaki_2020_wsm1_grating_fig4b.csv"
+plot_path = sRCWA.configPath("RCWA_IMAGES_DIR") / "tsurimaki_2020_wsm1_grating_fig4b.png"
 figure_dpi = 240
 show_plot = False
 
