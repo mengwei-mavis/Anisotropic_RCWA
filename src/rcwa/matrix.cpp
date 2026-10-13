@@ -260,6 +260,16 @@ Matrix DiagonalOperator::toDense() const {
     return Matrix::diagonal(mValues);
 }
 
+Matrix adjoint(const Matrix& matrix) {
+    Matrix result(matrix.cols(), matrix.rows());
+    for (std::size_t row = 0; row < matrix.rows(); ++row) {
+        for (std::size_t column = 0; column < matrix.cols(); ++column) {
+            result(column, row) = std::conj(matrix(row, column));
+        }
+    }
+    return result;
+}
+
 Matrix add(const Matrix& a, const Matrix& b) {
     requireSameShape(a, b, "matrix addition");
     Matrix out(a.rows(), a.cols());
@@ -1580,6 +1590,49 @@ Eigensystem eig(const Matrix& A) {
         throw std::runtime_error("complex eigenvalue decomposition produced non-finite vectors");
     }
     return out;
+}
+
+std::vector<Real> hermitianEigenvalues(const Matrix& a, const Matrix* b) {
+    if (a.empty() || a.rows() != a.cols() || !allFinite(a) ||
+        a.rows() > std::size_t(std::numeric_limits<lapack_int>::max()) ||
+        (b && (b->rows() != a.rows() || b->cols() != a.cols() || !allFinite(*b))))
+        throw std::invalid_argument("Hermitian eigenproblem requires finite matching square matrices");
+    const Real tolerance = Real{128} * std::numeric_limits<Real>::epsilon();
+    for (const Matrix* matrix : {&a, b}) {
+        if (!matrix) continue;
+        const Real scale = std::max(Real{1}, maxAbs(*matrix));
+        for (std::size_t r = 0; r < matrix->rows(); ++r)
+            for (std::size_t c = r; c < matrix->cols(); ++c)
+                if (std::abs((*matrix)(r, c) - std::conj((*matrix)(c, r))) > tolerance * scale)
+                    throw std::invalid_argument("Hermitian eigenproblem received a non-Hermitian matrix");
+    }
+    const auto n = static_cast<lapack_int>(a.rows());
+    std::vector<LapackComplex> ac, bc;
+    copyToColMajorLapack(a, ac);
+    std::vector<Real> values(a.rows());
+    lapack_int info{};
+    if (b) {
+        copyToColMajorLapack(*b, bc);
+#ifdef RCWA_SINGLE_PRECISION
+        info = LAPACKE_chegvd(LAPACK_COL_MAJOR, 1, 'N', 'U', n, ac.data(), n,
+                             bc.data(), n, values.data());
+#else
+        info = LAPACKE_zhegvd(LAPACK_COL_MAJOR, 1, 'N', 'U', n, ac.data(), n,
+                             bc.data(), n, values.data());
+#endif
+    } else {
+#ifdef RCWA_SINGLE_PRECISION
+        info = LAPACKE_cheevd(LAPACK_COL_MAJOR, 'N', 'U', n, ac.data(), n, values.data());
+#else
+        info = LAPACKE_zheevd(LAPACK_COL_MAJOR, 'N', 'U', n, ac.data(), n, values.data());
+#endif
+    }
+    if (info > n && b)
+        throw std::invalid_argument("Hermitian eigenproblem metric is not positive definite");
+    if (info != 0)
+        throw std::runtime_error("Hermitian LAPACK eigensolver failed: " + std::to_string(info));
+    for (Real value : values) requireFinite(value, "Hermitian eigenvalue");
+    return values;
 }
 
 Matrix inverse(const Matrix& A) {

@@ -13,7 +13,10 @@ using MklComplex=MKL_Complex16;
 // explicit so neither std::complex ABI nor precision layout is assumed.
 std::vector<MklComplex> mklValues(const std::vector<Complex>& values) {
     std::vector<MklComplex> out;out.reserve(values.size());
-    for(auto z:values) out.push_back({double(z.real()),double(z.imag())});return out;
+    for (auto z : values) {
+        out.push_back({double(z.real()), double(z.imag())});
+    }
+    return out;
 }
 class Factorization {
     void* handle[64]{};

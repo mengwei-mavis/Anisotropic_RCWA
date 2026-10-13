@@ -15,6 +15,58 @@ Complex modalContinuationSqrt(Complex squaredWaveNumber) {
     return std::exp(iu * pi / Real{4}) * std::sqrt(-iu * squaredWaveNumber);
 }
 
+SurfacePlasmonResult planarSurfacePlasmon(Complex metalEpsilon,
+    Complex dielectricEpsilon, Real wavelengthUm, Complex kyNormalized) {
+    requireFinite(metalEpsilon, "metal epsilon");
+    requireFinite(dielectricEpsilon, "dielectric epsilon");
+    requireFinite(kyNormalized, "normalized ky");
+    requirePositive(wavelengthUm, "wavelength");
+    const auto sum = metalEpsilon + dielectricEpsilon;
+    const Real scale = std::max(std::abs(metalEpsilon), std::abs(dielectricEpsilon));
+    if (scale == 0 || std::abs(sum) <= std::numeric_limits<Real>::epsilon()*scale ||
+        metalEpsilon == Complex{} || dielectricEpsilon == Complex{})
+        throw std::domain_error("planar surface mode is singular for zero epsilon or epsilon_m+epsilon_d=0");
+    const auto transverseSquared = metalEpsilon * (dielectricEpsilon / sum);
+    SurfacePlasmonResult result;
+    result.beta = std::sqrt(transverseSquared - kyNormalized*kyNormalized);
+    // Algebraically epsilon-beta_parallel^2, without cancellation near the
+    // dielectric light line for a highly conducting metal.
+    result.metalQ = modalContinuationSqrt(metalEpsilon * (metalEpsilon / sum));
+    result.dielectricQ = modalContinuationSqrt(dielectricEpsilon * (dielectricEpsilon / sum));
+    requireFinite(result.beta, "surface propagation constant");
+    requireFinite(result.metalQ, "metal transverse wave number");
+    requireFinite(result.dielectricQ, "dielectric transverse wave number");
+    const auto metalTerm = result.metalQ / metalEpsilon;
+    const auto dielectricTerm = result.dielectricQ / dielectricEpsilon;
+    const Real norm = std::abs(metalTerm) + std::abs(dielectricTerm);
+    if (norm == 0 || result.beta == Complex{} ||
+        result.metalQ == Complex{} || result.dielectricQ == Complex{})
+        throw std::domain_error("planar surface mode is singular at cutoff");
+    result.boundaryResidual = std::abs(metalTerm + dielectricTerm) / norm;
+    result.bound = result.boundaryResidual <= 128*std::numeric_limits<Real>::epsilon() &&
+                   result.metalQ.imag() > 0 && result.dielectricQ.imag() > 0;
+    const Real k0 = twoPi / wavelengthUm;
+    const auto length = [k0](Complex waveNumber) {
+        const Real decay = std::abs(waveNumber.imag());
+        return decay == 0 ? std::numeric_limits<Real>::infinity() : 1/(2*k0*decay);
+    };
+    result.propagationLengthUm = length(result.beta);
+    result.metalPenetrationUm = length(result.metalQ);
+    result.dielectricPenetrationUm = length(result.dielectricQ);
+    result.attenuationDbPerMm = 20*k0*std::abs(result.beta.imag())*1000/std::log(Real{10});
+    const Complex fluxFactor = transverseSquared / result.beta;
+    const Real nan = std::numeric_limits<Real>::quiet_NaN();
+    // RETICOLO's unit-interface magnetic-field convention. Only a bound mode
+    // has convergent half-space integrals; expose NaN for an algebraic root.
+    result.poynting = result.bound ?
+        std::real(fluxFactor / metalEpsilon)/(4*k0*result.metalQ.imag()) +
+        std::real(fluxFactor / dielectricEpsilon)/(4*k0*result.dielectricQ.imag()) : nan;
+    result.lorentzIntegral = result.bound ? iu*fluxFactor/k0 *
+        (Complex{1}/(metalEpsilon*result.metalQ) +
+         Complex{1}/(dielectricEpsilon*result.dielectricQ)) : Complex{nan,nan};
+    return result;
+}
+
 namespace {
 
 Complex checkedRatio(Complex numerator, Complex denominator, const char* name) {

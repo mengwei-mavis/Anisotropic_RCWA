@@ -14,14 +14,15 @@ $config = Get-Content -LiteralPath $configFile -Raw -Encoding UTF8 | ConvertFrom
 $env:RCWA_CONFIG_FILE = $configFile
 
 foreach ($setting in $config.paths.PSObject.Properties) {
-    if (-not $setting.Value -or [Environment]::GetEnvironmentVariable($setting.Name, "Process")) {
+    $envName = $setting.Name.ToUpperInvariant()
+    if (-not $setting.Value -or [Environment]::GetEnvironmentVariable($envName, "Process")) {
         continue
     }
     $value = [string]$setting.Value
     if (-not [IO.Path]::IsPathRooted($value)) {
         $value = Join-Path $configRoot $value
     }
-    [Environment]::SetEnvironmentVariable($setting.Name, [IO.Path]::GetFullPath($value), "Process")
+    [Environment]::SetEnvironmentVariable($envName, [IO.Path]::GetFullPath($value), "Process")
 }
 
 $runtimeDirs = @($env:RCWA_ONEAPI_MKL_BIN, $env:RCWA_ONEAPI_COMPILER_BIN, $env:RCWA_MINGW_BIN)
@@ -58,7 +59,7 @@ foreach ($root in $oneapiRoots) {
     $mklRoots += Join-Path $root "mkl/latest"
 }
 if (-not (@($mklRoots) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ "include/mkl_lapacke.h")) })) {
-    throw "Intel oneAPI MKL was not found. Update config.json paths.MKLROOT before building a wheel."
+    throw "Intel oneAPI MKL was not found. Update config.json paths.mklroot before building a wheel."
 }
 
 & $pythonCommand -c "import build, twine, scikit_build_core, pybind11, numpy"

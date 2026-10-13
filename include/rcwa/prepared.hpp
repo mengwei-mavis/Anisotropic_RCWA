@@ -30,6 +30,9 @@ struct PreparedObservables {
 [[nodiscard]] std::vector<DiffractionAmplitude> samplePreparedDiffraction(
     const SolverState& state, const PreparedStack& ports, const SMatrix& scattering,
     const PlaneWaveExcitation& excitation);
+[[nodiscard]] std::vector<DiffractionJonesResult> samplePreparedDiffractionJones(
+    const SolverState& state, const PreparedStack& stack, const SMatrix& scattering,
+    bool fromBottom, HarmonicIndex incidentOrder);
 [[nodiscard]] SpectrumResult incidentSpectrumFromDiffraction(
     const SolverState& state, const std::vector<DiffractionAmplitude>& amplitudes);
 
@@ -80,6 +83,11 @@ public:
         const AbsorptionOptions& options, const PlaneWaveExcitation& excitation) const;
     [[nodiscard]] std::vector<DiffractionAmplitude> solveDiffractionAmplitudes(
         const std::vector<Real>& thicknessesUm, const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJones(
+        const std::vector<Real>& thicknessesUm, bool fromBottom = false,
+        HarmonicIndex incidentOrder = {}) const;
+    [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJonesBoth(
+        const std::vector<Real>& thicknessesUm, HarmonicIndex incidentOrder = {}) const;
     [[nodiscard]] SpectrumResult solveIncidentSpectrum(const std::vector<Real>& thicknessesUm,
         const PlaneWaveExcitation& excitation) const;
     [[nodiscard]] DirectionalThermalChannelResult solveDirectionalThermalChannels(

@@ -32,13 +32,13 @@ has been intentionally converted for that post-processing workflow.
 
 ## Python Field API
 
-For plotting and numerical post-processing, use `getFieldGrid`. The compact
+For plotting and numerical post-processing, use `fieldGrid`. The compact
 form inherits the excitation configured by `setExcitationPlanewave` and derives
 the sampling plane, unit-cell bounds, finite-stack depth, and point counts:
 
 ```python
 sim.setExcitationPlanewave((5.0, 0.0), sAmplitude=0j, pAmplitude=1.0)
-field = sim.getFieldGrid(16.9, "Hy")
+field = sim.fieldGrid(16.9, "Hy")
 
 x_um = field["x_um"]
 z_um = field["z_um"]
@@ -53,9 +53,9 @@ Omitting `Polarization` preserves the configured **complex amplitudes**, port
 and order. Scaling both amplitudes scales E/H by that complex factor and
 power/loss by its squared magnitude. An explicit polarization overrides only
 the s/p amplitudes for that call, retaining the incident port and order.
-It does not mutate the simulation. `getFieldGrid` reports `polarization="Coherent"`
+It does not mutate the simulation. `fieldGrid` reports `polarization="Coherent"`
 and an `excitation` dictionary for inherited illumination. The compact
-`getFieldPlane` rows use `pol="User"` for inherited illumination (the string
+`fieldPlane` rows use `pol="User"` for inherited illumination (the string
 field remains four characters wide).
 
 Automatic behavior:
@@ -74,7 +74,7 @@ Automatic behavior:
 The compact signature is:
 
 ```text
-sim.getFieldGrid(
+sim.fieldGrid(
     Wavelength=None,
     Components="E",
     *,
@@ -98,7 +98,7 @@ Overrides remain concise. This example includes incident-side air, selects an
 explicit resolution, and relies on all other defaults:
 
 ```python
-field = sim.getFieldGrid(
+field = sim.fieldGrid(
     16.9,
     "Hy",
     Points=(241, 301),
@@ -113,18 +113,18 @@ bounds and cannot be combined with `Padding`. `Points` accepts a positive
 integer for both variable axes or an `(u_points, v_points)` pair. Setting an
 axis count to `1` samples the center of its automatically derived range.
 
-`getFieldGrid` returns `values` in `[component, v, u]` order and also exposes
+`fieldGrid` returns `values` in `[component, v, u]` order and also exposes
 each requested component by name without the component dimension. For a single
 component, `magnitude` is its absolute value. Coordinate fields such as
 `x_um`, `y_um`, and `z_um` follow the selected plane. The result also contains
 `layer_names`, `layer_thickness_um`, `interfaces_z_um`, and
 `stack_bounds_z_um`, so plotting code does not need to reconstruct the stack.
 
-`getFieldPlane` supports the same compact arguments when a structured row array
+`fieldPlane` supports the same compact arguments when a structured row array
 is more convenient:
 
 ```python
-rows = sim.getFieldPlane(16.9, "Hy", Points=(1, 501))
+rows = sim.fieldPlane(16.9, "Hy", Points=(1, 501))
 ```
 
 It returns the following fields:
@@ -156,16 +156,16 @@ when `Polarization` is omitted.
 ```python
 sim.setWavelength(0.83)
 sim.setExcitationPlanewave(Angles=(21,37), sAmplitude=0.7+0.2j, pAmplitude=0.3-0.1j)
-orders = sim.getDiffractionAmplitudes()
-forward, backward = sim.getPowerFlux(Layer="film", zOffset=0.15)
-flux_orders = sim.getPowerFluxByOrder(Layer="film", zOffset=0.15)
-point = sim.getPowerDensity(Position=(0.12, -0.08, 0.15))
-grid = sim.getPowerDensityGrid(Plane="xz", Bounds=((-0.6,0.6),(0.01,0.29)),
+orders = sim.diffractionAmplitudes()
+forward, backward = sim.powerFlux(Layer="film", zOffset=0.15)
+flux_orders = sim.powerFluxByOrder(Layer="film", zOffset=0.15)
+point = sim.powerDensity(Position=(0.12, -0.08, 0.15))
+grid = sim.powerDensityGrid(Plane="xz", Bounds=((-0.6,0.6),(0.01,0.29)),
                                Points=(81,41), fixed_um=0)
-layers = sim.getLayerAbsorption(Quadrature=(16,16,24))
+layers = sim.layerAbsorption(Quadrature=(16,16,24))
 ```
 
-`getDiffractionAmplitudes(Wavelength=None)` returns a list of dictionaries,
+`diffractionAmplitudes(Wavelength=None)` returns a list of dictionaries,
 including evanescent orders. `order=(m,n)` and `side` (`reflection` or
 `transmission`) identify each row. `k` is the complex **wavevector/k0**, not a
 unit direction. `E` and `H` are the physical Cartesian complex field vectors
@@ -181,19 +181,25 @@ it includes interface power entering a lossy substrate. Zero incident power
 gives NaN efficiency. Exterior Jones outputs currently require isotropic
 scalar materials; internal dielectric layers may have full tensors.
 
-`getDiffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))`
+`diffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))`
 returns one row per retained reflected/transmitted order. Rows contain `order`,
-`side`, `k`, `theta_deg`, `phi_deg`, and `propagating`, with two complex `2x2`
+`from_bottom`, `side`, `k`, `theta_deg`, `phi_deg`, and `propagating`, with two complex `2x2`
 matrices: `Jones` maps physical incident electric `(s,p)` amplitudes to output
 `(s,p)` amplitudes; `power_Jones` uses unit-flux channels, so squared column
-magnitudes sum to the diffraction efficiency for unit TE/TM incidence.
-Evanescent or absorbing output ports have NaN `power_Jones`; their physical
-`Jones` remains available. Both incident polarizations share one prepared
+magnitudes sum to the diffraction efficiency for unit TE/TM incidence. Rows also
+include `E` and `H` arrays with shape `(3,2)` (Cartesian component, incident
+TE/TM), `efficiency=[TE_total,TM_total]`, and `polarization_efficiency` with
+shape `(2,2)` (output s/p, incident TE/TM). The convenience tuples
+`efficiency_TE` and `efficiency_TM` give the output `(s,p)` efficiencies for
+TE and TM input respectively (the corresponding matrix columns).
+Evanescent or absorbing output ports have NaN `power_Jones`; efficiencies are
+zero for lossless evanescent orders and NaN for absorbing output media. Their
+physical `Jones`, `E`, and `H` remain available. Both incident polarizations share one prepared
 modal stack and one S-matrix cascade. The current s/p amplitudes are ignored.
 
 `FromBottom=True` selects substrate incidence without changing geometry or
 transverse momentum. The angles still define the **zero-order momentum in the
-superstrate**, as in `getSParameters`; the bottom incidence angle consequently
+superstrate**, as in `sParameters`; the bottom incidence angle consequently
 differs if its index differs. `IncidentOrder` selects a retained propagating
 order at that same Bloch momentum. Jones conversion requires isotropic exterior
 media, a positive lossless incident medium, and no exact exterior Rayleigh
@@ -202,8 +208,14 @@ waves. These basis and coordinate conventions must be converted before comparing
 complex entries directly with another solver. C++: `solveDiffractionJones(fromBottom,
 incidentOrder)` and `DiffractionJonesResult` in `results.hpp`.
 
-`getRepeatedSParameters(Repetitions, Wavelength=None)` returns the same structured
-S-parameter rows as `getSParameters`, for the **entire finite stack repeated**
+`diffractionResult(Wavelength=None, IncidentOrder=(0,0))` is the Reticolo
+`res2`-style convenience form. It returns the rows for both top and bottom
+incidence from one prepared stack, with the same Jones matrices and direct
+TE/TM order efficiencies. It has the same isotropic, lossless-port requirements
+as `diffractionJones`.
+
+`repeatedSParameters(Repetitions, Wavelength=None)` returns the same structured
+S-parameter rows as `sParameters`, for the **entire finite stack repeated**
 `Repetitions` times. It constructs the cell once and uses O(log Repetitions)
 Redheffer products; it does not expand layers or form an unstable transfer
 matrix. Both exterior epsilon/mu tensors must be identical at this wavelength
@@ -216,7 +228,7 @@ near fields. C++: `solveRepeatedSParameters(repetitions)`, `repeatSMatrix`, and
 bases. Nested profile descriptions, unequal external terminations and field
 reconstruction of a compressed repeated stack remain separate extensions.
 
-`getPowerFlux(Layer=None,zOffset=0)` returns normalized `[R,T]` for the configured
+`powerFlux(Layer=None,zOffset=0)` returns normalized `[R,T]` for the configured
 complex s/p amplitudes, incident port, and incident order when `Layer` is
 omitted; nonzero offset requires a layer. With a finite layer name or index,
 or `"Superstrate"` / `"Substrate"`, it returns signed cell-average
@@ -224,18 +236,18 @@ or `"Superstrate"` / `"Substrate"`, it returns signed cell-average
 layer. Exterior offsets are measured from their adjacent interface. The sum
 is the physical net flux along +z. Interference between the two modal groups
 is allocated symmetrically; in absorbing media neither group should be
-interpreted as an independent positive power. `getPowerFluxByOrder` returns
+interpreted as an independent positive power. `powerFluxByOrder` returns
 `orders`, `forward`, `backward`, `net`, `incident`. Inside a patterned layer
 these are Fourier contributions, not independent propagating waves.
-Inside conductor holes `getPowerFlux` integrates orthogonal waveguide modes
+Inside conductor holes `powerFlux` integrates orthogonal waveguide modes
 analytically; exact cutoff makes directional splitting undefined and raises
 an error, while net layer absorption remains available. The by-order method
 rejects conductor layers since aperture modes are not diffraction orders.
 
-`getPowerDensity(Position,Wavelength=None)` returns `Poynting=(Px,Py,Pz)`,
-`electric_loss`, `magnetic_loss`, and their sum `loss`. `getPowerDensityGrid`
+`powerDensity(Position,Wavelength=None)` returns `Poynting=(Px,Py,Pz)`,
+`electric_loss`, `magnetic_loss`, and their sum `loss`. `powerDensityGrid`
 accepts optional `Wavelength`, and keyword `Plane`, `Bounds`, `Points`,
-`fixed_um` with the same geometric defaults as `getFieldGrid`. Its arrays
+`fixed_um` with the same geometric defaults as `fieldGrid`. Its arrays
 have shape `(v,u,3)` for Poynting and `(v,u)` for loss; `u_um`, `v_um`,
 `plane`, `fixed_um` identify the coordinates. Loss uses the full tensors:
 `P=Re(E x H*)/2`, `q=k0*Im(E^H epsilon E + H^H mu H)/2`. Hermitian
@@ -245,8 +257,9 @@ q is per micrometer. For SI E in V/m, divide flux by Z0 for W/m^2 and multiply
 q by 1e6/Z0 for W/m^3. Interfaces follow the field API's layer-side convention;
 sample strictly inside a material for unambiguous volume density.
 
-`getLayerAbsorption(Wavelength=None, Quadrature=(10,10,16), *,
-LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False)` returns one
+`layerAbsorption(Wavelength=None, Quadrature=(10,10,16), *,
+LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False,
+MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` returns one
 dictionary per finite layer. `top_flux-bottom_flux=absorbed`, and `fraction`
 is absorbed/incident flux. `volume_integral` is an independent Gauss integral
 of local q, normalized by cell area; `integration_residual=volume_integral-
@@ -275,9 +288,10 @@ coefficients and the existing field reconstruction remain shared with the
 field API; conductor fields retain their analytic aperture-mode path.
 
 Gauss orders must be 1..256. Integration splits at axis-aligned rectangle,
-lamellar, sampled-cell and aperture boundaries; curved/rotated boundaries
-require independent quadrature refinement. Local E/H use the same selected
-reconstruction as `getFieldGrid`. The default Fourier synthesis can produce
+lamellar, sampled-cell and aperture boundaries. Rotated rectangles, ellipses
+and polygon extrema now seed conservative projected cuts; curved/oblique
+interfaces still require independent quadrature refinement. Local E/H use the same selected
+reconstruction as `fieldGrid`. The default Fourier synthesis can produce
 different patterned-volume and surface losses at finite Fourier order;
 `setFieldReconstruction("Continuous")` enables Li-consistent lamellar and
 piecewise-grid 2D fields, including full tensors. Coupled 2D tensors require
@@ -295,7 +309,26 @@ tuple or `{"Orders": (gx,gy,gz), "Subdivisions": (sx,sy,sz)}`. Missing dictionar
 values inherit the global settings. Gauss orders are 1..256; subdivisions are
 1..4096 and divide each geometry interval uniformly before Gauss integration.
 Layer counts and values are validated before modal work. This also applies to
-prepared stacks and `getSourceObservables`.
+prepared stacks and `sourceObservables`.
+
+`MaxRefinements` optionally doubles each layer's composite subdivisions and
+compares volume, per-material electric/magnetic losses and integrated
+surface/side fluxes and source work until the requested
+`AbsoluteTolerance + RelativeTolerance*scale` is reached. Results expose
+`quadrature_error`, `quadrature_refinements`, and `quadrature_converged`.
+The surface-flux `integration_residual` is kept separate and is never used as
+the refinement target.
+Uniform materials still need transverse refinement when neighboring patterns
+populate multiple diffraction orders. An axis is skipped only for a uniform
+layer whose retained transverse wavevectors are identical and real.
+The same controller applies to `layerAbsorption`, its prepared counterpart,
+`excitedLayerAbsorption` and `sourceObservables`. Flux/work comparisons
+prevent lossless coherent fields from passing solely because volume loss is zero.
+All source slices in an original layer share the same refined transverse grid.
+With `MaxRefinements=0`, no refinement is performed, the error is
+NaN, and `quadrature_converged=False` denotes an unchecked result. Estimates
+compare sampled grids; independently increase Fourier and geometry resolution
+and inspect the material loss when the geometry is small or sharply varying.
 
 `ReturnDensity=True` returns unaveraged `loss_density` with shape `(nz,ny,nx)`;
 otherwise it is `None` and no volume array is allocated. A zero-thickness layer
@@ -304,7 +337,7 @@ of the volume array divided by cell area equals `volume_integral`. The density
 is sampled once and reused for all marginals and material integrals.
 
 ```python
-loss = sim.getLayerAbsorption(
+loss = sim.layerAbsorption(
     LayerQuadrature=[{"Orders": (8,8,12), "Subdivisions": (1,1,4)}, (8,8,8)],
     ReturnDensity=True,
 )
@@ -334,7 +367,7 @@ q = p.withProfile([1, len(p.layer_names)], [.25, .1],
 
 ## Material sampling without a field solve
 
-`getMaterialAt(Position, Wavelength=None)` samples the local constitutive
+`materialAt(Position, Wavelength=None)` samples the local constitutive
 material at `(x,y,z)` in micrometers. It returns complex `(3,3)` `epsilon` and
 `mu`, `material`, `layer_index`, `z_local_um`, `lambda_um`, and
 `perfect_boundary` (`None`, `"PEC"`, or `"PMC"`). Finite layer indices are
@@ -342,7 +375,7 @@ zero-based, with -1 for the superstrate and the number of finite layers for
 the substrate. An interface belongs to the upper finite layer, following
 the field depth locator; sample away from boundaries for volume analysis.
 
-`getMaterialGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None,
+`materialGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None,
 fixed_um=None)` uses the field API's plane and coordinate defaults. Its
 `epsilon` and `mu` arrays have shape `(v,u,3,3)`. The `(v,u)` arrays
 `material_id` and `layer_index` identify materials and layers; `materials`
@@ -363,9 +396,9 @@ their interior is queried because they lack material geometry.
 
 ## Coherent beams and impressed currents
 
-`getExcitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto",
+`excitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto",
 Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` returns the same compact
-field layout as `getFieldGrid`. It coherently sums complex E/H **before** computing
+field layout as `fieldGrid`. It coherently sums complex E/H **before** computing
 `E` or `H` magnitudes. The ordinary configured plane wave is not added implicitly.
 `theta_deg` and `phi_deg` are `None`, since a superposition has no single angle.
 The C++ counterpart is `RcwaSolver::solveExcitedFieldGrid(request, excitation)`;
@@ -373,11 +406,11 @@ definitions are in `rcwa/excitation.hpp` and implementation in `src/rcwa/excitat
 
 `SamplePoints` optionally supplies explicit `(P,3)` coordinates. In that case
 the grid is only a storage layout, with `values` shaped `(components,P,1)`.
-Prefer `getExcitedFields(Excitation, Points, Wavelength=None, Workers=0)` when
+Prefer `excitedFields(Excitation, Points, Wavelength=None, Workers=0)` when
 only Cartesian E/H samples are needed: it returns a `(P,6)` complex array.
 
 ```python
-field = sim.getExcitedFieldGrid(
+field = sim.excitedFieldGrid(
     {"Beams": [{"Profile": "Gaussian", "Widths": (0.8, 1.1),
                 "Center": (0.1, -0.2, 0.2), "KParallel": (0.15, -0.08),
                 "Electric": (1.0, 0.0), "NA": 0.85, "Quadrature": (16, 48)}]},
@@ -419,7 +452,7 @@ This is a specified analytic sheet, not automatic tracking across its branch
 cut. Real wavevectors retain the ordinary outgoing/flux convention.
 Complex source profiles retain their full analytic Gaussian/sinc transforms.
 
-`getSParametersAnalyticContinuation(Wavelength, BlochWavevector)` uses reduced
+`sParametersAnalyticContinuation(Wavelength, BlochWavevector)` uses reduced
 coordinates `(kx_phys*ax/(2*pi), ky_phys*ay/(2*pi))`, including the `Lattice`
 specified for a uniform-only stack. It returns modal amplitude coefficients,
 not power efficiencies for complex incidence. The modal normalization uses
@@ -436,7 +469,7 @@ those are different field definitions. Arbitrary such vector spectra can be
 expressed through `Waves`.
 
 ```python
-field = sim.getExcitedFieldGrid(
+field = sim.excitedFieldGrid(
     {"Sources": [
         {"Position": (0.12, -0.07, 0.3), "Electric": (1, 0, 0)},
         {"Position": (-0.1, 0.05, 0.4), "Magnetic": (0, 1j, 0)},
@@ -484,13 +517,16 @@ Sources must lie within the finite stack or on its outer interfaces; add an
 explicit finite host layer to place a source in an exterior halfspace. Sampling
 exactly on a current plane is rejected because sheet fields have jumps and
 normal currents include delta distributions. Sample above or below the plane.
-Internal ideal-conductor aperture sources and injection between touching ideal
-conductors require an aperture Green-function extension and are rejected.
-Source power and spectral self response are available through `getSourceObservables`
+Internal ideal-conductor aperture sources support tangential electric currents
+in PEC holes and tangential magnetic currents in PMC holes. Their centers must
+lie strictly inside an opening. Injection at a touching conductor/conductor
+interface must satisfy both apertures. Normal currents, the complementary
+current type, and conductor/dielectric or exterior-conductor faces are rejected.
+Source power and spectral self response are available through `sourceObservables`
 below; the pointwise field API still rejects source planes. PML coordinate maps
 and plasmon/asymptotic decomposition are not provided by this API.
 In patterned media this API follows `setFieldReconstruction`, consistently
-with `getFieldGrid`. The default Fourier fields can differ from local
+with `fieldGrid`. The default Fourier fields can differ from local
 D/epsilon postprocessing at finite truncation; Continuous enables that
 reconstruction for supported lamellar and 2D piecewise-grid media.
 
@@ -519,13 +555,14 @@ multiple sheets with their z quadrature weights included in the currents.
 ```python
 sources = [{"Position": (0,0,.3), "Electric": (1,0,0),
             "FourierTransform": lambda q: np.exp(-np.pi**2*(.4**2*q[:,0]**2 + .7**2*q[:,1]**2))}]
-obs = sim.getSourceObservables(sources, Wavelength=1.37,
+obs = sim.sourceObservables(sources, Wavelength=1.37,
     Quadrature=(8,8,12), ReturnDensity=True, ReferenceSelf=True)
 ```
 
-`getSourceObservables(Sources, Wavelength=None, *, SourceBloch=(0,0),
+`sourceObservables(Sources, Wavelength=None, *, SourceBloch=(0,0),
 Quadrature=(10,10,16), LayerQuadrature=None, Subdivisions=(1,1,1),
-ReturnDensity=False, ReferenceSelf=False, SourceBlochPoints=(0,0))` computes
+ReturnDensity=False, ReferenceSelf=False, SourceBlochPoints=(0,0),
+MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` computes
 coherent source-only response and power. `SourceBloch` is real: complex Bloch
 fields do not have the same cell-orthogonal power normalization.
 
@@ -537,7 +574,7 @@ fields do not have the same cell-orthogonal power normalization.
 | `top_outgoing`, `bottom_outgoing` | Signed net outward power through the two exterior interfaces, integrated over cell area. In lossy exterior media this is interface power, not far-field radiated power. |
 | `absorbed`, `balance_residual` | Finite-layer flux absorption and `supplied_power-top_outgoing-bottom_outgoing-absorbed`; neither is forced to close numerically. |
 | `radiative_efficiency`, `absorbed_fraction` | Outgoing-interface power and absorbed power divided by positive supplied power; otherwise NaN. The first is a radiation efficiency only for appropriate lossless exterior ports. |
-| `layers` | Original finite layers, with the same quadrature/marginals/optional density as `getLayerAbsorption`. Internal source splits are merged. `absorbed=top_flux-bottom_flux+source_work`; fractions normalize by total supplied power. |
+| `layers` | Original finite layers, with the same quadrature/marginals/optional density as `layerAbsorption`. Internal source splits are merged. `absorbed=top_flux-bottom_flux+source_work`; fractions normalize by total supplied power. |
 | `reference_self_response`, `scattered_self_response` | With `ReferenceSelf=True`, a homogeneous Host reference at the **same Fourier truncation and Bloch sampling**, and `response[i,i]-reference[i]`. Explicit Host is required at interfaces/in patterned layers. |
 | `emission_enhancement` | Diagonal supplied power relative to the corresponding homogeneous reference when reference power is positive; excludes coherent cross-source terms. |
 
@@ -562,15 +599,20 @@ source distribution. Integrated powers average **powers**, as required by Bloch
 Parseval; self responses average complex responses. Returned density is the
 lattice sum of isolated-source density folded into a cell, not the local density
 of the coherent isolated field in one selected cell. Metadata identifies
-`BrillouinZoneQuadrature` and `LatticeSummedIsolated`. Use `getExcitedFieldGrid`
+`BrillouinZoneQuadrature` and `LatticeSummedIsolated`. Use `excitedFieldGrid`
 for that coherent spatial field. Both Bloch quadrature and harmonics must converge.
+With `MaxRefinements>0`, all Bloch samples use a common spatial grid at each
+refinement; powers and loss densities are averaged before checking convergence.
+This refines spatial integration only, leaving the Bloch grid fixed. A single
+Bloch solve reuses its modal stack and source amplitudes during refinement;
+multiple Bloch samples are traversed again at each level to bound modal storage.
 Internal conductor sources and exact exterior Rayleigh cutoff retain the existing
 explicit restrictions. The older `srcResponse` keeps its offset spatial receiver
-quadrature; arbitrary Fourier profiles use `getSourceObservables` instead.
+quadrature; arbitrary Fourier profiles use `sourceObservables` instead.
 
 ## 相干光束与源的功率
 
-以下接口使用与 `getExcitedFields/getExcitedFieldGrid` 相同的 `Excitation` 字典，
+以下接口使用与 `excitedFields/excitedFieldGrid` 相同的 `Excitation` 字典，
 可以混合 `Waves`、`Beams`、`FourierFields` 和 `Sources`；也支持已有的 `SourceBloch/SourceBlochPoints`。
 先相干累加全部复 E/H，再计算 Poynting 和完整 ε/μ 的电、磁耗散，保留不同角谱分量间的干涉项。
 
@@ -579,22 +621,27 @@ excitation = dict(
     Beams=[dict(Profile='Gaussian', Widths=(.8, .8), Center=(0, 0, -.2),
                 Electric=(1, 0), NA=.7, Quadrature=(4, 12))],
 )
-power = sim.getExcitedPowerDensity(excitation, [(0, 0, .1), (.2, 0, .1)], Wavelength=.83)
-layers = sim.getExcitedLayerAbsorption(
+power = sim.excitedPowerDensity(excitation, [(0, 0, .1), (.2, 0, .1)], Wavelength=.83)
+layers = sim.excitedLayerAbsorption(
     excitation, Wavelength=.83, Quadrature=(10, 10, 16), ReturnDensity=True)
 for layer in layers:
     print(layer['Layer'], layer['volume_integral'], layer['integration_residual'])
 ```
 
-`getExcitedPowerDensity(Excitation, Points, Wavelength=None)` 接收非空 `(P,3)` 物理坐标，
+`excitedPowerDensity(Excitation, Points, Wavelength=None)` 接收非空 `(P,3)` 物理坐标，
 返回 `Poynting`（`P×3`）及 `electric_loss/magnetic_loss/loss`（各 `P` 个值）。
 源面上的点仍明确拒绝；须指定面上方或下方的距离。可在前后半空间及有限层内取点。
 
-`getExcitedLayerAbsorption(Excitation, Wavelength=None, *, Quadrature=(10,10,16),
-LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False)` 返回与普通层吸收相同的列表、
+`excitedLayerAbsorption(Excitation, Wavelength=None, *, Quadrature=(10,10,16),
+LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False, MaxRefinements=0,
+AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` 返回与普通层吸收相同的列表、
 材料分解、积分节点、边缘分布及可选 `loss_density[z,y,x]`。每层计算范围为中央单元
 `x∈[-Px/2,Px/2]、y∈[-Py/2,Py/2]`，所有积分功率除以单元面积，单位约定同普通层吸收。
 原层顺序保留，内部源产生的临时切片自动合并。
+`MaxRefinements>0` 复用普通吸收接口的求积控制与诊断字段，但收敛判断还检查
+上下表面通量、侧面通量和源做功。每个原层的全部源切片一起加密，确保密度数组
+与 x/y 轴一致。不同角谱分量先相干合成 E/H，再计算功率和判断空间求积收敛；
+角谱、谐波、几何精度仍需独立检查。每轮重新流式遍历激励，额外计算成本随加密轮数增长。
 
 | 字段 | 有限单元的定义 |
 |---|---|
@@ -607,9 +654,9 @@ LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False)` 返回与普�
 | `fraction`、材料 `fraction` | 此接口均为 NaN；不将有限窗口中的一般相干功率擅自归一化为单通道吸收率。 |
 
 恰在原层交界面上的源不计入任一层的 `source_work`，各层使用各自内侧通量；
-需要全局源做功、独立电流—场响应或发射效率时，使用 `getSourceObservables` 的明确源定义。
+需要全局源做功、独立电流—场响应或发射效率时，使用 `sourceObservables` 的明确源定义。
 `SourceBlochPoints` 下本接口计算**中央单元内相干合成的孤立源近似场**，
-不是 `getSourceObservables` 的全晶格求和（Parseval）密度或全空间总功率。
+不是 `sourceObservables` 的全晶格求和（Parseval）密度或全空间总功率。
 有限复 Bloch 也可计算本地功率；横向增长/衰减通过侧面通量体现，不套用实 Bloch 周期正交性。
 
 场与功率共用角谱/源注入实现。逐个消费 Bloch 求解，模态存储不随角谱点数同时增长；
@@ -644,12 +691,12 @@ projection = projField(
     xy, electric, [[0, 0]], period=(1, 1), reference_z=0,
 )
 points = np.c_[xy, np.full(len(xy), .05)]
-fields = sim.getExcitedFields(projection["excitation"], points, Wavelength=.83)
+fields = sim.excitedFields(projection["excitation"], points, Wavelength=.83)
 assert fields.shape == (len(xy), 6)
 ```
 
-`getExcitedFields(Excitation, Points, Wavelength=None, Workers=0)` 的 Points 是 `(P,3)`
-任意坐标，结果为复场 `(P,6)`，列依次 Ex/Ey/Ez/Hx/Hy/Hz。`getExcitedFieldGrid` 仍可用于规则网格。
+`excitedFields(Excitation, Points, Wavelength=None, Workers=0)` 的 Points 是 `(P,3)`
+任意坐标，结果为复场 `(P,6)`，列依次 Ex/Ey/Ez/Hx/Hy/Hz。`excitedFieldGrid` 仍可用于规则网格。
 新增激励字典形式为 `FourierFields=[dict(Orders=..., Electric=..., BlochReduced=(0,0),
 ReferenceZ=0, FromBottom=False)]`：Electric 是每个保留谐波的 `(Ex,Ey)` 复振幅。
 所有这些谐波在同一个 Bloch 求解中相干注入；参考面相位被显式传播到外部接口。
@@ -688,8 +735,8 @@ response = feedback(g, .1*np.eye(2), [1, 0])
 ```python
 sim.setFieldReconstruction("Continuous")
 sim.setWavelength(.83)
-field = sim.getFieldGrid(.83, ["Ex", "Ey", "Ez"])
-absorption = sim.getLayerAbsorption(Quadrature=(40, 1, 20))
+field = sim.fieldGrid(.83, ["Ex", "Ey", "Ez"])
+absorption = sim.layerAbsorption(Quadrature=(40, 1, 20))
 sim.setFieldReconstruction("Fourier")  # Default: direct Fourier synthesis.
 ```
 
@@ -697,7 +744,7 @@ C++: `solver.setFieldReconstruction(rcwa::FieldReconstruction::Continuous)`.
 
 `Continuous` reconstructs normal D/B using the solver's Li inverse-rule
 operators, then solves the local constitutive relation. Field grids/planes,
-`getExcitedFieldGrid`, `ModeSolution.getFields`, power density and volume
+`excitedFieldGrid`, `ModeSolution.fields`, power density and volume
 absorption share this reconstruction. Mode snapshots retain the setting at
 creation. Scattering amplitudes and modal flux definitions are unchanged.
 
@@ -716,7 +763,7 @@ The existing frontend is unchanged; after defining the tensor materials and geom
 ```python
 sim.setFieldReconstruction("Continuous")
 sim.setFourierConvergenceOptions(LiOrder="YThenX")  # or "XThenY"
-loss = sim.getLayerAbsorption(Wavelength=.83, Quadrature=(12, 12, 16))
+loss = sim.layerAbsorption(Wavelength=.83, Quadrature=(12, 12, 16))
 print(loss[0]["volume_integral"], loss[0]["integration_residual"])
 ```
 

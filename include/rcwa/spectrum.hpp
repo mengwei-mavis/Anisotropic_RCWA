@@ -54,6 +54,7 @@ struct RootOptions {
     std::optional<std::array<Real, 4>> bounds;
     bool analytic{true};
 };
+void validateRootOptions(const RootOptions& options);
 struct RootResult {
     Complex root{}, value{};
     Real residual{}, error{};

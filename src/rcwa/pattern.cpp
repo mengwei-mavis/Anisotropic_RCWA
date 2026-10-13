@@ -715,33 +715,6 @@ Complex centeredIntervalIndicatorCoefficient(int p,
     return {amplitude * std::cos(phase), amplitude * std::sin(phase)};
 }
 
-std::vector<Complex> intervalCoefficients2d(const std::vector<Interval1D>& intervals,
-                                              Real periodUm,
-                                              int coeffCountX,
-                                              int coeffCountY,
-                                              Complex background,
-                                              Complex inclusion,
-                                              LamellarAxis axis) {
-    const int span = ((axis == LamellarAxis::X) ? coeffCountX : coeffCountY) / 2;
-    std::vector<Complex> coeffs(
-        static_cast<std::size_t>(coeffCountX * coeffCountY),
-        Complex{});
-    for (int h = -span; h <= span; ++h) {
-        Complex indicator{};
-        for (const auto& interval : intervals) {
-            const Real width = interval.end - interval.start;
-            const Real center = Real{0.5} * (interval.start + interval.end);
-            indicator += centeredIntervalIndicatorCoefficient(
-                h, center, width, periodUm);
-        }
-        Complex value = h == 0 ? background : Complex{};
-        value += (inclusion - background) * indicator;
-        const int p = axis == LamellarAxis::X ? h : 0;
-        const int q = axis == LamellarAxis::Y ? h : 0;
-        coeffs[localCoeffIndex2d(p, q, coeffCountX, coeffCountY)] = value;
-    }
-    return coeffs;
-}
 
 std::vector<Complex> lamellarCoefficients2d(
     const std::vector<Interval1D>& intervals,

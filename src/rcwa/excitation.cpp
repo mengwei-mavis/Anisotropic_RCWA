@@ -85,7 +85,7 @@ Matrix sourceFourierCurrents(const CurrentSource& s, const PreparedStack& stack,
     const Real k0=twoPi/wavelength, area=stack.lattice.periodXUm*stack.lattice.periodYUm;
     Matrix currents(n,6);
     if (!s.orders.empty() || !s.coefficients.empty()) {
-        if (s.fourierTransform || s.orders.empty() || s.orders.size()!=s.coefficients.size())
+        if (s.fourierTransform || s.orders.size()!=s.coefficients.size())
             throw std::invalid_argument("source Fourier orders and coefficients must match and cannot combine with a transform");
         std::vector<bool> used(n);
         for (std::size_t j=0;j<s.orders.size();++j) {

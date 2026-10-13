@@ -21,6 +21,34 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 - `setScatteringMemory` 等预算只约束指定的临时工作区，并非整个进程的内存上限。大规模二维计算仍需监测模态、本征求解和结果数组的内存。
 
 各接口的准确参数与更完整的适用条件见 [API 总索引](docs/rcwa_api_reference.md)。
+无限周期光子晶体的 1D/2D/3D 平面波展开使用原生 C++ `PwemCrystal`，
+Python 入口为 `sRCWA.PWEM`；物理边界、偏振命名和截断条件见
+[PWE API](docs/pwem_api.md)。
+二维介电区域可用 `UnitCell2D.square/triangular` 定义晶格，再用
+`add_circle/add_ring/add_rectangle` 添加图案；`cell.plot()` 预览单胞，
+`cell.pwem().bands(...)` 返回 `BandResult`，`bands.plot(output="bands.png")`
+直接保存能带图。建模示例、返回数组的形状与单位见
+[区域建模与返回数据格式](docs/pwem_api.md#从介电区域开始建模)。
+三维使用通用 `UnitCell3D`，支持任意三维晶格和 `add_box/add_sphere` 区域；
+Woodpile 等结构由前端组合区域，调用同一个 C++ 矢量 PWEM 后端求解。
+三维 PWEM 支持实对称正定介电张量；通用单胞可组合长方体、球与任意方向圆柱。
+张量采样格式为 `(N1,N2,N3,3,3)`，能带频率为 `(路径点数,能带数)`；见
+[三维各向异性材料](docs/pwem_api.md#三维各向异性材料)。
+
+工程结构、模块职责和统一测试入口见[工程化约定与检查记录](docs/engineering.md)。
+
+## 示例目录
+
+| 类型 | 脚本 | 默认图片位置 |
+| --- | --- | --- |
+| 非互易结构 | `nonreciprocal_case/examples/` | `nonreciprocal_case/images/` |
+| 各向同性结构 | `isotropic_case/exmaples/` | `isotropic_case/images/` |
+| 光子晶体能带 | `pwem_case/example/` | `pwem_case/images/` |
+
+示例可从仓库根目录或脚本所在目录启动，只保存图片；计算数据保留在内存中，
+诊断结果输出到终端。材料输入使用 `config.json` 中的 `rcwa_materials_dir`。
+图像路径设置为 `rcwa_images_dir` 和 `rcwa_isotropic_images_dir`，分别对应非互易和各向同性图片目录。
+旧的 `rcwa_instance_dir` 配置也指向 `isotropic_case/images/`。
 
 ## 安装
 
@@ -32,7 +60,7 @@ Windows 源码安装使用本机已有的 Python、CMake、支持 C++20 的编�
 & $env:RCWA_PYTHON_EXECUTABLE -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"
 ```
 
-以上安装命令只使用当前环境中的本地依赖，通过 CMake 构建 Python 扩展。MKL 不在当前配置目录时，修改根目录 `config.json` 中的 `paths.MKLROOT` 和 `paths.RCWA_ONEAPI_MKL_BIN`。绘制下方场图还需当前 Python 环境已安装 Matplotlib；C++ 构建、测试和 wheel 打包见[构建与验证](docs/workflow_api.md#构建与验证)。
+以上安装命令只使用当前环境中的本地依赖，通过 CMake 构建 Python 扩展。MKL 不在当前配置目录时，修改根目录 `config.json` 中的 `paths.mklroot` 和 `paths.rcwa_oneapi_mkl_bin`。绘制下方场图还需当前 Python 环境已安装 Matplotlib；C++ 构建、测试和 wheel 打包见[构建与验证](docs/workflow_api.md#构建与验证)。
 
 ## 外部配置
 
@@ -40,12 +68,12 @@ Windows 源码安装使用本机已有的 Python、CMake、支持 C++20 的编�
 
 - `paths`：MKL、oneAPI 编译器运行库、MinGW、Python、扩展、材料表、公共数据及结果输出目录。
 - `search_paths`：本机 oneAPI / FFTW 搜索目录与候选构建目录。当前 FFTW 使用本地源码，因此 `fftw_roots` 为空。
-- `paths.FETCHCONTENT_SOURCE_DIR_FFTW3` / `FETCHCONTENT_SOURCE_DIR_CATCH2`：已下载的本地源码，当前分别为 `build/_deps/fftw3-src` 和 `build/_deps/catch2-src`。依赖缺失时直接报错，不自动下载。
+- `paths.fetchcontent_source_dir_fftw3` / `paths.fetchcontent_source_dir_catch2`：已下载的本地源码，当前分别为 `build/_deps/fftw3-src` 和 `build/_deps/catch2-src`。依赖缺失时直接报错，不自动下载。
 - `runtime`：BLAS 线程数与 MKL 线程层默认值。
 
-配置文件中的相对路径以该文件所在目录为基准，不受运行时工作目录影响。已有同名环境变量仍可覆盖 `paths` 设置；跨 Python/CMake 使用时，环境变量中的路径建议填写绝对路径。`RCWA_BLAS_THREADS` 可覆盖线程数，`MKL_THREADING_LAYER` 可覆盖线程层。需要独立本机配置时，用 `$env:RCWA_CONFIG_FILE = "D:/local/rcwa-config.json"` 指定一份完整配置；CMake 也支持 `-DRCWA_CONFIG_FILE=...`。修改配置后重新启动 Python；构建依赖路径变更后重新配置 CMake，已有依赖缓存可用 `cmake --fresh --preset release` 清除（需要 CMake 3.24+）。
+配置键使用小写；环境变量、CMake 选项及 MKL 枚举值（如 `SEQUENTIAL`）保留其标准大写形式。配置文件中的相对路径以该文件所在目录为基准，不受运行时工作目录影响。对应的大写环境变量可覆盖 `paths` 设置，例如 `RCWA_BUILD_DIR` 覆盖 `paths.rcwa_build_dir`；旧的大写配置键仍兼容。跨 Python/CMake 使用时，环境变量中的路径建议填写绝对路径。`RCWA_BLAS_THREADS` 可覆盖线程数，`MKL_THREADING_LAYER` 可覆盖线程层。需要独立本机配置时，用 `$env:RCWA_CONFIG_FILE = "D:/local/rcwa-config.json"` 指定一份完整配置；CMake 也支持 `-DRCWA_CONFIG_FILE=...`。修改配置后重新启动 Python；构建依赖路径变更后重新配置 CMake，已有依赖缓存可用 `cmake --fresh --preset release` 清除（需要 CMake 3.24+）。
 
-Python 中使用 `sRCWA.configPath("RCWA_MATERIALS_DIR") / "Ag_Johnson.txt"` 获取材料路径，`sRCWA.CONFIG_FILE` 可检查实际配置文件。已有显式文件参数（例如 `setMaterialNK` 的文件名、命令行 `--output` 和缓存目录）仍由调用者指定，不会被全局配置强制覆盖。
+Python 中使用 `sRCWA.configPath("rcwa_materials_dir") / "Ag_Johnson.txt"` 获取材料路径，`sRCWA.CONFIG_FILE` 可检查实际配置文件。已有显式文件参数（例如 `setMaterialNK` 的文件名、命令行 `--output` 和缓存目录）仍由调用者指定，不会被全局配置强制覆盖。
 
 配置读取逻辑位于现有的 `sRCWA/runtime.py`、`cmake/deps.cmake` 和 `tools/build_wheel.ps1` 中。PowerShell 工具或 VS Code 调试需继承配置中的运行库环境时，执行 `. ./tools/build_wheel.ps1 -EnvironmentOnly`，再从该终端启动 `code .`；此选项仅加载环境，不执行打包。wheel 会携带包内配置及材料、公共数据，安装后无需原仓库目录。
 
@@ -71,7 +99,7 @@ multilayer.addLayer("film", 0.18, "Film")
 multilayer.addLayer("spacer", 0.12, "Spacer")
 multilayer.setExcitationPlanewave((0.0, 0.0))
 
-rows = multilayer.getSpectrum([0.6, 0.7, 0.8], ("TE", "TM"), Workers=1)
+rows = multilayer.spectrum([0.6, 0.7, 0.8], ("TE", "TM"), Workers=1)
 for row in rows:
     print(row["lambda_um"], row["pol"], row["R"], row["T"], row["A"])
 ```
@@ -93,7 +121,7 @@ grating.setRegionRectangle("grating", "Si", Center=(0, 0), Angle=0,
                            Halfwidths=(0.15, 0.35))
 grating.setExcitationPlanewave((0, 0))
 
-rows = grating.getSpectrum([0.9, 1.0, 1.1], ("TE", "TM"), Workers=1)
+rows = grating.spectrum([0.9, 1.0, 1.1], ("TE", "TM"), Workers=1)
 for row in rows:
     print(row["lambda_um"], row["pol"], row["R"], row["T"], row["A"])
 ```
@@ -116,12 +144,12 @@ metasurface.setRegionRectangle("surface", "Air", Center=(0, 0), Angle=0,
                                Halfwidths=(0.2, 0.2))
 metasurface.setExcitationPlanewave((0, 0))
 
-rows = metasurface.getSpectrum([1.2], ("TE", "TM"), Workers=1)
+rows = metasurface.spectrum([1.2], ("TE", "TM"), Workers=1)
 for row in rows:
     print(row["pol"], row["R"], row["T"], row["A"])
 ```
 
-仓库中还提供较完整的 [磁光多层](examples/run_chen_2024_defect_inas_multilayer_fig2.py)、[一维光栅](examples/run_emlab_1d_grating_spectrum.py)和 [二维方孔](examples/run_huang_2026_wsm_si_square_holes_fig2.py)脚本；它们的扫描密度与谐波阶数较高，运行时间通常长于以上入门案例。
+仓库中还提供较完整的 [磁光多层](nonreciprocal_case/examples/run_chen_2024_defect_inas_multilayer_fig2.py)、[一维光栅](isotropic_case/exmaples/run_emlab_1d_grating_spectrum.py)和 [二维方孔](nonreciprocal_case/examples/run_huang_2026_wsm_si_square_holes_fig2.py)脚本；它们的扫描密度与谐波阶数较高，运行时间通常长于以上入门案例。
 
 ## 场分布与高级功能
 
@@ -133,7 +161,7 @@ import matplotlib.pyplot as plt
 
 metasurface.setExcitationPlanewave((0, 0), sAmplitude=0j, pAmplitude=1 + 0j)
 metasurface.setFieldReconstruction("Continuous")
-field = metasurface.getFieldGrid(
+field = metasurface.fieldGrid(
     1.2, "Ex", Points=(61, 61), Padding=(0.1, 0.1), Workers=1,
 )
 
@@ -149,15 +177,15 @@ plt.close(fig)
 还可以取得薄膜的独立体积分损耗、在**固定波长和横向纹理**下复用模态扫描光栅厚度，以及查看超表面的逐级次衍射：
 
 ```python
-loss = multilayer.getLayerAbsorption(Wavelength=0.7, Quadrature=(4, 4, 8))
+loss = multilayer.layerAbsorption(Wavelength=0.7, Quadrature=(4, 4, 8))
 print(loss[0]["Layer"], loss[0]["absorbed"], loss[0]["integration_residual"])
 
 heights = [0.2, 0.35, 0.5]
 prepared = grating.prepareStack(Wavelength=1.0)
-scan = prepared.getSpectrumBatch([[h] for h in heights], ["TE", "TM"], Workers=1)
+scan = prepared.spectrumBatch([[h] for h in heights], ["TE", "TM"], Workers=1)
 print(scan["R"].reshape(len(heights), 2))  # 每行依次为 TE、TM
 
-orders = metasurface.getDiffractionOrders([1.2], ["TE"], Workers=1)
+orders = metasurface.diffractionOrders([1.2], ["TE"], Workers=1)
 for row in orders:
     print((row["m"], row["n"]), row["R"], row["T"])
 ```

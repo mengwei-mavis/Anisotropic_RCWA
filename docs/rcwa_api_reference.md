@@ -8,6 +8,12 @@
 
 公开 Python 函数和方法采用小驼峰命名，类名采用大驼峰；关键字参数大小写以对应绑定签名为准。稳定入口为 `sRCWA.new()` 返回的 `Simulation` 与 C++ `rcwa::RcwaSolver`。
 
+查询和计算接口直接使用 `spectrum()`、`fieldGrid()`、`bandStructure()`、
+`resonanceBands()` 等名称，不加 `get` 前缀。模态场使用 `mode.fields(...)`，
+共振能带中的场快照使用 `bands.mode(Point=..., Band=...)`。
+PWEM 和单胞建模沿用下划线参数与方法名，例如 `num_bands`、`add_circle()`；
+圆、球几何统一由 `UnitCell2D/3D` 构造。
+
 ## 分类文档
 
 | 文档 | 内容 |
@@ -17,6 +23,7 @@
 | [光谱、散射与共振 API](spectrum_api.md) | R/T/A、衍射、S 参数、热通道、峰值、收敛扫描、复根与 QNM。 |
 | [场、功率与源 API](field_api.md) | 近场采样、物理振幅、功率与吸收、相干光束、内部电流、源观测和 Continuous 恢复。 |
 | [模态与坐标映射 API](modes_api.md) | Bloch 模态、能带跟踪、坐标映射、倾斜传播与 S/G 约束运算。 |
+| [平面波展开 API](pwem_api.md) | 原生 C++ 1D/2D/3D 光子晶体 PWE、Bloch 周期边界、材料范围、截断与收敛条件。 |
 | [计算与工作流 API](workflow_api.md) | 构建、运行时、PreparedStack、厚度扫描、纹理模块、磁盘矩阵、缓存、插值与断点续算。 |
 | [C++ API](cpp_api.md) | 原生求解器配置与求解方法、结果结构、厚度复用、扩展算法和头文件索引。 |
 
@@ -35,6 +42,7 @@
 | 检查数值收敛 | [通用收敛扫描](spectrum_api.md#通用收敛扫描) |
 | 求复频共振与 QNM | [复频率谐振](spectrum_api.md#复频率谐振) |
 | 计算 Bloch 模态与能带 | [Bloch 模态](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes) |
+| 计算无限周期光子晶体实频能带 | [平面波展开 PWE](pwem_api.md) |
 | 设置磁盘缓存与计算策略 | [计算策略](workflow_api.md#computation-policies-mirrors-disk-cache-and-sparse-matrices) |
 
 ## Supported Boundary

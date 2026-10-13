@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <limits>
 #include "rcwa/matrix.hpp"
 #include "rcwa/material.hpp"
 #include <array>
@@ -93,6 +94,9 @@ struct LayerAbsorption {
     // Grouped by material name using the same physical volume quadrature.
     std::vector<MaterialLoss> byMaterial;
     Real lateralOutgoing{}; // finite-cell side flux / cell area; zero for periodic power analysis
+    Real quadratureError{std::numeric_limits<Real>::quiet_NaN()};
+    int quadratureRefinements{};
+    bool quadratureConverged{};
 };
 [[nodiscard]] PowerDensity fieldPowerDensity(const FieldValue& field,
     const std::pair<Tensor3,Tensor3>& tensors, Real wavelength);
@@ -104,8 +108,15 @@ struct LayerQuadrature {
 struct AbsorptionOptions {
     LayerQuadrature quadrature;
     // Empty: use quadrature everywhere; otherwise one entry per finite layer.
-    std::vector<LayerQuadrature> layers;
+    std::vector<LayerQuadrature> layers{};
     bool storeDensity{};
+    // Zero disables automatic composite-quadrature refinement. Error estimates
+    // compare grids for volume/material losses and integrated flux/work; they
+    // do not equate the volume integral to the surface-flux balance. Source
+    // slices refine together per original layer. Bloch power averages use a
+    // common spatial grid, while coherent illumination sums fields first.
+    int maxRefinements{};
+    Real absoluteTolerance{1e-8}, relativeTolerance{1e-4};
 };
 
 struct SourceObservables {

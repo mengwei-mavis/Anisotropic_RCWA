@@ -69,6 +69,14 @@ struct DiffractionJonesResult {
     std::array<Complex, 3> kNormalized{};
     std::array<Complex, 4> jones{}, powerJones{};
     Real thetaDeg{}, phiDeg{};
+    bool fromBottom{};
+    // Columns are unit-electric TE/TM incidence; rows are Cartesian x/y/z.
+    std::array<Complex, 6> electric{}, magnetic{};
+    // Total efficiency per input polarization and row-major (output,input)
+    // s/p power decomposition. Lossless evanescent channels carry zero power;
+    // absorbing output media have NaN efficiencies (physical E/H remain valid).
+    std::array<Real, 2> efficiency{};
+    std::array<Real, 4> polarizationEfficiency{};
 };
 
 // Coherent zero-order reflection/transmission amplitude matrices.

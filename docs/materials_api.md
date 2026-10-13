@@ -244,7 +244,7 @@ In1-xGaxP 中相应组分，范围 0–1，按 Afromowitz 透明带隙下公式�
 模型方程的复频延拓；`metadata()` 返回出处、版本、范围、温度/成分及系数。
 `install(simulation, name=None, *, wavelengths=...)` 将显式波长网格采样后安装为原生 NK 表，
 节点间线性插值、禁止外插；采样精度需检查。
-另有 30 张本地 NK 表，统一由根目录 `config.json` 的 `paths.RCWA_MATERIALS_DIR`
+另有 30 张本地 NK 表，统一由根目录 `config.json` 的 `paths.rcwa_materials_dir`
 定位，默认保存在 `materials/`，运行时不下载数据。
 命名规则为 `材料名_来源.txt`，各向异性主轴附加 `_o` 或 `_e`；不同来源分别保存。
 文件采用无表头三列 `wavelength n k`，波长单位 µm，按波长严格递增排列。

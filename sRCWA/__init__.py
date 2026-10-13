@@ -17,7 +17,7 @@ wavelengthGrid = _backend.wavelengthGrid
 
 from .analysis import (
     projModes, projField, overlap, srcResponse, feedback,
-    RootResult, root, zerosPoles, winding, qFactor, qThickness, PeakMetrics, peak,
+    RootResult, root, zerosPoles, winding, qFactor, qThickness, PeakMetrics, peak, surfacePlasmon,
 )
 tensors = _backend.materialModelTensors
 tensorsBatch = _backend.materialModelTensorsBatch
@@ -28,9 +28,13 @@ ResonanceProblem = _backend.ResonanceProblem
 ResonanceMode = _backend.ResonanceMode
 uniformFourier = _backend.uniformFourier
 from .catalog import CatalogMaterial, TabulatedCatalogMaterial, materialCatalog, catalogMaterial
-from .modes import CoordinateMap, conv1D, invOp, invS, cascade, sToG, gToS, cascadeG, translateS, translateG, mapK, maxwell, MappedModes, mapModes, MappedStack, MappedFieldSolution
+from .modes import ResonanceBands, resonanceBands, CoordinateMap, conv1D, invOp, invS, cascade, sToG, gToS, cascadeG, translateS, translateG, mapK, maxwell, MappedModes, mapModes, MappedStack, MappedFieldSolution
 from .spectrum import solveFr, combineFr, summarizeFr, plotFr, converge
 from .workflow import fileHash, fingerprint, interpS, MaterialProvenance, ScanCheckpoint, DiskMatrix, DiskWorkspace
+from .pwem import (
+    BandResult, PWEM, reciprocal_path, sample_1d_layers,
+)
+from .unit_cell import UnitCell2D, UnitCell3D
 
 __all__ = [
     "__version__", "new", "Simulation", "PreparedStack", "ModeSolution",
@@ -39,12 +43,13 @@ __all__ = [
     "CONFIG_FILE", "configPath", "configPaths", "configValue",
     "tensors", "tensorsBatch", "epsRatio", "bigEps",
     "solveFr", "combineFr", "summarizeFr", "plotFr", "PeakMetrics", "peak",
-    "projModes", "projField", "overlap", "srcResponse", "feedback",
+    "projModes", "projField", "overlap", "srcResponse", "feedback", "surfacePlasmon",
     "RootResult", "root", "zerosPoles", "winding", "qFactor", "qThickness",
     "CoordinateMap", "conv1D", "invOp", "invS", "cascade", "sToG", "gToS", "cascadeG", "translateS", "translateG", "mapK", "maxwell",
     "MappedModes", "mapModes", "MappedStack", "MappedFieldSolution", "fileHash", "fingerprint", "interpS",
     "mappedBalance",
-    "ResonanceProblem", "ResonanceMode", "uniformFourier", "CatalogMaterial", "materialCatalog", "catalogMaterial",
+    "ResonanceBands", "resonanceBands", "ResonanceProblem", "ResonanceMode", "uniformFourier", "CatalogMaterial", "materialCatalog", "catalogMaterial",
     "TabulatedCatalogMaterial",
     "MaterialProvenance", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace",
+    "BandResult", "PWEM", "UnitCell2D", "UnitCell3D", "reciprocal_path", "sample_1d_layers",
 ]

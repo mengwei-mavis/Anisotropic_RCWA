@@ -33,7 +33,8 @@
       "configurePreset": "release",
       "targets": [
         "rcwa_cpp",
-        "rcwaTests"
+        "rcwaTests",
+        "rcwaKernelTests"
       ]
     },
     {
@@ -41,7 +42,8 @@
       "configurePreset": "debug",
       "targets": [
         "rcwa_cpp",
-        "rcwaTests"
+        "rcwaTests",
+        "rcwaKernelTests"
       ]
     }
   ],

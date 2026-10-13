@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -495,12 +496,7 @@ Complex Material::refractiveIndex(Real wavelengthUm) const {
 }
 
 namespace {
-Real polynomial(Real x,const std::array<Real,5>& coefficients) {
-    Real result{};
-    for (auto it=coefficients.rbegin();it!=coefficients.rend();++it) result=result*x+*it;
-    return result;
-}
-Real polynomial(Real x,const std::vector<Real>& coefficients) {
+Real polynomial(Real x, std::span<const Real> coefficients) {
     Real result{};
     for (auto it=coefficients.rbegin();it!=coefficients.rend();++it) result=result*x+*it;
     return result;
@@ -515,8 +511,9 @@ Complex CatalogMaterial::equation(Complex wavelength) const {
         const auto [e0,ed,eg]=*alloyParameters;
         const Complex energy=Real{1.24}/wavelength;
         const Real ef2=2*e0*e0-eg*eg;
+        const Real eg2=eg*eg;
         const Real eta=pi/2*ed/(e0*e0*e0*(e0*e0-eg*eg));
-        value+=eta/(2*pi)*(ef2*ef2-std::pow(eg,4))+
+        value+=eta/(2*pi)*(ef2*ef2-eg2*eg2)+
                eta/pi*(ef2-eg*eg)*energy*energy+
                eta/pi*std::log((ef2-energy*energy)/(eg*eg-energy*energy))*
                    energy*energy*energy*energy;
@@ -623,15 +620,15 @@ CatalogMaterial catalogMaterial(const std::string& name,std::optional<Real> temp
             throw std::invalid_argument("alloy model requires composition x in [0,1]");
         const Real x=*composition;
         std::array<Real,3> v{};
-        if (name=="AlGaAs") v={polynomial(x,std::vector<Real>{3.65,.871,.179}),
-                                polynomial(x,std::vector<Real>{36.1,-2.45}),
-                                polynomial(x,std::vector<Real>{1.424,1.266,.26})};
-        else if (name=="GaAsP") v={polynomial(x,std::vector<Real>{3.65,.721,.139}),
-                                    polynomial(x,std::vector<Real>{36.1,.35}),
-                                    polynomial(x,std::vector<Real>{1.441,1.091,.21})};
-        else v={polynomial(x,std::vector<Real>{3.391,.524,.595}),
-                polynomial(x,std::vector<Real>{28.91,7.54}),
-                polynomial(x,std::vector<Real>{1.34,.668,.758})};
+        if (name=="AlGaAs") v={polynomial(x,std::array<Real,3>{3.65,.871,.179}),
+                                polynomial(x,std::array<Real,2>{36.1,-2.45}),
+                                polynomial(x,std::array<Real,3>{1.424,1.266,.26})};
+        else if (name=="GaAsP") v={polynomial(x,std::array<Real,3>{3.65,.721,.139}),
+                                    polynomial(x,std::array<Real,2>{36.1,.35}),
+                                    polynomial(x,std::array<Real,3>{1.441,1.091,.21})};
+        else v={polynomial(x,std::array<Real,3>{3.391,.524,.595}),
+                polynomial(x,std::array<Real,2>{28.91,7.54}),
+                polynomial(x,std::array<Real,3>{1.34,.668,.758})};
         out.alloyParameters=v;out.composition=x;
         out.validRange={std::nextafter(Real{1.24}/v[2],std::numeric_limits<Real>::infinity()),
                         std::numeric_limits<Real>::infinity()};

@@ -277,6 +277,94 @@ TEST_CASE("interface source absorption preserves original layers and their one-s
     REQUIRE(r[1].topFlux-r[0].bottomFlux == Catch::Approx(reference.suppliedPower).margin(2e-11));
 }
 
+TEST_CASE("adaptive coherent quadrature resolves lossless lateral power", "[excitation][power]") {
+    auto solver = vacuum();
+    solver.setPeriod({1.2,.9});
+    FieldExcitation excitation;
+    excitation.waves = {{.2,.1,0,1,.3,false},{-.15,.06,.3,iu,.2,false}};
+    AbsorptionOptions options;
+    options.quadrature.orders = {1,1,2};
+    const auto coarse = solver.solveExcitedLayerAbsorption(excitation, options).front();
+    options.maxRefinements = 1;
+    options.absoluteTolerance = 1e-9;
+    options.relativeTolerance = 1e-6;
+    const auto limited = solver.solveExcitedLayerAbsorption(excitation, options).front();
+    REQUIRE_FALSE(limited.quadratureConverged);
+    REQUIRE(limited.volumeIntegral == 0);
+    REQUIRE(limited.quadratureError > 1e-6);
+    options.quadrature.orders = {3,3,3};
+    options.maxRefinements = 5;
+    const auto refined = solver.solveExcitedLayerAbsorption(excitation, options).front();
+    options.maxRefinements = 0;
+    options.quadrature.orders = {18,18,20};
+    const auto reference = solver.solveExcitedLayerAbsorption(excitation, options).front();
+    REQUIRE(refined.quadratureConverged);
+    REQUIRE(std::abs(refined.absorbed) < 1e-8);
+    REQUIRE(refined.lateralOutgoing == Catch::Approx(reference.lateralOutgoing).margin(1e-8));
+    REQUIRE(std::abs(coarse.absorbed) > std::abs(refined.absorbed));
+}
+
+TEST_CASE("adaptive source loss preserves merged density grids and Bloch power averages", "[excitation][power]") {
+    auto solver = vacuum();
+    solver.setPeriod({.7,.8});
+    solver.clearLayers();
+    solver.addUniformLayer(Material::constant("loss",Complex{2,.2}),.6);
+    solver.addUniformLayer(Material::vacuum(),.4);
+    CurrentSource a, b;
+    a.positionUm = {.1,0,.17}; a.electric[0] = 1;
+    b.positionUm = {-.1,.03,.43}; b.magnetic[1] = Complex{.1,.2};
+    AbsorptionOptions options;
+    options.layers = {{{2,2,3}},{{2,2,4}}};
+    options.storeDensity = true;
+    options.maxRefinements = 4;
+    options.absoluteTolerance = 1e-8;
+    options.relativeTolerance = 1e-5;
+    const auto checkDensity = [](const LayerAbsorption& layer) {
+        const auto nx = layer.xUm.size(), ny = layer.yUm.size(), nz = layer.zUm.size();
+        REQUIRE(layer.lossDensity.size() == nx*ny*nz);
+        REQUIRE(layer.lossByZX.size() == nx*nz);
+        REQUIRE(layer.lossByZY.size() == ny*nz);
+        Real volume = 0;
+        for (std::size_t z=0; z<nz; ++z) for (std::size_t y=0; y<ny; ++y)
+            for (std::size_t x=0; x<nx; ++x)
+                volume += layer.lossDensity[(z*ny+y)*nx+x] * layer.zWeightsUm[z] *
+                          layer.yWeightsUm[y] * layer.xWeightsUm[x] / Real{.56};
+        REQUIRE(volume == Catch::Approx(layer.volumeIntegral).margin(1e-11));
+    };
+    for (const std::array<int,2> points : {std::array<int,2>{0,0}, std::array<int,2>{2,1}}) {
+        const auto result = solver.solveSourceObservables({a,b},{},options,false,points);
+        REQUIRE(std::abs(result.balanceResidual) < 1e-10);
+        REQUIRE(result.layers.front().quadratureConverged);
+        REQUIRE(result.layers.front().sourceWork == Catch::Approx(result.suppliedPower/.56).margin(1e-10));
+        auto fixed = options;
+        fixed.maxRefinements = 0;
+        fixed.layers = {{{12,12,24}},{{12,12,24}}};
+        const auto reference = solver.solveSourceObservables({a,b},{},fixed,false,points);
+        for (std::size_t i=0; i<result.layers.size(); ++i) {
+            checkDensity(result.layers[i]);
+            REQUIRE(result.layers[i].volumeIntegral ==
+                    Catch::Approx(reference.layers[i].volumeIntegral).margin(1e-8));
+        }
+    }
+    FieldExcitation excitation;
+    excitation.sources = {a,b};
+    excitation.waves = {{.15,.05,0,1,.2,false}};
+    const auto mixed = solver.solveExcitedLayerAbsorption(excitation, options);
+    for (const auto& layer : mixed) {
+        checkDensity(layer);
+        REQUIRE(layer.quadratureConverged);
+        REQUIRE(std::abs(layer.integrationResidual) < 1e-7);
+    }
+    // Stopping at the subdivision limit must not manufacture convergence.
+    auto capped = options;
+    capped.layers.clear();
+    capped.quadrature = {{1,1,1},{1,1,4096}};
+    const auto exhausted = solver.solveSourceObservables({a},{},capped);
+    REQUIRE_FALSE(exhausted.layers[0].quadratureConverged);
+    REQUIRE(exhausted.layers[0].quadratureRefinements == 0);
+    REQUIRE(std::isnan(exhausted.layers[0].quadratureError));
+}
+
 TEST_CASE("point currents obey Fourier area and translation normalization", "[excitation]") {
     auto s=vacuum(); FieldExcitation e; e.periodUm=Vec2{2,3};
     CurrentSource j; j.positionUm={0,0,.4}; j.electric[0]=6; e.sources={j};
@@ -328,6 +416,12 @@ TEST_CASE("arbitrary internal Fourier currents preserve analytic profiles and Ma
     excitation.sources={source};
     const auto explicitResult=solver.solveExcitedFieldGrid(request,excitation).values;
     for (std::size_t c=0;c<6;++c) REQUIRE(std::abs(explicitResult[c]-expected[c])<1e-11);
+    excitation.sources[0].orders.clear();
+    REQUIRE_THROWS_AS(solver.solveExcitedFieldGrid(request,excitation),std::invalid_argument);
+    excitation.sources[0]=source;
+    excitation.sources[0].coefficients.clear();
+    REQUIRE_THROWS_AS(solver.solveExcitedFieldGrid(request,excitation),std::invalid_argument);
+    excitation.sources[0]=source;
     excitation.sources[0].orders.push_back({0,0});excitation.sources[0].coefficients.push_back({});
     REQUIRE_THROWS(solver.solveExcitedFieldGrid(request,excitation));
     source.orders.clear();source.coefficients.clear();

@@ -19,25 +19,25 @@
 ## Python Spectrum API
 
 ```python
-rows = sim.getSpectrum(
+rows = sim.spectrum(
     np.linspace(16.4, 17.6, 500),
     ["TE", "TM"],
     Workers=20,
 )
 ```
 
-`getSpectrum(Wavelengths, Polarizations=None, Workers=1)` returns a NumPy
+`spectrum(Wavelengths, Polarizations=None, Workers=1)` returns a NumPy
 structured array. `Wavelengths` must be one-dimensional. `Polarizations` may be
 `None`, a string, or a sequence containing `"TE"`, `"TM"`, `"Both"`, `"LCP"`,
 or `"RCP"`. `None` uses the legacy polarization label inferred from
 `setExcitationPlanewave`; the initial default is `["TE"]`. This API and the
 named polarization/angle scans evaluate top, zero-order illumination. They
 do not preserve an arbitrary complex s/p vector, `Order`, or `FromBottom`.
-Use `getIncidentSpectrum` for the configured physical excitation.
+Use `incidentSpectrum` for the configured physical excitation.
 
 Rows are wavelength-major and preserve the requested polarization order.
 
-`getIncidentSpectrum(Wavelengths, Workers=1)` returns a dictionary containing
+`incidentSpectrum(Wavelengths, Workers=1)` returns a dictionary containing
 one-dimensional arrays `lambda_um`, `R0`, `T0`, `R`, `T`, `A`, and an
 `excitation` dictionary. Every wavelength uses the stored complex amplitudes,
 port and incident order. `R`/`T` sum all outgoing diffraction orders relative
@@ -50,14 +50,14 @@ CPU concurrency; wavelength results preserve input order.
 ```python
 sim.setExcitationPlanewave((17, 0), .7+.2j, .3-.1j,
                           Order=(-1, 0), FromBottom=True)
-spectrum = sim.getIncidentSpectrum([.81, .83, .85], Workers=2)
+spectrum = sim.incidentSpectrum([.81, .83, .85], Workers=2)
 ```
 
 For high-throughput forward/reverse angle sweeps, prefer the multi-angle batch
 API:
 
 ```python
-rows = sim.getSpectrumForAngles(
+rows = sim.spectrumForAngles(
     np.linspace(16.4, 17.6, 500),
     [+5.0, -5.0],
     ["TE", "TM"],
@@ -66,8 +66,8 @@ rows = sim.getSpectrumForAngles(
 )
 ```
 
-`getSpectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0,
-Workers=1)` returns the same structured dtype as `getSpectrum`. Rows are
+`spectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0,
+Workers=1)` returns the same structured dtype as `spectrum`. Rows are
 angle-major, then wavelength-major, then polarization-major. The method keeps
 one C++ work queue for all angle/wavelength jobs and lets one `Simulation`
 share cached patterned-layer Fourier blocks across the requested angles.
@@ -76,7 +76,7 @@ When both spectra and exact directional thermal channels are required, use
 the fused backend call:
 
 ```python
-spectrum, thermal = sim.getSpectrumAndDirectionalThermalChannelsForAngles(
+spectrum, thermal = sim.spectrumAndDirectionalThermalChannelsForAngles(
     wavelengths,
     [+5.0, -5.0],
     ["TE", "TM"],
@@ -101,7 +101,7 @@ For per-angle polarization requests, use:
 angles = np.r_[np.linspace(-10.0, 0.0, 21), np.linspace(0.0, 10.0, 21)]
 pols = ["LCP"] * 21 + ["RCP"] * 21
 
-rows = sim.getSpectrumForAnglePolarizationPairs(
+rows = sim.spectrumForAnglePolarizationPairs(
     np.linspace(5.15, 5.50, 151),
     angles,
     pols,
@@ -110,7 +110,7 @@ rows = sim.getSpectrumForAnglePolarizationPairs(
 )
 ```
 
-`getSpectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations,
+`spectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations,
 Phi=0.0, Workers=1)` accepts one polarization string for all angles or one
 polarization per angle. Rows are request-major, then wavelength-major. Matching
 angles are solved once with the union of requested polarizations, which avoids
@@ -130,7 +130,7 @@ Structured-array fields:
 | `A` | `1 - R - T`. |
 | `conservation` | `R + T`; compare with 1 only for a lossless finite stack. |
 
-`getSpectrum` calls the C++ batch wavelength API. The Python bridge caches
+`spectrum` calls the C++ batch wavelength API. The Python bridge caches
 precomputed patterned-layer Fourier matrices by material dependency: changing
 a wavelength-dependent uniform layer such as `WSM`, `InAs`, or `Ag` does not
 force unrelated patterned geometry layers such as `Si/Air` pores to rebuild
@@ -141,14 +141,14 @@ while retaining all internal Fourier modes. A single patterned layer between
 uniform stacks uses loaded boundary elimination; general multilayers use
 rectangular exterior-port cascades. Thermal queries retain all radiative
 incident channels on both sides, including TE/TM coherence. Zero-order complex
-amplitude queries share this selection, while `getSParameters` continues to
+amplitude queries share this selection, while `sParameters` continues to
 return the complete complex S matrix. Ill-conditioned cases retain the full
 solve and continuity fallback.
 
 For circular-dichroism spectra, request both handednesses explicitly:
 
 ```python
-rows = sim.getSpectrum(
+rows = sim.spectrum(
     np.linspace(16.4, 17.6, 500),
     ["LCP", "RCP"],
     Workers=20,
@@ -157,21 +157,21 @@ cd = rows[rows["pol"] == "LCP"]["A"] - rows[rows["pol"] == "RCP"]["A"]
 ```
 
 For angle-resolved circular dichroism where LCP and RCP are sampled at
-different angle sets, prefer `getSpectrumForAnglePolarizationPairs` so shared
+different angle sets, prefer `spectrumForAnglePolarizationPairs` so shared
 angles reuse one S-matrix solve.
 
 For diffraction-order-resolved output, use the matching order APIs:
 
 ```python
-orders = sim.getDiffractionOrders(wavelengths, ["TE", "TM"], Workers=20)
-orders_by_angle = sim.getDiffractionOrdersForAngles(
+orders = sim.diffractionOrders(wavelengths, ["TE", "TM"], Workers=20)
+orders_by_angle = sim.diffractionOrdersForAngles(
     wavelengths,
     angles,
     ["TE"],
     Phi=0.0,
     Workers=20,
 )
-orders_by_pair = sim.getDiffractionOrdersForAnglePolarizationPairs(
+orders_by_pair = sim.diffractionOrdersForAnglePolarizationPairs(
     wavelengths,
     angles,
     polarizations,
@@ -186,7 +186,7 @@ Returned fields are `lambda_um`, `pol`, `theta_deg`, `phi_deg`, `harmonics`,
 `order_index`, `m`, `n`, `R`, and `T`.
 
 The minimal spectrum example in `../README.md` and the paper-reproduction
-scripts in `../examples/` show complete structure construction and result
+scripts in `../nonreciprocal_case/examples/` and `../isotropic_case/exmaples/` show complete structure construction and result
 post-processing.
 
 ## Python peak-search API
@@ -218,21 +218,21 @@ peak position and height are stable.
 ## Python S-Parameter API
 
 ```python
-s = sim.getSParameters(16.9, Theta=5.0, Phi=0.0)
+s = sim.sParameters(16.9, Theta=5.0, Phi=0.0)
 ```
 
-`getSParameters(Wavelength, Theta=None, Phi=None)` returns one structured row
+`sParameters(Wavelength, Theta=None, Phi=None)` returns one structured row
 per complex matrix entry in `S11`, `S12`, `S21`, and `S22`. If `Theta` or `Phi`
 is omitted, the current `setExcitationPlanewave` angles are used.
 
-`getSParametersAnalyticContinuationAtGamma(Wavelength)` provides the same full
+`sParametersAnalyticContinuationAtGamma(Wavelength)` provides the same full
 amplitude matrix at the Gamma point while intentionally bypassing real-power
 normalization of the exterior channels. It is restricted to zero tangential
 wavevector and is intended for complex-frequency pole maps. For a
 nondispersive system, choose a real reference frequency and multiply every
 region's relative epsilon and mu, including both exterior half spaces, by the
 complex frequency ratio before calling this method. Ordinary spectra must keep
-using `getSParameters` or `getSpectrum`.
+using `sParameters` or `spectrum`.
 
 Structured-array fields:
 
@@ -247,16 +247,16 @@ Structured-array fields:
 | `value_re`, `value_im` | Complex amplitude coefficient. |
 | `magnitude`, `phase_rad` | Magnitude and phase of the coefficient. |
 
-These values are amplitudes. To compare with `getSpectrum`, convert amplitudes
+These values are amplitudes. To compare with `spectrum`, convert amplitudes
 to power with the appropriate incident/reflected/transmitted flux weights; do
 not treat `|S|^2` as a transmission efficiency when the two ports have
 different media.
 
 ### Bottom perfect boundary
 
-`getSpectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`,
-`getDiffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
-and `getSParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
+`spectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`,
+`diffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
+and `sParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
 terminate the bottom interface with `sRCWA.PerfectBoundary.PEC` or `.PMC`.
 `Boundary` is an enum, not the string used by `addConductorLayer`.
 The methods return the ordinary spectrum, diffraction or S-parameter dtype;
@@ -269,7 +269,7 @@ For wavelength sweeps that only need the zero diffraction order, use the lighter
 batch helper:
 
 ```python
-a = sim.getZeroOrderAmplitudes(
+a = sim.zeroOrderAmplitudes(
     np.linspace(1.0, 3.5, 251),
     Theta=0.0,
     Phi=0.0,
@@ -277,7 +277,7 @@ a = sim.getZeroOrderAmplitudes(
 )
 ```
 
-`getZeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` returns
+`zeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` returns
 one structured row per zero-order complex amplitude in the `R` and `T` 2x2
 TE/TM blocks. Rows are wavelength-major, then block-major, then output/input
 polarization. The block convention is row=`out_pol`, column=`in_pol`, with
@@ -303,7 +303,7 @@ channel deficits rather than substituting reverse-angle absorptivity for
 emissivity:
 
 ```python
-channels = sim.getDirectionalThermalChannels(
+channels = sim.directionalThermalChannels(
     np.linspace(10.0, 12.0, 401),
     Theta=-1.0,
     Phi=60.0,
@@ -312,7 +312,7 @@ channels = sim.getDirectionalThermalChannels(
 )
 ```
 
-`getDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1,
+`directionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1,
 Polarizations=None)` returns the upward zero-order channels requested through
 `Polarizations`. The default is `TE` and `TM`; request
 `LCP` or `RCP` explicitly when needed. Circular rows retain the coherent TE-TM
@@ -393,7 +393,7 @@ def evaluate(order):
     sim = new(Lattice=1., Orders=(order, 0))
     sim.setMaterial('film', 4+.1j)
     sim.addLayer('film', .2, 'film')
-    rows = sim.getSpectrum([.71, .83], ['TE', 'TM'], Workers=1)
+    rows = sim.spectrum([.71, .83], ['TE', 'TM'], Workers=1)
     return {name: rows[name] for name in ('R', 'T', 'A')}
 
 report = converge(evaluate, [1, 2, 3, 4, 6], atol=1e-6, rtol=1e-4)
@@ -451,7 +451,7 @@ q = qFactor(result.root, variable='frequency')
 `analytic=False` 用实部/虚部的局部 Jacobian；`bounds=(xmin,xmax,ymin,ymax)` 限定搜索区域。
 回调自身的异常会传递，不会被当作成功或零点。
 
-`prepared.getSParametersComplexThickness(Thicknesses)` 接受每层复厚度，保持已准备的
+`prepared.sParametersComplexThickness(Thicknesses)` 接受每层复厚度，保持已准备的
 材料和本征分支。以某个耦合到极点的透射元素的倒数为目标，可以搜索厚度极点。
 `qThickness(wavelengths, thickness_poles, height=None)` 按固定频率厚度极点关系
 从 2 或 3 个不同实波长对应的复厚度极点插值得到目标实厚度的波长极点和 Q。
@@ -481,8 +481,14 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 为其平方根的倒数，`qnmFields(points)` 返回对应归一化场。
 当前归一化要求零 Bloch、反演对称谐波集、互易 Li 本构算子及非简并极点；不支持一般非互易
 左右伙伴归一化。`mode.residue(rhs)` 提供出射匹配逆算子的简单极点留数。
-`problem.matrix(k0)` 暴露出射矩阵；`problem.track(seeds, **options)` 对多个初值逐个求根，
-不保证跨结构分支匹配或自动找齐所有极点。精确简并须分离对称扇区或施加受控微扰。
+`problem.solveModes(initial, **options)` 使用与 solve 相同的参数，返回同一极点的独立
+模态列表；半单简并时 `mode.multiplicity>1`，使用投影频率导数检查零空间配对是否可逆。
+`solve` 仍要求简单极点；简并模态不能调用简单极点 residue 或 QNM normalization。
+`problem.matrix(k0)` 暴露出射矩阵；单点极点使用 `solve` / `solveModes`。
+沿面内 Bloch 路径的复频扫描使用
+[`sim.resonanceBands`](modes_api.md#开放超表面复频能带)，复用这里的出射求根并进行模式匹配；
+已有 `problem` 时调用 `sRCWA.resonanceBands(problem, Seeds, Path=...)`，走同一实现。
+初值指定的分支扫描不保证自动找齐所有极点。
 内部使用 13 阶 Padé 分段传播及驻留稠密匹配；subdivisions 必须固定，厚强衰减层需加密分段
 并检查条件性，不宣称整个复频平面无支路/溢出或已提供一般曲线 QNM 归一化。
 

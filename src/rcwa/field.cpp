@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <iterator>
 #include <type_traits>
 #include <stdexcept>
 #include <string>
@@ -35,19 +36,19 @@ struct FieldLayerOperators {
     // For continuous reconstruction the normal Fourier component is D/B
     // until spatial synthesis and inversion of the local constitutive row.
     int normal{-1};
-    std::array<Matrix,3> normalEps, normalMu;
+    std::array<Matrix,3> normalEps{}, normalMu{};
     const LayerSpec* geometry{};
-    std::map<const Material*, std::pair<Tensor3, Tensor3>> normalMaterials;
-    std::shared_ptr<const PiecewiseMaterialGrid> grid;
+    std::map<const Material*, std::pair<Tensor3, Tensor3>> normalMaterials{};
+    std::shared_ptr<const PiecewiseMaterialGrid> grid{};
     Real periodX{1}, periodY{1};
-    std::array<std::vector<Matrix>, 4> strips; // Ex(y), Ey(x), Hx(y), Hy(x)
-    std::array<std::vector<std::size_t>, 4> stripIndices;
-    std::array<std::vector<std::vector<std::size_t>>, 2> groups;
-    std::vector<HarmonicIndex> orders;
+    std::array<std::vector<Matrix>, 4> strips{}; // Ex(y), Ey(x), Hx(y), Hy(x)
+    std::array<std::vector<std::size_t>, 4> stripIndices{};
+    std::array<std::vector<std::vector<std::size_t>>, 2> groups{};
+    std::vector<HarmonicIndex> orders{};
     std::array<int,2> stripFirstOrder{};
     int tensorOuter{-1};
-    std::array<std::vector<detail::LiFieldStrip>, 2> tensorStrips;
-    std::vector<std::size_t> retainedToEnvelope;
+    std::array<std::vector<detail::LiFieldStrip>, 2> tensorStrips{};
+    std::vector<std::size_t> retainedToEnvelope{};
     HarmonicIndex phaseSeed{};
     std::size_t envelopeWidth{};
 };
@@ -167,16 +168,16 @@ void preparePiecewiseField(FieldLayerOperators& ops, const HarmonicBasis& basis,
             }
         }
     }
-    if (!diagonal || xOnly || yOnly) {
-        if (!xOnly && !yOnly) {
-            prepareTensorPiecewiseField(ops, basis, tensors);
-            return;
-        }
+    if (xOnly || yOnly) {
         ops.normal=xOnly ? 0 : 1;
         for (const auto* material : {&grid.epsilon,&grid.mu})
             for (const auto& tensor : *material)
                 if (tensor(ops.normal,ops.normal)==Complex{})
                     throw std::invalid_argument("Continuous fields require nonzero normal epsilon and mu");
+        return;
+    }
+    if (!diagonal) {
+        prepareTensorPiecewiseField(ops, basis, tensors);
         return;
     }
     for (const auto* material : {&grid.epsilon,&grid.mu})
@@ -199,15 +200,16 @@ void preparePiecewiseField(FieldLayerOperators& ops, const HarmonicBasis& basis,
         // Toeplitz entries depend only on r-c. Integrate each Fourier weight
         // once per axis, shared by all material strips and both E/H operators.
         Matrix weights(2 * count - 1, cells);
+        const Real origin = axis == 0 ? grid.originFraction.x : grid.originFraction.y;
         for (std::size_t d = 0; d < weights.rows(); ++d) {
             const int difference = static_cast<int>(d) - static_cast<int>(count - 1);
+            const Complex translation = std::exp(-iu * twoPi * Real(difference) * origin);
             for (std::size_t cell = 0; cell < cells; ++cell) {
-                    weights(d, cell) = grid.midpointQuadrature
+                weights(d, cell) = grid.midpointQuadrature
                     ? (bounds[cell + 1] - bounds[cell]) * std::exp(
                         -iu * pi * Real(difference) * (bounds[cell] + bounds[cell + 1]))
-                        : intervalFourier(bounds[cell], bounds[cell + 1], difference);
-                    const Real origin=axis==0?grid.originFraction.x:grid.originFraction.y;
-                    weights(d,cell)*=std::exp(-iu*twoPi*Real(difference)*origin);
+                    : intervalFourier(bounds[cell], bounds[cell + 1], difference);
+                weights(d,cell) *= translation;
             }
         }
         for (int magnetic = 0; magnetic < 2; ++magnetic) {
@@ -388,7 +390,7 @@ struct FieldHarmonicState {
     Matrix Hx;
     Matrix Hy;
     Matrix Hz;
-    std::array<std::vector<Matrix>, 4> strips;
+    std::array<std::vector<Matrix>, 4> strips{};
 };
 
 std::array<const Matrix*, 6> fieldComponentsAt(const FieldHarmonicState& state,
@@ -2057,9 +2059,35 @@ std::vector<Real> integrationCuts(const LayerSpec& spec, Real period, bool yAxis
     std::visit([&](const auto& layer) {
         using T=std::decay_t<decltype(layer)>;
         if constexpr(std::is_same_v<T,PatternedLayer2D>) {
-            for (const auto& r:layer.regions) if(r.shape==PatternRegionShape::Rectangle && r.angleDeg==0) {
-                const Real center=yAxis?r.center.y:r.center.x,half=yAxis?r.halfwidthYUm:r.halfwidthXUm;
-                add(center-half);add(center+half);
+            for (const auto& r:layer.regions) {
+                if (r.shape==PatternRegionShape::Rectangle && r.angleDeg==0) {
+                    const Real center=yAxis?r.center.y:r.center.x,half=yAxis?r.halfwidthYUm:r.halfwidthXUm;
+                    add(center-half);add(center+half);
+                } else if (r.shape==PatternRegionShape::Rectangle && r.angleDeg!=0) {
+                    // Projected extrema locate the support, but oblique material
+                    // boundaries still require independent quadrature refinement.
+                    const Real hx=r.halfwidthXUm, hy=r.halfwidthYUm;
+                    const Real c=std::cos(r.angleDeg*pi/180), s=std::sin(r.angleDeg*pi/180);
+                    const Real half=yAxis?std::abs(hx*s)+std::abs(hy*c):std::abs(hx*c)+std::abs(hy*s);
+                    add((yAxis?r.center.y:r.center.x)-half);
+                    add((yAxis?r.center.y:r.center.x)+half);
+                } else if (r.shape==PatternRegionShape::Ellipse ||
+                           r.shape==PatternRegionShape::Circle) {
+                    const Real rx=r.shape==PatternRegionShape::Circle?r.radiusUm:r.radiusXUm;
+                    const Real ry=r.shape==PatternRegionShape::Circle?r.radiusUm:r.radiusYUm;
+                    const Real c=std::cos(r.angleDeg*pi/180), s=std::sin(r.angleDeg*pi/180);
+                    const Real half=yAxis?std::hypot(ry*c,rx*s):std::hypot(rx*c,ry*s);
+                    add((yAxis?r.center.y:r.center.x)-half);
+                    add((yAxis?r.center.y:r.center.x)+half);
+                } else if (r.shape==PatternRegionShape::Polygon ||
+                           r.shape==PatternRegionShape::Trapezoid) {
+                    const Real c=std::cos(r.angleDeg*pi/180), s=std::sin(r.angleDeg*pi/180);
+                    for (const auto& vertex : r.vertices) {
+                        const Real x=r.center.x+c*vertex.x-s*vertex.y;
+                        const Real y=r.center.y+s*vertex.x+c*vertex.y;
+                        add(yAxis?y:x);
+                    }
+                }
             }
         } else if constexpr(std::is_same_v<T,ConductorLayer>) {
             for(const auto& a:layer.apertures) {
@@ -2254,6 +2282,11 @@ std::vector<LayerAbsorption> RcwaSolver::solveLayerAbsorption(int gx,int gy,int 
 
 namespace {
 void validateAbsorptionOptions(const AbsorptionOptions& options, std::size_t layers) {
+    if (options.maxRefinements < 0 || options.maxRefinements > 10)
+        throw std::invalid_argument("MaxRefinements must be between 0 and 10");
+    if (!std::isfinite(options.absoluteTolerance) || options.absoluteTolerance < 0 ||
+        !std::isfinite(options.relativeTolerance) || options.relativeTolerance < 0)
+        throw std::invalid_argument("quadrature tolerances must be finite and nonnegative");
     if (!options.layers.empty() && options.layers.size()!=layers)
         throw std::invalid_argument("layer quadrature count must match finite layers");
     const auto check=[](const LayerQuadrature& q) {
@@ -2319,12 +2352,18 @@ std::vector<LayerAbsorption> mergeAbsorptionPieces(std::vector<LayerAbsorption> 
     return result;
 }
 
-std::vector<LayerAbsorption> integrateLayerAbsorption(PowerAnalysis& solve, const AbsorptionOptions& options) {
+std::vector<LayerAbsorption> integrateLayerAbsorptionFixed(PowerAnalysis& solve,
+    const AbsorptionOptions& options, const std::vector<bool>& active) {
     validateAbsorptionOptions(options,solve.s.layers.size());
     std::vector<LayerAbsorption> out;
     const Real px=solve.stack.lattice.periodXUm,py=solve.stack.lattice.periodYUm,area=px*py;
     Real zStart=0;
     for(std::size_t layer=0;layer<solve.s.layers.size();++layer) {
+        if (!active[layer]) {
+            out.emplace_back();
+            zStart += solve.thickness[layer];
+            continue;
+        }
         LayerAbsorption r;
         r.densityStored=options.storeDensity;
         const auto& q=options.layers.empty()?options.quadrature:options.layers[layer];
@@ -2405,6 +2444,106 @@ std::vector<LayerAbsorption> integrateLayerAbsorption(PowerAnalysis& solve, cons
     return out;
 }
 
+// Shared controller for periodic, coherent and source-only observables. A
+// complete original layer is the refinement unit, including all source slices.
+void compareAbsorptionQuadrature(const LayerAbsorption& previous, LayerAbsorption& current,
+    const AbsorptionOptions& options, int refinement) {
+    Real error = 0;
+    bool accepted = true;
+    const auto compare = [&](Real first, Real second) {
+        const Real delta = std::abs(first - second);
+        error = std::isfinite(delta) ? std::max(error, delta) :
+            std::numeric_limits<Real>::infinity();
+        accepted = accepted && std::isfinite(delta) && delta <=
+            options.absoluteTolerance + options.relativeTolerance *
+            std::max(std::abs(first), std::abs(second));
+    };
+    compare(previous.volumeIntegral, current.volumeIntegral);
+    // Coherent finite-window fluxes are quadratures too. Lossless media must
+    // not converge solely because their volume loss is identically zero.
+    compare(previous.topFlux, current.topFlux);
+    compare(previous.bottomFlux, current.bottomFlux);
+    compare(previous.lateralOutgoing, current.lateralOutgoing);
+    compare(previous.sourceWork, current.sourceWork);
+    compare(previous.absorbed, current.absorbed);
+    std::map<std::string, std::pair<Real, Real>> losses;
+    for (const auto& material : previous.byMaterial)
+        losses[material.material] = {material.electric, material.magnetic};
+    for (const auto& material : current.byMaterial) {
+        const auto old = losses.extract(material.material);
+        const auto values = old.empty() ? std::pair<Real,Real>{} : old.mapped();
+        compare(values.first, material.electric);
+        compare(values.second, material.magnetic);
+    }
+    for (const auto& [name, values] : losses) {
+        compare(values.first, 0);
+        compare(values.second, 0);
+    }
+    current.quadratureError = error;
+    current.quadratureRefinements = refinement;
+    current.quadratureConverged = accepted;
+}
+
+template<class Evaluate, class Axes>
+std::vector<LayerAbsorption> refineAbsorption(const AbsorptionOptions& options,
+    std::size_t count, Evaluate evaluate, Axes axes) {
+    auto refined = options;
+    refined.maxRefinements = 0;
+    if (refined.layers.empty()) refined.layers.assign(count, options.quadrature);
+    std::vector<bool> active(count, true);
+    auto result = evaluate(refined, active);
+    for (int refinement = 1; refinement <= options.maxRefinements; ++refinement) {
+        bool changed = false;
+        for (std::size_t layer = 0; layer < count; ++layer) {
+            if (!active[layer]) continue;
+            const auto enabled = axes(layer);
+            bool layerChanged = false;
+            for (int axis = 0; axis < 3; ++axis) {
+                auto& subdivisions = refined.layers[layer].subdivisions[axis];
+                if (!enabled[axis] || subdivisions == 4096) continue;
+                subdivisions = std::min(4096, 2*subdivisions);
+                layerChanged = true;
+            }
+            active[layer] = layerChanged;
+            changed = changed || layerChanged;
+        }
+        if (!changed) break;
+        auto current = evaluate(refined, active);
+        for (std::size_t layer = 0; layer < count; ++layer) {
+            if (!active[layer]) continue;
+            compareAbsorptionQuadrature(result[layer], current[layer], options, refinement);
+            result[layer] = std::move(current[layer]);
+            active[layer] = !result[layer].quadratureConverged;
+        }
+    }
+    return result;
+}
+
+std::array<bool,3> absorptionRefinementAxes(const LayerSpec& layer,
+    Real thickness, const PreparedStack& stack) {
+    std::array<bool,3> axes{true, true, thickness != 0};
+    // Uniform material can contain diffracted waves from neighboring patterns.
+    if (std::holds_alternative<UniformLayer>(layer)) {
+        for (int axis = 0; axis < 2; ++axis) {
+            const auto& k = axis == 0 ? stack.Kx.values() : stack.Ky.values();
+            axes[axis] = !std::all_of(k.begin(), k.end(), [&](Complex v) {
+                return v.imag() == 0 && v == k.front();
+            });
+        }
+    }
+    return axes;
+}
+
+std::vector<LayerAbsorption> integrateLayerAbsorption(PowerAnalysis& solve,
+    const AbsorptionOptions& options) {
+    return refineAbsorption(options, solve.s.layers.size(),
+        [&](const AbsorptionOptions& q, const std::vector<bool>& active) {
+            return integrateLayerAbsorptionFixed(solve, q, active);
+        }, [&](std::size_t layer) {
+            return absorptionRefinementAxes(solve.s.layers[layer], solve.thickness[layer], solve.stack);
+        });
+}
+
 } // namespace
 
 std::vector<LayerAbsorption> RcwaSolver::solveLayerAbsorption(int gx,int gy,int gz,
@@ -2460,13 +2599,13 @@ std::vector<PowerDensity> RcwaSolver::solveExcitedPowerDensity(
     return result;
 }
 
-std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
-    const FieldExcitation& excitation, const AbsorptionOptions& options) const {
-    const ComputationScope scope(mState.computation);
-    validateAbsorptionOptions(options, mState.layers.size());
-    auto split = mState;
-    split.layers = splitLayersAtSources(mState.layers, excitation.sources);
-    const auto original = sourceSplitLayerMap(finiteLayerThicknesses(mState.layers), excitation.sources);
+namespace {
+std::vector<LayerAbsorption> integrateExcitedAbsorptionFixed(const SolverState& solverState,
+    const FieldExcitation& excitation, const AbsorptionOptions& options,
+    const std::vector<bool>& active) {
+    auto split = solverState;
+    split.layers = splitLayersAtSources(solverState.layers, excitation.sources);
+    const auto original = sourceSplitLayerMap(finiteLayerThicknesses(solverState.layers), excitation.sources);
     const auto geometry = makeStackBuilder(split, excitation.periodUm).geometry();
     const Real px = geometry.lattice.periodXUm, py = geometry.lattice.periodYUm, area = px * py;
     using Nodes = std::vector<std::pair<Real, Real>>;
@@ -2480,6 +2619,7 @@ std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
     std::vector<Samples> samples(split.layers.size());
     const auto thickness = finiteLayerThicknesses(split.layers);
     for (std::size_t layer = 0; layer < samples.size(); ++layer) {
+        if (!active[original[layer]]) continue;
         auto& a = samples[layer];
         const auto& q = options.layers.empty() ? options.quadrature : options.layers[original[layer]];
         a.xs = gauss(integrationCuts(split.layers[layer], px, false), q.orders[0], q.subdivisions[0]);
@@ -2501,11 +2641,12 @@ std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
     };
     // Sum complex E/H before any quadratic observable. Streaming keeps modal
     // storage independent of the number of angular/Bloch quadrature points.
-    visitExcitedStacks(mState, excitation, [&](const SolverState& state, const PreparedStack& stack,
+    visitExcitedStacks(solverState, excitation, [&](const SolverState& state, const PreparedStack& stack,
         const PeriodicTensorCache& cache, const Matrix& top, const Matrix& bottom,
         StackAmplitudes solution, Real weight) {
         PowerAnalysis analysis(state, stack, cache, top, bottom, std::move(solution));
         for (std::size_t layer = 0; layer < samples.size(); ++layer) {
+            if (!active[original[layer]]) continue;
             auto& a = samples[layer];
             const auto nx = a.xs.size(), ny = a.ys.size(), n = stack.basis.size();
             SpatialPhaseCache phases;
@@ -2542,6 +2683,11 @@ std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
     std::map<const Material*, std::pair<Tensor3, Tensor3>> materialTensors;
     Real zStart = 0;
     for (std::size_t layer = 0; layer < samples.size(); ++layer) {
+        if (!active[original[layer]]) {
+            pieces.emplace_back();
+            zStart += thickness[layer];
+            continue;
+        }
         const auto& a = samples[layer];
         const auto nx = a.xs.size(), ny = a.ys.size();
         LayerAbsorption r;
@@ -2560,12 +2706,12 @@ std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
             // The extruded material is independent of z; locate and evaluate it once.
             if (const auto* material = materialAt(split.layers[layer], a.x[x], a.y[y])) {
                 auto [it, inserted] = materialTensors.try_emplace(material);
-                if (inserted) it->second = material->tensors(mState.wavelengthUm);
+                if (inserted) it->second = material->tensors(solverState.wavelengthUm);
                 lossSamples[i] = {&it->second, &materials[material->name()]};
             }
             const Real weight = a.xs[x].second * a.ys[y].second / area;
-            r.topFlux += weight*density(a.fields[i], nullptr, mState.wavelengthUm).poynting[2];
-            r.bottomFlux += weight*density(a.fields[a.planeSize+i], nullptr, mState.wavelengthUm).poynting[2];
+            r.topFlux += weight*density(a.fields[i], nullptr, solverState.wavelengthUm).poynting[2];
+            r.bottomFlux += weight*density(a.fields[a.planeSize+i], nullptr, solverState.wavelengthUm).poynting[2];
         }
         for (std::size_t z = 0; z < a.zs.size(); ++z) {
             const auto* plane = a.fields.data() + (z+2)*a.planeSize;
@@ -2576,7 +2722,7 @@ std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
             if (options.storeDensity) r.lossDensity.resize((z+1)*a.xySize);
             for (std::size_t y = 0; y < ny; ++y) for (std::size_t x = 0; x < nx; ++x) {
                 const auto& sample = lossSamples[y*nx+x];
-                const auto d = density(plane[y*nx+x], sample.tensors, mState.wavelengthUm);
+                const auto d = density(plane[y*nx+x], sample.tensors, solverState.wavelengthUm);
                 const Real loss = d.electricLoss + d.magneticLoss;
                 const Real wx = a.xs[x].second, wy = a.ys[y].second;
                 r.lossByZ.back() += wx*wy*loss/area;
@@ -2591,12 +2737,12 @@ std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
             r.volumeIntegral += zw*r.lossByZ.back();
             for (std::size_t y = 0; y < ny; ++y)
                 r.lateralOutgoing += zw*a.ys[y].second/area *
-                    (density(plane[a.xySize+ny+y], nullptr, mState.wavelengthUm).poynting[0] -
-                     density(plane[a.xySize+y], nullptr, mState.wavelengthUm).poynting[0]);
+                    (density(plane[a.xySize+ny+y], nullptr, solverState.wavelengthUm).poynting[0] -
+                     density(plane[a.xySize+y], nullptr, solverState.wavelengthUm).poynting[0]);
             for (std::size_t x = 0; x < nx; ++x)
                 r.lateralOutgoing += zw*a.xs[x].second/area *
-                    (density(plane[a.xySize+2*ny+nx+x], nullptr, mState.wavelengthUm).poynting[1] -
-                     density(plane[a.xySize+2*ny+x], nullptr, mState.wavelengthUm).poynting[1]);
+                    (density(plane[a.xySize+2*ny+nx+x], nullptr, solverState.wavelengthUm).poynting[1] -
+                     density(plane[a.xySize+2*ny+x], nullptr, solverState.wavelengthUm).poynting[1]);
         }
         r.absorbed = r.topFlux - r.bottomFlux - r.lateralOutgoing;
         r.integrationResidual = r.volumeIntegral - r.absorbed;
@@ -2608,7 +2754,23 @@ std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
         pieces.push_back(std::move(r));
         zStart += thickness[layer];
     }
-    return mergeAbsorptionPieces(std::move(pieces), original, mState.layers.size());
+    return mergeAbsorptionPieces(std::move(pieces), original, solverState.layers.size());
+}
+
+} // namespace
+
+std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
+    const FieldExcitation& excitation, const AbsorptionOptions& options) const {
+    const ComputationScope scope(mState.computation);
+    validateAbsorptionOptions(options, mState.layers.size());
+    const auto thickness = finiteLayerThicknesses(mState.layers);
+    return refineAbsorption(options, mState.layers.size(),
+        [&](const AbsorptionOptions& q, const std::vector<bool>& active) {
+            return integrateExcitedAbsorptionFixed(mState, excitation, q, active);
+        }, [&](std::size_t layer) {
+            // Different incident momenta interfere even in uniform layers.
+            return std::array<bool,3>{true, true, thickness[layer] != 0};
+        });
 }
 
 SourceObservables RcwaSolver::solveSourceObservables(const std::vector<CurrentSource>& sources,
@@ -2620,6 +2782,20 @@ SourceObservables RcwaSolver::solveSourceObservables(const std::vector<CurrentSo
     const auto [nx,ny]=blochPoints;
     if (nx<0 || ny<0 || nx>512 || ny>512 || (nx==0)!=(ny==0))
         throw std::invalid_argument("source Bloch grid must be (0,0) or two positive counts <=512");
+    if (nx && options.maxRefinements) {
+        SourceObservables out;
+        const auto thickness = finiteLayerThicknesses(mState.layers);
+        auto layers = refineAbsorption(options, mState.layers.size(),
+            [&](const AbsorptionOptions& q, const std::vector<bool>&) {
+                out = solveSourceObservables(sources, bloch, q, referenceSelf, blochPoints);
+                return std::move(out.layers);
+            }, [&](std::size_t layer) {
+                // Use a common spatial grid for every Bloch power sample.
+                return std::array<bool,3>{true, true, thickness[layer] != 0};
+            });
+        out.layers = std::move(layers);
+        return out;
+    }
     if (nx) {
         SourceObservables out;
         const Real weight=Real{1}/(nx*ny);
@@ -2734,13 +2910,21 @@ SourceObservables RcwaSolver::solveSourceObservables(const std::vector<CurrentSo
     SourceObservables out;
     out.topOutgoing=-area*analysis.flux(-1,0).net;
     out.bottomOutgoing=area*analysis.flux(static_cast<int>(state.layers.size()),0).net;
-    AbsorptionOptions splitOptions = options;
-    splitOptions.layers.clear();
     const auto original = sourceSplitLayerMap(originalThickness, sources);
-    for (const auto i : original)
-        splitOptions.layers.push_back(options.layers.empty() ? options.quadrature : options.layers[i]);
-    out.layers = mergeAbsorptionPieces(integrateLayerAbsorption(analysis, splitOptions),
-                                       original, mState.layers.size());
+    out.layers = refineAbsorption(options, mState.layers.size(),
+        [&](const AbsorptionOptions& q, const std::vector<bool>& active) {
+            auto splitOptions = q;
+            splitOptions.layers.clear();
+            std::vector<bool> selected;
+            for (const auto i : original) {
+                splitOptions.layers.push_back(q.layers[i]);
+                selected.push_back(active[i]);
+            }
+            return mergeAbsorptionPieces(integrateLayerAbsorptionFixed(analysis, splitOptions, selected),
+                                         original, mState.layers.size());
+        }, [&](std::size_t layer) {
+            return absorptionRefinementAxes(mState.layers[layer], originalThickness[layer], stack);
+        });
     for (const auto& layer:out.layers) out.absorbed+=area*layer.absorbed;
     out.response=Matrix(count,count);
     for (std::size_t column=0;column<count;++column) {
@@ -2865,16 +3049,14 @@ Matrix ModeSolution::fields(std::size_t mode,const std::vector<Vec3>& points,boo
     return out;
 }
 
-std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJones(
-    bool fromBottom, HarmonicIndex incidentOrder) const {
-    const ComputationScope scope(mState.computation);
-    const auto stack = prepareStackFromState(mState);
+std::vector<DiffractionJonesResult> samplePreparedDiffractionJones(
+    const SolverState& state, const PreparedStack& stack, const SMatrix& scattering,
+    bool fromBottom, HarmonicIndex incidentOrder) {
     rejectExactRayleighCutoff(stack);
     const auto n = stack.basis.size();
     const auto input = incidentHarmonic(stack,incidentOrder);
-    const auto scattering = computeStackSmatrix(stack.media);
     const auto exterior = [&](bool bottom) {
-        const auto [e, m] = (bottom ? mState.substrate : mState.superstrate).tensors(mState.wavelengthUm);
+        const auto [e, m] = (bottom ? state.substrate : state.superstrate).tensors(state.wavelengthUm);
         return std::pair{isotropicScalar(e, "Jones exterior epsilon"),
                          isotropicScalar(m, "Jones exterior mu")};
     };
@@ -2908,7 +3090,7 @@ std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJones(
                                         : (reflected ? scattering.S11 : scattering.S21);
         for (std::size_t h=0; h<n; ++h) {
             DiffractionJonesResult row;
-            row.order = stack.basis.orders[h]; row.reflected = reflected;
+            row.order = stack.basis.orders[h]; row.fromBottom = fromBottom; row.reflected = reflected;
             row.kNormalized = {stack.Kx[h], stack.Ky[h], modes.gamma[offset+h]};
             const auto kz = row.kNormalized[2];
             const Real kt = std::hypot(stack.Kx[h].real(), stack.Ky[h].real());
@@ -2917,13 +3099,36 @@ std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJones(
             row.phiDeg = kt > 1e-14 ? std::atan2(stack.Ky[h].real(), stack.Kx[h].real())*180/pi : 0;
             const bool radiative = row.propagating && eps.imag() == 0 && mu.imag() == 0 &&
                                    eps.real() > 0 && mu.real() > 0;
+            const bool lossless = eps.imag() == 0 && mu.imag() == 0 &&
+                                  eps.real() > 0 && mu.real() > 0;
+            if (!lossless) {
+                row.efficiency.fill(nan);
+                row.polarizationEfficiency.fill(nan);
+            }
             const Real powerScale = radiative ? std::sqrt(std::abs(kz.real()/mu.real())/inputFlux) : nan;
             for (int p=0; p<2; ++p) {
                 const auto outputScale = channelScale(modes, offset, h, p, eps, mu);
                 for (int q=0; q<2; ++q) {
                     row.jones[2*p+q] = block(p*n+h, q*n+input)*inputScale[q]/outputScale;
                     row.powerJones[2*p+q] = radiative ? row.jones[2*p+q]*powerScale : Complex{nan,nan};
+                    if (radiative) {
+                        row.polarizationEfficiency[2*p+q] = std::norm(row.powerJones[2*p+q]);
+                        row.efficiency[q] += row.polarizationEfficiency[2*p+q];
+                    }
                 }
+            }
+            const Vector3 s = kt > 1e-14
+                ? Vector3{-stack.Ky[h]/kt, stack.Kx[h]/kt, 0} : Vector3{0, 1, 0};
+            auto p = cross(s, row.kNormalized);
+            for (auto& v : p) v /= outgoingSqrt(eps*mu);
+            for (std::size_t q = 0; q < 2; ++q) {
+                Vector3 e;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    e[c] = row.jones[q]*s[c] + row.jones[2+q]*p[c];
+                    row.electric[2*c+q] = e[c];
+                }
+                const auto magnetic = cross(row.kNormalized, e);
+                for (std::size_t c = 0; c < 3; ++c) row.magnetic[2*c+q] = magnetic[c]/mu;
             }
             result.push_back(row);
         }
@@ -2931,10 +3136,31 @@ std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJones(
     return result;
 }
 
+std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJones(
+    bool fromBottom, HarmonicIndex incidentOrder) const {
+    const ComputationScope scope(mState.computation);
+    const auto stack = prepareStackFromState(mState);
+    const auto scattering = computeStackSmatrix(stack.media);
+    return samplePreparedDiffractionJones(mState, stack, scattering, fromBottom, incidentOrder);
+}
+
+std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJonesBoth(
+    HarmonicIndex incidentOrder) const {
+    const ComputationScope scope(mState.computation);
+    const auto stack = prepareStackFromState(mState);
+    const auto scattering = computeStackSmatrix(stack.media);
+    auto top = samplePreparedDiffractionJones(mState, stack, scattering, false, incidentOrder);
+    auto bottom = samplePreparedDiffractionJones(mState, stack, scattering, true, incidentOrder);
+    top.reserve(top.size() + bottom.size());
+    top.insert(top.end(), std::make_move_iterator(bottom.begin()),
+               std::make_move_iterator(bottom.end()));
+    return top;
+}
+
 Complex fieldOverlap(const std::vector<Complex> &first, const std::vector<Complex> &second,
                      const std::vector<Real> &weights, Vec3 normal, bool reciprocity) {
     if (first.size() != second.size() ||
-        first.size() != checkedProduct(weights.size(), 6, "field samples") || first.size() % 6 != 0) {
+        first.size() != checkedProduct(weights.size(), 6, "field samples")) {
         throw std::invalid_argument("fields must contain six components per sample");
     }
     requireFinite(normal.x, "normal.x");
@@ -2980,9 +3206,11 @@ LeastSquaresResult projectModes(const Matrix &samples, const Matrix &basis, std:
     if (!components || samples.cols() != components || basis.rows() != samples.size() ||
         (!weights.empty() && weights.size() != samples.rows()))
         throw std::invalid_argument("sample and basis dimensions differ");
+    if (weights.empty())
+        return leastSquares(basis, Matrix(samples.size(), 1, samples.data()), rcond);
     Matrix a = basis, b(samples.size(), 1, samples.data());
     for (std::size_t p = 0; p < samples.rows(); ++p) {
-        const Real w = weights.empty() ? 1 : weights[p];
+        const Real w = weights[p];
         requirePositive(w, "projection weight");
         const Real scale = std::sqrt(w);
         for (std::size_t c = 0; c < components; ++c) {

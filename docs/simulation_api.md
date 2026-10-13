@@ -106,7 +106,7 @@ sim.setMaterial("Film", 2.25 + 0.01j)
 sim.setSuperstrate("Air")
 sim.setSubstrate("Air")
 sim.addLayer("film", 0.5, "Film")
-rows = sim.getSpectrumForAngles(
+rows = sim.spectrumForAngles(
     np.linspace(0.8, 1.2, 101),
     Angles=(30.0, -30.0),
     Polarizations=("TE", "TM"),
@@ -206,7 +206,7 @@ construction model instead of hidden structure-specific builders.
 
 The region methods and built-in pattern structures are documented in this
 section. Runnable patterned-layer constructions are available in the repository's
-`../examples/` directory.
+`../nonreciprocal_case/examples/` and `../isotropic_case/exmaples/` directories.
 
 Regions are added to an existing layer and replace the layer background inside
 the region. Later regions override earlier regions where they overlap.
@@ -310,7 +310,7 @@ harmonic orders together and verify convergence of R/T/A and requested fields.
 | `setSubstrate(Material)` | 设置透射半空间；材料必须已注册，可为有损或各向异性材料。 |
 | `setWavelength(Wavelength)` | 设置单状态接口使用的正波长，单位 um。 |
 | `setFrequency(Frequency)` | 设置归一化频率并令 `wavelength_um = 1 / Frequency`；不是 Hz 接口。 |
-| `setExcitationPlanewave(Angles, sAmplitude=1+0j, pAmplitude=0j, Order=0, *, FromBottom=False)` | 设置 `(theta_deg, phi_deg)`、物理 s/p 复电场振幅、入射级次与端口；`Order=m` 等价于 `(m,0)`，也接受 `(m,n)`。场、功率、吸收和 `getIncidentSpectrum` 共用完整配置。 |
+| `setExcitationPlanewave(Angles, sAmplitude=1+0j, pAmplitude=0j, Order=0, *, FromBottom=False)` | 设置 `(theta_deg, phi_deg)`、物理 s/p 复电场振幅、入射级次与端口；`Order=m` 等价于 `(m,0)`，也接受 `(m,n)`。场、功率、吸收和 `incidentSpectrum` 共用完整配置。 |
 | `setHarmonicOrders(OrderX, OrderY, *, Truncation="Parallelogramic")` | 显式非负阶数；可选 `Circular`，默认矩形。清空非对称范围与图案层缓存，所有求解/场/模式入口使用同一保留基组。 |
 | `setHarmonicRanges(X, Y=(0,0))` | 含端点的非对称整数范围，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
 | `setPMLMaterial(Name, BaseMaterial, StretchX=1+0j, StretchY=1+0j, StretchZ=1+0j)` | 注册坐标拉伸材料，见 [PML materials](#python-pml-materials)。 |
@@ -396,7 +396,7 @@ Toeplitz 矩阵求逆，再沿切向 Fourier 组装；`Qzz` 使用直接卷积�
 
 ```python
 sim.setFourierConvergenceOptions(LiOrder="Auto")
-blocks = sim.getLayerFourierMatrices("grating", Wavelength=.83)
+blocks = sim.layerFourierMatrices("grating", Wavelength=.83)
 assert blocks["metadata"]["li_order"] == "Auto"
 ```
 
@@ -420,7 +420,7 @@ assert blocks["metadata"]["li_order"] == "Auto"
 ```python
 orders = [1, -1, 1, -1, -1, 1, -1, 0, 1, -1, 0, 1]
 sim.setFourierConvergenceOptions(LiOrders=orders)
-assert sim.getLayerFourierMatrices("grating", Wavelength=.83)["metadata"]["li_orders"] == orders
+assert sim.layerFourierMatrices("grating", Wavelength=.83)["metadata"]["li_orders"] == orders
 ```
 
 精确材料分区和采样网格共用顺序控制；普通卷积块、谐波数组顺序、晶格和物理坐标不变。
@@ -445,15 +445,15 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 
 | `Simulation` 方法 | 返回值 |
 | --- | --- |
-| `getHarmonicBasis()` | 结构化数组，字段为 `order_index, m, n`。 |
-| `getWavevectorMatrices(Wavelength=None, Theta=None, Phi=None)` | 返回求解状态、`orders`、复数 `Kx/Ky` 对角矩阵及 `kx_diag/ky_diag`。 |
-| `getLayerFourierMatrices(Layer, Wavelength=None)` | 返回普通材料卷积块、Li Q 块、zz 逆块及因子分解元数据。 |
-| `getLayerModes(Layer, Wavelength=None, Theta=None, Phi=None)` | 返回层模态矩阵 `W`、传播常数 `gamma`、传播相位 `phase` 与模态路径标志。 |
-| `precomputeLayerCache(Layer=None, Wavelength=None)` | 预热一个或全部图案层缓存，并返回与 `getLayerCacheInfo` 相同的列表。 |
-| `getLayerCacheInfo(Layer=None)` | 返回一个或全部图案层的缓存状态列表；均匀层不在列表中。 |
-| `getComputationInfo()` | 当前执行选项和累积缓存/对称/稀疏计数，见 [Computation policies](workflow_api.md#computation-policies-mirrors-disk-cache-and-sparse-matrices)。 |
+| `harmonicBasis()` | 结构化数组，字段为 `order_index, m, n`。 |
+| `wavevectorMatrices(Wavelength=None, Theta=None, Phi=None)` | 返回求解状态、`orders`、复数 `Kx/Ky` 对角矩阵及 `kx_diag/ky_diag`。 |
+| `layerFourierMatrices(Layer, Wavelength=None)` | 返回普通材料卷积块、Li Q 块、zz 逆块及因子分解元数据。 |
+| `layerModes(Layer, Wavelength=None, Theta=None, Phi=None)` | 返回层模态矩阵 `W`、传播常数 `gamma`、传播相位 `phase` 与模态路径标志。 |
+| `precomputeLayerCache(Layer=None, Wavelength=None)` | 预热一个或全部图案层缓存，并返回与 `layerCacheInfo` 相同的列表。 |
+| `layerCacheInfo(Layer=None)` | 返回一个或全部图案层的缓存状态列表；均匀层不在列表中。 |
+| `computationInfo()` | 当前执行选项和累积缓存/对称/稀疏计数，见 [Computation policies](workflow_api.md#computation-policies-mirrors-disk-cache-and-sparse-matrices)。 |
 
-`getWavevectorMatrices` 字典字段：
+`wavevectorMatrices` 字典字段：
 
 | 字段 | 类型与含义 |
 | --- | --- |
@@ -463,7 +463,7 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `Kx`, `Ky` | `complex128[N,N]` 归一化切向波矢对角矩阵。 |
 | `kx_diag`, `ky_diag` | 对角元素的一维视图副本。 |
 
-`getLayerFourierMatrices` 字典字段：
+`layerFourierMatrices` 字典字段：
 
 | 字段 | 类型与含义 |
 | --- | --- |
@@ -473,7 +473,7 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `li_eps_q_zz_inverse`, `li_mu_q_zz_inverse` | 纵向消元使用的 `complex128[N,N]` 逆块。 |
 | `metadata` | `valid`、`harmonic_count`、`factorization_complete`、`li_order`、`li_orders`、标量/对角快路径、采样适用性及 formulation 信息；`li_order` 为整体顺序，`li_orders` 为覆盖它的 12 个算子值或 `None`。 |
 
-`getLayerModes` 的 `kind` 可能为 `UniformBerreman`、`LamellarRcwa`、
+`layerModes` 的 `kind` 可能为 `UniformBerreman`、`LamellarRcwa`、
 `PatternedRcwa` 等后端路径名。`W` 的列是模态状态向量，`gamma` 是对应传播常数，
 `phase` 是穿过该层厚度后的相位因子；这些量是诊断数据，模态列次序不承诺跨版本
 稳定。
@@ -487,44 +487,47 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 
 | `Simulation` 方法 | 返回值与行顺序 |
 | --- | --- |
-| `getSpectrum(Wavelengths, Polarizations=None, Workers=1)` | 总功率结构化数组；波长主序、偏振次序。 |
+| `spectrum(Wavelengths, Polarizations=None, Workers=1)` | 总功率结构化数组；波长主序、偏振次序。 |
 | `prepareStack(Wavelength=None, Theta=None, Phi=None)` | 冻结已解纹理和层序，返回可跨调用扫描厚度的 `PreparedStack`。 |
-| `getDiffractionOrders(Wavelengths, Polarizations=None, Workers=1)` | 逐衍射级次功率；每个光谱行展开为 `N` 行。 |
-| `getSpectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 角度主序、波长次序、偏振末序。 |
-| `getDiffractionOrdersForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 与上一接口相同的求解顺序，再按级次展开。 |
-| `getSpectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 请求主序、波长次序；`Polarizations` 可为单字符串或与 `Angles` 等长。 |
-| `getDiffractionOrdersForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 配对请求的逐级次版本。 |
-| `getSpectrumAndDirectionalThermalChannelsForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 返回 `(spectrum, thermal)`，共享一次准备和完整散射级联。 |
+| `diffractionOrders(Wavelengths, Polarizations=None, Workers=1)` | 逐衍射级次功率；每个光谱行展开为 `N` 行。 |
+| `spectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 角度主序、波长次序、偏振末序。 |
+| `diffractionOrdersForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 与上一接口相同的求解顺序，再按级次展开。 |
+| `spectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 请求主序、波长次序；`Polarizations` 可为单字符串或与 `Angles` 等长。 |
+| `diffractionOrdersForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 配对请求的逐级次版本。 |
+| `spectrumAndDirectionalThermalChannelsForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 返回 `(spectrum, thermal)`，共享一次准备和完整散射级联。 |
 | `findAbsorptivityPeak(WavelengthBracket, Polarization, Theta=None, Phi=None, GridPoints=65, Refinements=5, Workers=1)` | 返回峰值字典；全区间逐级加密，边界最大值按边界采样点返回。 |
-| `getSParameters(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素。 |
-| `getDiffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices for every retained order. |
-| `getRepeatedSParameters(Repetitions, Wavelength=None)` | Logarithmic cascade of a finite cell with identical exterior materials. |
-| `getSParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的解析分支，不作为功率效率。 |
-| `getSParametersAnalyticContinuationAtGamma(Wavelength)` | 上一接口在 Gamma 点的便捷形式。 |
-| `getZeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
-| `getDirectionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |
-| `getFieldGrid(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 返回自动推导截面与范围的紧凑复场网格，并提供分量名、坐标名和层界面键。 |
-| `getFieldPlane(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 与上一接口使用相同自动参数，返回逐点结构化数组。 |
-| `getIncidentSpectrum(Wavelengths, Workers=1)` | 完整物理激励的功率字典，见 [Python Spectrum API](spectrum_api.md#python-spectrum-api)。 |
-| `getSpectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的单状态总功率，见 [Bottom perfect boundary](spectrum_api.md#bottom-perfect-boundary)。 |
-| `getDiffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的逐级次功率。 |
-| `getSParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的 S 参数。 |
-| `getDiffractionAmplitudes(Wavelength=None)` | 各级次 Cartesian/Jones 振幅，见 [Physical order amplitudes and local power](field_api.md#physical-order-amplitudes-and-local-power)。 |
-| `getPowerFlux(Layer=None, zOffset=0.0)` | 未指定层时为 `[R,T]`，指定层时为局部有符号通量。 |
-| `getPowerFluxByOrder(Layer, zOffset=0.0)` | 逐 Fourier 阶通量字典。 |
-| `getPowerDensity(Position, Wavelength=None)` | 单点 Poynting 与损耗字典。 |
-| `getPowerDensityGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格 Poynting 与损耗。 |
-| `getLayerAbsorption(Wavelength=None, Quadrature=(10,10,16))` | 层表面通量差与独立体积分。 |
-| `getMaterialAt(Position, Wavelength=None)` | 单点材料张量，见 [Material sampling](field_api.md#material-sampling-without-a-field-solve)。 |
-| `getMaterialGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格材料张量与材料编号。 |
-| `getExcitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` | 相干波束、Fourier 场及电磁流激励，见 [Coherent beams and impressed currents](field_api.md#coherent-beams-and-impressed-currents)。 |
-| `getExcitedFields(Excitation, Points, Wavelength=None, Workers=0)` | 任意采样点 `(P,6)` 复场。 |
-| `getExcitedPowerDensity(Excitation, Points, Wavelength=None)` | 任意点相干 Poynting 与电/磁损耗，见[相干光束与源的功率](field_api.md#相干光束与源的功率)。 |
-| `getExcitedLayerAbsorption(Excitation, Wavelength=None, *, Quadrature=(10,10,16), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False)` | 中央单元内的相干层/材料吸收、侧面能流、源做功及积分残差。 |
-| `getLayerEigenmodes(Layer, BlochVector=(0,0), Wavelength=None)` | 无限延伸单层模态，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
-| `getBlochModes(BlochVector=(0,0), Wavelength=None, Branch=0)` | 沿 z 周期重复有限栈的 `ModeSolution`。 |
-| `getBandStructure(Wavelengths, BlochVectors, Branch=0, Track=True, Unwrap=True, DegeneracyTolerance=1e-7, MinimumOverlap=0.5, TrackingAxis="Wavelength")` | 模态跟踪、解缠与有效性数组。 |
-| `getGroupVelocity(BlochVector=(0,0), Wavelength=None, RelativeStep=1e-4, Tolerance=1e-4)` | 群速度与数值导数诊断字典。 |
+| `sParameters(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素。 |
+| `diffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices for every retained order. |
+| `diffractionResult(Wavelength=None, IncidentOrder=(0,0))` | Reticolo `res2`-style rows for both incidence ports, with TE/TM order efficiencies and Jones matrices. |
+| `repeatedSParameters(Repetitions, Wavelength=None)` | Logarithmic cascade of a finite cell with identical exterior materials. |
+| `sParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的解析分支，不作为功率效率。 |
+| `sParametersAnalyticContinuationAtGamma(Wavelength)` | 上一接口在 Gamma 点的便捷形式。 |
+| `zeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
+| `directionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |
+| `fieldGrid(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 返回自动推导截面与范围的紧凑复场网格，并提供分量名、坐标名和层界面键。 |
+| `fieldPlane(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 与上一接口使用相同自动参数，返回逐点结构化数组。 |
+| `incidentSpectrum(Wavelengths, Workers=1)` | 完整物理激励的功率字典，见 [Python Spectrum API](spectrum_api.md#python-spectrum-api)。 |
+| `spectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的单状态总功率，见 [Bottom perfect boundary](spectrum_api.md#bottom-perfect-boundary)。 |
+| `diffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的逐级次功率。 |
+| `sParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的 S 参数。 |
+| `diffractionAmplitudes(Wavelength=None)` | 各级次 Cartesian/Jones 振幅，见 [Physical order amplitudes and local power](field_api.md#physical-order-amplitudes-and-local-power)。 |
+| `powerFlux(Layer=None, zOffset=0.0)` | 未指定层时为 `[R,T]`，指定层时为局部有符号通量。 |
+| `powerFluxByOrder(Layer, zOffset=0.0)` | 逐 Fourier 阶通量字典。 |
+| `powerDensity(Position, Wavelength=None)` | 单点 Poynting 与损耗字典。 |
+| `powerDensityGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格 Poynting 与损耗。 |
+| `layerAbsorption(Wavelength=None, Quadrature=(10,10,16), *, MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4, ...)` | 层表面通量差、独立体积分和可选自动求积加密。 |
+| `materialAt(Position, Wavelength=None)` | 单点材料张量，见 [Material sampling](field_api.md#material-sampling-without-a-field-solve)。 |
+| `materialGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格材料张量与材料编号。 |
+| `excitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` | 相干波束、Fourier 场及电磁流激励，见 [Coherent beams and impressed currents](field_api.md#coherent-beams-and-impressed-currents)。 |
+| `excitedFields(Excitation, Points, Wavelength=None, Workers=0)` | 任意采样点 `(P,6)` 复场。 |
+| `excitedPowerDensity(Excitation, Points, Wavelength=None)` | 任意点相干 Poynting 与电/磁损耗，见[相干光束与源的功率](field_api.md#相干光束与源的功率)。 |
+| `excitedLayerAbsorption(Excitation, Wavelength=None, *, Quadrature=(10,10,16), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False, MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` | 中央单元内的相干层/材料吸收、侧面能流、源做功及自适应求积诊断。 |
+| `layerEigenmodes(Layer, BlochVector=(0,0), Wavelength=None)` | 无限延伸单层模态，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
+| `blochModes(BlochVector=(0,0), Wavelength=None, Branch=0)` | 沿 z 周期重复有限栈的 `ModeSolution`。 |
+| `prepareResonance(ReferenceWavelength=None, *, MaterialModels={}, Subdivisions=1)` | 独立的开放复频问题快照；参考波长默认当前仿真波长。详见 [开放超表面复频能带](modes_api.md#开放超表面复频能带)。 |
+| `resonanceBands(Seeds, **options)` | 有限厚度超表面 `omega(kx,ky)` 的 `ResonanceBands`，默认 Γ–X–M–Γ 路径；参数与 `sRCWA.resonanceBands` 相同。 |
+| `bandStructure(Wavelengths, BlochVectors, Branch=0, Track=True, Unwrap=True, DegeneracyTolerance=1e-7, MinimumOverlap=0.5, TrackingAxis="Wavelength")` | 模态跟踪、解缠与有效性数组。 |
+| `groupVelocity(BlochVector=(0,0), Wavelength=None, RelativeStep=1e-4, Tolerance=1e-4)` | 群速度与数值导数诊断字典。 |
 
 支持 `Workers` 的批量和场接口接受 `0` 自动选择并发数，正整数指定线程上限，负数报错。
 耗时的原生求解阶段释放 Python GIL；参数转换及 Python 回调仍需 GIL。为了避免外层任务线程

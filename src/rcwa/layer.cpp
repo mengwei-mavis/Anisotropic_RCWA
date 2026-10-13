@@ -153,18 +153,6 @@ void subtractDiagonalProductInPlace(Matrix& m,
     addDiagonalProductInPlace(m, a, b, -scale);
 }
 
-Matrix diagonalProductMatrix(const std::vector<Complex>& a,
-                               const std::vector<Complex>& b,
-                               Complex scale = {1.0, 0.0}) {
-    requireDiagonalProductSize(a, b, "diagonal matrix");
-    const std::size_t n = a.size();
-    Matrix out(n, n);
-    for (std::size_t i = 0; i < n; ++i) {
-        out.data()[i * n + i] = scale * a[i] * b[i];
-    }
-    return out;
-}
-
 std::vector<Complex> selectValues(const std::vector<Complex>& values,
                                    const std::vector<std::size_t>& idx) {
     std::vector<Complex> out;
@@ -524,10 +512,6 @@ struct YMirrorSplitBasis {
     std::vector<SparseSymmetryColumn> oddSector;
 };
 
-bool finiteComplex(Complex value) {
-    return std::isfinite(std::real(value)) && std::isfinite(std::imag(value));
-}
-
 std::optional<std::vector<std::size_t>> yMirrorHarmonicMap(
     const DiagonalOperator& Kx,
     const DiagonalOperator& Ky) {
@@ -540,7 +524,7 @@ std::optional<std::vector<std::size_t>> yMirrorHarmonicMap(
     const Real scale = std::max({Real{1}, maxAbs(Kx), maxAbs(Ky)});
     const Real tolerance = mirrorSymmetryCheckTol * scale;
     for (std::size_t row = 0; row < N; ++row) {
-        if (!finiteComplex(Kx[row]) || !finiteComplex(Ky[row])) {
+        if (!isFinite(Kx[row]) || !isFinite(Ky[row])) {
             return std::nullopt;
         }
     }
@@ -776,7 +760,7 @@ std::optional<std::vector<std::size_t>> transverseSymmetryHarmonicMapImpl(
     for (const DiagonalOperator* matrix :
          {&sourceKx, &sourceKy, &targetKx, &targetKy}) {
         for (std::size_t row = 0; row < N; ++row) {
-            if (!finiteComplex((*matrix)[row])) {
+            if (!isFinite((*matrix)[row])) {
                 return std::nullopt;
             }
         }
@@ -996,11 +980,11 @@ bool eigensystemFinite(const Eigensystem& eigensystem, std::size_t N) {
         return false;
     }
     for (std::size_t mode = 0; mode < N; ++mode) {
-        if (!finiteComplex(eigensystem.values[mode])) {
+        if (!isFinite(eigensystem.values[mode])) {
             return false;
         }
         for (std::size_t row = 0; row < N; ++row) {
-            if (!finiteComplex(eigensystem.vectors(row, mode))) {
+            if (!isFinite(eigensystem.vectors(row, mode))) {
                 return false;
             }
         }
@@ -1225,11 +1209,20 @@ Matrix makeInPlaneMagneticFromElectric(
     const std::vector<Complex>& kx,
     const std::vector<Complex>& ky,
     Complex invMu) {
-    return block2(
-        diagonalProductMatrix(kx, ky, -invMu) - E21,
-        diagonalProductMatrix(kx, kx, invMu) - E22,
-        E11 - diagonalProductMatrix(ky, ky, invMu),
-        diagonalProductMatrix(ky, kx, invMu) + E12);
+    requireDiagonalProductSize(kx, ky, "in-plane magnetic operator");
+    const auto n = kx.size();
+    for (const auto* block : {&E11, &E12, &E21, &E22})
+        requireSquareSize(*block, n, "in-plane magnetic operator");
+    Matrix result = block2(-E21, -E22, E11, E12);
+    // Diagonal wavevector products affect only four block diagonals.
+    // Update them directly instead of materializing four N x N zero matrices.
+    for (std::size_t i = 0; i < n; ++i) {
+        result(i, i) -= invMu * kx[i] * ky[i];
+        result(i, n + i) += invMu * kx[i] * kx[i];
+        result(n + i, i) -= invMu * ky[i] * ky[i];
+        result(n + i, n + i) += invMu * ky[i] * kx[i];
+    }
+    return result;
 }
 
 LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
@@ -1682,11 +1675,7 @@ Matrix electricMagneticStateMatrix(const Matrix& delta) {
 }
 
 Real uniformBlockFlux(const UniformModeBlock& block, std::size_t column) {
-    const Complex Ex = block.values[column];
-    const Complex Ey = block.values[4 + column];
-    const Complex Hx = block.values[8 + column];
-    const Complex Hy = block.values[12 + column];
-    return std::real(Ex * std::conj(Hy) - Ey * std::conj(Hx));
+    return stateFluxZUnchecked(block.values, column);
 }
 
 void prepareUniformBlockInverse(UniformModeBlock& block) {
@@ -1829,7 +1818,7 @@ std::array<Complex, 4> multiply2x2(
 }
 
 bool finiteArray(const std::array<Complex, 4>& values) noexcept {
-    return std::all_of(values.begin(), values.end(), finiteComplex);
+    return std::all_of(values.begin(), values.end(), isFinite);
 }
 
 bool reduced2x2Eigenvector(const std::array<Complex, 4>& matrix,
@@ -1949,7 +1938,7 @@ bool tryReducedBerremanEigensystem(const Tensor3& eps,
         std::abs(magneticFromElectric[3])});
     for (std::size_t mode = 0; mode < 2; ++mode) {
         std::array<Complex, 2> electric{};
-        if (!finiteComplex(squaredEigenvalues[mode]) ||
+        if (!isFinite(squaredEigenvalues[mode]) ||
             !reduced2x2Eigenvector(
                 squaredOperator, squaredEigenvalues[mode], mode, electric)) {
             return false;
@@ -1958,7 +1947,7 @@ bool tryReducedBerremanEigensystem(const Tensor3& eps,
         const Real gammaFloor = Real{256} *
             std::numeric_limits<Real>::epsilon() *
             std::max(Real{1}, std::sqrt(operatorScale));
-        if (!finiteComplex(principalGamma) ||
+        if (!isFinite(principalGamma) ||
             std::abs(principalGamma) <= gammaFloor) {
             return false;
         }
@@ -2093,7 +2082,7 @@ bool tryYGyrotropicBerremanEigensystem(
         const Complex principalGamma = std::sqrt(gammaSquared);
         const Real gammaScale = std::max({
             Real{1}, std::sqrt(std::abs(qSquared)), std::abs(kx)});
-        if (!finiteComplex(principalGamma) ||
+        if (!isFinite(principalGamma) ||
             std::abs(principalGamma) <= Real{256} *
                 std::numeric_limits<Real>::epsilon() * gammaScale) {
             return false;

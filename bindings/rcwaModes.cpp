@@ -1,6 +1,7 @@
 #include "rcwaModes.hpp"
 #include "rcwaBindingUtils.hpp"
 #include "rcwa/modes.hpp"
+#include "rcwa/bands.hpp"
 #include "rcwa/computation.hpp"
 #include <pybind11/stl/filesystem.h>
 #include <pybind11/numpy.h>
@@ -162,6 +163,19 @@ py::dict projection(const rcwa::LeastSquaresResult& result) {
 
 } // namespace
 void bindRcwaModes(py::module_ &m) {
+    m.def("reciprocalPath", [](const std::vector<std::vector<rcwa::Real>>& vertices,
+                              int steps, const std::vector<std::vector<rcwa::Real>>& basis) {
+        rcwa::ReciprocalPath path;
+        { py::gil_scoped_release release; path=rcwa::reciprocalPath(vertices,steps,basis); }
+        py::array_t<rcwa::Real> points({py::ssize_t(path.distance.size()),py::ssize_t(path.dimension)});
+        std::copy(path.points.begin(),path.points.end(),points.mutable_data());
+        py::array_t<rcwa::Real> distance(path.distance.size());
+        std::copy(path.distance.begin(),path.distance.end(),distance.mutable_data());
+        py::array_t<py::ssize_t> indices(path.vertexIndices.size());
+        std::copy(path.vertexIndices.begin(),path.vertexIndices.end(),indices.mutable_data());
+        return py::make_tuple(points,distance,indices);
+    },py::arg("vertices"),py::arg("points_per_segment"),
+       py::arg("reciprocal_vectors")=std::vector<std::vector<rcwa::Real>>{});
     m.def("matrixExponential",[](const Array& input) {
         auto a=matrix(input);
         rcwa::Matrix result;
@@ -196,6 +210,7 @@ void bindRcwaModes(py::module_ &m) {
       py::arg("orders")=std::vector<std::array<int,2>>{{0,0}});
     py::class_<rcwa::ResonanceMode>(m,"ResonanceMode")
         .def_readonly("k0",&rcwa::ResonanceMode::k0)
+        .def_readonly("multiplicity",&rcwa::ResonanceMode::multiplicity)
         .def_readonly("residual",&rcwa::ResonanceMode::residual)
         .def_readonly("quality_factor",&rcwa::ResonanceMode::qualityFactor)
         .def_readonly("derivative_pairing",&rcwa::ResonanceMode::derivativePairing)
@@ -236,6 +251,50 @@ void bindRcwaModes(py::module_ &m) {
             std::copy(result.data().begin(),result.data().end(),out.mutable_data());
             return py::array(out);
         },py::arg("rhs"));
+    m.def("resonanceBands",[](const rcwa::ResonanceProblem& problem,
+        const std::vector<std::array<rcwa::Real,2>>& path,int points,
+        const std::vector<rcwa::Complex>& seeds,rcwa::Real minimumOverlap,
+        rcwa::Real duplicateTolerance,bool storeModes,rcwa::Real tolerance,
+        rcwa::Real residual,int iterations,py::object bounds,std::size_t seedPoint,
+        bool adaptiveReference,py::object searchRange) {
+        rcwa::ResonanceBandOptions options;
+        options.minimumOverlap=minimumOverlap;options.duplicateTolerance=duplicateTolerance;
+        options.storeModes=storeModes;options.root.tolerance=tolerance;
+        options.root.residualTolerance=residual;options.root.maxIterations=iterations;
+        options.seedPoint=seedPoint;options.adaptiveReference=adaptiveReference;
+        if (!searchRange.is_none()) options.searchRange=searchRange.cast<std::array<rcwa::Real,2>>();
+        if (!bounds.is_none()) options.root.bounds=bounds.cast<std::array<rcwa::Real,4>>();
+        std::vector<rcwa::Vec2> vertices;
+        for (auto p:path) vertices.push_back({p[0],p[1]});
+        rcwa::ResonanceBandResult result;
+        { py::gil_scoped_release release;
+          result=rcwa::resonanceBands(problem,vertices,points,seeds,options); }
+        py::dict out;
+        const auto shape=std::vector<py::ssize_t>{py::ssize_t(result.blochVectors.size()),py::ssize_t(result.bandCount)};
+        const auto realArray=[&](const std::vector<rcwa::Real>& v) {
+            py::array_t<rcwa::Real> a(shape);std::copy(v.begin(),v.end(),a.mutable_data());return a;
+        };
+        py::array_t<rcwa::Complex> frequency(shape);
+        std::copy(result.k0.begin(),result.k0.end(),frequency.mutable_data());
+        py::array_t<bool> resolved(shape);
+        for (std::size_t i=0;i<result.resolved.size();++i) resolved.mutable_data()[i]=result.resolved[i];
+        py::array_t<rcwa::Real> wavevectors({py::ssize_t(result.blochVectors.size()),py::ssize_t(2)});
+        for (std::size_t i=0;i<result.blochVectors.size();++i) {
+            wavevectors.mutable_data()[2*i]=result.blochVectors[i].x;
+            wavevectors.mutable_data()[2*i+1]=result.blochVectors[i].y;
+        }
+        out["k0"]=frequency;out["quality_factor"]=realArray(result.qualityFactors);
+        out["residual"]=realArray(result.residuals);out["overlap"]=realArray(result.overlaps);
+        out["resolved"]=resolved;out["status"]=result.status;
+        out["bloch_vectors"]=wavevectors;out["distance"]=result.distance;
+        out["vertex_indices"]=result.vertexIndices;out["modes"]=result.modes;
+        const auto period=problem.period();out["period_um"]=py::make_tuple(period.x,period.y);
+        return out;
+    },py::arg("problem"),py::arg("path"),py::arg("points_per_segment"),py::arg("seeds"),
+       py::arg("minimum_overlap")=.5,py::arg("duplicate_tolerance")=1e-6,
+       py::arg("store_modes")=false,py::arg("tolerance")=1e-10,
+       py::arg("residual_tolerance")=1e-8,py::arg("max_iterations")=80,py::arg("bounds")=py::none(),
+       py::arg("seed_point")=0,py::arg("adaptive_reference")=false,py::arg("search_range")=py::none());
     py::class_<rcwa::ResonanceProblem>(m,"ResonanceProblem")
         .def(py::init([](py::iterable layers,const std::vector<rcwa::Real>& thicknesses,
              rcwa::Real reference,std::vector<std::array<int,2>> harmonics,
@@ -291,16 +350,21 @@ void bindRcwaModes(py::module_ &m) {
             rcwa::RootOptions options;options.tolerance=tolerance;
             options.residualTolerance=residual;options.maxIterations=iterations;
             if (!bounds.is_none()) options.bounds=bounds.cast<std::array<rcwa::Real,4>>();
+            py::gil_scoped_release release;
             return p.solve(initial,options);
         },py::arg("initial"),py::kw_only(),py::arg("tolerance")=1e-10,
           py::arg("residual_tolerance")=1e-8,py::arg("max_iterations")=80,
           py::arg("bounds")=py::none())
-        .def("track",[](const rcwa::ResonanceProblem& p,
-             const std::vector<rcwa::Complex>& seeds) {
-            std::vector<rcwa::ResonanceMode> modes;
-            for (auto seed:seeds) modes.push_back(p.solve(seed));
-            return modes;
-        },py::arg("seeds"));
+        .def("solveModes",[](const rcwa::ResonanceProblem& p,rcwa::Complex initial,
+             rcwa::Real tolerance,rcwa::Real residual,int iterations,py::object bounds) {
+            rcwa::RootOptions options;options.tolerance=tolerance;
+            options.residualTolerance=residual;options.maxIterations=iterations;
+            if (!bounds.is_none()) options.bounds=bounds.cast<std::array<rcwa::Real,4>>();
+            py::gil_scoped_release release;
+            return p.solveModes(initial,options);
+        },py::arg("initial"),py::kw_only(),py::arg("tolerance")=1e-10,
+          py::arg("residual_tolerance")=1e-8,py::arg("max_iterations")=80,
+          py::arg("bounds")=py::none());
     m.def("sToG", [](py::dict s) { return generalized(rcwa::sMatrixToGMatrix(scattering(s))); });
     m.def("gToS", [](py::dict g) {
         auto input=generalized(g);
@@ -350,7 +414,7 @@ void bindRcwaModes(py::module_ &m) {
         .def_property_readonly("wavelength_um",
                                [](const rcwa::ModeSolution &s) { return s.wavelengthUm; })
         .def(
-            "getFields",
+            "fields",
             [](const rcwa::ModeSolution &s, std::size_t mode,
                const std::vector<std::array<rcwa::Real, 3>> &points, bool periodic) {
                 std::vector<rcwa::Vec3> positions;

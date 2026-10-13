@@ -19,7 +19,7 @@
 
 ## 构建与验证
 
-Windows 源码构建使用本机已有的 CMake 3.20+、支持 C++20 的 MinGW-w64 编译器、Python、Intel oneAPI MKL（含 LAPACKE、CBLAS、`mkl_rt`）和 FFTW3。外部路径与运行库默认设置统一来自根目录 `config.json`。FFTW3 和 Catch2 使用配置中已下载的本地源码；缺失时直接报错，不联网下载。若 MKL 不在当前配置位置，修改 `paths.MKLROOT` 与 `paths.RCWA_ONEAPI_MKL_BIN`；原有 `$env:MKLROOT` 覆盖仍有效。
+Windows 源码构建使用本机已有的 CMake 3.20+、支持 C++20 的 MinGW-w64 编译器、Python、Intel oneAPI MKL（含 LAPACKE、CBLAS、`mkl_rt`）和 FFTW3。外部路径与运行库默认设置统一来自根目录 `config.json`。FFTW3 和 Catch2 使用配置中已下载的本地源码；缺失时直接报错，不联网下载。若 MKL 不在当前配置位置，修改 `paths.mklroot` 与 `paths.rcwa_oneapi_mkl_bin`；原有 `$env:MKLROOT` 覆盖仍有效。
 
 Python 包安装命令见 [README](../README.md)。需要开发用的 C++ 构建与回归测试时，从仓库根目录运行：
 
@@ -31,7 +31,7 @@ ctest --preset release --output-on-failure
 & $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"
 ```
 
-`release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.RCWA_PYTHON_EXECUTABLE` 读取（默认 `.venv`，不存在时自动查找）。若改用其他构建目录，可在 `paths.RCWA_BUILD_DIR` 中指定它，或用同名环境变量覆盖；此项控制 Python 后端加载，CMake 输出目录仍由 `-B` 或预设决定。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
+`release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.rcwa_python_executable` 读取（默认 `.venv`，不存在时自动查找）。若改用其他构建目录，可在 `paths.rcwa_build_dir` 中指定它，或用对应的大写环境变量 `RCWA_BUILD_DIR` 覆盖；此项控制 Python 后端加载，CMake 输出目录仍由 `-B` 或预设决定。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
 
 ```powershell
 cmake -S . -B build-cpp -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DRCWA_ENABLE_PYTHON_BINDINGS=OFF
@@ -46,7 +46,8 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python �
 | `RCWA_ENABLE_PYTHON_BINDINGS` | 顶层 `ON`，子项目 `OFF` | 构建 Python 扩展。 |
 | `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数、复数与 FFTW3f；需重新验证数值误差。 |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO。 |
-| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++ 测试。 |
+| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++ 集成/内核测试；启用 Python 绑定时也注册 Python 回归和架构检查。 |
+| `RCWA_ENABLE_WARNINGS` | 顶层 `ON`，子项目 `OFF` | 对本项目的库和绑定启用编译器告警，不影响第三方依赖。 |
 | `RCWA_CONFIG_FILE` | 根目录 `config.json` | 指定 Python/CMake 共用的完整配置文件；也可使用同名环境变量。 |
 
 ## Python prepared stack API
@@ -61,9 +62,9 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python �
 prepared = sim.prepareStack(Wavelength=.8, Theta=17., Phi=23.)
 print(prepared.layer_names, prepared.thicknesses_um)
 profiles = [prepared.thicknesses_um, [0.2] * len(prepared.layer_names)]
-rows = prepared.getSpectrumBatch(profiles, ["TE", "TM"], Workers=2)
-orders = prepared.getDiffractionOrders(profiles[1], ["TE", "TM"])
-s = prepared.getSParameters(profiles[1])
+rows = prepared.spectrumBatch(profiles, ["TE", "TM"], Workers=2)
+orders = prepared.diffractionOrders(profiles[1], ["TE", "TM"])
+s = prepared.sParameters(profiles[1])
 ```
 
 | 属性或方法 | 参数与结果 |
@@ -73,25 +74,27 @@ s = prepared.getSParameters(profiles[1])
 | `layer_names` | 从上到下的有限层名称，不包含上下半空间。 |
 | `thicknesses_um` | 准备时各有限层厚度的副本；修改该 Python 列表不改变对象。 |
 | `modal_basis_builds` | 准备阶段未通过同栈纹理复用获得的有限层模态数量；不含上下半空间，也不等于底层 LAPACK 调用数。查询不重做准备。 |
-| `getSpectrum(Thicknesses=None, Polarizations=None)` | 与 `Simulation.getSpectrum` 相同的结构化数组字段，按请求偏振顺序排列。 |
-| `getDiffractionOrders(Thicknesses=None, Polarizations=None)` | 与已有衍射 API 相同的字段，偏振主序、衍射阶次序。 |
-| `getSParameters(Thicknesses=None)` | 与 `Simulation.getSParameters` 相同的全部四个 S 块复振幅结构化数组。 |
-| `getSpectrumBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S，共享给该 profile 的全部请求偏振；结果为 profile 主序、偏振次序。 |
+| `spectrum(Thicknesses=None, Polarizations=None)` | 与 `Simulation.spectrum` 相同的结构化数组字段，按请求偏振顺序排列。 |
+| `diffractionOrders(Thicknesses=None, Polarizations=None)` | 与已有衍射 API 相同的字段，偏振主序、衍射阶次序。 |
+| `sParameters(Thicknesses=None)` | 与 `Simulation.sParameters` 相同的全部四个 S 块复振幅结构化数组。 |
+| `spectrumBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S，共享给该 profile 的全部请求偏振；结果为 profile 主序、偏振次序。 |
 | `texture_names` | 当前纹理池：有限层名称后追加 `Superstrate`、`Substrate`。 |
 | `withProfile(Textures, Thicknesses, *, SuperstrateTexture=None, SubstrateTexture=None, Shifts=None)` | 纹理按索引或唯一层名选择；可重排、重复、更换上下均匀外介质，`Shifts` 为各层 `(dx,dy)` 微米位移，不重新求普通纹理本征模。 |
 | `withModules(Modules)` | 模块字典含 `Textures/Thicknesses/Repetitions/Shift`；纹理按索引或唯一层名选择，展开错位几何和模态，支持近场、功率与吸收。 |
-| `getModuleSParameters(Modules)` | 二进制重复各模块并组合，可选 `Shift=(dx,dy)` 平移整个模块（µm）；上下外介质可不同。跨模块/重复单元导体接缝按实际错位展开联合约束求解。 |
-| `getSParametersComplexThickness(Thicknesses)` | 固定模态分支的复厚度延拓；返回四块复 S 的结构化数组。 |
-| `getScattering(Thicknesses=None, *, Cutoff=0, TopIn=None, BottomIn=None, TopOut=None, BottomOut=None)` | 四块复数组、外端口索引和内部保留模态数；0 不作内部截断。 |
-| `getFieldGrid(Thicknesses=None, *, Plane, Bounds, Points, fixed_um, Components='E', Polarization=None, Workers=1)` | 复用模态及 Fourier 块，`values` 为 `(components,v,u)`。默认保留复 s/p、入射方向和级次；显式 Polarization 仅替换 s/p。四个采样关键字必须提供。 |
-| `getLayerAbsorption(Thicknesses=None, *, Quadrature=(8,8,8), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False)` | 分层通量、体积分、材料损耗、可选三维密度及积分残差，格式同 Simulation。 |
-| `getPowerDensity(Position, Thicknesses=None)` | 单个物理坐标点的 `Poynting/electric_loss/magnetic_loss/loss`；z 从有限层堆顶部起算。 |
-| `getPowerFlux(Layer, zOffset=0., Thicknesses=None)` | 有符号 `[forward, backward]`；Layer 为名称、整数索引或 `Superstrate/Substrate`。 |
-| `getIncidentSpectrum(Thicknesses=None)` | 冻结的完整配置激励下的字典，含长度为 1 的 `lambda_um/R0/T0/R/T/A` 数组及 `excitation` 元数据。 |
-| `getDiffractionAmplitudes(Thicknesses=None)` | 各反射/透射级次的 `order/side/k/E/H/Jones/propagating/theta_deg/phi_deg/efficiency` 字典列表，格式同 Simulation。 |
-| `getDirectionalThermalChannels(Thicknesses=None, Polarizations=None)` | 顶部零级热通道结构化数组；默认 TE/TM，可选 TE/TM/LCP/RCP，与配置激励无关。 |
-| `getObservables(Thicknesses=None, Polarizations=None)` | 返回 `(incident_spectrum, thermal)`，共享一次 S 级联；Polarizations 只选择热通道。 |
-| `getObservablesBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S；光谱数组每个 profile 一项，热通道按 profile 主序、偏振次序排列。 |
+| `moduleSParameters(Modules)` | 二进制重复各模块并组合，可选 `Shift=(dx,dy)` 平移整个模块（µm）；上下外介质可不同。跨模块/重复单元导体接缝按实际错位展开联合约束求解。 |
+| `sParametersComplexThickness(Thicknesses)` | 固定模态分支的复厚度延拓；返回四块复 S 的结构化数组。 |
+| `scattering(Thicknesses=None, *, Cutoff=0, TopIn=None, BottomIn=None, TopOut=None, BottomOut=None)` | 四块复数组、外端口索引和内部保留模态数；0 不作内部截断。 |
+| `fieldGrid(Thicknesses=None, *, Plane, Bounds, Points, fixed_um, Components='E', Polarization=None, Workers=1)` | 复用模态及 Fourier 块，`values` 为 `(components,v,u)`。默认保留复 s/p、入射方向和级次；显式 Polarization 仅替换 s/p。四个采样关键字必须提供。 |
+| `layerAbsorption(Thicknesses=None, *, Quadrature=(8,8,8), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False, MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` | 分层通量、体积分、材料损耗、可选三维密度及自动求积加密，格式同 Simulation。 |
+| `powerDensity(Position, Thicknesses=None)` | 单个物理坐标点的 `Poynting/electric_loss/magnetic_loss/loss`；z 从有限层堆顶部起算。 |
+| `powerFlux(Layer, zOffset=0., Thicknesses=None)` | 有符号 `[forward, backward]`；Layer 为名称、整数索引或 `Superstrate/Substrate`。 |
+| `incidentSpectrum(Thicknesses=None)` | 冻结的完整配置激励下的字典，含长度为 1 的 `lambda_um/R0/T0/R/T/A` 数组及 `excitation` 元数据。 |
+| `diffractionAmplitudes(Thicknesses=None)` | 各反射/透射级次的 `order/side/k/E/H/Jones/propagating/theta_deg/phi_deg/efficiency` 字典列表，格式同 Simulation。 |
+| `diffractionJones(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))` | Reuses the prepared modal stack and returns per-order physical and power-normalized 2x2 Jones matrices with direct TE/TM efficiencies. |
+| `diffractionResult(Thicknesses=None, IncidentOrder=(0,0))` | Reticolo `res2`-style result for both top and bottom incidence, suitable for thickness scans. |
+| `directionalThermalChannels(Thicknesses=None, Polarizations=None)` | 顶部零级热通道结构化数组；默认 TE/TM，可选 TE/TM/LCP/RCP，与配置激励无关。 |
+| `observables(Thicknesses=None, Polarizations=None)` | 返回 `(incident_spectrum, thermal)`，共享一次 S 级联；Polarizations 只选择热通道。 |
+| `observablesBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S；光谱数组每个 profile 一项，热通道按 profile 主序、偏振次序排列。 |
 
 归档用法：
 
@@ -100,7 +103,7 @@ prepared.save("stack.rcwa")
 # 可在另一个进程中运行，无需原 Simulation 或材料回调。
 from sRCWA import PreparedStack
 restored = PreparedStack.load("stack.rcwa")
-rows = restored.getIncidentSpectrum()
+rows = restored.incidentSpectrum()
 ```
 
 归档保存冻结 ε/μ、材料名称、原生层几何、Fourier/Li 场恢复算子、紧凑或稠密模态基、
@@ -122,11 +125,11 @@ C++ load 可读取 Python 保存的归档并选择回读该元数据。
 是这些向量的序列或二维 NumPy 数组；空序列返回空结果。批量结果没有新增 profile
 编号字段，调用者需保留输入顺序，例如两个偏振时 `rows['R'].reshape(-1, 2)`。
 
-`getSpectrum/getSpectrumBatch/getDiffractionOrders` 仍从上方零阶入射，支持
+`spectrum/spectrumBatch/diffractionOrders` 仍从上方零阶入射，支持
 `TE/TM/Both/LCP/RCP`；`None` 使用准备时的偏振标签。完整激励接口
-`getIncidentSpectrum/getDiffractionAmplitudes/getObservables/getObservablesBatch`
+`incidentSpectrum/diffractionAmplitudes/observables/observablesBatch`
 以及场、功率、吸收接口保留准备时的复 s/p、非零入射阶和底部入射。
-`getFieldGrid(Polarization='TE')` 仅替换 s/p，保留方向和级次。
+`fieldGrid(Polarization='TE')` 仅替换 s/p，保留方向和级次。
 `withProfile/withModules` 继续继承配置激励。
 
 ```python
@@ -134,10 +137,10 @@ C++ load 可读取 Python 保存的归档并选择回读该元数据。
 sim.setExcitationPlanewave((17, 23), sAmplitude=.8+.2j,
                           pAmplitude=.3j, FromBottom=True, Order=(-1, 0))
 prepared = sim.prepareStack(Wavelength=1.13)
-spectrum = prepared.getIncidentSpectrum([.19])
-amplitudes = prepared.getDiffractionAmplitudes([.19])
-spectrum, thermal = prepared.getObservables([.19], ['TE', 'TM', 'LCP', 'RCP'])
-batch_spectrum, batch_thermal = prepared.getObservablesBatch(
+spectrum = prepared.incidentSpectrum([.19])
+amplitudes = prepared.diffractionAmplitudes([.19])
+spectrum, thermal = prepared.observables([.19], ['TE', 'TM', 'LCP', 'RCP'])
+batch_spectrum, batch_thermal = prepared.observablesBatch(
     [[.11], [.19], [.27]], ['TE', 'TM'], Workers=2)
 ```
 
@@ -158,15 +161,41 @@ Jones 是本次激励的两个复振幅分量，不是完整的 2×2 Jones 矩�
 新 profile 复制已解模态并解新界面；近场调用重新求激励振幅及必要的局部恢复算子。
 病态 S 触发已有连续条件回退时，仍需更新内部传播数据，不能保证通常的加速。
 
-导体支持 `getSParametersComplexThickness` 的固定频率复厚度延拓，用于厚度共振分析，
+导体支持 `sParametersComplexThickness` 的固定频率复厚度延拓，用于厚度共振分析，
 不等同于复频率求解；物理场及功率仍要求实数非负厚度。指数超出可表示范围时明确报错。
-导体的 `getScattering` 要求 `Cutoff=0`，外端口选取可用；retained 是参考 Fourier 端口数。
-恰好孔模截止时方向通量分解无定义，`getPowerFlux` 报错，净吸收仍可通过 `getLayerAbsorption` 获取。
+导体的 `scattering` 要求 `Cutoff=0`，外端口选取可用；retained 是参考 Fourier 端口数。
+恰好孔模截止时方向通量分解无定义，`powerFlux` 报错，净吸收仍可通过 `layerAbsorption` 获取。
 非对角张量的 Continuous 局部场/体损耗支持 x/y 层状图案及真正二维分区；二维路径要求固定整体 Li 顺序，圆形模式基组自动使用完整矩形包络恢复场。
 通量不依赖局部恢复，仍可计算。
 缺少空间几何的 opaque Fourier 层不能求局部损耗。
 
 各方法的参数、端口约定与例子见[纹理库与模块近场](#纹理库任意-profile-与模块近场)。
+
+## 平面表面等离激元
+
+`sRCWA.surfacePlasmon(metal_epsilon, dielectric_epsilon=1, wavelength_um=1,
+ky_normalized=0)` 对应 Reticolo `retguide` 的非磁性平面 TM 表面模。
+输入为相对介电常数；Reticolo 的折射率输入需先平方。
+Python 仅绑定 `rcwa::planarSurfacePlasmon`，复用后端已有的复平方根延拓分支。
+
+```python
+mode = sRCWA.surfacePlasmon(-10 + .5j, 1, wavelength_um=.8)
+print(mode['bound'], mode['beta'], mode['propagation_length_um'])
+```
+
+`beta=kx/k0`，`ky_normalized=ky/k0`，满足
+`beta**2 + ky_normalized**2 = epsilon_m*epsilon_d/(epsilon_m+epsilon_d)`。
+`q_metal/q_dielectric` 是沿界面法向的波数除以 `k0`：金属在 `z<0`，
+两侧因子分别为 `exp(-i*k0*q_metal*z)` 和 `exp(i*k0*q_dielectric*z)`。
+`beta` 取主平方根，q 使用已有模态延拓分支。
+
+`boundary_residual` 检查 TM 界面连续性，`bound` 同时要求两侧场向外衰减。
+普通介质组合也能产生代数根，须先检查 `bound`；本接口不求有限厚度薄膜模。
+`propagation_length_um`、`metal_penetration_um`、`dielectric_penetration_um`
+均为强度的 1/e 长度，零衰减返回无穷大；`attenuation_db_per_mm` 使用衰减率绝对值。
+有增益时这些长度只表示变化尺度。零介电常数、表面共振奇点和传播截止会报错。
+`poynting/lorentz_integral` 沿用 `retguide` 的界面磁场归一化及积分约定，
+非束缚根返回 NaN；不能当作任意激励下的绝对 SI 功率。
 
 ## `sRCWA` 运行时工具
 
@@ -176,7 +205,7 @@ Jones 是本次激励的两个复振幅分量，不是完整的 2×2 Jones 矩�
 | --- | --- |
 | `setupEnv()` | 配置 DLL 搜索目录以及 MKL/OMP 线程环境。导入 `sRCWA` 时已自动调用。 |
 | `CONFIG_FILE` | 实际读取的 `config.json` 的绝对路径。 |
-| `configPath(name)` | 读取 `paths` 中的路径，同名环境变量优先；JSON 相对路径以配置目录为基准，环境变量相对路径以 Python 工作目录为基准。可选路径为 `null` 时返回 `None`。 |
+| `configPath(name)` | 读取 `paths` 中的小写配置键，对应的大写环境变量优先，兼容旧的大写键名；JSON 相对路径以配置目录为基准，环境变量相对路径以 Python 工作目录为基准。可选路径为 `null` 时返回 `None`。 |
 | `configPaths(name)` | 读取 `search_paths` 中的路径列表，返回绝对路径列表。 |
 | `configValue(section, name)` | 读取原始配置值；配置项缺失时报告配置文件和键名。 |
 | `buildDir()` | 返回当前选择的 CMake 构建目录 `pathlib.Path`。优先读取 `RCWA_BUILD_DIR`。 |
@@ -211,12 +240,12 @@ base = sim.prepareStack(Wavelength=.83)
 profile = base.withProfile(Textures=['pattern', 'gap', 'pattern'],
                            Thicknesses=[.12, .08, .24],
                            Shifts=[(.13, -.17), (0, 0), (-.21, .11)])
-rows = profile.getSpectrum(Polarizations=['TE', 'TM'])
+rows = profile.spectrum(Polarizations=['TE', 'TM'])
 modules = [dict(Textures=['pattern', 'gap'], Thicknesses=[.12, .08],
                 Repetitions=3, Shift=(.13, -.17))]
-s = base.getModuleSParameters(modules)  # 二进制重复，只求外部 S
+s = base.moduleSParameters(modules)  # 二进制重复，只求外部 S
 expanded = base.withModules(modules)   # 展开各有限层，供内部场使用
-field = expanded.getFieldGrid(
+field = expanded.fieldGrid(
     Plane='xz', Bounds=((-0.5, 0.5), (.001, .599)), Points=(81, 61),
     fixed_um=.1, Components=['Ex', 'Ey', 'Ez', 'Hx', 'Hy', 'Hz'],
     Polarization='TE', Workers=1,
@@ -229,7 +258,7 @@ print(expanded.modal_basis_builds)  # 0：新 profile 没有重新求纹理本�
 同名层或与外端口重名时，名字选择报歧义，须用索引。索引随当前 profile 层序变化。
 `Shifts=None` 或空序列表示不移动，否则长度须与 `Textures` 一致，每项为有限的 `(dx,dy)` 微米值。
 允许重排、重复和空 profile；模块的 `Repetitions` 默认 1，可为 0。
-`getModuleSParameters` 的复杂度随重复次数按二进制幂增长，不需要上下外部介质相同。
+`moduleSParameters` 的复杂度随重复次数按二进制幂增长，不需要上下外部介质相同。
 `withModules` 会展开层序并保存对应模态，巨大重复次数只需 S 时应使用前者。
 
 模块可选 `Shift=(dx,dy)`（默认 `(0,0)`，单位 µm），表示沿本地 x/y 正方向整体移动
@@ -237,7 +266,7 @@ print(expanded.modal_basis_builds)  # 0：新 profile 没有重新求纹理本�
 例如直接组合两组错位周期单元：
 
 ```python
-shifted_s = base.getModuleSParameters([
+shifted_s = base.moduleSParameters([
     dict(Textures=[0, 1], Thicknesses=[.12, .08], Repetitions=3, Shift=(.13, -.17)),
     dict(Textures=[0, 1], Thicknesses=[.12, .08], Repetitions=2, Shift=(-.21, .11)),
 ])
@@ -263,15 +292,15 @@ C++ 对应 `ProfileModule::shiftUm`，字段顺序为 `textures, thicknessesUm, 
 镜像平面的适用条件和统计字段见 [Computation policies](#computation-policies-mirrors-disk-cache-and-sparse-matrices)。
 
 ```python
-full = profile.getScattering()
-small = profile.getScattering(
+full = profile.scattering()
+small = profile.scattering(
     Cutoff=1e-8, TopIn=[0, 3], BottomIn=[2], TopOut=[1, 4], BottomOut=[5],
 )
 print(small['S11'].shape)  # (2, 2)
 print(small['retained_down'], small['retained_up'])
 ```
 
-`getScattering(Thicknesses=None, *, Cutoff=0, TopIn=None, BottomIn=None,
+`scattering(Thicknesses=None, *, Cutoff=0, TopIn=None, BottomIn=None,
 TopOut=None, BottomOut=None)` 返回复数 NumPy `S11/S12/S21/S22`、四组实际端口索引、
 每层上下行保留模态数和阈值。约定为：
 
@@ -282,7 +311,7 @@ TopOut=None, BottomOut=None)` 返回复数 NumPy `S11/S12/S21/S22`、四组实�
 
 四组索引均指完整外部单向模态列（不是 `(m,n)` 阶次对），范围为 `0..2N-1`；
 顺序按给定列表保持，不能重复；`None` 表示全选，`[]` 表示空端口。
-外端口可用 `getLayerModes` 的 W 和 `getSParameters` 的阶次/偏振字段解释。
+外端口可用 `layerModes` 的 W 和 `sParameters` 的阶次/偏振字段解释。
 外部选择是输出子矩阵；它本身不会避免完整外部 S 的生成。
 
 内部 `0 <= Cutoff < 1` 按每层厚度及正反向衰减分别筛选，0 不截断。
@@ -327,7 +356,7 @@ with DiskWorkspace(memory_budget=8*1024**2, block_size=64) as work:
 调用者输入/读取结果、解释器、BLAS 工作内存及文件缓存不计入。
 LU 所需最小 panel 也放不下时会报 `RuntimeError`。
 
-`work.scattering(prepared.getScattering())` 导入四块 S；`work.cascade(upper, lower)`
+`work.scattering(prepared.scattering())` 导入四块 S；`work.cascade(upper, lower)`
 执行磁盘分块 Redheffer。相接的上下行端口必须表示相同模式、顺序、归一化和参考面；
 只满足矩阵维度相同并不保证物理上可连接。需要时先显式加入界面基变换。
 一次级联共用一次 LU 求解多个 RHS，允许上下行端口数量不同。
@@ -380,7 +409,7 @@ configuration = dict(wavelength=.83, lattice=[1, 1], orders=[2, 2],
 with ScanCheckpoint('thickness_scan.checkpoint', configuration) as checkpoint:
     for height, result in checkpoint.run(
         [.1, .2, .3],
-        lambda h: profile.getSpectrum([h, .08, h], Polarizations=['TE', 'TM']),
+        lambda h: profile.spectrum([h, .08, h], Polarizations=['TE', 'TM']),
     ):
         print(height, result['R'])
 ```
@@ -398,7 +427,7 @@ configuration 必须完整描述物理模型、选项、结果约定及材料 me
 S.setSymmetry(X=0.13, Y=-0.09, Automatic=True)
 S.setCache(Directory=".rcwa-modal-cache", ReadOnly=False)
 S.setSparseProducts(Enabled=True)
-info = S.getComputationInfo()
+info = S.computationInfo()
 ```
 
 `setSymmetry(X=None, Y=None, Polarization=None, Automatic=True)` replaces the
@@ -409,7 +438,7 @@ and magnetic components use axial-vector parity. Two sectors per mirror (four
 for two mirrors) are solved separately. For ordinary material stacks, explicit
 mirror sectors now remain separate through interface solves, propagation and
 S cascades; the exterior result is transformed back to the original port basis.
-Full modes are retained for coherent fields. `getComputationInfo()` reports
+Full modes are retained for coherent fields. `computationInfo()` reports
 `symmetry_interfaces`, `symmetry_cascades` and `symmetry_max_port`.
 When a compact uniform modal block has no reliable inverse (including exact
 Rayleigh cutoffs), the stack retains the complete interface path to avoid a
@@ -428,7 +457,7 @@ solver's symmetry policy without requiring an internal sector layout.
 `setCache(Directory="", ReadOnly=False)` disables disk caching by default.
 A nonempty directory enables persistent modal records for ordinary dielectric
 layers, including anisotropic and complex-Bloch calculations. Stack solves and
-`getLayerModes` use the cache; another process running the same build can reuse
+`layerModes` use the cache; another process running the same build can reuse
 records. Keys contain complete evaluated operators, wavevectors, wavelength,
 precision and execution policy. Thickness is excluded: a hit reuses the modal
 basis and recomputes propagation phases and substeps with the ordinary layer
@@ -449,7 +478,7 @@ Uniform scalar
 **spectrum** calculations retain their Fresnel shortcut and do not populate
 modal files. Caches include a source/header/build-configuration fingerprint,
 including incremental rebuild changes; they are not external interchange files.
-`getComputationInfo()` returns cumulative `cache_hits`, `cache_misses`,
+`computationInfo()` returns cumulative `cache_hits`, `cache_misses`,
 `cache_writes`, `cache_rejected`, `symmetry_blocks`, and `sparse_products`, plus
 active options. Worker copies share counters; execution policies are scoped per
 thread and separate simulations have separate counters.
@@ -470,7 +499,7 @@ input/output matrices, interface solves, eigensolvers and field-amplitude solves
 remain resident. Uniform scalar/local 2x2 shortcuts remain local. Rank-aware
 redundant-constraint cascades (including conductor/module paths) retain their
 resident solver, since blocked LU cannot substitute for the consistency solve.
-`getComputationInfo()` reports `disk_cascades`, `disk_cascade_bypasses`,
+`computationInfo()` reports `disk_cascades`, `disk_cascade_bypasses`,
 `scattering_workspace_budget_bytes`, `scattering_workspace_directory` and
 `scattering_workspace_block_size`. Counters are cumulative and shared by workers.
 Enable this for memory pressure; disk operations can be considerably slower.
@@ -478,8 +507,8 @@ Enable this for memory pressure; disk operations can be considerably slower.
 ```python
 sim.setScatteringMemory(BudgetBytes=64 * 1024**2, BlockSize=128)
 prepared = sim.prepareStack()  # captures the policy
-s = prepared.getSParameters()
-print(sim.getComputationInfo()["disk_cascades"])
+s = prepared.sParameters()
+print(sim.computationInfo()["disk_cascades"])
 ```
 
 `setSparseProducts` is opt-in. Eligible modal matrix products with at most 1/8

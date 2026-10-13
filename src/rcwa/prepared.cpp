@@ -13,6 +13,7 @@
 #include <sstream>
 #include <type_traits>
 #include <tuple>
+#include <iterator>
 
 #include "rcwa/solver.hpp"
 #include "rcwa/symmetry.hpp"
@@ -507,7 +508,7 @@ PreparedStackSolver PreparedStackSolver::load(const std::filesystem::path& path,
         throw std::runtime_error("invalid prepared field memory policy");
     const auto count=stack.basis.size();
     if (!count || count>static_cast<std::size_t>(std::numeric_limits<int>::max()/4) ||
-        stack.totalHarmonics!=count || stack.centerIdx!=stack.basis.centerIndex() ||
+        stack.totalHarmonics!=static_cast<int>(count) || stack.centerIdx!=stack.basis.centerIndex() ||
         stack.Kx.size()!=count || stack.Ky.size()!=count ||
         stack.media.size()!=state.layers.size()+2 || cache.size()!=state.layers.size())
         throw std::runtime_error("inconsistent prepared archive dimensions");
@@ -786,6 +787,27 @@ std::vector<DiffractionAmplitude> PreparedStackSolver::solveDiffractionAmplitude
     const auto& data = *mData;
     const ComputationScope scope(data.computation);
     return samplePreparedDiffraction(data.state, data.ports, data.plan.evaluate(heights), excitation);
+}
+
+std::vector<DiffractionJonesResult> PreparedStackSolver::solveDiffractionJones(
+    const std::vector<Real>& heights, bool fromBottom, HarmonicIndex incidentOrder) const {
+    const auto& data = *mData;
+    const ComputationScope scope(data.computation);
+    return samplePreparedDiffractionJones(data.state, data.ports, data.plan.evaluate(heights),
+                                          fromBottom, incidentOrder);
+}
+
+std::vector<DiffractionJonesResult> PreparedStackSolver::solveDiffractionJonesBoth(
+    const std::vector<Real>& heights, HarmonicIndex incidentOrder) const {
+    const auto& data = *mData;
+    const ComputationScope scope(data.computation);
+    const auto scattering = data.plan.evaluate(heights);
+    auto top = samplePreparedDiffractionJones(data.state, data.ports, scattering, false, incidentOrder);
+    auto bottom = samplePreparedDiffractionJones(data.state, data.ports, scattering, true, incidentOrder);
+    top.reserve(top.size() + bottom.size());
+    top.insert(top.end(), std::make_move_iterator(bottom.begin()),
+               std::make_move_iterator(bottom.end()));
+    return top;
 }
 
 SpectrumResult PreparedStackSolver::solveIncidentSpectrum(const std::vector<Real>& heights,

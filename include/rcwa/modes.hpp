@@ -16,6 +16,8 @@ class ResonanceMode {
     Complex k0{}, derivativePairing{};
     Real residual{}, qualityFactor{}, derivativeError{};
     std::vector<Real> singularValues;
+    std::size_t multiplicity{1};
+    [[nodiscard]] Matrix trackingVector() const;
     [[nodiscard]] Matrix fields(const std::vector<Vec3>& points) const;
     [[nodiscard]] Matrix residue(const Matrix& rhs) const;
     [[nodiscard]] QnmNormalization normalization(int quadrature=24,
@@ -35,6 +37,11 @@ class ResonanceProblem {
         std::array<Complex,2> bloch={},std::vector<int> subdivisions={});
     [[nodiscard]] Matrix matrix(Complex k0) const;
     [[nodiscard]] ResonanceMode solve(Complex initial,RootOptions options={}) const;
+    [[nodiscard]] std::vector<ResonanceMode> solveModes(Complex initial,RootOptions options={},
+                                                      const ResonanceMode* previous=nullptr) const;
+    [[nodiscard]] ResonanceProblem withBloch(std::array<Complex,2> bloch,
+        std::optional<Real> referenceK0={}) const;
+    [[nodiscard]] Vec2 period() const;
   private:
     std::shared_ptr<const ResonanceData> mData;
 };
@@ -116,7 +123,7 @@ struct MappedStackData;
 struct MappedCurrentSheet {
     Real z{};
     Matrix currents;
-    std::optional<std::pair<Tensor3,Tensor3>> host;
+    std::optional<std::pair<Tensor3,Tensor3>> host{};
 };
 struct MappedBalanceInterval {
     std::array<Real, 2> z;

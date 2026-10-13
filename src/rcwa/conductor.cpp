@@ -41,8 +41,9 @@ AxisTransform axisTransform(Real width, Real period, Real center, int index,
         const Complex value = std::abs(k - q) < 1e-10 / period ? Complex{period} : Complex{};
         return {value, iu * k * value};
     }
-    const Complex positive = std::exp(iu * (index * pi / Real{2})) * sinc((q - k) * width / Real{2});
-    const Complex negative = std::conj(std::exp(iu * (index * pi / Real{2}))) * sinc((q + k) * width / Real{2});
+    const Complex phase = std::exp(iu * (index * pi / Real{2}));
+    const Complex positive = phase * sinc((q - k) * width / Real{2});
+    const Complex negative = std::conj(phase) * sinc((q + k) * width / Real{2});
     const Complex common = width / Real{2} * std::exp(-iu * q * center);
     const Complex c = common * (positive + negative);
     const Complex s = -iu * common * (positive - negative);
@@ -143,14 +144,6 @@ Matrix electricOverlap(const ConductorModalData& data, const HarmonicBasis& basi
                     (mode.te ? x.derivative * y.value : x.value * y.derivative);
             }
         }
-    }
-    return result;
-}
-
-Matrix adjoint(const Matrix& a) {
-    Matrix result(a.cols(), a.rows());
-    for (std::size_t i = 0; i < a.rows(); ++i) {
-        for (std::size_t j = 0; j < a.cols(); ++j) { result(j, i) = std::conj(a(i, j)); }
     }
     return result;
 }
@@ -344,9 +337,9 @@ LayerModes computeConductorModes(const ConductorLayer& layer, const HarmonicBasi
     // No conducting walls in either direction: exactly an ordinary film.
     if (layer.apertures.size() == 1 && layer.apertures[0].widthsUm.x > layer.periodXUm &&
         layer.apertures[0].widthsUm.y > layer.periodYUm) {
-        scalarFill(layer.apertures[0].material, wavelengthUm);
-        const auto [eps, mu] = layer.apertures[0].material.tensors(wavelengthUm);
-        return computeUniformModes(eps, mu, kx, ky, layer.thicknessUm, wavelengthUm);
+        const auto [eps, mu] = scalarFill(layer.apertures[0].material, wavelengthUm);
+        return computeUniformModes(Tensor3::isotropic(eps), Tensor3::isotropic(mu),
+                                   kx, ky, layer.thicknessUm, wavelengthUm);
     }
     auto data = std::make_shared<ConductorModalData>();
     data->layer = layer;

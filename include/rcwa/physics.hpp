@@ -82,4 +82,26 @@ struct IsotropicFilm {
 // for the remaining lossless propagating case.
 [[nodiscard]] Complex outgoingSqrt(Complex qSquared);
 
+// Nonmagnetic planar TM surface mode, corresponding to RETICOLO retguide.
+// kx/ky and transverse q are normalized by k0; material inputs are epsilon,
+// not refractive index. Metal occupies z<0: the transverse factors are
+// exp(-i*k0*metalQ*z) and exp(i*k0*dielectricQ*z). beta uses the principal
+// square root; q uses the existing modal-continuation branch. A finite
+// algebraic root need not be a bound surface mode (check bound).
+struct SurfacePlasmonResult {
+    Complex beta{}, metalQ{}, dielectricQ{};
+    Real boundaryResidual{};
+    bool bound{};
+    // Intensity 1/e lengths (um), attenuation in dB/mm. Infinite lengths
+    // represent lossless propagation or a nondecaying transverse branch.
+    Real propagationLengthUm{}, metalPenetrationUm{}, dielectricPenetrationUm{};
+    // Unit-interface magnetic-field convention of retguide. Integrated flux
+    // and Lorentz product are NaN for an unbound root.
+    Real attenuationDbPerMm{}, poynting{};
+    Complex lorentzIntegral{};
+};
+[[nodiscard]] SurfacePlasmonResult planarSurfacePlasmon(
+    Complex metalEpsilon, Complex dielectricEpsilon, Real wavelengthUm,
+    Complex kyNormalized = {});
+
 } // namespace rcwa

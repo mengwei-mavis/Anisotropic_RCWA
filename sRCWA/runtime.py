@@ -30,7 +30,9 @@ except (OSError, ValueError) as exc:
 def configValue(section: str, name: str):
     """Read a required setting, reporting its configuration file on errors."""
     try:
-        return _CONFIG[section][name]
+        settings = _CONFIG[section]
+        key = name.lower()
+        return settings[key] if key in settings else settings[name.upper()]
     except (KeyError, TypeError) as exc:
         raise ValueError(f"Missing RCWA setting {section}.{name} in {CONFIG_FILE}") from exc
 
@@ -42,7 +44,7 @@ def _resolve_path(value: str, base: Path) -> Path:
 
 def configPath(name: str) -> Path | None:
     """Resolve JSON paths relative to the file; environment overrides to cwd."""
-    override = os.environ.get(name)
+    override = os.environ.get(name.upper())
     value = override or configValue("paths", name)
     if value is None or value == "":
         return None
@@ -66,26 +68,29 @@ _DLL_DIRECTORY_HANDLES: list[object] = []
 _DLL_DIRECTORY_PATHS: set[str] = set()
 _EXTENSION_GLOBS = ("rcwa_cpp*.pyd", "rcwa_cpp*.so", "rcwa_cpp*.dylib")
 _REQUIRED_SIMULATION_METHODS = (
+    "bandStructure",
+    "resonanceBands",
     "addLayer",
     "setRegionRectangle",
     "setRegionSegments",
     "setMaterialNK",
-    "getSpectrum",
-    "getDiffractionOrders",
-    "getSpectrumForAngles",
-    "getSpectrumAndDirectionalThermalChannelsForAngles",
-    "getDiffractionOrdersForAngles",
-    "getSpectrumForAnglePolarizationPairs",
-    "getDiffractionOrdersForAnglePolarizationPairs",
-    "getSParameters",
-    "getSParametersAnalyticContinuation",
-    "getSParametersAnalyticContinuationAtGamma",
+    "spectrum",
+    "diffractionOrders",
+    "spectrumForAngles",
+    "spectrumAndDirectionalThermalChannelsForAngles",
+    "diffractionOrdersForAngles",
+    "spectrumForAnglePolarizationPairs",
+    "diffractionOrdersForAnglePolarizationPairs",
+    "sParameters",
+    "sParametersAnalyticContinuation",
+    "sParametersAnalyticContinuationAtGamma",
     "findAbsorptivityPeak",
-    "getZeroOrderAmplitudes",
-    "getDirectionalThermalChannels",
-    "getFieldGrid",
+    "zeroOrderAmplitudes",
+    "directionalThermalChannels",
+    "fieldGrid",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
+    "reciprocalPath",
     "materialModelTensors",
     "materialModelTensorsBatch",
     "new",
@@ -115,14 +120,14 @@ def loadBackend():
         raise RuntimeError(
             "rcwa_cpp Python extension is not available. Build target rcwa_cpp first, "
             "run `python -m pip install -e .` from the project root, or configure "
-            "paths.RCWA_BUILD_DIR / paths.RCWA_EXTENSION_DIR in config.json."
+            "paths.rcwa_build_dir / paths.rcwa_extension_dir in config.json."
         ) from exc
     requireSimulationApi(module)
     return module
 
 
 def extDir() -> Path:
-    configured_extension_dir = configPath("RCWA_EXTENSION_DIR")
+    configured_extension_dir = configPath("rcwa_extension_dir")
     if configured_extension_dir is not None:
         return configured_extension_dir
 
@@ -134,7 +139,7 @@ def extDir() -> Path:
 
 
 def buildDir() -> Path:
-    configured = configPath("RCWA_BUILD_DIR")
+    configured = configPath("rcwa_build_dir")
     if configured is not None:
         return configured
 
@@ -284,12 +289,12 @@ def _command_environment(runtime_dirs: list[Path]) -> dict[str, str]:
 def runtimeLibraryDirs(module_dir: Path | None = None) -> list[Path]:
     candidates = [
         extDir() if module_dir is None else module_dir,
-        configPath("RCWA_ONEAPI_MKL_BIN"),
-        configPath("RCWA_ONEAPI_COMPILER_BIN"),
-        configPath("RCWA_MINGW_BIN"),
+        configPath("rcwa_oneapi_mkl_bin"),
+        configPath("rcwa_oneapi_compiler_bin"),
+        configPath("rcwa_mingw_bin"),
         Path(sys.executable).parent,
     ]
-    mkl_root = configPath("MKLROOT")
+    mkl_root = configPath("mklroot")
     if mkl_root is not None:
         candidates.append(mkl_root / "bin")
     candidates.extend(_oneapi_bin_candidates())

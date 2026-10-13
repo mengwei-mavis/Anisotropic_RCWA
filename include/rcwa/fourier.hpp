@@ -98,6 +98,11 @@ void applyLanczosSmoothing(
     const FourierConvergenceOptions& options);
 
 bool fourierUsesFftw();
+// Normalized forward FFT of a C-row-major 1-D/2-D/3-D periodic sample grid.
+// Coefficients are in unshifted FFT order. Shares the FFTW planner lock with
+// the existing Fourier kernels so concurrent PWE/RCWA preparation is safe.
+[[nodiscard]] std::vector<Complex> periodicSampleFourier(
+    const std::vector<Real>& samples, const std::vector<int>& shape);
 
 std::vector<Complex> fourierCoeffsUniform(Complex value, int harmonicCount);
 

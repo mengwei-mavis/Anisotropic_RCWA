@@ -59,44 +59,6 @@ void setModeBlock(Matrix& target,
     }
 }
 
-void addModeBlock(Matrix& target,
-                    std::size_t row,
-                    std::size_t col,
-                    const LayerModes& modes,
-                    bool down,
-                    Complex scale = {1.0, 0.0}) {
-    const std::size_t stateSize = layerStateSize(modes);
-    const std::size_t modeCount = stateSize / 2;
-    const std::size_t sourceOffset = down ? 0 : modeCount;
-    const std::size_t targetCols = target.cols();
-    auto& dst = target.data();
-    if (hasCompactUniformModes(modes)) {
-        const std::size_t N = layerHarmonicCount(modes);
-        const std::size_t localOffset = down ? 0 : 2;
-        for (std::size_t harmonic = 0; harmonic < N; ++harmonic) {
-            const auto& block = modes.uniformBlocks[harmonic].values;
-            for (std::size_t component = 0; component < 4; ++component) {
-                const std::size_t targetBase =
-                    (row + component * N + harmonic) * targetCols + col;
-                dst[targetBase + harmonic] +=
-                    scale * block[component * 4 + localOffset];
-                dst[targetBase + N + harmonic] +=
-                    scale * block[component * 4 + localOffset + 1];
-            }
-        }
-        return;
-    }
-    const std::size_t sourceCols = modes.W.cols();
-    const auto& source = modes.W.data();
-    for (std::size_t r = 0; r < stateSize; ++r) {
-        const std::size_t targetBase = (row + r) * targetCols + col;
-        const std::size_t sourceBase = r * sourceCols + sourceOffset;
-        for (std::size_t c = 0; c < modeCount; ++c) {
-            dst[targetBase + c] += scale * source[sourceBase + c];
-        }
-    }
-}
-
 Matrix modeBlockMatrix(const LayerModes& modes, bool down) {
     const std::size_t stateSize = layerStateSize(modes);
     Matrix out(stateSize, stateSize / 2);
@@ -850,10 +812,10 @@ SMatrix interfaceSmatrix(const LayerModes& left, const LayerModes& right) {
 
 struct LocalScatteringBlocks {
     std::size_t harmonicCount{};
-    std::vector<Block2> S11;
-    std::vector<Block2> S12;
-    std::vector<Block2> S21;
-    std::vector<Block2> S22;
+    std::vector<Block2> S11{};
+    std::vector<Block2> S12{};
+    std::vector<Block2> S21{};
+    std::vector<Block2> S22{};
 };
 
 void requireLocalSegmentBlocks(const LocalScatteringBlocks& segment) {

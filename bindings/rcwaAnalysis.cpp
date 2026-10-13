@@ -4,6 +4,7 @@
 #include "rcwa/excitation.hpp"
 #include "rcwa/material.hpp"
 #include "rcwa/smatrix.hpp"
+#include "rcwa/physics.hpp"
 
 #include "rcwa/computation.hpp"
 #include "rcwa/spectrum.hpp"
@@ -72,6 +73,24 @@ py::array_t<rcwa::Complex> catalogValues(
 } // namespace
 
 void bindRcwaAnalysis(py::module_ &module) {
+    module.def("planarSurfacePlasmon", [](rcwa::Complex metalEpsilon,
+        rcwa::Complex dielectricEpsilon, rcwa::Real wavelength, rcwa::Complex ky) {
+        const auto r = rcwa::planarSurfacePlasmon(metalEpsilon, dielectricEpsilon, wavelength, ky);
+        py::dict out;
+        out["beta"] = r.beta; out["q_metal"] = r.metalQ;
+        out["q_dielectric"] = r.dielectricQ;
+        out["boundary_residual"] = r.boundaryResidual; out["bound"] = r.bound;
+        out["propagation_length_um"] = r.propagationLengthUm;
+        out["metal_penetration_um"] = r.metalPenetrationUm;
+        out["dielectric_penetration_um"] = r.dielectricPenetrationUm;
+        out["attenuation_db_per_mm"] = r.attenuationDbPerMm;
+        out["poynting"] = r.poynting; out["lorentz_integral"] = r.lorentzIntegral;
+        return out;
+    }, py::arg("metal_epsilon"), py::arg("dielectric_epsilon") = rcwa::Complex{1},
+       py::arg("wavelength_um") = 1.0, py::arg("ky_normalized") = rcwa::Complex{},
+       "Planar nonmagnetic TM surface mode from relative permittivities. "
+       "Returns k0-normalized beta/q, bound-mode status and intensity 1/e lengths in um. "
+       "Check bound before interpreting the algebraic root as a surface plasmon.");
     py::class_<rcwa::CatalogMaterial>(module, "_CatalogMaterial")
         .def_readonly("name", &rcwa::CatalogMaterial::name)
         .def_readonly("citation", &rcwa::CatalogMaterial::citation)

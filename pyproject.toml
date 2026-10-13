@@ -17,6 +17,7 @@ dependencies = ["numpy>=1.23"]
 
 [project.optional-dependencies]
 release = ["build>=1.2", "twine>=5.0"]
+test = ["matplotlib>=3.6"]
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"

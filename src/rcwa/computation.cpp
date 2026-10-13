@@ -230,8 +230,6 @@ DiskMatrix DiskWorkspace::matmul(const DiskMatrix &a, const DiskMatrix &b) {
 namespace {
 void swapDiskRows(const DiskMatrix &a, std::size_t first, std::size_t second, std::size_t col,
                   std::size_t width) {
-    if (first == second)
-        return;
     auto x = a.read(first, col, 1, width), y = a.read(second, col, 1, width);
     a.write(first, col, y);
     a.write(second, col, x);
@@ -250,6 +248,8 @@ DiskMatrix DiskWorkspace::solve(const DiskMatrix &a, const DiskMatrix &rhs) {
             auto panel = factorLuPanel(lu.read(k, k, n - k, width));
             for (std::size_t j = 0; j < width; ++j) {
                 const auto first = k + j, second = k + panel.pivots[j];
+                // An identity pivot has no effect on LU or any RHS panel.
+                if (first == second) continue;
                 pivots.emplace_back(first, second);
                 for (std::size_t c = 0; c < k; c += b)
                     swapDiskRows(lu, first, second, c, std::min(b, k - c));

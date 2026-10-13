@@ -14,18 +14,6 @@ namespace {
 
 constexpr Complex one{1.0, 0.0};
 
-std::size_t checkedGridSize(int countX, int countY, std::string_view context) {
-    if (countX <= 0 || countY <= 0) {
-        throw std::invalid_argument(std::string(context) + " counts must be positive");
-    }
-    const auto x = static_cast<std::size_t>(countX);
-    const auto y = static_cast<std::size_t>(countY);
-    if (x > std::numeric_limits<std::size_t>::max() / y) {
-        throw std::invalid_argument(std::string(context) + " size exceeds addressable range");
-    }
-    return x * y;
-}
-
 int convolutionCount(int retainedCount, std::string_view context) {
     if (retainedCount <= 0 ||
         retainedCount > (std::numeric_limits<int>::max() + std::int64_t{1}) / 2) {
@@ -237,7 +225,6 @@ LiTensorBlocks tensorStripBlocks(const std::vector<Tensor3>& cells,
 
 std::vector<std::size_t> rectangularProjectionIndices(
     int retainedCountX,
-    int retainedCountY,
     const HarmonicBasis& basis) {
     const auto bounds=harmonicRanges(basis);
     const int orderX = -bounds.minX;
@@ -437,7 +424,7 @@ LiFactorization liFactorizeScalar2dReticolo(
     const Matrix rectangularDirect = makeXOuterMatrix(
         std::move(directCoefficients), retainedCountX, retainedCountY);
     const std::vector<std::size_t> projection = rectangularProjectionIndices(
-        retainedCountX, retainedCountY, basis);
+        retainedCountX, basis);
 
     const Matrix qxx = projectRectangularMatrix(rectangularQxx, projection);
     const Matrix qyy = projectRectangularMatrix(rectangularQyy, projection);
@@ -583,7 +570,7 @@ Matrix diagonalLiBlock(
     if (component < 2 && !normalFirst)
         assembled = inverseBlock(assembled, tensorName, "diagonal Li outer block");
     return projectRectangularMatrix(assembled,
-        rectangularProjectionIndices(outerCount, innerCount, orderedBasis));
+        rectangularProjectionIndices(outerCount, orderedBasis));
 }
 
 LiFactorization liFactorizeTensor2dReticoloImpl(
@@ -704,7 +691,7 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
     LiTensorBlocks rectangular = liBlockTransform(
         afterXFourier, 0, true, tensorName);
     const auto projection = rectangularProjectionIndices(
-        retainedCountX, retainedCountY, basis);
+        retainedCountX, basis);
 
     LiFactorization result;
     for (std::size_t row = 0; row < 3; ++row) {

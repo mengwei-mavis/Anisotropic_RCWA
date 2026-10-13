@@ -46,16 +46,16 @@ struct ScatteringMemoryOptions {
     std::filesystem::path directory;
 };
 struct ComputationOptions {
-    SymmetryOptions symmetry;
-    std::filesystem::path cacheDirectory;
+    SymmetryOptions symmetry{};
+    std::filesystem::path cacheDirectory{};
     bool cacheReadOnly{};
     bool sparseProducts{};
-    std::shared_ptr<ComputationStatistics> statistics;
-    ScatteringMemoryOptions scatteringMemory;
+    std::shared_ptr<ComputationStatistics> statistics{};
+    ScatteringMemoryOptions scatteringMemory{};
     // Interface-equation workspace only. Modes, RHS/results and conductor
     // rank-revealing solves remain resident; not a process memory cap.
-    ScatteringMemoryOptions fieldMemory;
-    std::shared_ptr<MatrixMemoryAccount> matrixMemory;
+    ScatteringMemoryOptions fieldMemory{};
+    std::shared_ptr<MatrixMemoryAccount> matrixMemory{};
 };
 // A per-thread, nestable execution context. Copies of solver options share
 // statistics only; one simulation never changes another one's numerical policy.

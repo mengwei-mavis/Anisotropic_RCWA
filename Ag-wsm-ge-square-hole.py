@@ -56,10 +56,10 @@ moo3_parameters = {
     "twist_deg": 0.0,
 }
 
-plot_path = sRCWA.configPath("RCWA_ROOT_OUTPUT_DIR") / "Ag-wsm-moo3-ge-square-hole.png"
+plot_path = sRCWA.configPath("rcwa_root_output_dir") / "Ag-wsm-moo3-ge-square-hole.png"
 spectrum_data_paths = {
-    "TE": sRCWA.configPath("RCWA_DATA_DIR") / "Ag-wsm-moo3-ge-square-hole-te.csv",
-    "TM": sRCWA.configPath("RCWA_DATA_DIR") / "Ag-wsm-moo3-ge-square-hole-tm.csv",
+    "TE": sRCWA.configPath("rcwa_data_dir") / "Ag-wsm-moo3-ge-square-hole-te.csv",
+    "TM": sRCWA.configPath("rcwa_data_dir") / "Ag-wsm-moo3-ge-square-hole-tm.csv",
 }
 figure_size = (12.0, 4.8)
 figure_dpi = 240

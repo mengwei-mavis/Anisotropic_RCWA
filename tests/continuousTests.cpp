@@ -1603,6 +1603,14 @@ TEST_CASE("native sampled projections distinguish rank loss and complex Bloch", 
     REQUIRE(fit.rank == 2);
     REQUIRE(fit.relativeResidual < 1e-14);
     REQUIRE(std::abs(fit.coefficients(1, 0) - Complex{-.3, .2}) < 1e-14);
+    const auto unweighted = projectModes(b, a, 1, {});
+    const auto unitWeighted = projectModes(b, a, 1, std::vector<Real>(6, 1));
+    REQUIRE(maxAbs(unweighted.coefficients - fit.coefficients) < 1e-14);
+    REQUIRE(maxAbs(unitWeighted.coefficients - fit.coefficients) < 1e-14);
+    auto invalid = b;
+    invalid(0, 0) = std::numeric_limits<Real>::quiet_NaN();
+    REQUIRE_THROWS_AS(projectModes(invalid, a, 1, {}), std::invalid_argument);
+    REQUIRE_THROWS_AS(projectModes(b, a, 1, {1}), std::invalid_argument);
     for (std::size_t j = 0; j < 6; ++j)
         a(j, 1) = 2;
     REQUIRE(leastSquares(a, b).rank == 1);
@@ -1655,6 +1663,9 @@ TEST_CASE("native disk LU pivots across panels under a small workspace", "[nativ
     auto x = solved.read(0, 0, n, 3);
     REQUIRE(maxAbs(a * x - b) < 2e-13);
     REQUIRE(maxAbs(da.read(0, 0, n, n) - a) == 0);
+    // With no row permutations, every panel must still be factored and solved.
+    const auto identitySolution = disk.solve(disk.identity(n), db);
+    REQUIRE(maxAbs(identitySolution.read(0, 0, n, 3) - b) < 2e-13);
     auto zero = disk.empty(0, 3);
     REQUIRE(zero.read(0, 0, 0, 3).rows() == 0);
     disk.close();

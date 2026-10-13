@@ -1312,13 +1312,18 @@ bool inside(Complex z, const std::optional<std::array<Real, 4>> &b) {
            (z.real() >= (*b)[0] && z.real() <= (*b)[1] && z.imag() >= (*b)[2] && z.imag() <= (*b)[3]);
 }
 } // namespace
-RootResult findComplexRoot(const ComplexFunction &f, std::vector<Complex> seeds, const RootOptions &o) {
+void validateRootOptions(const RootOptions& o) {
     requirePositive(o.tolerance, "root tolerance");
     requireFinite(o.residualTolerance, "residual tolerance");
-    if (o.residualTolerance < 0 || o.maxIterations < 1 || seeds.empty() || seeds.size() > 3)
-        throw std::invalid_argument("invalid root options or seeds");
+    if (o.residualTolerance < 0 || o.maxIterations < 1)
+        throw std::invalid_argument("invalid root options");
     if (o.bounds)
         validateBounds(*o.bounds);
+}
+RootResult findComplexRoot(const ComplexFunction &f, std::vector<Complex> seeds, const RootOptions &o) {
+    validateRootOptions(o);
+    if (seeds.empty() || seeds.size() > 3)
+        throw std::invalid_argument("invalid root seeds");
     for (std::size_t j = 0; j < seeds.size(); ++j) {
         requireFinite(seeds[j], "seed");
         if (!inside(seeds[j], o.bounds))

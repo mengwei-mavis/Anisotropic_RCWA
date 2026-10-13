@@ -19,16 +19,6 @@ constexpr Real rankTolerance = Real{1e-8};
 constexpr Real metricTolerance = Real{1e-9};
 constexpr Real overlapTieTolerance = Real{1e-6};
 
-Matrix adjoint(const Matrix& matrix) {
-    Matrix result(matrix.cols(), matrix.rows());
-    for (std::size_t row = 0; row < matrix.rows(); ++row) {
-        for (std::size_t column = 0; column < matrix.cols(); ++column) {
-            result(column, row) = std::conj(matrix(row, column));
-        }
-    }
-    return result;
-}
-
 Matrix selectColumns(const Matrix& matrix, const std::vector<std::size_t>& indices) {
     Matrix result(matrix.rows(), indices.size());
     for (std::size_t row = 0; row < matrix.rows(); ++row) {
@@ -523,8 +513,8 @@ std::optional<ModalDerivatives> restrictDerivatives(const ModeSolution& center,
     }
     const Matrix right = selectColumns(center.portModes, group.indices);
     const Matrix left = adjoint(selectColumns(center.leftPortModes, group.indices));
-    const Matrix metric = left * center.pencilB * right;
     const Matrix weightedRight = center.pencilB * right;
+    const Matrix metric = left * weightedRight;
     // A scalar metric has rcond=1 even near left/right eigenvector decoupling.
     if (maxAbs(metric) < metricTolerance * std::sqrt(squaredNorm(left) * squaredNorm(weightedRight))) {
         return std::nullopt;
@@ -610,16 +600,8 @@ std::optional<VelocityBasis> resolveVelocityBasis(const Matrix& vectors,
 }
 
 std::vector<std::size_t> matchVelocityModes(const Matrix& original, const Matrix& rotated) {
-    Matrix cost(original.cols(), rotated.cols());
-    for (std::size_t row = 0; row < cost.rows(); ++row) {
-        for (std::size_t column = 0; column < cost.cols(); ++column) {
-            Complex overlap{};
-            for (std::size_t i = 0; i < original.rows(); ++i) {
-                overlap += std::conj(original(i, row)) * rotated(i, column);
-            }
-            cost(row, column) = 1 - std::norm(overlap);
-        }
-    }
+    Matrix cost = adjoint(original) * rotated;
+    for (auto& overlap : cost.data()) overlap = 1 - std::norm(overlap);
     return minimumCostAssignment(cost);
 }
 
@@ -786,4 +768,257 @@ GroupVelocityResult cellGroupVelocity(const SolverState& state, Vec2 period, Com
     return result;
 }
 
+
+ReciprocalPath reciprocalPath(const std::vector<std::vector<Real>>& vertices,
+    int pointsPerSegment, const std::vector<std::vector<Real>>& reciprocalVectors) {
+    if (vertices.size()<2 || pointsPerSegment<1)
+        throw std::invalid_argument("band path needs >=2 vertices and positive segment steps");
+    const auto dimension=vertices.front().size();
+    if (dimension<1 || dimension>3)
+        throw std::invalid_argument("band path dimension must be 1, 2 or 3");
+    for (const auto& vertex:vertices) {
+        if (vertex.size()!=dimension) throw std::invalid_argument("inconsistent band path dimension");
+        for (Real value:vertex) requireFinite(value,"band path coordinate");
+    }
+    if (!reciprocalVectors.empty()) {
+        if (reciprocalVectors.size()!=dimension)
+            throw std::invalid_argument("reciprocal basis dimension must match the path");
+        for (const auto& row:reciprocalVectors) {
+            if (row.size()!=dimension) throw std::invalid_argument("reciprocal basis must be square");
+            for (Real value:row) requireFinite(value,"reciprocal basis");
+        }
+    }
+    const auto intervals=checkedProduct(vertices.size()-1,std::size_t(pointsPerSegment),"band path");
+    if (intervals==std::numeric_limits<std::size_t>::max())
+        throw std::overflow_error("band path size overflow");
+    ReciprocalPath out;
+    out.dimension=dimension;
+    out.points.reserve(checkedProduct(intervals+1,dimension,"band path coordinates"));
+    out.distance.reserve(intervals+1);
+    out.vertexIndices.reserve(vertices.size());
+    Real distance=0;
+    for (std::size_t segment=0;segment+1<vertices.size();++segment) {
+        const auto& a=vertices[segment];
+        const auto& b=vertices[segment+1];
+        if (a==b) throw std::invalid_argument("consecutive path vertices must differ");
+        Real length=0;
+        for (std::size_t axis=0;axis<dimension;++axis) {
+            Real delta=b[axis]-a[axis];
+            if (!reciprocalVectors.empty()) {
+                delta=0;
+                for (std::size_t j=0;j<dimension;++j)
+                    delta+=(b[j]-a[j])*reciprocalVectors[j][axis];
+            }
+            length=std::hypot(length,delta);
+        }
+        requirePositive(length,"band path segment length");
+        out.vertexIndices.push_back(out.distance.size());
+        for (int step=0;step<pointsPerSegment;++step) {
+            const Real t=Real(step)/pointsPerSegment;
+            for (std::size_t axis=0;axis<dimension;++axis)
+                out.points.push_back((1-t)*a[axis]+t*b[axis]);
+            out.distance.push_back(distance+t*length);
+        }
+        distance+=length;
+        requireFinite(distance,"band path length");
+    }
+    out.vertexIndices.push_back(out.distance.size());
+    out.points.insert(out.points.end(),vertices.back().begin(),vertices.back().end());
+    out.distance.push_back(distance);
+    return out;
+}
+
+ResonanceBandResult resonanceBands(const ResonanceProblem& problem,
+    const std::vector<Vec2>& vertices, int pointsPerSegment,
+    const std::vector<Complex>& seeds, const ResonanceBandOptions& options) {
+    validateRootOptions(options.root);
+    if (vertices.size()<2 || pointsPerSegment<1 || pointsPerSegment>10000 || seeds.empty())
+        throw std::invalid_argument("resonance bands require >=2 vertices, 1..10000 segment steps and seeds");
+    if (!std::isfinite(options.minimumOverlap) || options.minimumOverlap<0 || options.minimumOverlap>1 ||
+        !std::isfinite(options.duplicateTolerance) || options.duplicateTolerance<=0)
+        throw std::invalid_argument("invalid resonance band overlap or duplicate tolerance");
+    if (options.searchRange) {
+        const auto& range=*options.searchRange;
+        if (!std::isfinite(range[0]) || !std::isfinite(range[1]) || range[0]<=0 || range[0]>=range[1])
+            throw std::invalid_argument("resonance search range needs 0 < minimum < maximum");
+    }
+    const auto inRange=[&](Complex k) {
+        return !options.searchRange || (k.real()>=(*options.searchRange)[0] &&
+                                        k.real()<=(*options.searchRange)[1]);
+    };
+    for (auto seed:seeds) {
+        requireFinite(seed,"resonance band seed");
+        if (seed.real()<=0) throw std::invalid_argument("resonance band seeds require positive real k0");
+        if (!inRange(seed)) throw std::invalid_argument("resonance band seed outside search range");
+        if (options.root.bounds) {
+            const auto& b=*options.root.bounds;
+            if (seed.real()<b[0] || seed.real()>b[1] || seed.imag()<b[2] || seed.imag()>b[3])
+                throw std::invalid_argument("resonance band seed outside bounds");
+        }
+    }
+    const auto period=problem.period();
+    std::vector<std::vector<Real>> coordinates;
+    coordinates.reserve(vertices.size());
+    for (const auto v:vertices) coordinates.push_back({v.x,v.y});
+    auto path=reciprocalPath(coordinates,pointsPerSegment,{{twoPi/period.x,0},{0,twoPi/period.y}});
+    const auto points=path.distance.size();
+    if (options.seedPoint>=points) throw std::invalid_argument("seed point outside sampled path");
+    const auto bands=seeds.size(),size=checkedProduct(points,bands,"resonance bands");
+    ResonanceBandResult out;
+    out.bandCount=seeds.size();
+    out.blochVectors.reserve(points);
+    for (std::size_t i=0;i<points;++i) out.blochVectors.push_back({path.points[2*i],path.points[2*i+1]});
+    out.distance=std::move(path.distance);
+    out.vertexIndices=std::move(path.vertexIndices);
+    const Real nan=std::numeric_limits<Real>::quiet_NaN();
+    out.k0.assign(size,{nan,nan});out.qualityFactors.assign(size,nan);
+    out.residuals.assign(size,nan);out.overlaps.assign(size,nan);
+    out.resolved.assign(size,false);out.status.assign(size,"missing_root");
+    if (options.storeModes) out.modes.resize(size);
+    const auto overlap=[](const Matrix& a,const Matrix& b) {
+        if (a.rows()!=b.rows()) throw std::logic_error("resonance tracking basis changed");
+        Complex value{};
+        for (std::size_t r=0;r<a.rows();++r) value+=std::conj(a(r,0))*b(r,0);
+        return std::min(Real{1},std::norm(value));
+    };
+    std::vector<std::optional<ResonanceMode>> anchorModes(bands);
+    std::vector<Matrix> anchorVectors(bands);
+    for (const int direction:{1,-1}) {
+        if (direction<0 && options.seedPoint==0) break;
+        std::vector<Complex> last=seeds,older=seeds;
+        std::vector<Real> lastDistance(bands,out.distance[options.seedPoint]),olderDistance=lastDistance;
+        std::vector<Matrix> previous(bands);
+        std::vector<std::optional<ResonanceMode>> previousModes(bands);
+        std::vector<bool> active(bands,true);
+        if (direction<0) {
+            previousModes=anchorModes;
+            previous=anchorVectors;
+            for (std::size_t band=0;band<bands;++band)
+                if (anchorModes[band]) last[band]=older[band]=anchorModes[band]->k0;
+        }
+        const auto steps=direction>0?out.blochVectors.size()-options.seedPoint:options.seedPoint+1;
+        for (std::size_t step=direction>0?0:1;step<steps;++step) {
+            const auto point=direction>0?options.seedPoint+step:options.seedPoint-step;
+            std::vector<ResonanceMode> candidates;
+            std::vector<Matrix> vectors;
+            std::vector<Complex> predicted=last;
+            for (std::size_t band=0;band<bands;++band)
+                if (lastDistance[band]!=olderDistance[band])
+                    predicted[band]+=(last[band]-older[band])*
+                        ((out.distance[point]-lastDistance[band])/(lastDistance[band]-olderDistance[band]));
+            const auto b=out.blochVectors[point];
+            std::optional<ResonanceProblem> local;
+            try { if (!options.adaptiveReference) local=problem.withBloch({b.x,b.y}); }
+            catch (const std::invalid_argument& error) {
+                for (std::size_t band=0;band<bands;++band) out.status[point*bands+band]=error.what();
+                continue;
+            }
+            std::vector<std::string> failures(bands);
+            for (std::size_t band=0;band<bands;++band) {
+                active[band]=active[band] && inRange(predicted[band]);
+                if (!active[band]) { out.status[point*bands+band]="outside_search_range";continue; }
+                std::vector<Complex> trials{predicted[band],last[band],seeds[band]};
+                if (options.adaptiveReference) {
+                    trials.resize(1);
+                    for (const Real shift:{Real{.0001},Real{-.0001},Real{.0005},Real{-.0005},
+                                          Real{.0025},Real{-.0025},Real{.01},Real{-.01}})
+                        trials.push_back(predicted[band]+shift*std::max(Real{1},std::abs(predicted[band])));
+                    trials.push_back(last[band]);
+                }
+                for (auto seed:trials) {
+                    if (!isFinite(seed) || seed.real()<=0 || !inRange(seed)) continue;
+                    if (options.adaptiveReference && !options.root.bounds)
+                        seed.imag(std::min(seed.imag(),-Real{1e-5}*seed.real()));
+                    if (options.root.bounds) {
+                        const auto& bound=*options.root.bounds;
+                        if (seed.real()<bound[0] || seed.real()>bound[1] ||
+                            seed.imag()<bound[2] || seed.imag()>bound[3]) continue;
+                    }
+                    try {
+                        if (options.adaptiveReference) local=problem.withBloch({b.x,b.y},seed.real());
+                        auto found=local->solveModes(seed,options.root,
+                            previousModes[band]?&*previousModes[band]:nullptr);
+                        if (options.adaptiveReference &&
+                            std::abs(found.front().k0-predicted[band])>
+                                Real{.025}*std::max(Real{1},std::abs(predicted[band]))) {
+                            failures[band]="root_left_search_neighborhood";
+                            continue;
+                        }
+                        std::vector<Matrix> foundVectors;
+                        foundVectors.reserve(found.size());
+                        for (const auto& mode:found) foundVectors.push_back(mode.trackingVector());
+                        if (options.adaptiveReference && !previous[band].empty() &&
+                            std::none_of(foundVectors.begin(),foundVectors.end(),[&](const auto& vector) {
+                                return overlap(previous[band],vector)>=options.minimumOverlap;
+                            })) {
+                            failures[band]="low_overlap";
+                            continue;
+                        }
+                        if (!inRange(found.front().k0)) {
+                            active[band]=false;
+                            out.status[point*bands+band]="outside_search_range";
+                            break;
+                        }
+                        bool duplicate=false;
+                        for (const auto& candidate:candidates)
+                            if (std::abs(candidate.k0-found.front().k0)<=options.duplicateTolerance*
+                                std::max(Real{1},std::abs(candidate.k0))) { duplicate=true;break; }
+                        if (duplicate) continue;
+                        for (std::size_t i=0;i<found.size();++i) {
+                            vectors.push_back(std::move(foundVectors[i]));
+                            candidates.push_back(std::move(found[i]));
+                        }
+                        break;
+                    } catch (const std::runtime_error& error) {
+                        failures[band]=error.what();
+                    } catch (const std::invalid_argument& error) {
+                        failures[band]=error.what();
+                    }
+                }
+            }
+            const auto count=std::max(bands,candidates.size());
+            Matrix costs(count,count);
+            for (std::size_t i=0;i<count;++i) for (std::size_t j=0;j<count;++j) {
+                if (i>=bands || !active[i]) continue;
+                if (j>=candidates.size()) {costs(i,j)=2;continue;}
+                const Real distance=std::abs(candidates[j].k0-predicted[i])/std::max(Real{1},std::abs(predicted[i]));
+                costs(i,j)=previous[i].empty()?distance/(1+distance):
+                    1-overlap(previous[i],vectors[j])+Real{1e-6}*distance/(1+distance);
+            }
+            const auto assignment=minimumCostAssignment(costs);
+            for (std::size_t band=0;band<bands;++band) {
+                if (!active[band]) continue;
+                const auto index=point*bands+band,j=assignment[band];
+                if (j>=candidates.size()) {
+                    if (!failures[band].empty()) out.status[index]=failures[band];
+                    else out.status[index]="missing_or_duplicate_root";
+                    continue;
+                }
+                const auto& mode=candidates[j];
+                const Real score=previous[band].empty()?1:overlap(previous[band],vectors[j]);
+                out.k0[index]=mode.k0;out.qualityFactors[index]=mode.qualityFactor;
+                out.residuals[index]=mode.residual;out.overlaps[index]=score;
+                bool ambiguous=false;
+                if (!previous[band].empty()) for (std::size_t other=0;other<candidates.size();++other)
+                    if (other!=j && std::abs(score-overlap(previous[band],vectors[other]))<Real{1e-6})
+                        ambiguous=true;
+                out.resolved[index]=score>=options.minimumOverlap && mode.multiplicity==1 && !ambiguous;
+                out.status[index]=mode.multiplicity>1?"degenerate_subspace":
+                    (ambiguous?"ambiguous_assignment":(out.resolved[index]?"ok":"low_overlap"));
+                if (options.storeModes) out.modes[index]=mode;
+                if (score>=options.minimumOverlap || previous[band].empty()) {
+                    older[band]=last[band];olderDistance[band]=lastDistance[band];
+                    last[band]=mode.k0;lastDistance[band]=out.distance[point];
+                    previous[band]=vectors[j];
+                    previousModes[band]=mode;
+                }
+            }
+            if (point==options.seedPoint) {
+                anchorModes=previousModes;
+                anchorVectors=previous;
+            }
+        }
+    }
+    return out;
+}
 } // namespace rcwa

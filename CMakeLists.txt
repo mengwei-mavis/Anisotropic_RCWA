@@ -18,6 +18,7 @@ option(
     ${_rcwa_top_level})
 option(RCWA_SINGLE_PRECISION "Build the solver with float/complex-float arithmetic" OFF)
 option(RCWA_ENABLE_IPO "Enable interprocedural optimization for release builds when available" ON)
+option(RCWA_ENABLE_WARNINGS "Enable compiler warnings for project implementation targets" ${_rcwa_top_level})
 option(
     RCWA_BUILD_TESTING
     "Build RCWA tests (defaults to ON only for a top-level build)"
@@ -54,6 +55,7 @@ set(RCWA_SOURCES
     src/rcwa/conductor.cpp
     src/rcwa/symmetry.cpp
     src/rcwa/bands.cpp
+    src/rcwa/pwem.cpp
 
     # Stack scattering and exact uniform-scalar specialization.
     src/rcwa/smatrix.cpp
@@ -74,6 +76,17 @@ set(RCWA_SOURCES
 add_library(rcwa STATIC ${RCWA_SOURCES})
 add_library(rcwa::rcwa ALIAS rcwa)
 target_compile_features(rcwa PUBLIC cxx_std_20)
+
+function(rcwa_enable_warnings target_name)
+    if(RCWA_ENABLE_WARNINGS)
+        if(MSVC)
+            target_compile_options(${target_name} PRIVATE /W4)
+        elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+    endif()
+endfunction()
+rcwa_enable_warnings(rcwa)
 # Persistent modes must be invalidated when any solver implementation changes,
 # including an incremental rebuild which does not recompile modal_cache.cpp.
 file(GLOB _rcwa_cache_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/rcwa/*.hpp")
@@ -154,13 +167,13 @@ function(rcwa_add_test_with_runtime test_name target_name)
             NAME ${test_name}
             COMMAND "${CMAKE_COMMAND}" -E env
                 "PATH=${_rcwa_runtime_path}\;${_rcwa_host_path}"
-                "MKL_NUM_THREADS=1"
-                "OMP_NUM_THREADS=1"
-                "MKL_THREADING_LAYER=SEQUENTIAL"
                 "$<TARGET_FILE:${target_name}>" ${ARGN})
     else()
         add_test(NAME ${test_name} COMMAND ${target_name} ${ARGN})
     endif()
+    set_tests_properties(${test_name} PROPERTIES
+        ENVIRONMENT "MKL_NUM_THREADS=1;OMP_NUM_THREADS=1;MKL_THREADING_LAYER=SEQUENTIAL"
+        TIMEOUT 300)
 endfunction()
 
 if(RCWA_SINGLE_PRECISION)
@@ -192,9 +205,20 @@ endif()
 if(RCWA_BUILD_TESTING)
     enable_testing()
 
-    add_executable(rcwaTests tests/rcwaTests.cpp tests/conductorTests.cpp tests/excitationTests.cpp tests/bandTests.cpp tests/preparedTests.cpp tests/continuousTests.cpp)
-    target_link_libraries(rcwaTests PRIVATE rcwa Catch2::Catch2WithMain)
-    rcwa_add_test_with_runtime(rcwaTests rcwaTests)
+    add_executable(rcwaTests
+        tests/rcwaTests.cpp
+        tests/conductorTests.cpp
+        tests/excitationTests.cpp
+        tests/bandTests.cpp
+        tests/preparedTests.cpp
+        tests/continuousTests.cpp)
+    add_executable(rcwaKernelTests tests/pwemTests.cpp tests/numericalKernelTests.cpp)
+    foreach(_rcwa_test_target rcwaTests rcwaKernelTests)
+        target_link_libraries(${_rcwa_test_target} PRIVATE rcwa Catch2::Catch2WithMain)
+        rcwa_add_test_with_runtime(${_rcwa_test_target} ${_rcwa_test_target})
+        set_tests_properties(${_rcwa_test_target} PROPERTIES LABELS "native")
+    endforeach()
+    set_tests_properties(rcwaKernelTests PROPERTIES LABELS "native;kernels")
 endif()
 
 # Python bindings
@@ -218,9 +242,11 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         bindings/rcwaSparse.cpp
         bindings/rcwaModes.cpp
         bindings/rcwaAnalysis.cpp
+        bindings/rcwaPwem.cpp
     )
 
     rcwa_enable_release_ipo(rcwa_cpp)
+    rcwa_enable_warnings(rcwa_cpp)
     target_link_libraries(rcwa_cpp PRIVATE rcwa Python3::NumPy)
     set(_rcwa_python_output_dir "${CMAKE_CURRENT_BINARY_DIR}/python")
     set_target_properties(rcwa_cpp PROPERTIES
@@ -235,15 +261,33 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         )
     endforeach()
 
+    if(RCWA_BUILD_TESTING)
+        add_test(NAME rcwaArchitecture
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_architecture.py")
+        set_tests_properties(rcwaArchitecture PROPERTIES LABELS "architecture" TIMEOUT 30)
+        rcwa_add_test_with_runtime(rcwaPythonTests Python3::Interpreter
+            -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py")
+        set_tests_properties(rcwaPythonTests PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            LABELS "python")
+        # Always test this build's extension, including out-of-tree builds;
+        # config.json can otherwise silently select a stale build/python.
+        set_property(TEST rcwaPythonTests APPEND PROPERTY ENVIRONMENT
+            "RCWA_CONFIG_FILE=${RCWA_CONFIG_FILE}"
+            "RCWA_EXTENSION_DIR=$<TARGET_FILE_DIR:rcwa_cpp>"
+            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}"
+            "MPLBACKEND=Agg")
+    endif()
+
     install(TARGETS rcwa_cpp
         LIBRARY DESTINATION sRCWA
         RUNTIME DESTINATION sRCWA
         ARCHIVE DESTINATION sRCWA
     )
-    string(JSON _rcwa_package_config SET "${_rcwa_config_json}" paths RCWA_MATERIALS_DIR "\"materials\"")
-    string(JSON _rcwa_package_config SET "${_rcwa_package_config}" paths RCWA_PUBLIC_DATA_DIR "\"public_data\"")
-    foreach(_rcwa_source_path RCWA_BUILD_DIR RCWA_EXTENSION_DIR
-            FETCHCONTENT_SOURCE_DIR_FFTW3 FETCHCONTENT_SOURCE_DIR_CATCH2)
+    string(JSON _rcwa_package_config SET "${_rcwa_config_json}" paths rcwa_materials_dir "\"materials\"")
+    string(JSON _rcwa_package_config SET "${_rcwa_package_config}" paths rcwa_public_data_dir "\"public_data\"")
+    foreach(_rcwa_source_path rcwa_build_dir rcwa_extension_dir
+            fetchcontent_source_dir_fftw3 fetchcontent_source_dir_catch2)
         string(JSON _rcwa_package_config SET "${_rcwa_package_config}" paths ${_rcwa_source_path} null)
     endforeach()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" CONTENT "${_rcwa_package_config}\n")

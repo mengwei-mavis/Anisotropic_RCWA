@@ -144,6 +144,11 @@ public:
     [[nodiscard]] SParameterResult solveRepeatedSParameters(std::uint64_t repetitions) const;
     [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJones(
         bool fromBottom = false, HarmonicIndex incidentOrder = {}) const;
+    // Reticolo res2-style bidirectional result. One stack preparation supplies
+    // both top and bottom incident ports; each row contains TE/TM efficiencies
+    // and the complete output-s/p Jones matrix for that retained order.
+    [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJonesBoth(
+        HarmonicIndex incidentOrder = {}) const;
     [[nodiscard]] SParameterResult solveSParametersWithPerfectBoundary(
         PerfectBoundary boundary) const;
     [[nodiscard]] SParameterResult solveSParametersAnalyticContinuation(

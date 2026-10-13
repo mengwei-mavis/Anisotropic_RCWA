@@ -401,6 +401,58 @@ TEST_CASE("perfect boundary termination imposes exact tangential fields") {
     REQUIRE(perfectSpectrum.rTotal == Catch::Approx(1.0).margin(1e-10));
 }
 
+TEST_CASE("planar surface plasmon satisfies TM boundary and attenuation conventions") {
+    using namespace rcwa;
+    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
+    const Real wavelength = 0.8, k0 = twoPi / wavelength;
+    const auto lossless = planarSurfacePlasmon(-10, 1, wavelength);
+    REQUIRE(lossless.bound);
+    REQUIRE(std::abs(lossless.beta - std::sqrt(Real{10}/9)) < tolerance);
+    REQUIRE(std::abs(lossless.metalQ - iu*Real{10}/Real{3}) < tolerance);
+    REQUIRE(std::abs(lossless.dielectricQ - iu/Real{3}) < tolerance);
+    REQUIRE(std::isinf(lossless.propagationLengthUm));
+    REQUIRE(lossless.attenuationDbPerMm == 0);
+    REQUIRE(lossless.poynting > 0);
+    REQUIRE(std::abs(lossless.lorentzIntegral - Real{4}*lossless.poynting) < tolerance);
+
+    const Complex metal{-10, .5};
+    for (const Complex ky : {Complex{}, Complex{.3}, Complex{.2,.01}}) {
+        const auto result = planarSurfacePlasmon(metal, 1, wavelength, ky);
+        REQUIRE(result.bound);
+        REQUIRE(result.boundaryResidual < tolerance);
+        // Independent Maxwell dispersion and continuity checks.
+        const auto transverse = result.beta*result.beta + ky*ky;
+        REQUIRE(std::abs(transverse + result.metalQ*result.metalQ - metal) < 32*tolerance);
+        REQUIRE(std::abs(transverse + result.dielectricQ*result.dielectricQ - Real{1}) < tolerance);
+        REQUIRE(std::abs(result.metalQ/metal + result.dielectricQ) < tolerance);
+        REQUIRE(result.propagationLengthUm > 0);
+        REQUIRE(std::exp(-2*k0*std::abs(result.beta.imag())*result.propagationLengthUm) ==
+                Catch::Approx(std::exp(-1.0)).margin(tolerance));
+        REQUIRE(result.attenuationDbPerMm*result.propagationLengthUm/1000 ==
+                Catch::Approx(10/std::log(10.0)).margin(tolerance));
+        REQUIRE(std::exp(-2*k0*result.metalQ.imag()*result.metalPenetrationUm) ==
+                Catch::Approx(std::exp(-1.0)).margin(tolerance));
+        REQUIRE(std::exp(-2*k0*result.dielectricQ.imag()*result.dielectricPenetrationUm) ==
+                Catch::Approx(std::exp(-1.0)).margin(tolerance));
+    }
+    // Avoid losing the small dielectric decay constant by subtracting nearly
+    // equal values at the light line.
+    const auto conductor = planarSurfacePlasmon(Complex{-1e16,1e10}, 1, wavelength);
+    REQUIRE(conductor.bound);
+    REQUIRE(conductor.dielectricQ.imag() > 0);
+    for (const Complex epsilon : {Complex{2}, Complex{-.5}}) {
+        const auto unbound = planarSurfacePlasmon(epsilon, 1, wavelength);
+        REQUIRE_FALSE(unbound.bound);
+        REQUIRE(std::isnan(unbound.poynting));
+        REQUIRE(std::isnan(unbound.lorentzIntegral.real()));
+    }
+    REQUIRE_THROWS_AS(planarSurfacePlasmon(-1, 1, wavelength), std::domain_error);
+    REQUIRE_THROWS_AS(planarSurfacePlasmon(0, 1, wavelength), std::domain_error);
+    REQUIRE_THROWS_AS(planarSurfacePlasmon(-10, 1, 0), std::invalid_argument);
+    REQUIRE_THROWS_AS(planarSurfacePlasmon(-10, 1, wavelength,
+        {std::numeric_limits<Real>::infinity(),0}), std::invalid_argument);
+}
+
 TEST_CASE("canonical isotropic wave formulas use the outgoing branch") {
     using namespace rcwa;
     const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
@@ -1654,6 +1706,173 @@ TEST_CASE("uniform film agrees with Airy result") {
             1.0, 2.1, 1.52, 0.11, 0.633, 31.0, pol)).margin(1e-8));
         REQUIRE(ro.conservation == Catch::Approx(1.0).margin(1e-8));
     }
+}
+
+TEST_CASE("bidirectional diffraction result exposes Reticolo order efficiencies") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.setWavelength(0.633);
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.setIncidence(23.0, 17.0);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
+    solver.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.11);
+
+    const auto rows = solver.solveDiffractionJonesBoth();
+    REQUIRE(rows.size() == 4);
+    for (const auto& row : rows) {
+        REQUIRE(row.order.m == 0);
+        REQUIRE(row.order.n == 0);
+        REQUIRE(row.propagating);
+        REQUIRE(std::isfinite(row.efficiency[0]));
+        REQUIRE(std::isfinite(row.efficiency[1]));
+        REQUIRE(row.efficiency[0] >= 0.0);
+        REQUIRE(row.efficiency[1] >= 0.0);
+        for (int input = 0; input < 2; ++input) {
+            REQUIRE(row.efficiency[input] == Catch::Approx(
+                row.polarizationEfficiency[input] +
+                row.polarizationEfficiency[2+input]).margin(1e-12));
+        }
+        for (int input = 0; input < 2; ++input) {
+            const auto excitation = input == 0
+                ? PlaneWaveExcitation{1.0, 0.0, row.fromBottom}
+                : PlaneWaveExcitation{0.0, 1.0, row.fromBottom};
+            const auto amplitudes = solver.solveDiffractionAmplitudes(excitation);
+            const auto found = std::find_if(amplitudes.begin(), amplitudes.end(),
+                [&](const DiffractionAmplitude& amplitude) {
+                    return amplitude.reflected == row.reflected &&
+                           amplitude.m == row.order.m && amplitude.n == row.order.n;
+                });
+            REQUIRE(found != amplitudes.end());
+            for (int component = 0; component < 3; ++component) {
+                REQUIRE(std::abs(row.electric[2*component+input] -
+                                 found->electric[component]) < 1e-10);
+                REQUIRE(std::abs(row.magnetic[2*component+input] -
+                                 found->magnetic[component]) < 1e-10);
+            }
+        }
+    }
+
+    for (const bool fromBottom : {false, true}) {
+        const auto expectedTE = solver.solveIncidentSpectrum(
+            PlaneWaveExcitation{1.0, 0.0, fromBottom});
+        const auto expectedTM = solver.solveIncidentSpectrum(
+            PlaneWaveExcitation{0.0, 1.0, fromBottom});
+        Real reflectedTE{}, transmittedTE{}, reflectedTM{}, transmittedTM{};
+        for (const auto& row : rows) {
+            if (row.fromBottom != fromBottom) continue;
+            if (row.reflected) {
+                reflectedTE += row.efficiency[0];
+                reflectedTM += row.efficiency[1];
+            } else {
+                transmittedTE += row.efficiency[0];
+                transmittedTM += row.efficiency[1];
+            }
+        }
+        REQUIRE(reflectedTE == Catch::Approx(expectedTE.rTotal).margin(1e-10));
+        REQUIRE(transmittedTE == Catch::Approx(expectedTE.tTotal).margin(1e-10));
+        REQUIRE(reflectedTM == Catch::Approx(expectedTM.rTotal).margin(1e-10));
+        REQUIRE(transmittedTM == Catch::Approx(expectedTM.tTotal).margin(1e-10));
+    }
+
+    const auto prepared = solver.prepareStackSolver();
+    const auto preparedRows = prepared.solveDiffractionJonesBoth({0.11});
+    REQUIRE(preparedRows.size() == rows.size());
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        REQUIRE(preparedRows[i].fromBottom == rows[i].fromBottom);
+        REQUIRE(preparedRows[i].reflected == rows[i].reflected);
+        for (std::size_t j = 0; j < rows[i].jones.size(); ++j)
+            REQUIRE(std::abs(preparedRows[i].jones[j] - rows[i].jones[j]) < 1e-10);
+    }
+    auto changed = solver;
+    changed.clearLayers();
+    changed.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.19);
+    const auto changedRows = changed.solveDiffractionJonesBoth();
+    const auto changedPreparedRows = prepared.solveDiffractionJonesBoth({0.19});
+    for (std::size_t i = 0; i < changedRows.size(); ++i)
+        for (std::size_t j = 0; j < changedRows[i].jones.size(); ++j)
+            REQUIRE(std::abs(changedPreparedRows[i].jones[j] - changedRows[i].jones[j]) < 1e-10);
+}
+
+TEST_CASE("layer absorption reports independent adaptive quadrature diagnostics") {
+    using namespace rcwa;
+
+    RcwaSolver solver;
+    solver.setWavelength(0.9);
+    solver.setHarmonicOrders(1, 1, LatticeTruncation::Parallelogramic);
+    solver.setSuperstrate(Material::vacuum());
+    solver.setSubstrate(Material::vacuum());
+    PatternedLayer2D layer;
+    layer.background = Material::constant("background", {1.0, 0.0});
+    layer.thicknessUm = 0.23;
+    layer.regions.push_back(PatternRegion::ellipse(
+        Material::constant("loss", {2.2, 0.12}), {0.03, -0.04}, 29.0,
+        {0.21, 0.13}, 48));
+    solver.addPatternedLayer2d(layer);
+    AbsorptionOptions options;
+    options.quadrature = {{4, 4, 4}, {1, 1, 1}};
+    options.maxRefinements = 1;
+    options.absoluteTolerance = 1e-6;
+    options.relativeTolerance = 1e-4;
+    const auto result = solver.solveLayerAbsorption(options,
+        PlaneWaveExcitation{1.0, 0.0});
+    REQUIRE(result.size() == 1);
+    REQUIRE(result.front().quadratureRefinements == 1);
+    REQUIRE(std::isfinite(result.front().quadratureError));
+    REQUIRE_FALSE(result.front().quadratureConverged);
+    REQUIRE(std::isfinite(result.front().integrationResidual));
+
+    // Independent flux balance is exact for a uniform slab. Starting from a
+    // deliberately coarse depth rule must improve toward that reference.
+    solver.clearLayers();
+    solver.setHarmonicOrders(0, 0, LatticeTruncation::Parallelogramic);
+    solver.addUniformLayer(Material::constant("slab", {4.0, 0.6}), 0.7);
+    options.quadrature = {{1, 1, 2}, {1, 1, 1}};
+    options.maxRefinements = 0;
+    const auto coarse = solver.solveLayerAbsorption(options, PlaneWaveExcitation{}).front();
+    options.maxRefinements = 6;
+    options.absoluteTolerance = 1e-7;
+    options.relativeTolerance = 1e-5;
+    const auto refined = solver.solveLayerAbsorption(options, PlaneWaveExcitation{}).front();
+    REQUIRE(refined.quadratureConverged);
+    REQUIRE(std::abs(refined.volumeIntegral - refined.absorbed) < 2e-6);
+    REQUIRE(std::abs(refined.integrationResidual) < std::abs(coarse.integrationResidual));
+    const auto prepared = solver.prepareStackSolver();
+    const auto frozen = prepared.solveLayerAbsorption({0.7}, options, PlaneWaveExcitation{}).front();
+    REQUIRE(frozen.quadratureConverged);
+    REQUIRE(frozen.volumeIntegral == Catch::Approx(refined.volumeIntegral).margin(1e-10));
+    options.maxRefinements = -1;
+    REQUIRE_THROWS_AS(solver.solveLayerAbsorption(options, PlaneWaveExcitation{}), std::invalid_argument);
+    options.maxRefinements = 1;
+    options.absoluteTolerance = std::numeric_limits<Real>::quiet_NaN();
+    REQUIRE_THROWS_AS(solver.solveLayerAbsorption(options, PlaneWaveExcitation{}), std::invalid_argument);
+}
+
+TEST_CASE("adaptive absorption resolves diffracted fields inside uniform material") {
+    using namespace rcwa;
+    RcwaSolver solver;
+    solver.setWavelength(.8);
+    solver.setPeriod({1,1});
+    solver.setHarmonicOrders(2,0,LatticeTruncation::Parallelogramic);
+    PatternedLayer2D grating;
+    grating.background = Material::vacuum();
+    grating.thicknessUm = .15;
+    grating.regions.push_back(PatternRegion::rectangle(
+        Material::constant("grating",4), {}, 0, {.23,.5}));
+    solver.addPatternedLayer2d(grating);
+    solver.addUniformLayer(Material::constant("absorber",{2.4,.3}),.3);
+    AbsorptionOptions options;
+    options.quadrature = {{2,1,8},{1,1,1}};
+    options.maxRefinements = 6;
+    options.absoluteTolerance = 1e-8;
+    options.relativeTolerance = 1e-6;
+    const auto result = solver.solveLayerAbsorption(options,PlaneWaveExcitation{});
+    const auto& layer = result.back();
+    REQUIRE(layer.quadratureConverged);
+    REQUIRE(layer.xUm.size() > 2);
+    REQUIRE(layer.yUm.size() == 1);
+    REQUIRE(std::abs(layer.volumeIntegral-layer.absorbed) < 1e-7);
 }
 
 TEST_CASE("compiled absorptivity peak refinement returns an interior maximum") {

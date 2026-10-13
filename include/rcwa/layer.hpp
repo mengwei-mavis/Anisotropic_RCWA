@@ -62,11 +62,11 @@ struct LayerModes {
     std::size_t propagationSubsteps{1};
     // Internal ideal-conductor layers expose ordinary reference ports and a
     // complete two-port scattering operator instead of diagonal propagation.
-    std::shared_ptr<const SMatrix> scattering;
-    std::shared_ptr<const ConductorModalData> conductor;
+    std::shared_ptr<const SMatrix> scattering{};
+    std::shared_ptr<const ConductorModalData> conductor{};
     std::size_t conductorGroupOffset{};
     // Optional parity bases retained through interface solves and scattering.
-    std::shared_ptr<const MirrorPortData> mirrorPorts;
+    std::shared_ptr<const MirrorPortData> mirrorPorts{};
 };
 
 struct TransverseSymmetryTransform {

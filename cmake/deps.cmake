@@ -11,7 +11,12 @@ file(READ "${RCWA_CONFIG_FILE}" _rcwa_config_json)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RCWA_CONFIG_FILE}")
 
 function(rcwa_config_value out_var section name)
-    string(JSON _value ERROR_VARIABLE _error GET "${_rcwa_config_json}" "${section}" "${name}")
+    string(TOLOWER "${name}" _key)
+    string(JSON _value ERROR_VARIABLE _error GET "${_rcwa_config_json}" "${section}" "${_key}")
+    if(_error)
+        string(TOUPPER "${name}" _key)
+        string(JSON _value ERROR_VARIABLE _error GET "${_rcwa_config_json}" "${section}" "${_key}")
+    endif()
     if(_error)
         message(FATAL_ERROR "RCWA: invalid ${section}.${name} in ${RCWA_CONFIG_FILE}: ${_error}")
     endif()
@@ -97,7 +102,7 @@ function(rcwa_add_mkl)
     if(NOT MKL_INCLUDE_DIR OR NOT MKL_RT_LIBRARY)
         message(FATAL_ERROR
             "RCWA: Intel oneAPI MKL is the only supported dense numerical backend. "
-            "Configure paths.MKLROOT in config.json or set MKLROOT so mkl_lapacke.h, mkl_cblas.h, and mkl_rt are available.")
+            "Configure paths.mklroot in config.json or set MKLROOT so mkl_lapacke.h, mkl_cblas.h, and mkl_rt are available.")
     endif()
 
     add_library(RCWA::LAPACKE INTERFACE IMPORTED GLOBAL)
@@ -188,7 +193,7 @@ function(rcwa_add_fftw)
        NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_FFTW3}/api/fftw3.h")
         message(FATAL_ERROR
             "RCWA: local FFTW3 source is missing at '${FETCHCONTENT_SOURCE_DIR_FFTW3}'. "
-            "Set paths.FETCHCONTENT_SOURCE_DIR_FFTW3 in ${RCWA_CONFIG_FILE} to an existing source directory. "
+            "Set paths.fetchcontent_source_dir_fftw3 in ${RCWA_CONFIG_FILE} to an existing source directory. "
             "Automatic downloads are disabled.")
     endif()
     message(STATUS "RCWA: using local FFTW3 source: ${FETCHCONTENT_SOURCE_DIR_FFTW3}")
@@ -242,7 +247,7 @@ function(rcwa_add_catch2)
            NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_CATCH2}/src/catch2/catch_all.hpp")
             message(FATAL_ERROR
                 "RCWA: local Catch2 source is missing at '${FETCHCONTENT_SOURCE_DIR_CATCH2}'. "
-                "Set paths.FETCHCONTENT_SOURCE_DIR_CATCH2 in ${RCWA_CONFIG_FILE} to an existing source directory. "
+                "Set paths.fetchcontent_source_dir_catch2 in ${RCWA_CONFIG_FILE} to an existing source directory. "
                 "Automatic downloads are disabled.")
         endif()
         message(STATUS "RCWA: using local Catch2 source: ${FETCHCONTENT_SOURCE_DIR_CATCH2}")

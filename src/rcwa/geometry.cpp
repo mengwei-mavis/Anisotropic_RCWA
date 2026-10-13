@@ -87,16 +87,12 @@ Real fillAtValidatedProfile(const std::vector<FillFactorProfilePoint>& fillProfi
     if (zFraction >= fillProfile.back().zFraction) {
         return fillProfile.back().fillFactor;
     }
-    for (std::size_t i = 1; i < fillProfile.size(); ++i) {
-        const auto& upper = fillProfile[i];
-        if (zFraction <= upper.zFraction) {
-            const auto& lower = fillProfile[i - 1];
-            const Real t = (zFraction - lower.zFraction) /
-                (upper.zFraction - lower.zFraction);
-            return lower.fillFactor + (upper.fillFactor - lower.fillFactor) * t;
-        }
-    }
-    return fillProfile.back().fillFactor;
+    // Validated strict ordering and the endpoint cases above guarantee a bracket.
+    const auto upper = std::lower_bound(fillProfile.begin() + 1, fillProfile.end(), zFraction,
+        [](const FillFactorProfilePoint& point, Real z) { return point.zFraction < z; });
+    const auto& lower = *(upper - 1);
+    const Real t = (zFraction - lower.zFraction) / (upper->zFraction - lower.zFraction);
+    return lower.fillFactor + (upper->fillFactor - lower.fillFactor) * t;
 }
 
 std::vector<int> profileSegmentSliceCounts(
@@ -149,11 +145,9 @@ std::vector<int> profileSegmentSliceCounts(
 
     std::vector<int> counts(segmentCount, 1);
     const int extraBudget = targetTotal - mandatory;
-    int weightSum = 0;
-    for (int count : desired) {
-        weightSum += count - 1;
-    }
-    if (extraBudget == 0 || weightSum == 0) {
+    // Here desiredTotal > targetTotal >= mandatory, so weightSum is positive.
+    const int weightSum = desiredTotal - mandatory;
+    if (extraBudget == 0) {
         return counts;
     }
 
@@ -327,13 +321,10 @@ std::vector<GratingLayer> expandAdaptiveProfiledGratingLayer(
         const Real sliceThickness =
             layer.thicknessUm * segmentZSpan / static_cast<Real>(count);
         for (int i = 0; i < count; ++i) {
-            const Real zFraction = lower.zFraction +
-                segmentZSpan * (static_cast<Real>(i) + Real{0.5}) /
-                    static_cast<Real>(count);
+            const Real t = (static_cast<Real>(i) + Real{0.5}) / static_cast<Real>(count);
             GratingLayer slice;
             slice.materialRidge = layer.materialRidge;
             slice.materialGroove = layer.materialGroove;
-            const Real t = (zFraction - lower.zFraction) / segmentZSpan;
             slice.fillFactor = lower.fillFactor + (upper.fillFactor - lower.fillFactor) * t;
             slice.periodUm = layer.periodUm;
             slice.periodYUm = layer.periodYUm;
