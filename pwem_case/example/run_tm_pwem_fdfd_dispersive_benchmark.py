@@ -1,4 +1,6 @@
-"""本地 C++ PWEM：TM 圆柱光子晶体能带，只保存 PNG。"""
+"""本地 C++ PWEM：TE (Hz) 圆柱光子晶体能带，只保存 PNG。
+
+历史脚本名保留；本例不计算 FDFD，也不支持频率色散。"""
 
 from pathlib import Path
 import sys
@@ -6,7 +8,7 @@ import sys
 import matplotlib
 
 root = Path(__file__).resolve().parents[2]
-output = root / "pwem_case/images/TM benchmarking PWEM and FDFD_dispersive.png"
+output = root / "pwem_case/images/te_pwem_circle_benchmark.png"
 sys.path.insert(0, str(root))
 
 from sRCWA import UnitCell2D
@@ -25,8 +27,8 @@ grid_size = 512
 order = 3
 samples = 500
 num_bands = None  # None：全部能带
-polarization = "TM"
-tm_inverse_rule = "matrix"
+polarization = "TE"
+inverse_rule = "matrix"
 kpoints = [(-0.5, 0.0), (0.5, 0.0)]
 labels = ["-X", "X"]
 ylim = (0.0, 1.2)
@@ -44,7 +46,7 @@ cell.add_circle(radius=radius, epsilon=epsilon)
 crystal = cell.pwem(orders=order)
 bands = crystal.bands(
     kpoints, points_per_segment=samples - 1, polarization=polarization,
-    num_bands=num_bands, tm_inverse_rule=tm_inverse_rule, labels=labels,
+    num_bands=num_bands, inverse_rule=inverse_rule, labels=labels,
 )
 
 # 只保存图

@@ -221,6 +221,24 @@ class UnitCell2D(_UnitCell):
                                      _pair(center, "center"), (width, height), angle % 360))
         return self
 
+    def add_triangle(self, *, side, epsilon, corner_radius=0.0, center=(0.0, 0.0), angle=0.0):
+        """Paint an equilateral triangle with optional inward circular fillets.
+
+        side is the edge length BEFORE rounding; corner_radius is between
+        zero and the inradius side/(2*sqrt(3)), inclusive. At angle=0 one
+        vertex points along +y; angle rotates CCW in degrees about center.
+        epsilon is a positive constant or a profile in rotated local (x,y).
+        Periodic images are handled automatically. Returns this cell.
+        """
+        side = _positive(side, "side")
+        radius = _real(corner_radius, "corner_radius")
+        if not 0 <= radius <= side/(2*np.sqrt(3)):
+            raise ValueError("corner_radius must lie between zero and the triangle inradius")
+        self._regions.append(_Region("triangle", _scalar_profile(epsilon),
+                                     _pair(center, "center"), (side, radius),
+                                     _real(angle, "angle") % 360))
+        return self
+
     def sample(self):
         """Return a fresh C-contiguous float64 epsilon array of shape (N1,N2).
 
@@ -240,6 +258,11 @@ class UnitCell2D(_UnitCell):
             cosine, sine = np.cos(np.deg2rad(region.angle)), np.sin(np.deg2rad(region.angle))
             if region.kind == "ring":
                 extent = np.full(2, region.size[1])
+            elif region.kind == "triangle":
+                side, radius = region.size
+                extent = np.full(2, side/np.sqrt(3))
+                angles = np.deg2rad([90, 210, 330])
+                vertices = (side/np.sqrt(3)-2*radius)*np.c_[np.cos(angles), np.sin(angles)]
             else:
                 width, height = np.array(region.size) / 2
                 extent = np.array([width * abs(cosine) + height * abs(sine),
@@ -261,8 +284,24 @@ class UnitCell2D(_UnitCell):
                         local_x, local_y = x, y
                     else:
                         local_x, local_y = cosine*x + sine*y, -sine*x + cosine*y
-                        mask = ((local_x >= -width) & (local_x < width)
-                                & (local_y >= -height) & (local_y < height))
+                        if region.kind == "triangle":
+                            # Fillet = eroded triangle + a disk of radius r.
+                            # At the maximal fillet radius only the disk remains.
+                            if radius == side/(2*np.sqrt(3)):
+                                mask = local_x**2 + local_y**2 <= radius**2
+                            else:
+                                inside = np.ones(self._resolution, dtype=bool)
+                                distance = np.full(self._resolution, np.inf)
+                                for start, end in zip(vertices, np.roll(vertices, -1, axis=0)):
+                                    edge = end-start
+                                    dx, dy = local_x-start[0], local_y-start[1]
+                                    inside &= edge[0]*dy-edge[1]*dx >= 0
+                                    t = np.clip((dx*edge[0]+dy*edge[1])/np.dot(edge, edge), 0, 1)
+                                    distance = np.minimum(distance, np.hypot(dx-t*edge[0], dy-t*edge[1]))
+                                mask = inside | (distance <= radius)
+                        else:
+                            mask = ((local_x >= -width) & (local_x < width)
+                                    & (local_y >= -height) & (local_y < height))
                     _paint_profile(result, mask, region.epsilon, local_x, local_y)
         return result
 

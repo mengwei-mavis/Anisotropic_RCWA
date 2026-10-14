@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string_view>
 #include <vector>
 
 #include "rcwa/matrix.hpp"
@@ -9,9 +10,11 @@
 
 namespace rcwa {
 
-// Zao-compatible names for z-invariant scalar problems:
-// Electric (TE) solves for Ez; Magnetic (TM) solves for Hz.
-enum class PwemPolarization { Electric, Magnetic, Vector };
+// z-invariant scalar modes: TE has Ez=0 and solves Hz; TM has Hz=0 and solves Ez.
+// Vector solves the transverse magnetic field without scalar separation.
+enum class PwemPolarization { TE, TM, Vector };
+// Single canonical string boundary: exactly "TE", "TM", "vector"; no aliases.
+[[nodiscard]] PwemPolarization parsePwemPolarization(std::string_view name);
 enum class PwemInverseRule { Matrix, Fourier };
 
 struct PwemBands {
@@ -19,6 +22,12 @@ struct PwemBands {
     std::size_t bandCount{};
     // Row-major: point first, band second. Values are k0=omega/c.
     std::vector<Real> k0;
+};
+
+struct PwemBerry {
+    // Row-major plaquette phases: first fractional reciprocal axis, then second.
+    std::vector<Real> flux;
+    Real minimumGap{}; // Minimum sampled separation from adjacent bands, in k0.
 };
 
 // Plane-wave expansion for 1-D/2-D/3-D periodic cells, including oblique cells.
@@ -45,13 +54,26 @@ public:
         const std::vector<Real>& reducedK,
         PwemPolarization polarization,
         std::size_t bandCount = 0,
-        PwemInverseRule inverseRule = PwemInverseRule::Fourier) const;
+        PwemInverseRule inverseRule = PwemInverseRule::Fourier,
+        // Scalar periodic-field Fourier coefficients, one band per column.
+        // TM uses epsilon normalization; TE uses Euclidean normalization.
+        Matrix* vectors = nullptr) const;
 
     [[nodiscard]] PwemBands solvePath(
         const std::vector<Real>& reducedK,
         std::size_t pointCount,
         PwemPolarization polarization,
         std::size_t bandCount = 0,
+        PwemInverseRule inverseRule = PwemInverseRule::Fourier) const;
+
+    // Isolated scalar band, zero-based. Inclusive grid boundaries are solved
+    // explicitly; fixed-G coefficients must not be wrapped across the BZ seam.
+    // bounds = {u_min,u_max,v_min,v_max}; mesh counts plaquettes, not vertices.
+    [[nodiscard]] PwemBerry berryCurvature(
+        const std::array<Real, 4>& bounds,
+        const std::array<std::size_t, 2>& mesh,
+        PwemPolarization polarization,
+        std::size_t band = 0,
         PwemInverseRule inverseRule = PwemInverseRule::Fourier) const;
 
 private:

@@ -29,7 +29,7 @@ grid_size = 160
 order = 5
 samples = 17  # 每段含端点的点数
 num_bands = 8
-tm_inverse_rule = "matrix"  # 逆卷积规则；需独立检查 Fourier 阶数收敛
+inverse_rule = "matrix"  # 逆卷积规则；需独立检查 Fourier 阶数收敛
 output = root / "pwem_case/images/sic_woodpile_photonic_crystal_bands.png"
 geometry_output = root / "pwem_case/images/sic_woodpile_unit_cell.png"
 figsize = (8.0, 5.5)
@@ -63,21 +63,18 @@ labels = ["X", "U", "L", r"$\Gamma$", "X", "W", "K"]
 crystal = cell.pwem(orders=order, normalization_length=period)
 bands = crystal.bands(
     kpoints, points_per_segment=samples-1, labels=labels,
-    polarization="vector", num_bands=num_bands, tm_inverse_rule=tm_inverse_rule,
+    polarization="vector", num_bands=num_bands, inverse_rule=inverse_rule,
 )
-frequency = bands.normalized_frequency
-# 三维保留两条声学分支；候选带隙位于第 2/3 个矢量本征频率之间。
-gap_lower = np.max(frequency[:, 1])
-gap_upper = np.min(frequency[:, 2])
-
 # 图形采用真实路径长度；高对称线上的候选带隙不等同于已认证的完全带隙。
 axis = bands.plot(ylim=(0, .6), figsize=figsize, marker="D", linestyle="none",
                   color="black", markersize=2.0,
                   title="SiC woodpile: 3D vector bands (local C++ PWEM)")
-if gap_upper > gap_lower:
-    axis.axhspan(gap_lower, gap_upper, facecolor="0.9", hatch="...", edgecolor="0.6",
-                 label=f"Sampled path gap: {gap_lower:.4f} - {gap_upper:.4f}")
-    axis.legend(loc="lower left", frameon=False, fontsize=9)
+# band=1 对应第 2/3 条带之间；只检查采样路径。
+for gap in bands.path_gaps():
+    if gap.band == 1:
+        axis.axhspan(gap.lower, gap.upper, facecolor="0.9", hatch="...", edgecolor="0.6",
+                     label=f"Sampled path gap: {gap.lower:.4f} - {gap.upper:.4f}")
+        axis.legend(loc="lower left", frameon=False, fontsize=9)
 output.parent.mkdir(parents=True, exist_ok=True)
 axis.figure.savefig(output, dpi=dpi)
 plt.close(axis.figure)

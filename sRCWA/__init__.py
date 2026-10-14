@@ -32,7 +32,7 @@ from .modes import ResonanceBands, resonanceBands, CoordinateMap, conv1D, invOp,
 from .spectrum import solveFr, combineFr, summarizeFr, plotFr, converge
 from .workflow import fileHash, fingerprint, interpS, MaterialProvenance, ScanCheckpoint, DiskMatrix, DiskWorkspace
 from .pwem import (
-    BandResult, PWEM, reciprocal_path, sample_1d_layers,
+    BandResult, BerryResult, PathGap, PWEM, reciprocal_path, sample_1d_layers,
 )
 from .unit_cell import UnitCell2D, UnitCell3D
 
@@ -51,5 +51,5 @@ __all__ = [
     "ResonanceBands", "resonanceBands", "ResonanceProblem", "ResonanceMode", "uniformFourier", "CatalogMaterial", "materialCatalog", "catalogMaterial",
     "TabulatedCatalogMaterial",
     "MaterialProvenance", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace",
-    "BandResult", "PWEM", "UnitCell2D", "UnitCell3D", "reciprocal_path", "sample_1d_layers",
+    "BandResult", "BerryResult", "PathGap", "PWEM", "UnitCell2D", "UnitCell3D", "reciprocal_path", "sample_1d_layers",
 ]

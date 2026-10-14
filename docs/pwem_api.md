@@ -1,547 +1,544 @@
-# 光子晶体平面波展开（PWE / PWEM）
+# PWEM API：独立的周期晶体能带体系
 
-底层实现位于 `include/rcwa/pwem.hpp`、`src/rcwa/pwem.cpp`，Python 绑定为
-`PwemCrystal`，便捷入口为 `sRCWA.PWEM`。FFT、卷积矩阵装配、
-横向投影、LAPACK 本征求解及整条 k 路径扫描都在 C++ 中完成。
-Python 只负责构造材料采样、生成扫描路径、归一化和绘图，不再有独立的 PWE 求解器。
+[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
-## 从介电区域开始建模
+PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
+不依赖 RCWA 的层、入射光或厚度。不通过“厚度为 0”推断二维结构。
+推荐流程只有三步：**填充单胞材料 → 创建求解器 → 计算并绘图**。
 
-二维算例推荐使用 `UnitCell2D`：选晶格和背景，再按实际尺寸添加介质区域。
-无需手写 `meshgrid`、圆环掩膜或周期镜像。以下例子是三角晶格空心柱：
+- [快速开始](#快速开始)：TE、TM、Berry、1D、3D。
+- [从介电区域开始建模](#从介电区域开始建模)：形状、材料函数、张量、直接数组。
+- [求解接口](#求解接口)：路径、条数、范围、单点模态。
+- [结果与绘图](#结果与绘图)：单位、带隙、返回数组。
+- [能力与完整性](#能力与完整性)：已支持与未实现的边界。
+- [数值算法与收敛](#数值算法与收敛)、[GitHub 对照](#github-对照)、[验证](#验证)。
+- [算例脚本](../pwem_case/example/)：各算例的结构参数与求解设置。
+
+## 快速开始
+
+以下代码从项目根目录、已构建本地扩展的 Python 环境运行。求解不打印、不写数据。
+`.plot(output=...)` 只保存图；不传 `output` 时返回坐标轴，由调用者使用 `plt.show()` 显示。
+
+### 二维 TE 和 TM
 
 ```python
 import matplotlib.pyplot as plt
 from sRCWA import UnitCell2D
 
-a = 0.500  # 统一使用 um
-cell = UnitCell2D.triangular(a, background=1.0, resolution=512)
-cell.add_ring(inner_radius=0.266*a, outer_radius=0.450*a, epsilon=12.0)
+cell = UnitCell2D.square(1, resolution=128)
+cell.add_circle(radius=.2, epsilon=8.9)
+crystal = cell.pwem(orders=3)
+path = [(0, 0), (.5, 0), (.5, .5), (0, 0)]
 
-cell.plot()  # 查看真实笛卡尔坐标中的单胞介电分布，包含颜色条
-crystal = cell.pwem(orders=7)  # 返回可重复使用的本地 C++ PWEM 求解器
-bands = crystal.bands(
-    [(0.5, 0), (0, 0), (2/3, 1/3), (0.5, 0)],
-    labels=["M", "Γ", "K", "M"],
-    points_per_segment=40, polarization="TE", num_bands=8,
-)
-bands.plot(x_axis="segments", ylim=(0, 0.5), output="bands.png")
-plt.show()
+fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+for ax, pol in zip(axes, ("TE", "TM")):
+    bands = crystal.bands(path, labels=["Γ", "X", "M", "Γ"],
+                          polarization=pol, num_bands=6, points_per_segment=20)
+    bands.plot(ax=ax, title=pol)
+fig.savefig("bands.png", dpi=240)
+plt.close(fig)
 ```
 
-`TE` 在本项目中表示 `Ez`，即电场沿无限长柱的轴线。`epsilon` 是相对介电常数，
-不是折射率；若已知折射率 `n`，无损非磁介质填写 `epsilon=n**2`。
-示例中的低阶参数便于试算，正式计算仍应检查网格和 Fourier 阶数收敛。
+`epsilon` 是相对介电常数，不是折射率；无损非磁介质可用 `epsilon=n**2`。
+TE 固定指 **Hz 标量**，TM 固定指 **Ez 标量**。偏振必须显式指定，
+仅接受 `"TE"`、`"TM"`、`"vector"`，大小写固定，无旧名称、别名或默认偏振。
+同一个 `crystal` 可复用到多种偏振、路径和 Berry 计算。
 
-### 单胞和区域接口
-
-| 调用 | 含义及返回值 |
-| --- | --- |
-| `UnitCell2D.square(a, background=1, resolution=256)` | 方形晶格，返回 `UnitCell2D`。 |
-| `UnitCell2D.rectangular((Px, Py), ...)` | 矩形晶格，返回 `UnitCell2D`。 |
-| `UnitCell2D.triangular(a, ...)` | 三角晶格，最近邻间距 `a`；基矢为 `(a,0)`、`(a/2,sqrt(3)*a/2)`。 |
-| `UnitCell2D([[a1x,a1y],[a2x,a2y]], ...)` | 自定义二维原胞，基矢按行排列。 |
-| `cell.add_circle(radius=..., epsilon=..., center=(0,0))` | 添加实心圆；返回当前 `cell`，可以连续调用。 |
-| `cell.add_ring(inner_radius=..., outer_radius=..., epsilon=..., center=(0,0))` | 添加圆环；返回当前 `cell`。 |
-| `cell.add_rectangle(size=(width,height), epsilon=..., center=(0,0), angle=0)` | 添加矩形；`size` 为完整宽高，`angle` 为绕中心逆时针旋转的角度数；返回当前 `cell`。 |
-| `cell.sample()` | 返回新的 `numpy.ndarray`，`float64`、C 连续，形状 `(N1,N2)`，内容为相对介电常数。 |
-| `cell.pwem(orders=3, normalization_length=None)` | 采样并返回准备好的 `PWEM`；默认归一化长度为第一条基矢长度。 |
-| `cell.plot(output=None, ...)` | 预览介电网格；返回 `matplotlib.axes.Axes`，可选保存图片。 |
-
-半径、矩形尺寸、中心坐标与晶格常数使用同一种**实际长度单位**；`center` 是笛卡尔
-`(x,y)` 坐标，不是像素索引，也不是原胞分数坐标。默认原胞以原点为中心。
-所有区域自动周期重复，超出原胞的部分会从对边接回，斜原胞同样适用。
-后添加的区域在自身覆盖范围内替换先前材料。圆环只涂覆环带，其中心孔保留原材料。
-例如，在介质背景中开空气孔：
+### 二维 Berry 曲率
 
 ```python
-cell = UnitCell2D.square(1.0, background=12, resolution=512)
-cell.add_circle(radius=0.2, epsilon=1.0)
-# 也可叠加多个不同材料、不同位置的区域：
-cell.add_rectangle(size=(0.12, 0.25), epsilon=4.0, center=(0.3, 0), angle=30)
-```
+from math import sqrt
+import matplotlib.pyplot as plt
+from sRCWA import UnitCell2D
 
-`resolution` 可为单个整数或 `(N1,N2)`，两轴分别沿实空间基矢 `a1,a2`。
-默认 `sampling="center"` 使用 `(i+0.5)/N-0.5` 的分数坐标；
-`sampling="node"` 使用 `i/N-0.5`，现有 Zao 圆柱算例用它保留原采样。
-`cell.sample()` 每次返回独立数组；`cell.pwem()` 是当时几何的快照。
-之后修改 `cell` 不会改变已准备的 `crystal`，需重新调用 `cell.pwem()`。
-多种偏振或多条路径应复用同一个 `crystal`。
-
-### 空间变化的介电常数
-
-二维圆、圆环、矩形的 `epsilon` 也可传入函数 `epsilon(x,y)`，无需把梯度材料
-手工拆成多个区域。例如柱内 `epsilon(r)=k*r^2+b`：
-
-```python
-a = 1.0  # um；此值必须来自实际结构，不能只凭 R/a 确定
-k = 3e12  # m^-2
-b = 8.0
-cell = UnitCell2D.triangular(a, background=1, resolution=512)
-cell.add_circle(radius=.4*a, epsilon=lambda x, y: b+k*1e-12*(x*x+y*y))
-```
-
-`x,y` 是区域内部采样点相对该周期镜像中心的局部笛卡尔坐标，一维数组，
-与晶格使用相同长度单位；矩形还会变换到随矩形旋转的局部坐标系。
-回调只在区域内求值，返回正实有限标量或与 `x.shape` 相同的数组。
-它在每次 `sample()` 时重新执行；若闭包依赖外部可变参数，后续采样会反映参数变动。
-同一函数式区域的周期镜像若相互重叠，按镜像索引升序覆盖；不相交圆柱没有该歧义。
-已准备的 `PWEM` 仍保存独立采样快照。
-
-示例 `pwem_case/example/run_triangular_radial_dielectric_photonic_crystal_bands.py`
-将 TE（本地命名，Ez）和 TM（Hz）绘制在同一张图的左右子图（左 TE、右 TM），共享纵轴范围，输出到
-`pwem_case/images/triangular_radial_dielectric_photonic_crystal_bands.png`。
-脚本按顶层过程式执行，无自定义函数及打印；变量 `results` 为
-`{"TE": BandResult, "TM": BandResult}`，默认两者的
-`normalized_frequency` 均为 `(181,16)`，单位为 `omega*a/(2*pi*c)`；
-`k0` 为同形状数组，单位 rad/um。单胞介电分布也单独保存为 PNG。
-
-截图未给出 `a` 的实际值，脚本暂按 `a=1 um`、`k` 单位 `m^-2` 计算。
-曲线取决于无量纲量 `k*a^2`，所以改变 a 并非只改变频率单位。
-图中的 `Γ–X–M–Γ` 暂按六角布里渊区的“中心—边中点—顶点—中心”解释，
-对应常见三角晶格命名 `Γ–M–K–Γ`；代码明确给出分数倒空间坐标。
-原文对 a、路径与偏振的定义尚需核对，当前不宣称已复现五个带隙或类 Dirac 点。
-
-反比例径向材料示例为
-`pwem_case/example/run_triangular_inverse_radial_dielectric_photonic_crystal_bands.py`：
-柱内 `epsilon(r)=k/(r+d)+b`，`k=7e-6 m`、`d=2e-6 m`、`b=11`，`R=.3a`，
-空气背景。几何坐标用 um，计算材料函数时将 r 换为 m；暂定 `a=1 um`，
-柱心介电常数 14.5，柱边界内侧约 14.043478。
-默认 `768²` 网格、13 阶展开、每段 61 点，顶层变量 `results` 保存两种偏振的
-`BandResult`，每个 `normalized_frequency.shape=(181,20)`。
-TE 位于左子图，TM 位于右子图；能带和单胞 PNG 使用
-`pwem_case/images/triangular_inverse_radial_dielectric_*.png` 文件名。
-这两个脚本直接在三角原胞上生成周期径向介电数组，再调用 `PWEM`；
-无需定义材料回调函数或 `main()`。常量区域示例继续使用 `UnitCell2D/3D`。
-斜线阴影表示相邻带之间在采样路径上的空白，可用 `show_path_gaps=False` 关闭；
-它不表示已经检验整个布里渊区。截图未提供实际 a，正式复现需核实该长度及路径定义。
-Γ、边中点、顶点三点的最低 20 带检查中，13→15 阶的最大绝对频率变化为
-TE `0.000144`、TM `0.005109`；高带尤其是 TM 仍有截断变化，不能称为全谱已收敛。
-默认仅显示宽度大于 `0.005` 的路径空白，避免将约 `0.002` 的有限阶简并劈裂
-直接标为带隙；该显示阈值本身不构成带隙认证。
-
-### 高层求解函数返回的数据格式
-
-`crystal.solve(kpoint, ...)` 返回 `float64` 一维数组 `(Nb,)`，数值为
-`k0=omega/c`，单位 `rad/长度`。`crystal.bands(...)` 返回 **`BandResult` 对象**，
-不是字典、图片或元组。设路径有 `P` 个顶点，每段等分为 `S=points_per_segment`
-个区间，则 `Nk=(P-1)*S+1`；相邻段共享端点只存一次。`Nb` 为返回的能带数，
-`D` 为单胞维数。
-
-路径采样由共享的 C++ `reciprocalPath` 完成。需要单独取得采样路径时，调用
-`sRCWA.reciprocal_path(vertices, points_per_segment=20, reciprocal_vectors=None)`，
-返回 `(points, distances, vertex_indices)`。可选倒格矢按行排列；提供时距离使用实际
-倒空间度量，否则使用输入坐标的欧氏距离。支持一至三维。
-
-| 属性 | 类型 / 形状 | 内容和单位 |
-| --- | --- | --- |
-| `bands.normalized_frequency` | `float64[Nk,Nb]` | `omega*a/(2*pi*c)=a/lambda`，无量纲；**第 i 行是第 i 个 k 点，第 j 列是第 j+1 条能带**。 |
-| `bands.k0` | `float64[Nk,Nb]` | `omega/c`，单位 `rad/长度`。 |
-| `bands.kpoints` | `float64[Nk,D]` | 倒格矢分数坐标，无量纲。 |
-| `bands.cartesian_kpoints` | `float64[Nk,D]` | 实际笛卡尔波矢，单位 `rad/长度`。 |
-| `bands.distances` | `float64[Nk]` | 实际倒空间累计路径长度，单位 `rad/长度`。 |
-| `bands.vertex_indices` | 整数数组 `[P]` | 高对称顶点对应的行索引，从 0 开始。 |
-| `bands.labels` | 长度 `P` 的元组 | 顶点标签，例如 `("M","Γ","K","M")`。 |
-| `bands.lattice_vectors` | `float64[D,D]` | 实空间晶格基矢，按行排列，单位为建模长度单位。 |
-| `bands.periods` | 长度 `D` 的元组 | 实空间基矢长度。 |
-| `bands.normalization_length` | `float` | 归一化所用的 `a`，单位为建模长度单位。 |
-| `bands.polarization` | `str` | 本地偏振名 `TE`、`TM` 或 `vector`。 |
-
-例如上面的 4 个顶点、每段 40 个区间、8 条能带，返回形状为 **`(121,8)`**：
-
-```python
-frequency = bands.normalized_frequency  # (121,8)
-first_band = frequency[:, 0]            # (121,)，第一条能带
-gamma_row = bands.vertex_indices[1]     # 40，路径中的第二个顶点 Γ
-gamma_bands = frequency[gamma_row, :]    # (8,)，Γ 点所有已求得频率
-```
-
-每一行按频率升序排列，简并重数保留；列号不代表跨交叉点跟踪后的模态身份。
-`num_bands=None` 返回基底允许的全部能带。
-
-### 绘图与保存
-
-`bands.plot()` 和 `cell.plot()` 均返回 **Matplotlib `Axes`**。
-`output="目录/文件.png"` 会自动创建目录并保存；不传则只创建图，不自动弹窗。
-交互查看用 `plt.show()`，批量保存后用 `plt.close(ax.figure)` 释放图形。
-
-```python
-ax = bands.plot(x_axis="segments", ylim=(0, 0.5),
-                marker=".", linestyle="none", color="blue",
-                title="Ez bands", output="output/bands.png", dpi=240)
+cell = UnitCell2D.triangular(.810, background=3.7**2, resolution=128)
+cell.add_triangle(side=.566, corner_radius=.100, epsilon=1,
+                  center=(0, .810/sqrt(3)), angle=180)
+crystal = cell.pwem(orders=3)
+berry = crystal.berry(polarization="TE", band=0, mesh=12,
+                      k_bounds=((0, 1), (0, 1)))
+ax = berry.plot(output="berry.png")
 plt.close(ax.figure)
 ```
 
-| `bands.plot` 参数 | 行为 |
-| --- | --- |
-| `x_axis="distance"`（默认） | 按真实倒空间路径距离排列顶点。 |
-| `x_axis="segments"` | 每段路径等宽，适合对齐文献图；不改变返回的原始数据。 |
-| `x_axis="kx"` / `"ky"` / `"kz"` | 横轴为实际笛卡尔波矢分量乘归一化长度，例如 `kx*a`；仅接受存在的维度。 |
-| `bands=4` | 只画已经求得的最低 4 条能带，不重新计算。 |
-| `ylim=(0,0.5)`, `title="..."` | 纵轴显示范围与标题。 |
-| `ax=existing_axis`, `label="Ez"` | 叠加到已有坐标轴；该组能带只生成一个图例项。 |
-| `output`, `figsize`, `dpi` | 保存位置、新图尺寸和保存分辨率；默认新图 `(7,5.5)`、240 dpi。 |
-| `color`, `marker`, `linestyle`, `markersize` 等 | 直接传给 Matplotlib `Axes.plot`。 |
+这是便于试跑的低阶示例，正式结果需要独立检查 Fourier 阶数和网格收敛。
+`band=0` 是最低带；库内完成本征态、重叠链接及曲率计算，用户无需写本征求解循环。
+当前仅支持二维孤立单带；采样点简并或相邻态重叠消失会报错。
 
-双偏振叠加也无需手工处理频率数组与刻度：
+### 一维周期层与三维体晶体
 
 ```python
-ax = te_bands.plot(label="Ez", color="blue", ylim=(0,0.8))
-tm_bands.plot(ax=ax, label="Hz", color="red", output="two_polarizations.png")
+from sRCWA import PWEM, UnitCell3D, sample_1d_layers
+
+epsilon = sample_1d_layers(1, [0, .4, 1], [12, 1], resolution=128)
+one_d = PWEM(epsilon, periods=1, orders=5)
+bands_1d = one_d.bands([(0,), (.5,)], polarization="TE", num_bands=4)
+bands_1d.plot(output="bands_1d.png")
+
+cell = UnitCell3D.cubic(1, resolution=24)
+cell.add_sphere(radius=.25, epsilon=12)
+bands_3d = cell.pwem(orders=1).bands(
+    [(0, 0, 0), (.5, 0, 0), (.5, .5, 0), (.5, .5, .5), (0, 0, 0)],
+    labels=["Γ", "X", "M", "R", "Γ"], polarization="vector", num_bands=6)
+bands_3d.plot(output="bands_3d.png")
 ```
 
-## 通用三维单胞建模
+三维必须使用 `vector`。一维在 y/z 方向均匀、沿 x 传播；二维在 z 方向无限均匀且
+`kz=0`；三维在三个方向均周期。二维无限长柱不等于有限厚度光子晶体板。
 
-`UnitCell3D` 使用与二维相同的“晶格 + 背景 + 区域”方式；结构名称、层序和
-高对称路径都由前端定义。C++ 后端只接收介电采样和晶格基矢，不包含 Woodpile 专用算法。
+## 从介电区域开始建模
+
+实空间晶格基矢按**行**排列。区域中心、半径和尺寸为笛卡尔实际长度，
+与晶格使用同一种单位；不是像素或分数坐标。背景默认 `epsilon=1`。
+区域自动周期重复，后添加的区域覆盖先前材料，空气孔直接填 `epsilon=1`。
+圆环只填环带，其中心保留此前材料。
+
+| 单胞入口 | 参数与含义 |
+| --- | --- |
+| `UnitCell2D.square(a, ...)` | 方晶格 |
+| `UnitCell2D.rectangular((Px, Py), ...)` | 矩形晶格 |
+| `UnitCell2D.triangular(a, ...)` | 基矢 `(a,0)`、`(a/2,sqrt(3)*a/2)` |
+| `UnitCell2D(lattice_vectors, *, background=1, resolution=256, sampling="center")` | 任意二维非奇异晶格 |
+| `UnitCell3D.cubic(a, ...)` | 简立方晶格 |
+| `UnitCell3D.orthorhombic((Px, Py, Pz), ...)` | 正交三维晶格 |
+| `UnitCell3D(lattice_vectors, *, background=1, resolution=64)` | 任意三维非奇异晶格 |
+
+`resolution` 为整数或每轴采样数元组，轴沿原胞基矢。默认在
+`(i+.5)/N-.5` 处采样，原胞以原点为中心。二维还可使用 `sampling="node"`
+在 `i/N-.5` 处采样。增加采样数不会增加平面波数。
+
+| 区域方法（均返回当前 cell） | 几何参数 |
+| --- | --- |
+| `add_circle(radius=..., epsilon=..., center=(0,0))` | 二维圆 |
+| `add_ring(inner_radius=..., outer_radius=..., epsilon=..., center=(0,0))` | 二维圆环 |
+| `add_rectangle(size=(width,height), epsilon=..., center=(0,0), angle=0)` | 完整宽高；angle 为逆时针度数 |
+| `add_triangle(side=..., epsilon=..., corner_radius=0, center=(0,0), angle=0)` | 等边三角形，side 为倒圆角前边长，圆角向内；angle=0 顶点朝 +y |
+| `add_box(size=(Lx,Ly,Lz), epsilon=..., center=(0,0,0))` | 三维轴对齐长方体，完整尺寸 |
+| `add_sphere(radius=..., epsilon=..., center=(0,0,0))` | 三维球 |
+| `add_cylinder(radius=..., length=..., epsilon=..., center=(0,0,0), direction=(0,0,1))` | 三维有限圆柱，完整长度；方向自动归一化 |
+
+`cell.sample()` 返回独立材料数组；`cell.plot(output=None, ...)` 返回 Matplotlib Axes。
+三维预览可指定 `resolution=24`，只影响预览。
+`cell.pwem(orders=3, normalization_length=None)` 采样并创建独立求解器快照；
+之后修改 cell，需重新创建求解器才能生效。
+
+### 单胞前端的完整返回值
+
+`UnitCell2D`/`UnitCell3D` 的公开只读属性为 `lattice_vectors: float64[D,D]` 和 `resolution: tuple[int,...]`。所有 `add_*` 方法返回当前单胞对象本身，不返回区域编号。它们没有公开的 `periods` 或 `background` 属性。
+
+| 方法/属性 | 返回类型与完整内容 |
+| --- | --- |
+| `UnitCell2D.sample()` | 新的 C contiguous `float64[N1,N2]`；轴 0/1 分别沿第一/第二晶格基矢，后添加区域覆盖先添加区域。 |
+| `UnitCell3D.sample()` | 新的 `float64[N1,N2,N3]`（全为标量材料）或 `float64[N1,N2,N3,3,3]`（任一张量材料）；标量在张量输出中展开为 `epsilon*I`。 |
+| `cell.pwem(...)` | 新的 `PWEM` 快照，包含 `dimension`、`anisotropic`、`plane_wave_count`、`orders`、`periods`、`lattice_vectors`、`reciprocal_vectors`、`normalization_length` 属性。 |
+| `cell.plot(...)` | `matplotlib.axes.Axes`（二维）或 `mpl_toolkits.mplot3d.axes3d.Axes3D`（三维）；不会返回采样数组。 |
+
+`sample()` 的材料值是相对介电常数；区域 `epsilon` 回调返回标量或与采样坐标
+同 shape 的实数组，回调不会改变返回数组的 dtype。`plot(output=...)` 仍返回 Axes，
+同时将图像写入指定路径；不传 `output` 不产生文件。
+
+### 空间变化的材料
+
+二维所有区域接受正实标量或 `epsilon(x,y)` 函数。函数只在区域内求值，
+坐标是相对区域中心、随区域旋转的局部笛卡尔坐标，包含周期镜像处理。
+返回标量或与 x 同形状的一维数组。背景仍需常数。
 
 ```python
-from sRCWA import UnitCell3D
-
-cell = UnitCell3D.orthorhombic((1.0, 1.0, 1.4), background=1, resolution=64)
-cell.add_box(size=(1.0, 0.4, 0.35), center=(0, 0, -0.525), epsilon=9.72)
-cell.add_sphere(radius=0.15, center=(0.3, 0.1, 0.2), epsilon=4)
-epsilon_grid = cell.sample()  # float64[64,64,64]
-crystal = cell.pwem(orders=2, normalization_length=1.0)
-# 三维必须使用 vector；路径坐标为原胞倒格矢的分数坐标。
-bands = crystal.bands([(0,0,0),(.5,0,0)], polarization="vector", num_bands=8)
-bands.plot(output="bands_3d.png")
-cell.plot(output="cell_3d.png")
+cell = UnitCell2D.triangular(1, resolution=128)
+cell.add_circle(radius=.4, epsilon=lambda x, y: 8+3*(x*x+y*y))
 ```
 
-| 三维接口 | 参数与返回值 |
-| --- | --- |
-| `UnitCell3D(lattice_vectors, background=1, resolution=64)` | 任意非奇异 `3×3` 实空间晶格；基矢按行排列，返回单胞。 |
-| `UnitCell3D.cubic(a, ...)` | 简立方原胞。 |
-| `UnitCell3D.orthorhombic((Px,Py,Pz), ...)` | 正交长方体原胞。 |
-| `cell.add_box(size=(Lx,Ly,Lz), epsilon=..., center=(0,0,0))` | 轴对齐长方体，`size` 为完整尺寸；返回当前单胞。 |
-| `cell.add_sphere(radius=..., epsilon=..., center=(0,0,0))` | 球形区域；返回当前单胞。 |
-| `cell.add_cylinder(radius=..., length=..., direction=(0,0,1), epsilon=..., center=(0,0,0))` | 任意笛卡尔方向的有限圆柱，`length` 是完整长度，方向内部归一化；返回当前单胞。 |
-| `cell.sample()` | 新的 C 连续 `float64[N1,N2,N3]` 数组；若任一材料为张量，则为 `float64[N1,N2,N3,3,3]`。前三轴沿原胞基矢。 |
-| `cell.pwem(orders=..., normalization_length=...)` | 本地矢量 PWEM 求解器快照。 |
-| `cell.plot(resolution=24, output=None, ...)` | 非背景介质的体素预览，返回 `Axes3D`；预览分辨率独立于求解分辨率。 |
-
-坐标与尺寸为实际长度，背景和区域介电常数接受正实标量或实对称正定 `3×3` 张量。采样位于
-`(i+0.5)/N-0.5`；超出单胞的图案自动周期重复。后添加区域覆盖先前区域。
-长方体采用负表面包含、正表面排除的约定，并统一处理周期等价表面的舍入误差。
-原胞可以倾斜，区域的长方体仍沿笛卡尔轴放置。
-圆柱轴向向量使用固定的笛卡尔坐标；若 `length*unit_direction` 等于某条晶格平移，
-周期圆柱端部相接，形成连续杆。几何旋转不会自动旋转材料张量。
-预览只显示哪些体素是非背景材料，使用统一颜色，不表示不同材料的介电常数大小。
+这是**空间梯度**，不是随频率变化的色散。若公式使用 SI 长度而晶格使用 um，
+需在函数内显式换算。重叠区域按添加顺序覆盖；同一区域的周期镜像相互重叠时，
+按镜像索引升序覆盖。回调在每次采样时重新求值。
 
 ### 三维各向异性材料
 
-```python
-import numpy as np
-from sRCWA import UnitCell3D
-
-epsilon = np.array([[4.0, 0.6, 0.2],
-                    [0.6, 3.0, 0.4],
-                    [0.2, 0.4, 2.0]])
-cell = UnitCell3D.cubic(1.0, background=1.0, resolution=48)
-cell.add_cylinder(radius=0.2, length=1.0, direction=(0,0,1), epsilon=epsilon)
-grid = cell.sample()  # float64[48,48,48,3,3]
-bands = cell.pwem(orders=2).bands(
-    [(0,0,0), (.5,0,0), (.5,.5,0), (0,0,0)],
-    labels=["Γ", "X", "M", "Γ"], points_per_segment=12, num_bands=8)
-frequencies = bands.normalized_frequency  # float64[37,8], omega*a/(2*pi*c)
-bands.plot(output="anisotropic_bands.png")  # 返回 matplotlib Axes
-cell.plot(output="anisotropic_cell.png")    # 返回 Axes3D
-```
-
-末两轴依次为材料张量的笛卡尔行、列，**不是**斜原胞基矢分量。
-若有任一张量材料，所有标量背景/区域自动提升为 `epsilon*I`；非对角元为零。
-材料输入会复制，后续改动原始数组不改变单胞；后添加区域覆盖完整张量。
-旋转材料时显式使用 `R @ epsilon @ R.T`。也可直接调用
-`PWEM(grid, lattice_vectors=..., orders=...)`；`.dimension` 仍为 3，
-`.anisotropic` 表示输入是否采用张量网格格式（包括以张量表示的各向同性材料）。
-张量必须实数、对称、严格正定；零或负本征值、非对称张量、非有限值会报错。
-一般各向异性问题必须使用 `vector`，不存在独立的 TE/TM 分解。
-
-## 计算范围与物理边界
-
-支持 1/2/3 维周期晶格，包括二维、三维斜原胞；实数严格正的标量相对介电常数，
-三维还支持实对称正定介电张量，且 `mu=1`。材料无损、无频率色散。
-这是无限周期体晶体的实频本征问题。
-不支持负介电常数金属、复数损耗、非对称或非正定张量、磁性或色散材料。
-这些情形不能简单通过取本征值实部来计算，当前入口会拒绝不符合材料条件的输入。
-
-周期方向采用 Bloch 边界：
-
-\[
-F(\mathbf r+P_i\hat e_i)=\exp(i2\pi\kappa_i)F(\mathbf r),\qquad
-k_i=2\pi\kappa_i/P_i.
-\]
-
-斜晶格使用 `PWEM(epsilon, lattice_vectors=[a1, a2, ...], orders=...)`，
-与 `periods` 互斥。`D×D` 矩阵的每行为一条实空间基矢的笛卡尔分量；
-必须有限、非零且线性独立，维度 `D` 与介电采样的空间维度相同（张量网格为 3）。
-介电网格均匀采样原胞分数坐标，例如三维位置为 `u*a1+v*a2+w*a3`。
-`kpoint` 和路径顶点也使用倒格矢分数坐标：`k=k1*b1+k2*b2`，
-三维相应为 `k=k1*b1+k2*b2+k3*b3`。
-其中 `a_i·b_j=2*pi*delta_ij`。`.periods` 返回各条基矢的长度，
-`.lattice_vectors`、`.reciprocal_vectors` 分别给出实空间和倒空间基矢。
-默认归一化长度为 `|a1|`，路径距离按实际笛卡尔倒空间长度计算。
-
-没有上/下半空间、入射光、辐射边界、PML 或层厚参数。
-一维晶体在 y/z 无限均匀，当前沿 x 法向传播；二维晶体沿 z 无限均匀且 `kz=0`；
-三维晶体在 x/y/z 均周期。有限厚度光子晶体板的出射复频极点仍属于
-`resonanceBands` 的问题。既有开放层和 z 周期 Bloch 算法保留为不同物理问题的接口，
-不拿它们的结果替代体晶体 PWE，也未因先前示例用错边界条件而删除其实现。
-
-## 偏振和本征方程
-
-| 输入名称 | 未知量 | 适用维度 | 本征方程 |
-| --- | --- | --- | --- |
-| `TE` | Ez 标量 | 1、2 | `diag(qx²+qy²) E = k0² C_epsilon E` |
-| `TM` | Hz 标量 | 1、2 | `(Qx eta Qx + Qy eta Qy) H = k0² H` |
-| `vector` | 横向 H 场 | 1、2、3 | `curl epsilon^-1 curl H = k0² H` |
-
-这里 TE/TM 是 **Zao 的命名**；部分光子晶体文献恰好反过来。
-参数仅接受 `TE`、`TM`、`vector`，不接受 `Ez`、`Hz` 别名。
-一、二维默认 `TM`；三维默认 `vector`，不能分成两个独立的 TE/TM 标量问题。
-
-矢量模式逐谐波满足 `(k+G)·H_G=0`，直接在两个横向分量中装配 `2N×2N`
-Hermitian 矩阵，消除每个非零波矢的纵向伪零模。在 Γ 点保留两个声学零频分支；
-零波矢处选择固定二维规范，零频静态场的方向不作为模式识别依据。
-
-## 材料采样、截断和数值边界
-
-标量 `epsilon.shape` 对应 `(N1,)`、`(N1,N2)` 或 `(N1,N2,N3)`；
-三维张量为 `(N1,N2,N3,3,3)`。C 行优先，最后一轴变化最快。
-传入的是一个周期单胞上的等间隔采样，网格为半开区间 `[0,P_i)`，不能重复末端点。
-采样原点或统一的半步平移只改变 Fourier 相位，不改变能带本征值。
-一维层使用 `sample_1d_layers`；二维、三维几何统一通过
-`UnitCell2D` / `UnitCell3D` 构造并调用 `sample()`，在分数坐标网格上按实际笛卡尔几何生成周期材料。
-默认使用网格中心采样，正交和斜晶格共用同一套周期几何实现。
-圆/球图案会按周期重复，半径过大时对应的是相邻图案重叠后的周期材料分布。
-
-保留谐波为每条倒格矢方向 `m_i=-orders[i]...+orders[i]`，总数
-`N=product(2*orders[i]+1)`。这采用长方体截断，不是倒空间球截断。
-斜晶格中对应倒空间平行四边形/平行六面体截断；有限阶时不一定保持晶格的完整点群对称性，
-尤其应检查简并点的阶数收敛。
-卷积系数需覆盖所有差阶 `[-2*orders[i],2*orders[i]]`，因此每轴采样数
-必须至少为 `4*orders[i]+1`。此下限只防止所需差阶的 FFT 索引混叠，
-不保证不连续几何已被充分采样。
-
-FFT 使用 `exp(-i2π m·j/S)` 并除以样本总数，
-`C[i,j]=epsilon_hat(G_i-G_j)`；Bloch 平面波为 `exp(i(k+G)·r)`。
-`tm_inverse_rule` 为磁场标量及矢量问题选择同一个 eta：
-
-| 规则 | eta | 用途 |
-| --- | --- | --- |
-| `fourier`（默认） | `C_(1/epsilon)` | 标准 H 场 Fourier/Galerkin PWE |
-| `matrix` | `inverse(C_epsilon)` | Zao 基准采用的有限阶逆规则 |
-
-两种有限阶离散在不连续材料上会给出不同结果，必须分别做阶数收敛。
-对于张量，`fourier` 先逐采样点求 **3×3 张量逆**，再对各分量作 Fourier 变换；
-`matrix` 先组装完整 **3N×3N 张量卷积矩阵**，再求矩阵逆。
-它们都不能替换为对每个张量元素取倒数或独立逆掉九个卷积块。
-矢量算子元素为 `(q_r×t_ri)^T eta[r,c] (q_c×t_cj)`，其中 `t` 是横向单位基。
-本征算子仍是 `2N×2N`，张量准备阶段的内存与矩阵求逆开销高于标量。
-`TE` 广义本征问题始终使用 `C_epsilon`，不受该开关影响。
-TM benchmark 显式选择 `matrix`，普通新示例默认采用 `fourier`。
-
-LAPACK 使用 Hermitian 标准/正定广义本征驱动，结果按频率升序排列。
-`num_bands=None` 返回全部 `N`（标量）或 `2N`（矢量）条，正整数则返回最低若干条。
-请求超过基底大小会报错，不填 NaN。简并重数保留，不做重叠跟踪或跨点模式身份分配。
-真实零频声学分支保留；数值舍入产生的微小负本征值裁为零，超过
-`128*machine_epsilon*matrix_size*max(1,max_abs_eigenvalue)` 的负值会报错。
-这是一项数值舍入检查，不是 Fourier 截断误差界。
-
-`k0=omega/c` 单位为 rad/所用长度单位，`normalized_frequency=k0*a/(2π)`。
-`a` 默认 `periods[0]`，可由 `normalization_length` 指定。
-路径输入为约化倒空间坐标，绘图距离按实际倒空间长度累计。
-
-无需指定频率扫描范围：每个 k 点直接求本征频率，`num_bands` 选择最低若干条。
-显示范围可以用 `bands.plot().set_ylim(f_min, f_max)` 设置；这里的上下限是
-归一化频率 `a/lambda`，只影响绘图，不改变本征求解。
-
-有限阶截断会破坏严格的跨布里渊区周期等价；建议路径留在第一布里渊区。
-加密网格、增加 Fourier 阶数是两项独立收敛检查。
-当前为稠密矩阵实现，存储为 O(N²)，每个 k 点全谱求解为 O(N³)；
-三维的 `N=(2n+1)^3` 增长很快，返回少量能带也不会减少全谱求解成本。
-没有任意的人为阶数上限，但整数溢出/维度越界会被拒绝，大矩阵仍受实际内存限制。
-
-## 简单用法
+三维背景与区域可使用正实标量或实对称正定的 `3×3` 相对介电张量：
 
 ```python
-import sRCWA
-import matplotlib.pyplot as plt
-
-cell = sRCWA.UnitCell2D.square(1., resolution=256)
-cell.add_circle(radius=.2, epsilon=8.9)
-crystal = cell.pwem(orders=3)
-bands = crystal.bands(
-    [(0, 0), (.5, 0), (.5, .5), (0, 0)],
-    polarization="TM", num_bands=6,
-    labels=["Γ", "X", "M", "Γ"], points_per_segment=20,
-)
-bands.plot()
-plt.show()
+cell = UnitCell3D.cubic(1, resolution=24)
+cell.add_sphere(radius=.2, epsilon=[[4, .2, 0], [.2, 5, 0], [0, 0, 6]])
+crystal = cell.pwem(orders=1)
+k0 = crystal.solve((.1, .2, .3), polarization="vector", num_bands=6)
 ```
 
-当前二维前端示例：
+张量分量始终在固定的笛卡尔坐标系中；旋转几何不会自动旋转材料。
+材料旋转需显式传入 `R @ epsilon @ R.T`。不支持复数、非对称或非正定张量。
 
-```text
-python pwem_case/example/run_tm_pwem_fdfd_dispersive_benchmark.py
-python pwem_case/example/run_johannopoulos_photonic_circle_band_structure.py
-python pwem_case/example/run_triangular_annular_photonic_crystal_bands.py
+### 直接提供介电数组
+
+自定义形状可自行采样，再使用同一个 `PWEM` 求解器，无需另写算法：
+
+```python
+PWEM(epsilon, periods=None, orders=3, normalization_length=None,
+     *, lattice_vectors=None)
 ```
 
-示例只保存 PNG，不写 CSV/NPZ。TM benchmark 重新计算 PWEM 频率；
-其文件名沿用原路径，但没有运行独立的 FDFD 求解器或保存 FDFD 数据。
+- 标量数组形状 `(N1,)`、`(N1,N2)` 或 `(N1,N2,N3)`；三维张量为 `(N1,N2,N3,3,3)`。
+- `periods`（正长度标量或 D 元组）与 `lattice_vectors` 二选一。
+- `lattice_vectors` 为实数非奇异 `D×D` 矩阵；采样轴沿原胞分数坐标，末端点不重复。
+- `orders` 为非负整数或 D 元组；保留每轴 `-M_i ... +M_i`。
+- `normalization_length` 默认第一条实空间基矢的长度，决定归一化频率中的 a。
 
-Joannopoulos 二维圆柱能带算例：
+属性：`dimension`、`anisotropic`、`plane_wave_count`、`orders`、`periods`、
+`lattice_vectors`、`reciprocal_vectors`、`normalization_length`。
+其中 `periods` 为各基矢长度；张量格式即使表示各向同性也令 `anisotropic=True`。
+不要修改求解器元数据来改变晶格或阶数，应重新构造 PWEM。
 
-```text
-python pwem_case/example/run_johannopoulos_photonic_circle_band_structure.py
+## 求解接口
+
+```python
+crystal.bands(vertices, *, points_per_segment=20, polarization,
+              num_bands=8, labels=None, inverse_rule="fourier") -> BandResult
+
+crystal.berry(*, band=0, mesh=40, k_bounds=((0,1),(0,1)),
+              polarization, inverse_rule="fourier") -> BerryResult
+
+crystal.solve(kpoint, *, polarization, num_bands=None,
+              inverse_rule="fourier") -> k0
+
+crystal.solve_modes(kpoint, *, polarization, num_bands=None,
+                    inverse_rule="fourier") -> (k0, vectors)
 ```
 
-沿用 Zao 方形晶格的 `r=0.2a`、圆柱 `epsilon=8.9`、空气背景、
-`512×512` 网格及每轴 `±5` 阶，使用本地 C++ PWEM 计算 `Γ–X–M–Γ`
-路径上的两种偏振。磁场标量选择 Zao 的 `matrix` 逆规则。
-图例按书中名称显示：蓝色 TM（Ez，本地 `TE`）、红色 TE（Hz，本地 `TM`）。
-前端与 TM benchmark 一样采用集中参数和绘图代码，只保存
-`pwem_case/images/johannopoulos_photonic_circle_band_structure.png`；
-阶数保持与 Zao 示例一致，不代表已达到收敛。
+以上为签名示意。单点和路径输入都是**倒格基矢分数坐标**，不是笛卡尔波矢：
+若实空间矩阵为 A，则 `B=2*pi*inv(A).T`，`k_cartesian=k_reduced @ B`。
+二维例：方晶格 X=`(.5,0)`、M=`(.5,.5)`；上述三角晶格 M=`(.5,0)`、K=`(2/3,1/3)`。
+标签只控制显示，不参与计算，库不根据 Γ/X/K 名称猜测路径。
 
-三角晶格空心介质柱（二维无限长柱，Ez）算例：
-
-```text
-python pwem_case/example/run_triangular_annular_photonic_crystal_bands.py
-```
-
-参数来自用户提供的图 3：`a=0.500 um`、内半径 `r=0.266a`、外半径
-`R=0.450a`、柱壳 `epsilon=12`、孔内及背景为空气。
-实空间基矢为 `(a,0)` 和 `(a/2,sqrt(3)*a/2)`，
-倒格矢分数坐标路径为 `M=(1/2,0) → Γ=(0,0) → K=(2/3,1/3) → M`。
-使用本地 `TE`（Ez）求解，图中三段路径按参考图等宽显示；
-`bands.distances` 仍保留实际倒空间距离。只保存
-`pwem_case/images/triangular_annular_photonic_crystal_bands.png`。
-图注的有限阵列“26 层”不进入无限周期原胞能带，也不解释为板厚。
-默认采用 `2048×2048` 原胞采样、每条倒格矢 `±13` 阶及每段 101 点。
-给定三位小数半径下，Γ 点第 2–5 带约为 `0.40452–0.40472`，
-对应中心波长约 `1.236 um`；有限数值精度下为近简并，不能直接宣称严格无隙狄拉克点。
-
-## SiC Woodpile 三维算例
-
-```text
-python pwem_case/example/run_sic_woodpile_photonic_crystal_bands.py
-```
-
-参数来自用户提供的图 4/5：空气背景、SiC `epsilon=9.72`，
-`a=1 um`、`w=0.4a`、`h=sqrt(2)*a/4`、四层周期 `c=4h`。
-四层长方柱依次沿 x/y/x/y 排列，第 3/4 层分别错开横向 `a/2`。
-这些操作全部由示例中的 `layers` 列表和通用 `add_box` 完成。
-
-常规四层胞体积为 `a*a*c`；计算使用体积减半的 FCC 原胞：
-`a1=(a/2,a/2,c/2)`、`a2=(a/2,-a/2,c/2)`、`a3=(a,0,0)`。
-它由常规 FCC 基矢旋转到柱坐标得到，常规 FCC 立方边长为 `sqrt(2)*a`。
-归一化长度仍为柱间距 `a`。倒格矢分数坐标为：
-
-| 顶点 | `(k1,k2,k3)` |
+| 参数 | 定义 |
 | --- | --- |
-| X | `(1/2,0,1/2)` |
-| U | `(5/8,1/4,5/8)` |
-| L | `(1/2,1/2,1/2)` |
-| Γ | `(0,0,0)` |
-| W | `(1/2,1/4,3/4)` |
-| K | `(3/8,3/8,3/4)` |
+| `vertices` | `(P,D)` 路径顶点，至少两个 |
+| `points_per_segment=S` | 每段区间数，实际点数 `Nk=(P-1)*S+1`，连接点只保留一次 |
+| `labels` | P 个标签，默认按顶点编号显示 |
+| `num_bands` | 返回最低若干条带；正整数或 None（全部）；超过基底大小报错 |
+| `band` | 从 0 开始的带索引，仅用于单带 Berry |
+| `mesh` | 每轴小网格数，整数或 `(Nu,Nv)`；实际求解 `(Nu+1)*(Nv+1)` 个顶点 |
+| `k_bounds` | `((u_min,u_max),(v_min,v_max))`；默认覆盖一个倒格原胞平行四边形 |
+| `inverse_rule` | `"fourier"`（默认）或 `"matrix"`；精确定义见下文 |
 
-默认 `160³` 采样、每方向 `±5` 阶（1331 个平面波、2662 个横向分量），
-矢量模式、`matrix` 逆规则；沿 `X–U–L–Γ–X–W–K` 每段 17 点，
-当前保留 8 条能带，返回 `BandResult.normalized_frequency.shape=(97,8)`。
-保存能带图和单胞预览到 `pwem_case/images/sic_woodpile_*.png`。
+### PWE 输入与输出类型
 
-该阶数下高对称路径的第 2/3 条矢量能带间空白约为 `0.322916–0.371221`，
-相对宽度约 `13.92%`，对应波长 `2.694–3.097 um`。
-参考图给出的区间为 `0.321719–0.362304`，当前结果与其上边界相差约 `2.5%`，
-不能称为数值完全复现。提高阶数后的点值仍会变化，且高对称路径本身不能认证完全带隙。
-在同一 `160³` 网格、`matrix` 规则下的阶数检查为：
-
-| 每方向阶数 | X 点第 2 带 | L 点第 3 带 |
+| 输入 | 类型与单位 | 约束 |
 | --- | --- | --- |
-| 4 | 0.315978 | 0.369837 |
-| 5 | 0.316785 | 0.371221 |
-| 6 | 0.317365 | 0.372228 |
+| `vertices` | `float64[P,D]`，D 为 1、2 或 3 | 倒格基矢分数坐标；至少两个顶点，路径按给定顺序连接。 |
+| `points_per_segment` | 正整数 `S` | 每段等分为 `S` 个区间，返回点数 `Nk=(P-1)S+1`。 |
+| `polarization` | 字符串 `"TE"`、`"TM"` 或 3D 的 `"vector"` | TE 输出 `Hz`，TM 输出 `Ez`；3D vector 为横向全矢量 H。 |
+| `num_bands` | 正整数或 `None` | 返回最低 `Nb` 条带；`None` 返回全部，超过本征基底大小报错。 |
+| `inverse_rule` | `"fourier"` 或 `"matrix"` | 只影响介电函数卷积求逆方式，不改变输入坐标和输出单位。 |
 
-固定 4 阶时，网格从 `80³` 加密至 `160³` 再到 `240³`，
-X 点第 2 带分别为 `0.315988 / 0.315978 / 0.315976`，
-L 点第 3 带分别为 `0.369865 / 0.369837 / 0.369832`。
-这些点的网格误差已明显小于当前 Fourier 截断变化。
+`crystal.bands(...)` 返回 `BandResult` 对象而不是元组；`crystal.solve(...)` 返回
+`float64[Nb]` 的单点 `k0` 数组；`solve_modes(...)` 返回二元组
+`(k0, vectors)`，其中 `k0.shape==(Nb,)`、`vectors.shape==(Ng,Nb)`，`Ng` 是
+保留 Fourier 基大小。`k0` 固定为 `float64`，`vectors` 固定为 `complex128`。
 
-另以 4 阶在布里渊区内抽样 `4×4×4` 个点，得到候选空白区
-`0.325386–0.369473`；这说明路径之外会改变边界。
-该粗网格检查不是完整带隙的认证，也不能与 5 阶路径结果混合成一个收敛区间。
-Γ 点保留两条声学零频分支，所以这里使用数组第 2/3 列之间的间隔；
-不能把三维场拆成 TE/TM 后直接套用二维带号。
+`solve_modes` 仅支持 1D/2D 的 TE/TM；返回 `k0[Nb]` 和复数 `vectors[Ng,Nb]`。
+列是周期场的 Fourier 系数，谐波按每轴 -orders 到 +orders 的字典序排列，末轴最快。
+TE 为 Hz，欧氏归一；TM 为 Ez，按介电卷积矩阵度量归一，不能直接用普通内积算其 Berry。
+vector/3D 尚未提供模态向量输出或实空间场重建。
 
-三维稠密求解计算量较大；本机可在 PowerShell 中单独设置运行时线程数，
-无须修改项目配置：
+路径辅助函数 `reciprocal_path(vertices, points_per_segment=20, *, reciprocal_vectors=None)`
+返回 `(kpoints, distances, vertex_indices)`。提供倒格基矢时 distances 为真实笛卡尔距离，
+不提供时为分数坐标距离；通常直接调用 `bands` 即可。
+
+## 结果与绘图
+
+### BandResult
+
+| 成员 | 形状、单位或含义 |
+| --- | --- |
+| `k0` | `(Nk,Nb)`，`omega/c`，rad/几何长度单位 |
+| `normalized_frequency` | `(Nk,Nb)`，`k0*a/(2*pi)=a/lambda` |
+| `kpoints` | `(Nk,D)`，倒格分数坐标 |
+| `cartesian_kpoints` | `(Nk,D)`，rad/几何长度单位 |
+| `normalized_kpoints` | `(Nk,D)`，笛卡尔 `q=k*a/(2*pi)` |
+| `distances` | `(Nk,)`，累计笛卡尔倒空间路径距离 |
+| `vertex_indices` / `labels` | 路径顶点对应的数组索引 / 标签 |
+| `polarization` / `lattice_vectors` / `periods` / `normalization_length` | 本次结果的偏振及晶格元数据 |
+
+若路径有 `Nk` 个采样点、请求 `Nb` 条带，则所有频率数组的第一维都是 `Nk`，第二维
+都是 `Nb`：`k0.shape == normalized_frequency.shape == (Nk,Nb)`。`kpoints` 和
+`cartesian_kpoints` 的 shape 是 `(Nk,D)`，`distances.shape == (Nk,)`；它们按路径
+顺序排列，不包含额外的段编号。`bands.frequencies(unit=...)` 返回独立的
+`float64[Nk,Nb]` 数组，`unit="normalized"` 时无量纲，实际 Hz/GHz/THz 必须同时
+提供几何长度单位。
+
+`bands.frequencies(unit="normalized", *, length_unit=None)` 返回频率数组。
+unit 支持 `normalized/Hz/GHz/THz`；换算实际频率必须显式提供几何单位
+`length_unit="m"/"mm"/"um"/"nm"`。程序不猜测单位。
+每个点的列按频率升序排列，简并重数保留，不跟踪跨点模式身份。
+
+`PathGap` 是 frozen dataclass，完整字段为 `band: int`（下方带的 0 起始索引）、
+`lower: float`、`upper: float`；只读属性 `width: float=upper-lower` 和
+`relative_width: float=2*width/(upper+lower)`。`BandResult.path_gaps()` 返回
+`tuple[PathGap, ...]`，没有额外的全布里渊区带隙字段。
+
+```python
+bands.plot(ax=None, *, num_bands=None, x_axis="distance", ylim=None,
+           title=None, label=None, output=None, figsize=(7,5.5), dpi=240,
+           frequency_unit="normalized", length_unit=None, gap_after=None, **kwargs)
+```
+
+- 返回 Axes。`ax` 可组合子图；`label` 为整个偏振添加一个图例项。
+- `num_bands` 仅限制显示条数，不重算；与求解时名称统一，旧 `bands=` 不再支持。
+- `x_axis="distance"` 按真实路径长度；`"segments"` 每段等宽；`"kx"/"ky"/"kz"` 为笛卡尔 q 分量。
+- `ylim` 使用所选频率单位，只限制视图，不改变求解范围。
+- `gap_after=N` 标出第 N 与 N+1 条显示带之间的路径间隙，N 为正的条数。
+- `kwargs` 传给 Matplotlib `Axes.plot`，如 color、linewidth、marker、linestyle。
+- `output` 支持 Path/字符串，会创建父目录。绘图不自动 show 或 close；批量保存后关闭 figure。
+
+### 路径带隙
+
+```python
+gaps = bands.path_gaps(frequency_unit="normalized", length_unit=None)
+for gap in gaps:
+    ax.axhspan(gap.lower, gap.upper, alpha=.2)
+```
+
+返回 `tuple[PathGap]`，只包含严格正宽度的相邻带间隙。
+`gap.band` 是下方带的 **0 起始索引**，`lower=max(lower_band)`，`upper=min(upper_band)`，
+`width=upper-lower`，`relative_width=width/((upper+lower)/2)`（比例，不是百分数）。
+上下边界与宽度使用所选频率单位。单带结果返回空元组。
+例如 `gap.band=1` 表示第 2/3 条带，等价于绘图 `gap_after=2`。
+
+这是对**已采样路径**的统计；局部两条曲线分离，不一定存在沿整条路径的间隙。
+路径空白也不证明整个布里渊区的完全带隙；需检查路径外波矢以及数值收敛。
+
+### BerryResult
+
+| 成员 | 形状、单位或含义 |
+| --- | --- |
+| `kpoints` | `(Nu+1,Nv+1,2)`，分数倒空间网格顶点 |
+| `normalized_kpoints` | 同形状，笛卡尔 q 坐标 |
+| `flux` | `(Nu,Nv)`，沿递增 u/v 方向的有向 Berry 相位，rad |
+| `curvature` | `(Nu,Nv)`，flux 除以有符号 q 面积 |
+| `integral` | 所选范围内笛卡尔取向的积分除以 `2*pi`，不取整为 Chern 数 |
+| `minimum_gap` | 所有采样顶点与邻带的最小 k0 间隔，rad/几何长度单位 |
+| `band` / `polarization` / `lattice_vectors` / `normalization_length` | 带索引及求解元数据 |
+
+```python
+berry.plot(ax=None, *, colorbar=True, clim=None, points=None, title=None,
+           output=None, figsize=(6,5), dpi=240, **kwargs)
+```
+
+返回 Axes，绘制 q 平面上的曲率。默认色标关于零对称，`clim=(min,max)` 固定色标。
+`points={"K": (2/3,1/3)}` 使用分数倒空间坐标注释；kwargs 传给 pcolormesh。
+
+采用 `A=i<u|M grad u>`，`flux=-arg(Uu Uv Uu* Uv*)`；TE 的 M=I，TM 的 M=C_epsilon。
+两侧边界各自求解，不对固定 G 索引的态做简单周期回卷。C++ 只保留相邻两行态。
+采样点之间的交叉仍可能漏检；minimum_gap 不是连续区域无简并的保证。
+有限 Fourier 截断破坏严格的倒空间平移等价，积分需检查阶数与网格收敛。
+任意范围积分和谷积分通常不是整数，不能直接称作 Chern 数。
+
+## 能力与完整性
+
+**无损、无色散周期介质的核心能带流程已可用；尚非完整的通用光子能带软件。**
+
+| 能力 | 本地状态 |
+| --- | --- |
+| 1D/2D 标量 TE、TM；1D/2D/3D 横向 vector | 支持，包括斜晶格、真实零频分支、路径扫描 |
+| 三维各向异性 | 支持实对称正定 epsilon 张量 |
+| 磁性、损耗、负 epsilon、频率色散 | 不支持；mu 固定为 1，输入必须为正实无色散材料 |
+| 2D 孤立单带 Berry | 支持 TE/TM 的规范不变小网格相位及正确度量 |
+| 简并带子空间、非阿贝尔 Berry、Wilson loop、3D/vector Berry | 未实现 |
+| 本征场 | 标量 Fourier 系数可取；全矢量系数、实空间场、群速度未封装 |
+| 大规模部分谱、目标频率、对称性分块、跨点模式跟踪 | 未实现；当前稠密全谱求解 |
+| 任意多边形、CAD、3D 材料函数 | 无高层入口；可自行生成 epsilon 数组 |
+| 有限厚度开放板的泄漏模、复频、Q 因子 | 不属于当前 PWEM；参见 [模态 API](modes_api.md) 的 resonanceBands |
+| 超胞板模型 | 可用 3D 周期晶格与空气间隔近似周期板阵列，需收敛空气层；不施加出射边界 |
+
+RCWA 入射偏振按入射面定义；板的 TE-like/TM-like 是模态分类，不能直接等同本处的
+二维 TE/TM 标量分离。`run_huang_2020_science_fig1b.py`、`run_trushin_2026_fig1c.py`
+虽然位于 pwem_case 目录，实际调用 RCWA 的 `resonanceBands`，不是 PWEM 能力证明。
+历史文件 `run_tm_pwem_fdfd_dispersive_benchmark.py` 实际只算无色散 TE（Hz）PWEM，
+没有 FDFD 比较；图片名称已改为 `te_pwem_circle_benchmark.png`。
+
+## 数值算法与收敛
+
+C++ 实现在 `include/rcwa/pwem.hpp`、`src/rcwa/pwem.cpp`，绑定在 `bindings/rcwaPwem.cpp`。
+FFT、卷积矩阵、本征求解、路径扫描与 Berry 重叠在 C++ 中完成；Python 负责几何、坐标与绘图。
+偏振名称由 C++ `parsePwemPolarization` 唯一定义，前端不另建映射。
+
+| 偏振 | 本征方程，q=k+G |
+| --- | --- |
+| TE（Hz） | `(Qx eta Qx + Qy eta Qy) H = k0^2 H` |
+| TM（Ez） | `diag(qx^2+qy^2) E = k0^2 C_epsilon E` |
+| vector | `curl epsilon^-1 curl H = k0^2 H`，逐谐波投影到两个横向分量 |
+
+vector 使用 `2*Ng` 维矩阵，消除非零 q 的纵向伪模；Γ 点保留两条声学零频分支。
+标量使用 Ng 维矩阵。FFT 约定为 `exp(-i*2*pi*m*j/N)`，除以总采样数，
+卷积矩阵 `C[i,j]=epsilon_hat(G_i-G_j)`，场展开为 `exp(i*(k+G)*r)`。
+
+| inverse_rule | eta 的构造 |
+| --- | --- |
+| `fourier`（默认） | 逐采样点求 epsilon 的逆，再构造卷积矩阵 |
+| `matrix` | 先构造 epsilon 卷积矩阵，再求矩阵逆 |
+
+张量的逆是完整 3×3 或 3Ng×3Ng 矩阵逆，不是逐元素倒数。
+TM 始终使用 C_epsilon，不受该选项影响。旧 `tm_inverse_rule` 不支持。
+两种规则在有限阶、非连续材料上不同，没有一种规则对所有结构都保证更快收敛。
+
+每轴截断 `-M_i...M_i`，`Ng=product(2*M_i+1)`。这是倒格基矢方向的矩形/长方体截断，
+不是球形截断；斜晶格有限阶未必保留完整点群对称性。
+卷积差阶需要 `[-2*M_i,2*M_i]`，因此采样数须满足 `N_i>=4*M_i+1`。
+这只是 FFT 差阶不混叠的最低条件，不保证几何采样充分。
+
+当前 LAPACK 求完整本征谱后截取最低若干条：**减少 num_bands 不降低本征矩阵维数或全谱求解成本**。
+存储 O(Ng²)，每 k 点求解 O(Ng³)；三维增长尤其快。例如 orders=5 时
+Ng=1331，vector 矩阵为 2662×2662。实对称张量准备还涉及更大的卷积矩阵。
+
+建议先用低阶确认几何和路径，再分别增加 resolution、orders、路径点数或 Berry mesh。
+保持 normalization_length、材料参数和 inverse_rule 一致后比较目标频率或积分。
+不能把增大绘图分辨率当作提高求解精度，也不能把返回条数当作 Fourier 阶数。
+
+本征值按频率升序排列；微小负平方频率按浮点误差阈值裁零，显著负值报错。
+阈值为 `128*machine_epsilon*matrix_size*max(1,max_abs_eigenvalue)`，不代表截断误差界。
+无频率扫描范围或 shift-invert 参数，ylim 仅限显示。
+
+## GitHub 对照
+
+本次直接查看了以下项目源代码，参考接口组织，未引入新运行依赖，也未声称完成跨软件数值对标。
+
+| 项目与源代码 | 可借鉴点 | 本地对应及差距 |
+| --- | --- | --- |
+| [MPB / Meep 示例](https://github.com/NanoComp/meep/blob/master/python/examples/mpb_hole_slab.py) | geometry、k_points、num_bands 交给 ModeSolver；板超胞使用 z-even/z-odd 分类 | 本地使用 cell → crystal.bands；目前没有对称性奇偶分块，3D 统一 vector |
+| [Legume PlaneWaveExp](https://github.com/fancompute/legume/blob/master/legume/pwe/pwe.py) | run(kpoints, pol, numeig)，循环在库内；另提供 Fourier/实空间场接口 | 本地 bands(path, polarization, num_bands) 返回独立结果；尚缺通用场重建。所查看的 PWE run 同样全矩阵 eigh 后选带 |
+| [PythTB WFArray](https://github.com/pythtb/pythtb/blob/main/pythtb/wfarray.py) | berry_flux 封装网格链接，支持多态子空间组织 | 仅借鉴 Berry 组织；PythTB 是紧束缚工具，不是 Maxwell PWE。本地目前只支持孤立单带 |
+
+所查看文件的 Git blob：MPB 示例 `e95faa480d145ccbf3d57145c587c0108462d07b`；
+Legume PWE `ec9cf5a88b8973e42f341d1c58eca6bf6fd44ba0`；
+PythTB WFArray `2183d48dd6bd8b7829c275832329848fdaf4c3b2`。
+
+本地接口保留一个明确入口：材料由 cell 定义，路径和条数交给 bands，网格和带索引交给 berry，
+统一使用 num_bands，不增加 run_te/run_tm 等另一套调用名称或兼容分支。
+
+## 验证
 
 ```powershell
-$env:MKL_THREADING_LAYER = "INTEL"
-$env:RCWA_BLAS_THREADS = "4"
-python pwem_case/example/run_sic_woodpile_photonic_crystal_bands.py
+.venv/Scripts/python.exe -m unittest discover -s tests -p 'test_pwem*.py'
+.venv/Scripts/python.exe -m unittest discover -s tests -p test_frontend_api.py
+ctest --test-dir build -R '^(rcwaKernelTests|rcwaArchitecture)$' --output-on-failure
 ```
 
-## 各向异性 BCC 演示
+测试覆盖均匀介质解析谱、斜晶格/旋转、标量与矢量一致性、张量 Maxwell 独立矩阵对照、
+标量本征残差与度量、Berry 规范不变性和反演符号、材料与偏振拒绝、几何周期填充、
+路径坐标与单位、路径带隙及绘图。通过测试不等于任意算例都已收敛。
 
-已撤下的 BCC 演示曾使用通用圆柱区域和
-张量材料，计算 `Γ–H–N–Γ–P–H` 路径，默认 `48³` 网格、3 阶、`fourier` 规则，
-返回 `normalized_frequency[46,10]`，保存能带/求解原胞预览 PNG。
-**当前圆柱几何已被指出与目标结构不符，本例暂不能用于复现该结构。**
-原文截图确认的原胞基矢为
-`a1=a*(-1/2,1/2,1/2)`、`a2=a*(1/2,-1/2,1/2)`、`a3=a*(1/2,1/2,-1/2)`；
-第一条基矢的负号已修正。晶格基矢不等于圆柱中心线定义，脚本中的三条中心线
-仍是待替换的假设，需根据原文或参考文献 [13] 确定端点及连接关系。
-图 3(b) 是原胞重新拼接的计算胞，不能用常规立方胞预览代替。
-各向异性会破坏部分晶格点群对称性，路径中各点的笛卡尔代表在脚本内明确给出。
+Python 用户使用以上公开接口即可。直接 C++ 调用时使用 `rcwa::PwemCrystal`，
+`solve/solvePath/berryCurvature`，偏振类型 `rcwa::PwemPolarization::{TE,TM,Vector}`。
+C++ `bandCount=0` 表示全谱，对应 Python `num_bands=None`，Python 不接受 0。
+三维张量 C++ sampleShape 仍为 `{N1,N2,N3}`，每个采样点后接九个笛卡尔行优先分量。
 
-材料直接使用 `[[.6,.2,.1],[.2,.6,.2],[.1,.2,.6]]`，背景 1，常规晶格常数 `a=2.984`。
-张量本征值为 `0.362772, 0.5, 0.937228`，整胞满足 `epsilon<=I`。
-BCC 在 Γ 点最短非零倒格矢长度为 `sqrt(2)*2*pi/a`，因此首个非零归一化
-频率必定不低于 `sqrt(2)`；这与归一化频率约 `.48` 的参考图不一致。
-这个界只依赖晶格和材料，因此几何修正后仍需核对原图频率单位。
-先前假设几何的频率数值及收敛表已撤下，不能用来说明目标结构的频率或收敛性。
-项目内已有的 BCC 能带 PNG 同样不是目标结构的有效结果；几何核实后再重新计算。
+## 前端调用返回值逐项表
 
-## 校验
+D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*points_per_segment+1。数组记为 dtype[shape]，均为 NumPy ndarray。所有项目自定义结果对象的公开数据属性逐行列在下方；Matplotlib 对象不具有本库定义的固定数值字段。
 
-`tests/pwemTests.cpp` 包含 1/2/3D 均匀介质全谱解析对照、Γ 点声学零模数量、
-非法材料/采样/维度拒绝、二维非均匀材料的标量/矢量偏振分离，以及
-一维双层晶体对精确传输矩阵色散关系的阶数收敛测试。
-其中包含三维斜晶格的均匀介质解析谱、刚性旋转不变性和奇异原胞拒绝。
-这些校验不意味着任意输入在任意截断阶数下都已收敛。
+| 调用 | 返回类型 | 完整字段 / 元素 |
+| --- | --- | --- |
+| `UnitCell2D(...)` | `UnitCell2D` | [单胞公开属性](#单胞公开属性) |
+| `UnitCell2D.square(...)` | `UnitCell2D` | 新单胞；单胞公开属性 |
+| `UnitCell2D.rectangular(...)` | `UnitCell2D` | 新单胞；单胞公开属性 |
+| `UnitCell2D.triangular(...)` | `UnitCell2D` | 新单胞；单胞公开属性 |
+| `UnitCell2D.add_circle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.add_ring(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.add_rectangle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.add_triangle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.sample(...)` | `float64[N1,N2]` | 完整材料网格，无字典字段 |
+| `UnitCell2D.pwem(...)` | `PWEM` | 独立快照；[PWEM 对象字段](#pwem-对象字段) |
+| `UnitCell2D.plot(...)` | `matplotlib.axes.Axes` | 返回绘图坐标轴 |
+| `UnitCell3D(...)` | `UnitCell3D` | [单胞公开属性](#单胞公开属性) |
+| `UnitCell3D.cubic(...)` | `UnitCell3D` | 新单胞；单胞公开属性 |
+| `UnitCell3D.orthorhombic(...)` | `UnitCell3D` | 新单胞；单胞公开属性 |
+| `UnitCell3D.add_box(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
+| `UnitCell3D.add_sphere(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
+| `UnitCell3D.add_cylinder(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
+| `UnitCell3D.sample(...)` | `float64[N1,N2,N3] 或 float64[N1,N2,N3,3,3]` | 完整材料网格，无字典字段 |
+| `UnitCell3D.pwem(...)` | `PWEM` | 独立快照；[PWEM 对象字段](#pwem-对象字段) |
+| `UnitCell3D.plot(...)` | `mpl_toolkits.mplot3d.axes3d.Axes3D` | 返回绘图坐标轴 |
+| `PWEM(...)` | `PWEM` | PWEM 对象字段 |
+| `PWEM.solve(...)` | `float64[Nb]` | 按本征频率排序的 k0；不会返回 complex128 |
+| `PWEM.solve_modes(...)` | `tuple[ndarray,ndarray]` | [0]:float64[Nb]；[1]:complex128[Ng,Nb] 模态列 |
+| `PWEM.bands(...)` | `BandResult` | [能带结果完整字段](#能带结果完整字段) |
+| `PWEM.berry(...)` | `BerryResult` | [Berry 结果完整字段](#berry-结果完整字段) |
+| `reciprocal_path(...)` | `tuple[ndarray,ndarray,ndarray]` | [路径采样元素](#路径采样元素) |
+| `sample_1d_layers(...)` | `float64[resolution]` | 一维相对介电采样，无字段 |
+| `BandResult(...)` | `BandResult` | 按构造参数封装数据；能带结果完整字段 |
+| `BandResult.frequencies(...)` | `float64[Nk,Nb]` | 按 unit/length_unit 转换后的频率 |
+| `BandResult.path_gaps(...)` | `tuple[PathGap,...]` | 每个正带隙一个对象；[路径带隙完整字段](#路径带隙完整字段) |
+| `BandResult.plot(...)` | `matplotlib.axes.Axes` | 绘图坐标轴 |
+| `BerryResult(...)` | `BerryResult` | Berry 结果完整字段 |
+| `BerryResult.plot(...)` | `matplotlib.axes.Axes` | 曲率坐标轴 |
+| `PathGap(...)` | `PathGap` | 路径带隙完整字段 |
 
-`tests/test_pwem_frontend.py` 校验区域周期重复与覆盖顺序、旋转矩形、
-斜晶格远邻镜像、旧算例采样/频率一致性、求解器快照、返回数组和绘图横轴：
-也包含通用三维球/长方体、周期覆盖，以及矢量逆卷积规则对完整电场 Maxwell
-广义本征问题的独立对照。
-张量校验包含均匀各向异性解析色散、晶格与材料同时旋转的协变性、
-各向同性张量对原标量结果的一致性、两种张量逆规则对完整电场 Maxwell 的独立对照、
-非法张量拒绝，以及圆柱方向、周期重复、材料覆盖与张量预览。
+### 单胞公开属性
 
-```text
-python -m unittest discover -s tests -p test_pwem_frontend.py -v
-```
+当前 UnitCell2D/3D 只公开这两个数据属性，不提供 background 或 periods 属性；背景从构造参数设定。
 
-## C++ 入口
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lattice_vectors` | `float64[D,D]` | 实空间基矢按行，副本 |
+| `resolution` | `tuple[int,...]` | D 维采样数 |
 
-```cpp
-#include "rcwa/pwem.hpp"
+### PWEM 对象字段
 
-// epsilon: 512x512 C 行优先正实材料网格。
-rcwa::PwemCrystal crystal(epsilon, {512, 512}, {1., 1.}, {3, 3});
-auto frequencies = crystal.solve({.25, 0.}, rcwa::PwemPolarization::Magnetic,
-                                  6, rcwa::PwemInverseRule::Matrix);
-auto path = crystal.solvePath({0., 0., .25, 0., .5, 0.}, 3,
-                              rcwa::PwemPolarization::Magnetic, 6);
-// path.k0[point*path.bandCount+band]，单位 rad/长度。
-```
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `dimension` | `int` | 1/2/3 |
+| `anisotropic` | `bool` | 是否输入张量网格 |
+| `plane_wave_count` | `int` | Ng |
+| `orders` | `tuple[int,...]` | 各维非负截断阶 |
+| `periods` | `tuple[float,...]` | 各基矢长度 |
+| `lattice_vectors` | `float64[D,D]` | 实空间基矢 |
+| `reciprocal_vectors` | `float64[D,D]` | 倒空间基矢 |
+| `normalization_length` | `float` | 归一化长度 a |
 
-C++ `bandCount=0` 表示返回全部能带；Python 对应 `num_bands=None`。
-三维 C++ 张量输入仍传 `sampleShape={N1,N2,N3}`，`epsilon` 长度为
-`N1*N2*N3*9`，每个采样点紧接九个笛卡尔行优先张量分量。
-构造函数按长度识别张量网格，`anisotropic()` 返回是否使用该格式。
+### 路径采样元素
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `[0] kpoints` | `float64[Nk,D]` | 分数坐标路径 |
+| `[1] distances` | `float64[Nk]` | 累计距离 |
+| `[2] vertex_indices` | `intp[顶点数]` | 每个顶点的采样索引 |
+
+### 能带结果完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `kpoints` | `float64[Nk,D]` | 倒格分数坐标 |
+| `k0` | `float64[Nk,Nb]` | omega/c |
+| `distances` | `float64[Nk]` | 累计路径距离 |
+| `vertex_indices` | `intp[顶点数]` | 顶点索引 |
+| `labels` | `tuple[str,...]` | 顶点标签 |
+| `periods` | `tuple[float,...]` | D 个基矢长度 |
+| `normalization_length` | `float` | a |
+| `polarization` | `str` | TE/TM/vector |
+| `lattice_vectors` | `float64[D,D]` | 实空间基矢 |
+| `normalized_frequency` | `float64[Nk,Nb]` | k0*a/(2*pi) |
+| `cartesian_kpoints` | `float64[Nk,D]` | 笛卡尔倒空间坐标 |
+| `normalized_kpoints` | `float64[Nk,D]` | k*a/(2*pi) |
+
+### 路径带隙完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `band` | `int` | 下方带的零基索引 |
+| `lower` | `float` | 带隙下边缘 |
+| `upper` | `float` | 带隙上边缘 |
+| `width` | `float` | upper-lower |
+| `relative_width` | `float` | 2*width/(upper+lower) |
+
+### Berry 结果完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `kpoints` | `float64[Nu+1,Nv+1,2]` | 倒格分数坐标节点 |
+| `flux` | `float64[Nu,Nv]` | 每个小网格的 Berry 通量 rad |
+| `lattice_vectors` | `float64[2,2]` | 实空间基矢 |
+| `normalization_length` | `float` | a |
+| `polarization` | `str` | TE/TM |
+| `band` | `int` | 零基带索引 |
+| `minimum_gap` | `float` | 采样节点最小隔离间距，k0 单位 |
+| `normalized_kpoints` | `float64[Nu+1,Nv+1,2]` | 笛卡尔 q=k*a/(2*pi) |
+| `curvature` | `float64[Nu,Nv]` | 通量除以有向 q 面积 |
+| `integral` | `float` | 有向总通量/(2*pi)，不自动取整 |

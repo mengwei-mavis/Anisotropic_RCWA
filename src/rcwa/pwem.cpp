@@ -143,6 +143,13 @@ Matrix tensorConvolution(const std::vector<Real>& samples, const std::vector<int
 
 } // namespace
 
+PwemPolarization parsePwemPolarization(std::string_view name) {
+    if (name == "TE") return PwemPolarization::TE;
+    if (name == "TM") return PwemPolarization::TM;
+    if (name == "vector") return PwemPolarization::Vector;
+    throw std::invalid_argument("PWE polarization must be exactly TE, TM or vector (TE: Hz; TM: Ez)");
+}
+
 PwemCrystal::PwemCrystal(std::vector<Real> epsilon,
                          std::vector<int> sampleShape,
                          std::vector<Real> periods,
@@ -269,9 +276,9 @@ Matrix PwemCrystal::scalarOperator(const std::vector<Vector>& q,
         throw std::invalid_argument("3-D PWE requires vector polarization; Ez/Hz separation is not valid");
     const std::size_t count = q.size();
     Matrix result(count, count);
-    if (polarization == PwemPolarization::Electric) {
+    if (polarization == PwemPolarization::TM) {
         for (std::size_t i = 0; i < count; ++i) result(i, i) = dot(q[i], q[i]);
-    } else if (polarization == PwemPolarization::Magnetic) {
+    } else if (polarization == PwemPolarization::TE) {
         const Matrix& eta = inverseEpsilon(inverseRule);
         for (std::size_t r = 0; r < count; ++r)
             for (std::size_t c = 0; c < count; ++c)
@@ -322,7 +329,10 @@ Matrix PwemCrystal::vectorOperator(const std::vector<Vector>& q,
 std::vector<Real> PwemCrystal::solve(const std::vector<Real>& reducedK,
                                      PwemPolarization polarization,
                                      std::size_t bandCount,
-                                     PwemInverseRule inverseRule) const {
+                                     PwemInverseRule inverseRule,
+                                     Matrix* vectors) const {
+    if (vectors && polarization == PwemPolarization::Vector)
+        throw std::invalid_argument("PWE eigenvectors currently support scalar Ez/Hz only");
     const auto q = wavevectors(reducedK);
     Matrix op = polarization == PwemPolarization::Vector
                     ? vectorOperator(q, inverseRule)
@@ -330,7 +340,7 @@ std::vector<Real> PwemCrystal::solve(const std::vector<Real>& reducedK,
     if (bandCount > op.rows())
         throw std::invalid_argument("requested PWE bands exceed the retained basis size");
     auto values = hermitianEigenvalues(op,
-        polarization == PwemPolarization::Electric ? &mEpsilon : nullptr);
+        polarization == PwemPolarization::TM ? &mEpsilon : nullptr, vectors);
     const Real scale = std::max(Real{1}, std::abs(values.back()));
     const Real tolerance = Real{128} * std::numeric_limits<Real>::epsilon() *
                            Real(op.rows()) * scale;
@@ -346,7 +356,76 @@ std::vector<Real> PwemCrystal::solve(const std::vector<Real>& reducedK,
         if (polarization == PwemPolarization::Vector) values[1] = 0;
     }
     if (bandCount != 0) values.resize(bandCount);
+    if (vectors && bandCount != 0) *vectors = vectors->block(0, 0, op.rows(), bandCount);
     return values;
+}
+
+PwemBerry PwemCrystal::berryCurvature(const std::array<Real, 4>& bounds,
+                                      const std::array<std::size_t, 2>& mesh,
+                                      PwemPolarization polarization,
+                                      std::size_t band,
+                                      PwemInverseRule inverseRule) const {
+    if (mDimension != 2 || (polarization != PwemPolarization::TM &&
+                            polarization != PwemPolarization::TE))
+        throw std::invalid_argument("Berry curvature requires 2-D scalar Ez or Hz modes");
+    for (Real value : bounds) requireFinite(value, "Berry k bounds");
+    if (!(bounds[0] < bounds[1]) || !(bounds[2] < bounds[3]))
+        throw std::invalid_argument("Berry k bounds must be increasing on each axis");
+    for (auto size : mesh)
+        if (size == 0 || size >= std::size_t(std::numeric_limits<int>::max()))
+            throw std::invalid_argument("Berry mesh sizes must be positive and below the integer limit");
+    const std::size_t count = mBasis.size();
+    if (band >= count)
+        throw std::invalid_argument("Berry band index exceeds the retained basis size");
+    const Real du = (bounds[1] - bounds[0]) / Real(mesh[0]);
+    const Real dv = (bounds[3] - bounds[2]) / Real(mesh[1]);
+    requirePositive(du, "Berry grid spacing");
+    requirePositive(dv, "Berry grid spacing");
+    PwemBerry result;
+    result.flux.resize(checkedProduct(mesh[0], mesh[1], "Berry flux"));
+    result.minimumGap = std::numeric_limits<Real>::infinity();
+    // Retain two rows, rather than all eigenstates on the 2-D mesh.
+    const auto rowSize = checkedProduct(mesh[1] + 1, count, "Berry states");
+    std::vector<Complex> previous(rowSize), current(rowSize);
+    std::vector<Complex> horizontal(mesh[1] + 1), vertical(mesh[1]), previousVertical(mesh[1]);
+    const auto link = [&](const std::vector<Complex>& row, std::size_t j, const Matrix& weighted) {
+        Complex overlap{};
+        for (std::size_t g = 0; g < count; ++g)
+            overlap += std::conj(row[j*count + g]) * weighted(g, 0);
+        const Real magnitude = std::abs(overlap);
+        if (!(magnitude > Real{128} * std::numeric_limits<Real>::epsilon()))
+            throw std::runtime_error("vanishing Berry overlap: refine the k mesh");
+        return overlap / magnitude;
+    };
+    for (std::size_t i = 0; i <= mesh[0]; ++i) {
+        for (std::size_t j = 0; j <= mesh[1]; ++j) {
+            Matrix vectors;
+            const auto values = solve({bounds[0] + Real(i)*du, bounds[2] + Real(j)*dv},
+                polarization, std::min(count, band + 2), inverseRule, &vectors);
+            Real gap = std::numeric_limits<Real>::infinity();
+            if (band > 0) gap = values[band] - values[band - 1];
+            if (band + 1 < count) gap = std::min(gap, values[band + 1] - values[band]);
+            const Real tolerance = Real{128} * std::numeric_limits<Real>::epsilon() *
+                                   Real(count) * std::max(Real{1}, values[band]);
+            if (gap <= tolerance)
+                throw std::runtime_error("Berry band is not isolated at a sampled k point");
+            result.minimumGap = std::min(result.minimumGap, gap);
+            Matrix state = vectors.block(0, band, count, 1);
+            std::copy(state.data().begin(), state.data().end(), current.begin() + j*count);
+            // Ez generalized modes require the epsilon metric; Hz uses identity.
+            if (polarization == PwemPolarization::TM) state = multiply(mEpsilon, state);
+            if (i > 0) horizontal[j] = link(previous, j, state);
+            if (j > 0) vertical[j - 1] = link(current, j - 1, state);
+        }
+        if (i > 0)
+            for (std::size_t j = 0; j < mesh[1]; ++j)
+                // A = i <u|metric grad u>; positively oriented (u,v) loop.
+                result.flux[(i - 1)*mesh[1] + j] = -std::arg(horizontal[j] * vertical[j] *
+                    std::conj(horizontal[j + 1]) * std::conj(previousVertical[j]));
+        previous.swap(current);
+        previousVertical.swap(vertical);
+    }
+    return result;
 }
 
 PwemBands PwemCrystal::solvePath(const std::vector<Real>& reducedK,

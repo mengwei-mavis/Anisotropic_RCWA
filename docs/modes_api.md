@@ -1,5 +1,7 @@
 # sRCWA 模态与坐标映射 API
 
+[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+
 Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约束。
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
@@ -88,6 +90,14 @@ fields = mode.fields([(0., 0., .1), (0., 0., .3)])  # (2,6): Ex,Ey,Ez,Hx,Hy,Hz
 | `mode(Point,Band)` | 取保留的 `ResonanceMode`；要求 `StoreModes=True`，失败点抛出异常。 |
 | `plot(ax=None, quantity="frequency_thz", length_um=None, show_unresolved=True, **kwargs)` | 返回 Matplotlib Axes；也支持 `normalized_frequency` 和 `quality_factor`。归一化频率为 `real(k0)*length_um/(2*pi)`，默认长度为 Px。 |
 
+`ResonanceBands` 对象的数组字段完整为 `k0`、`frequency_thz`、`wavelength_um`、
+`quality_factor`、`residual`、`overlap`、`resolved`、`status`、`bloch_vectors`、
+`distance`、`vertex_indices`、`labels`、`period_um`；前八项 shape 为
+`(Nk,Nb)`（`resolved` 为 bool、`status` 为字符串），`bloch_vectors.shape==(Nk,2)`，
+`distance.shape==(Nk,)`，`vertex_indices.shape==(P,)`，`labels` 为 `tuple[str,...]`，
+`period_um` 为长度 2 的 tuple。`StoreModes=True` 时另有 `modes: list`，长度
+`Nk*Nb`，元素为 `ResonanceMode` 或失败点的 `None`；否则 `modes` 为空列表。
+
 `status="ok"` 表示本点求根和局部匹配通过；`low_overlap`、`ambiguous_assignment`
 和 `degenerate_subspace` 对应有限根但分支身份未确认，`resolved=False`。
 `missing_or_duplicate_root` 表示未找到独立候选根；其他状态保存该点的异常原因。
@@ -152,6 +162,30 @@ bands = sRCWA.resonanceBands(problem, [6.3-1.1j],
 | `mapModes(tensors, *, period, wavelength, bloch=(0,0), maps=(None,None))` | 返回 `MappedModes`，只读 `gamma` 为 `(4N,)`、`vectors` 为 `(4N,4N)`、`residual` 为标量。 |
 | `MappedStack(tensors, *, period, wavelength, bloch=(0,0), maps=(None,None), reconstruction="Fourier", tilt=(0,0))` | `tensors` 包含两个半空间和中间有限层，`modes` 为各层模态列表；Continuous 需要材料几何，共同倾斜需要实 Bloch 且无 compactification。 |
 | `mapped.scattering(thicknesses, /)` | 传入全部有限层的非负厚度，返回四个 `(2N,2N)` S 块字典。 |
+
+这些低层 Python 返回值的字段和类型固定为：`conv1D` 返回
+`complex128[L,L]`；`invOp` 返回 `(operator: complex128[2L,2L], beta: complex128[L])`；
+`invS` 返回字典 `S11/S12/S21/S22: complex128[L,L]`、`top_modes/bottom_modes:
+complex128[2L,2L]`、`eigenvalues: complex128[2L]`、`beta: complex128[L]`、`eigen_residual: float`。
+`sToG`/`cascadeG`/`gToS` 的 G 字典完整键为 `G1: complex128[C,n1+n4]`、
+`G2: complex128[C,n3+n2]`、`n1/n2/n3/n4: int`；`gToS` 返回 `S11/S12/S21/S22`
+四个复矩阵，没有附加端口元数据。`mapK` 返回 `(Kx,Ky)` 两个 `complex128[N,N]`，
+`maxwell` 返回 `complex128[4N,4N]`。
+
+`mapModes` 返回 `MappedModes` 对象，完整属性为 `gamma: complex128[4N]`、
+`vectors: complex128[4N,4N]`、`residual: float`。`mapped.scattering` 返回
+恰好四键 `S11/S12/S21/S22` 的字典，每块 shape `(2N,2N)`；输入 thicknesses
+长度必须等于有限层数。`CoordinateMap` 的公开只读属性为 `period/center/width/strength`
+四个 `float`；`coefficients` 按输入 shape 返回 `complex128`，`derivative` 返回
+`complex128[M,M]`，`physical/numerical` 分别返回与输入 shape 相同的 complex/real 数组。
+
+`uniformFourier(epsilon, mu=1, *, orders=((0,0),))` 返回固定六个顶层字段：
+`li_eps_q`、`li_mu_q`（各为恰含 `xx,xy,xz,yx,yy,yz,zx,zy,zz` 九键的字典，
+每键 `complex128[N,N]`）、`li_eps_q_zz_inverse`、`li_mu_q_zz_inverse`
+（`complex128[N,N]`）、`orders`（原输入谐波序列）和 `field_grid`。`field_grid`
+是固定键 `x,y,origin,epsilon,mu` 的字典，其中 `x/y` 为 `(-.5,.5)` 坐标元组、
+`origin=(0,0)`，`epsilon/mu` 为 `complex128[1,3,3]`；`epsilon`/`mu` 输入可为复标量
+或 `3×3` 复张量，标量按各向同性张量扩展。
 
 G 的本地约定为
 `G1 @ [top_in; bottom_out] = G2 @ [top_out; bottom_in]`；
@@ -302,6 +336,13 @@ reference_z 指定样本参考面；底部入射使用总厚度，内部电流�
 `du/dx*dv/dy`，以保持 delta 的积分源强；非负 `apodization` 对整数级次施加 Gaussian 窗。
 它是截断 Fourier 点源，不包含无限阶奇异自场或唯一的 LDOS/Purcell 正则化。
 
+`pointSheet` 返回字典的完整键为 `z: float`、`currents: complex128[N,6]`、
+`host: (epsilon,mu)`（仅调用者传入非 None 的 host 时存在）；每个电流列顺序为
+`Jx,Jy,Jz,Mx,My,Mz`。`projectIncident` 返回
+`coefficients: complex128[2N,1]`、`rank: int`、`condition: float`、
+`relative_residual: float`、`singular_values: list[float]`；`projectCurrents`
+返回同样四个诊断字段及 `coefficients: complex128[N,4]` 或 `[N,6]`，取决于输入列数。
+
 默认 `points` 的 x/y 是数值 Fourier 坐标；`physical_coordinates=True` 通过实映射的
 `numerical()` 逆变换采样物理 x/y。未映射轴及零宽映射保持原坐标，不取模丢失 Bloch 相位。
 实 compactification 的主物理分支与 `CoordinateMap.numerical` 相同，数值像位于 `[0,period)`。
@@ -358,6 +399,13 @@ Poynting 通量，包含与外部照明的干涉。需积分时在相同物理�
 `bounds=((xmin,xmax),(ymin,ymax),(zmin,zmax))`；自动在所有层/源面分割 z 积分，
 x/y 材料边界需由 splits 指定。返回 electric/magnetic/absorbed/outward/supplied/residual、
 face_flux（x-/x+/y-/y+/z-/z+）、intervals 与 sources。
+
+`mappedBalance` 返回普通字典的完整键为：`electric`、`magnetic`、`absorbed`、
+`outward`、`supplied`、`residual`（均为 `float`）、`face_flux: float64[6]`、
+`intervals: list[dict]` 和 `sources: list[dict]`。每个 `intervals` 元素完整含
+`z: tuple[float,float]`、`electric: float`、`magnetic: float`；每个 `sources` 元素
+完整含 `z: float`、`supplied: float`。`face_flux` 顺序固定为
+`x-,x+,y-,y+,z-,z+`，没有省略或重排字段。
 残差为 supplied-outward-absorbed，保留独立积分误差；边界面采用体积内侧迹，恰位于
 积分体积边界的源不计入内部供能。法向源的 supplied 是离散正则场跳跃的通量定义，
 不是未正则化 delta 自场做功。结果包含 µm² 面积；SI 功率需除 Z0 并乘 1e-12。
@@ -448,6 +496,24 @@ Both methods return a `ModeSolution` snapshot with:
 - Cell solutions also provide `multipliers`, `residuals`, and `period_z_um`.
   Layer solutions have empty `multipliers`/`residuals` and zero `period_z_um`.
 - `wavelength_um` records the evaluation wavelength.
+
+`ModeSolution` 的 Python 属性完整如下：
+
+| 属性 | 类型/形状 | 含义 |
+| --- | --- | --- |
+| `effective_indices` | `list[complex]` | 展开后的 `kz/k0` 或单元 Bloch 有效折射率。 |
+| `tangential_modes` | `complex128[4N,M]`（后端保留布局） | z=0 切向 Fourier 模态列，按求解器端口基排列。 |
+| `fluxes` | `list[float]` | 各模态中心截面平均 z 向通量。 |
+| `directions` | `list[int]` | `+1/-1/0` 的衰减或传播方向诊断。 |
+| `finite` | `list[bool]` | 根是否有限且可用于场恢复。 |
+| `multipliers` | `list[complex]` | `blochModes` 的单元传播因子；`layerEigenmodes` 为空列表。 |
+| `residuals` | `list[float]` | QZ/周期匹配残差；层模态为空列表。 |
+| `period_z_um` | `float` | 周期栈总厚度；层模态为 `0.0`。 |
+| `wavelength_um` | `float` | 求解波长。 |
+
+`ModeSolution.fields(Mode, Points, PeriodicPart=False)` 返回 `complex128[P,6]`，列
+固定为 `Ex,Ey,Ez,Hx,Hy,Hz`；`Mode` 是 0 起始模态索引，`Points` 为 `(P,3)`。
+非有限模态的 `fields` 会报错，`PeriodicPart` 只移除 Bloch 相位，不改变数组形状。
 
 Columns are normalized to unit Euclidean norm of the tangential Fourier field
 at z=0, with the largest component real and positive. These are eigenmodes,
@@ -564,3 +630,261 @@ Fourier truncation and eigenvalue conditioning errors; verify harmonic and
 step convergence near band edges. Material tables must cover the perturbed
 wavelength interval. Invalid derivatives remain NaN. This is a local derivative
 of the frequency-domain dispersion, not a fixed-3D-k frequency eigensolver.
+
+## 前端调用返回值逐项表
+
+N 为二维谐波数，M 为模态数（通常 4N），L=2*order+1 为一维基数，P 为采样点数，W/B 为波长/Bloch 点数，Nk/Nb 为共振路径点/分支数。数组记为 dtype[shape]，列表为实际 Python list。
+
+| 调用 | 返回类型 | 完整字段表 / 元素 |
+| --- | --- | --- |
+| `Simulation.layerEigenmodes(...)` | `ModeSolution` | [模态对象完整字段](#模态对象完整字段) |
+| `Simulation.blochModes(...)` | `ModeSolution` | 模态对象完整字段 |
+| `ModeSolution.fields(...)` | `complex128[P,6]` | Ex,Ey,Ez,Hx,Hy,Hz |
+| `Simulation.bandStructure(...)` | `dict` | [能带跟踪完整字段](#能带跟踪完整字段) |
+| `Simulation.groupVelocity(...)` | `dict` | [群速度完整字段](#群速度完整字段) |
+| `resonanceBands(...)` | `ResonanceBands` | [共振能带完整字段](#共振能带完整字段) |
+| `Simulation.resonanceBands(...)` | `ResonanceBands` | 共振能带完整字段 |
+| `ResonanceBands(...)` | `ResonanceBands` | 从 data/labels 包装；算法输出字段见下表 |
+| `ResonanceBands.mode(...)` | `ResonanceMode` | [共振模态对象字段](spectrum_api.md#共振模态对象字段) |
+| `ResonanceBands.plot(...)` | `matplotlib.axes.Axes` | 绘图坐标轴；第三方对象无本库数值字段 |
+| `conv1D(...)` | `complex128[L,L]` | 卷积矩阵 |
+| `invOp(...)` | `tuple[ndarray,ndarray]` | [0]:complex128[2L,2L] 算子；[1]:complex128[L] beta |
+| `invS(...)` | `dict` | [一维散射完整字段](#一维散射完整字段) |
+| `cascade(...)` | `dict` | [四块散射字段](#四块散射字段) |
+| `gToS(...)` | `dict` | 四块散射字段；不附带 n1/n2/n3/n4 |
+| `sToG(...)` | `dict` | [广义约束字段](#广义约束字段) |
+| `cascadeG(...)` | `dict` | 广义约束字段 |
+| `translateS(...)` | `dict` | 四块散射字段，额外输入元数据键原样保留 |
+| `translateG(...)` | `dict` | 广义约束字段，额外输入元数据键原样保留 |
+| `uniformFourier(...)` | `dict` | [均匀 Fourier 字段](#均匀-fourier-字段) |
+| `mapK(...)` | `tuple[ndarray,ndarray]` | [0]:Kx、[1]:Ky，各 complex128[N,N] |
+| `maxwell(...)` | `complex128[4N,4N]` | Maxwell 算子 |
+| `CoordinateMap(...)` | `CoordinateMap` | [坐标映射对象字段](#坐标映射对象字段) |
+| `CoordinateMap.coefficients(...)` | `complex128[input.shape]` | Fourier 系数 |
+| `CoordinateMap.derivative(...)` | `complex128[M,M]` | M=len(wavevectors) |
+| `CoordinateMap.physical(...)` | `complex128[input.shape]` | 物理坐标 |
+| `CoordinateMap.numerical(...)` | `float64[input.shape]` | 数值坐标 |
+| `mapModes(...)` | `MappedModes` | [映射模态字段](#映射模态字段) |
+| `MappedStack(...)` | `MappedStack` | 公开数据属性 modes:list[MappedModes]，含上下半空间 |
+| `MappedStack.scattering(...)` | `dict` | 四块散射字段，各块 (2N,2N) |
+| `MappedStack.solve(...)` | `MappedFieldSolution` | [映射场快照字段](#映射场快照字段) |
+| `MappedStack.pointSheet(...)` | `dict` | [点源面字段](#点源面字段) |
+| `MappedStack.projectIncident(...)` | `dict` | [映射投影字段](#映射投影字段) |
+| `MappedStack.projectCurrents(...)` | `dict` | 映射投影字段，系数形状随输入列数 |
+| `MappedFieldSolution.fields(...)` | `complex128[P,6]` | Ex,Ey,Ez,Hx,Hy,Hz |
+| `MappedFieldSolution.poynting(...)` | `float64[P,3]` | Px,Py,Pz |
+| `MappedFieldSolution.flux(...)` | `float` | 加权净通量 |
+| `MappedFieldSolution.powerDensity(...)` | `dict` | [映射功率字段](#映射功率字段) |
+| `mappedBalance(...)` | `dict` | [映射积分平衡字段](#映射积分平衡字段) |
+
+### 模态对象完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `effective_indices` | `list[complex]` | M 项 kz/k0 |
+| `multipliers` | `list[complex]` | blochModes 为 M 项；单层模态为空列表 |
+| `residuals` | `list[float]` | 周期模态残差；单层路径可为空 |
+| `fluxes` | `list[float]` | M 项有符号 z 通量 |
+| `directions` | `list[int]` | M 项方向标志 |
+| `finite` | `list[bool]` | M 项有限性标志 |
+| `tangential_modes` | `complex128[4N,M]` | 切向模态列 |
+| `period_z_um` | `float` | z 周期；单层模式为 0 |
+| `wavelength_um` | `float` | 波长 µm |
+
+### 能带跟踪完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `effective_indices` | `complex128[W,B,4N]` | kz/k0 |
+| `overlaps` | `float64[W,B,4N]` | 匹配重叠 / 残差 |
+| `residuals` | `float64[W,B,4N]` | 匹配重叠 / 残差 |
+| `resolved` | `bool[W,B,4N]` | 是否已解析 |
+| `mode_indices` | `int64[W,B,4N]` | 原模态索引 |
+| `cluster_ids` | `int32[W,B,4N]` | 局部簇编号 / 大小 |
+| `cluster_sizes` | `int32[W,B,4N]` | 局部簇编号 / 大小 |
+| `wavelengths_um` | `list[float]` | 长度 W |
+| `bloch_vectors` | `list[list[complex]]` | B×2 约化波矢 |
+| `tracking` | `bool` | 跟踪 / 实际启用解缠 |
+| `unwrap` | `bool` | 跟踪 / 实际启用解缠 |
+| `branch` | `int` | 对数分支 |
+| `tracking_axis` | `str` | Wavelength/BlochVector |
+| `ordering` | `str` | 排序约定说明 |
+
+### 群速度完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `dispersion_velocity_over_c` | `complex128[M,3]` | 色散速度 / 群速度 / kz 导数，列按 x/y/z 或导数约定见群速度正文 |
+| `group_velocity_over_c` | `complex128[M,3]` | 色散速度 / 群速度 / kz 导数，列按 x/y/z 或导数约定见群速度正文 |
+| `kz_derivatives` | `complex128[M,3]` | 色散速度 / 群速度 / kz 导数，列按 x/y/z 或导数约定见群速度正文 |
+| `estimated_error` | `list[float]` | M 项误差 |
+| `derivative_valid` | `list[bool]` | M 项导数有效性 / 传播性 |
+| `propagating` | `list[bool]` | M 项导数有效性 / 传播性 |
+| `status` | `list[str]` | M 项状态 |
+| `effective_indices` | `list[complex]` | M 项有效折射率 |
+| `mode_vectors` | `complex128[4N,M]` | 导数使用的模态列 |
+| `wavelength_um` | `float` | 波长 |
+| `bloch_vector` | `list[complex]` | 两分量约化波矢 |
+
+### 共振能带完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `k0` | `complex128[Nk,Nb]` | 复频率 |
+| `frequency_thz` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
+| `wavelength_um` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
+| `quality_factor` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
+| `residual` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
+| `overlap` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
+| `resolved` | `bool[Nk,Nb]` | 分支匹配是否确认 |
+| `status` | `ndarray[str][Nk,Nb]` | 状态字符串，字符宽度取决于状态文本 |
+| `bloch_vectors` | `float64[Nk,2]` | 约化路径 |
+| `distance` | `float64[Nk]` | 累计倒空间距离 |
+| `vertex_indices` | `ndarray[int][顶点数]` | 顶点索引 |
+| `labels` | `tuple[str,...]` | 顶点标签 |
+| `period_um` | `tuple[float,float]` | 晶格周期 |
+| `modes` | `list[ResonanceMode 或 None]` | StoreModes=True 时 Nk*Nb 项，否则空列表 |
+
+### 四块散射字段
+
+n1/n2 为顶部/底部入射通道数，n3/n4 为顶部/底部出射通道数。返回值只有四个键；translateS 还保留输入中的任意额外元数据字段及其原类型。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `S11` | `complex128[n3,n1]` | 顶部入射到顶部出射 |
+| `S12` | `complex128[n3,n2]` | 底部入射到顶部出射 |
+| `S21` | `complex128[n4,n1]` | 顶部入射到底部出射 |
+| `S22` | `complex128[n4,n2]` | 底部入射到底部出射 |
+
+### 广义约束字段
+
+translateG 保留输入的任意额外键及原类型；其余两个 G 生成函数只返回此六键。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `G1` | `complex128[C,n1+n4]` | C 个约束 |
+| `G2` | `complex128[C,n3+n2]` | C 个约束 |
+| `n1` | `int` | 顶入 / 底入 / 顶出 / 底出端口数 |
+| `n2` | `int` | 顶入 / 底入 / 顶出 / 底出端口数 |
+| `n3` | `int` | 顶入 / 底入 / 顶出 / 底出端口数 |
+| `n4` | `int` | 顶入 / 底入 / 顶出 / 底出端口数 |
+
+### 一维散射完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `S11` | `complex128[L,L]` | 一维端口块 |
+| `S12` | `complex128[L,L]` | 一维端口块 |
+| `S21` | `complex128[L,L]` | 一维端口块 |
+| `S22` | `complex128[L,L]` | 一维端口块 |
+| `top_modes` | `complex128[2L,2L]` | 外端口模态 |
+| `bottom_modes` | `complex128[2L,2L]` | 外端口模态 |
+| `eigenvalues` | `complex128[2L]` | 内部一阶算子的本征值 |
+| `beta` | `complex128[L]` | 横向波矢 |
+| `eigen_residual` | `float` | 本征残差 |
+
+### 均匀 Fourier 字段
+
+与 layerFourierMatrices 的导出不同，本函数不返回 metadata、eps、mu 顶层键，也不返回 field_grid.midpoint_quadrature。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `li_eps_q` | `dict` | 九个分量 |
+| `li_eps_q.xx` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.xy` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.xz` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.yx` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.yy` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.yz` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.zx` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.zy` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q.zz` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q` | `dict` | 九个分量 |
+| `li_mu_q.xx` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.xy` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.xz` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.yx` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.yy` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.yz` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.zx` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.zy` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_mu_q.zz` | `complex128[N,N]` | Li Q 矩阵 |
+| `li_eps_q_zz_inverse` | `complex128[N,N]` | zz 逆块 |
+| `li_mu_q_zz_inverse` | `complex128[N,N]` | zz 逆块 |
+| `orders` | `输入 orders 的原类型` | 原对象，保留谐波顺序 |
+| `field_grid` | `dict` | 均匀几何快照 |
+| `field_grid.x` | `tuple[float,float]` | (-0.5,0.5) |
+| `field_grid.y` | `tuple[float,float]` | (-0.5,0.5) |
+| `field_grid.origin` | `tuple[int,int]` | (0,0) |
+| `field_grid.epsilon` | `complex128[1,3,3]` | 均匀材料张量 |
+| `field_grid.mu` | `complex128[1,3,3]` | 均匀材料张量 |
+
+### 坐标映射对象字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `period` | `float` | 周期、中心、映射区宽度、复映射强度 |
+| `center` | `float` | 周期、中心、映射区宽度、复映射强度 |
+| `width` | `float` | 周期、中心、映射区宽度、复映射强度 |
+| `strength` | `float` | 周期、中心、映射区宽度、复映射强度 |
+
+### 映射模态字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `gamma` | `complex128[4N]` | 传播常数 |
+| `vectors` | `complex128[4N,4N]` | 模态列 |
+| `residual` | `float` | 本征残差 |
+
+### 映射场快照字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `reflected` | `complex128[2N,1]` | 顶部/底部出射振幅 |
+| `transmitted` | `complex128[2N,1]` | 顶部/底部出射振幅 |
+| `boundaries` | `list[float]` | 层界面 / 源面深度 |
+| `source_depths` | `list[float]` | 层界面 / 源面深度 |
+
+### 点源面字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `z` | `float` | 源面深度 |
+| `currents` | `complex128[N,6]` | Jx,Jy,Jz,Mx,My,Mz |
+| `host` | `输入 host 的原类型` | 仅输入 host 非 None 时返回；(epsilon,mu) 标量或张量对 |
+
+### 映射投影字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `coefficients` | `complex128[2N,1] 或 complex128[N,C]` | projectIncident 为前者；projectCurrents 的 C=4/6 |
+| `rank` | `int` | 数值秩 |
+| `relative_residual` | `float` | 相对残差 |
+| `condition` | `float` | 条件数 |
+| `singular_values` | `list[float]` | 拟合设计矩阵奇异值，长度取决于设计矩阵 |
+
+### 映射功率字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `loss` | `float64[P,2]` | 电 / 磁损耗 |
+| `poynting` | `float64[P,3]` | Px/Py/Pz，键名小写 |
+
+### 映射积分平衡字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `electric` | `float` | 电损耗 / 磁损耗 / 吸收 / 外向通量 / 供能 / 残差 |
+| `magnetic` | `float` | 电损耗 / 磁损耗 / 吸收 / 外向通量 / 供能 / 残差 |
+| `absorbed` | `float` | 电损耗 / 磁损耗 / 吸收 / 外向通量 / 供能 / 残差 |
+| `outward` | `float` | 电损耗 / 磁损耗 / 吸收 / 外向通量 / 供能 / 残差 |
+| `supplied` | `float` | 电损耗 / 磁损耗 / 吸收 / 外向通量 / 供能 / 残差 |
+| `residual` | `float` | 电损耗 / 磁损耗 / 吸收 / 外向通量 / 供能 / 残差 |
+| `face_flux` | `float64[6]` | 按 x-,x+,y-,y+,z-,z+ 排列 |
+| `intervals` | `list[dict]` | 逐 z 区间 |
+| `intervals[].z` | `tuple[float,float]` | 区间端点 |
+| `intervals[].electric` | `float` | 区间电/磁损耗 |
+| `intervals[].magnetic` | `float` | 区间电/磁损耗 |
+| `sources` | `list[dict]` | 内部源面 |
+| `sources[].z` | `float` | 深度 / 供能 |
+| `sources[].supplied` | `float` | 深度 / 供能 |

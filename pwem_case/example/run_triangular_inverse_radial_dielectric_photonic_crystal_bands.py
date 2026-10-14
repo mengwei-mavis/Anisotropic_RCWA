@@ -1,8 +1,8 @@
-"""本地 C++ PWEM：三角晶格反比例径向介电柱，左 TE、右 TM，保存 PNG。
+"""本地 C++ PWEM：三角晶格反比例径向介电柱，左 TM、右 TE，保存 PNG。
 
 图 6 参数：epsilon(r)=k/(r+d)+b，k=7e-6 m，d=2e-6 m，b=11，R=0.3a。
 截图没有 a 的实际长度，暂用 a=1 um、空气背景；不能视为已完整复现。
-柱轴 z 无限长；直接采样介电数组，交给本地 C++ PWEM 后端。
+柱轴 z 无限长；通过单胞区域填充材料，交给本地 C++ PWEM 后端。
 """
 
 from pathlib import Path
@@ -13,7 +13,7 @@ import numpy as np
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root))
-from sRCWA import PWEM
+from sRCWA import UnitCell2D
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -30,10 +30,10 @@ grid_size = 768
 order = 13
 samples = 61  # 每段含端点的点数，连接点只保留一次
 num_bands = 20
-tm_inverse_rule = "fourier"
-polarizations = ("TE", "TM")  # 本地 / Zao 命名：TE=Ez，TM=Hz
-colors = {"TE": "#1b60b5", "TM": "#f32732"}
-titles = {"TE": r"TE ($E_z$; local convention)", "TM": r"TM ($H_z$; local convention)"}
+inverse_rule = "fourier"
+polarizations = ("TM", "TE")  # TM = Ez，TE = Hz
+colors = {"TM": "#1b60b5", "TE": "#f32732"}
+titles = {"TM": r"TM ($E_z$)", "TE": r"TE ($H_z$)"}
 
 # 与上一例相同：将文中 X 解释为六角 BZ 边中点，M 为顶点。
 # 通常称为 Gamma-M-K-Gamma；坐标是倒格矢分数，不能套用方晶格路径。
@@ -48,36 +48,26 @@ output = root / "pwem_case/images/triangular_inverse_radial_dielectric_photonic_
 geometry_output = root / "pwem_case/images/triangular_inverse_radial_dielectric_unit_cell.png"
 
 
-# 三角原胞网格；r 为到最近周期柱心的距离，单位 um。
-lattice = period * np.array([[1, 0], [.5, np.sqrt(3)/2]])
-t = (np.arange(grid_size) + .5) / grid_size - .5
-u, v = np.meshgrid(t, t, indexing="ij")
-x, y = period*(u + v/2), period*np.sqrt(3)/2*v
-r = np.full_like(x, np.inf)
-for i, j in np.ndindex(3, 3):
-    r = np.minimum(r, np.hypot(x-period*(i-1+(j-1)/2), y-period*np.sqrt(3)/2*(j-1)))
-epsilon = np.where(r < radius, profile_k/(r*1e-6 + offset_d) + b, background)
-crystal = PWEM(epsilon, lattice_vectors=lattice, orders=order, normalization_length=period)
+cell = UnitCell2D.triangular(period, background=background, resolution=grid_size)
+cell.add_circle(radius=radius, epsilon=lambda x, y: b + profile_k/(np.hypot(x, y)*1e-6 + offset_d))
+crystal = cell.pwem(orders=order)
 results = {}
-# results["TE"/"TM"].normalized_frequency: (181,20)，omega*a/(2*pi*c)。
+# results["TM"/"TE"].normalized_frequency: (181,20)，omega*a/(2*pi*c)。
 figure, axes = plt.subplots(1, 2, figsize=figsize, sharey=True, constrained_layout=True)
 figure.suptitle(
     rf"Triangular radial dielectric: $\epsilon(r)=k/(r+d)+{b:g}$, $R={radius/period:g}a$"
     + "\n" + rf"$a={period:g}\,\mu m$ (assumed), $k={profile_k/1e-6:g}\,\mu m$, $d={offset_d/1e-6:g}\,\mu m$")
 for axis, polarization in zip(axes, polarizations):
     bands = crystal.bands(kpoints, points_per_segment=samples-1, polarization=polarization,
-                          num_bands=num_bands, labels=labels, tm_inverse_rule=tm_inverse_rule)
+                          num_bands=num_bands, labels=labels, inverse_rule=inverse_rule)
     results[polarization] = bands
-    frequency = bands.normalized_frequency
     bands.plot(ax=axis, x_axis="segments", ylim=ylim,
                color=colors[polarization], marker=".", linestyle="none",
                markersize=1.8, title=titles[polarization])
     if show_path_gaps:
-        for band in range(num_bands-1):
-            lower = np.max(frequency[:, band])
-            upper = np.min(frequency[:, band+1])
-            if (upper-lower > gap_min_width and lower >= ylim[0] and upper <= ylim[1]):
-                axis.axhspan(lower, upper, facecolor="0.94", edgecolor="0.7",
+        for gap in bands.path_gaps():
+            if gap.width > gap_min_width and gap.lower >= ylim[0] and gap.upper <= ylim[1]:
+                axis.axhspan(gap.lower, gap.upper, facecolor="0.94", edgecolor="0.7",
                              hatch="////", linewidth=.4, zorder=0)
         axis.text(.5, .02, "Hatching: sampled-path gaps", transform=axis.transAxes,
                   ha="center", fontsize=8)
@@ -86,10 +76,7 @@ axes[1].tick_params(axis="y", labelleft=True)
 output.parent.mkdir(parents=True, exist_ok=True)
 figure.savefig(output, dpi=dpi)
 plt.close(figure)
-figure, axis = plt.subplots(figsize=(5.5, 5), constrained_layout=True)
-mesh = axis.pcolormesh(x, y, epsilon, shading="nearest", cmap="viridis")
-figure.colorbar(mesh, ax=axis, label=r"Relative permittivity $\epsilon_r$")
-axis.set(xlabel=r"$x\ (\mu m)$", ylabel=r"$y\ (\mu m)$",
-         title="Inverse radial permittivity: triangular cell", aspect="equal")
-figure.savefig(geometry_output, dpi=dpi)
-plt.close(figure)
+axis = cell.plot(title="Inverse radial permittivity: triangular cell", cmap="viridis")
+axis.set(xlabel=r"$x\ (\mu m)$", ylabel=r"$y\ (\mu m)$")
+axis.figure.savefig(geometry_output, dpi=dpi)
+plt.close(axis.figure)

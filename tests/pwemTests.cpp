@@ -22,6 +22,15 @@ Real bilayerDiscriminant(Real k0) {
 }
 } // namespace
 
+TEST_CASE("PWE canonical polarizations have one strict parser", "[pwem]") {
+    using namespace rcwa;
+    REQUIRE(parsePwemPolarization("TE") == PwemPolarization::TE);
+    REQUIRE(parsePwemPolarization("TM") == PwemPolarization::TM);
+    REQUIRE(parsePwemPolarization("vector") == PwemPolarization::Vector);
+    for (const auto name : {"Ez", "Hz", "te", "tm", "VECTOR", "Electric", "Magnetic", ""})
+        REQUIRE_THROWS_AS(parsePwemPolarization(name), std::invalid_argument);
+}
+
 TEST_CASE("PWE homogeneous dispersion in 1D 2D 3D", "[pwem]") {
     using namespace rcwa;
     for (int dimension = 1; dimension <= 3; ++dimension) {
@@ -36,8 +45,8 @@ TEST_CASE("PWE homogeneous dispersion in 1D 2D 3D", "[pwem]") {
         PwemCrystal crystal(std::vector<Real>(sampleCount, 4), shape, periods, orders);
         const std::vector<PwemPolarization> polarizations = dimension == 3
             ? std::vector<PwemPolarization>{PwemPolarization::Vector}
-            : std::vector<PwemPolarization>{PwemPolarization::Electric,
-                                           PwemPolarization::Magnetic,
+            : std::vector<PwemPolarization>{PwemPolarization::TM,
+                                           PwemPolarization::TE,
                                            PwemPolarization::Vector};
         for (auto pol : polarizations) {
             std::vector<Real> expected;
@@ -72,7 +81,7 @@ TEST_CASE("PWE zero modes and unsupported boundaries", "[pwem]") {
     REQUIRE(result[0] == 0);
     REQUIRE(result[1] == 0);
     REQUIRE(result[2] > 3);
-    REQUIRE_THROWS(crystal.solve({0, 0, 0}, PwemPolarization::Electric));
+    REQUIRE_THROWS(crystal.solve({0, 0, 0}, PwemPolarization::TM));
     REQUIRE_THROWS(crystal.solve({0, 0}, PwemPolarization::Vector));
     REQUIRE_THROWS(crystal.solve({0, 0, 0}, PwemPolarization::Vector, 55));
     REQUIRE_THROWS(PwemCrystal(std::vector<Real>(9, 0), {9}, {1}, {1}));
@@ -123,7 +132,7 @@ TEST_CASE("PWE minimal sampling retains the largest positive and negative differ
     reference(2, 0) = std::conj(reference(0, 2));
     const auto expected = hermitianEigenvalues(reference);
     const auto actual = PwemCrystal(epsilon, {5}, {1}, {1}).solve(
-        {k}, PwemPolarization::Magnetic, 0, PwemInverseRule::Fourier);
+        {k}, PwemPolarization::TE, 0, PwemInverseRule::Fourier);
     for (std::size_t i = 0; i < expected.size(); ++i)
         REQUIRE(std::abs(actual[i] - std::sqrt(expected[i])) < accuracy());
 }
@@ -140,7 +149,7 @@ TEST_CASE("Oblique PWE homogeneous bands use Cartesian reciprocal vectors", "[pw
             expected.push_back(twoPi * std::hypot(u / 2, (-u + 2 * v) / 3) / 2);
         }
     std::sort(expected.begin(), expected.end());
-    for (auto pol : {PwemPolarization::Electric, PwemPolarization::Magnetic}) {
+    for (auto pol : {PwemPolarization::TM, PwemPolarization::TE}) {
         const auto actual = crystal.solve({Real{.19}, Real{.31}}, pol);
         for (std::size_t i = 0; i < actual.size(); ++i)
             REQUIRE(std::abs(actual[i] - expected[i]) < accuracy());
@@ -169,7 +178,7 @@ TEST_CASE("Oblique nonuniform PWE is invariant under cell rotation and reflectio
     PwemCrystal crystal(epsilon, {32, 32}, {}, {2, 2}, original);
     for (const auto& lattice : {rotated, reflected}) {
         PwemCrystal transformed(epsilon, {32, 32}, {}, {2, 2}, lattice);
-        for (auto pol : {PwemPolarization::Electric, PwemPolarization::Magnetic, PwemPolarization::Vector})
+        for (auto pol : {PwemPolarization::TM, PwemPolarization::TE, PwemPolarization::Vector})
             for (auto rule : {PwemInverseRule::Matrix, PwemInverseRule::Fourier}) {
                 const auto expected = crystal.solve({Real{.17}, Real{.29}}, pol, 10, rule);
                 const auto actual = transformed.solve({Real{.17}, Real{.29}}, pol, 10, rule);
@@ -179,8 +188,8 @@ TEST_CASE("Oblique nonuniform PWE is invariant under cell rotation and reflectio
     }
     PwemCrystal rectangular(epsilon, {32, 32}, {1, Real{.8}}, {2, 2});
     PwemCrystal explicitCell(epsilon, {32, 32}, {}, {2, 2}, {{1, 0}, {0, Real{.8}}});
-    const auto expected = rectangular.solve({Real{.17}, Real{.29}}, PwemPolarization::Electric);
-    const auto actual = explicitCell.solve({Real{.17}, Real{.29}}, PwemPolarization::Electric);
+    const auto expected = rectangular.solve({Real{.17}, Real{.29}}, PwemPolarization::TM);
+    const auto actual = explicitCell.solve({Real{.17}, Real{.29}}, PwemPolarization::TM);
     for (std::size_t i = 0; i < actual.size(); ++i)
         REQUIRE(std::abs(actual[i] - expected[i]) < accuracy());
 }
@@ -194,8 +203,8 @@ TEST_CASE("PWE vector and scalar separation for a nonuniform 2D cell", "[pwem]")
                                           Real{.3} * std::sin(twoPi * Real(y) / 32);
     PwemCrystal crystal(epsilon, {32, 32}, {1, Real{1.3}}, {2, 2});
     const std::vector<Real> k{Real{.23}, Real{.11}};
-    auto expected = crystal.solve(k, PwemPolarization::Electric);
-    const auto magnetic = crystal.solve(k, PwemPolarization::Magnetic, 0, PwemInverseRule::Matrix);
+    auto expected = crystal.solve(k, PwemPolarization::TM);
+    const auto magnetic = crystal.solve(k, PwemPolarization::TE, 0, PwemInverseRule::Matrix);
     expected.insert(expected.end(), magnetic.begin(), magnetic.end());
     std::sort(expected.begin(), expected.end());
     const auto vector = crystal.solve(k, PwemPolarization::Vector, 0, PwemInverseRule::Matrix);
@@ -236,7 +245,7 @@ TEST_CASE("Oblique 3D PWE preserves analytic transverse bands and rejects singul
     REQUIRE(zero[0] == 0);
     REQUIRE(zero[1] == 0);
     REQUIRE(zero[2] > 0);
-    REQUIRE_THROWS(crystal.solve({0, 0, 0}, PwemPolarization::Electric));
+    REQUIRE_THROWS(crystal.solve({0, 0, 0}, PwemPolarization::TM));
     REQUIRE_THROWS(PwemCrystal(std::vector<Real>(729, 4), {9, 9, 9}, {}, {1, 1, 1},
                               {{1, 0, 0}, {0, 1, 0}, {1, 1, 0}}));
     REQUIRE_THROWS(PwemCrystal(std::vector<Real>(729, 4), {9, 9, 9}, {}, {1, 1, 1},
@@ -261,7 +270,7 @@ TEST_CASE("PWE bilayer converges to exact transfer matrix dispersion", "[pwem]")
     std::vector<Real> epsilon(1024, 1);
     std::fill_n(epsilon.begin(), 512, Real{12});
     const std::vector<Real> k{Real{.23}};
-    for (auto pol : {PwemPolarization::Electric, PwemPolarization::Magnetic}) {
+    for (auto pol : {PwemPolarization::TM, PwemPolarization::TE}) {
         PwemCrystal low(epsilon, {1024}, {1}, {4});
         PwemCrystal high(epsilon, {1024}, {1}, {24});
         const auto lowBands = low.solve(k, pol, 4, PwemInverseRule::Matrix);

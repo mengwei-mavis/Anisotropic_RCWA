@@ -1,5 +1,7 @@
 # sRCWA 场、功率与源 API
 
+[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+
 场采样、物理振幅、功率与损耗、相干激励、内部电流及 Continuous 场恢复。
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
@@ -120,6 +122,33 @@ component, `magnitude` is its absolute value. Coordinate fields such as
 `layer_names`, `layer_thickness_um`, `interfaces_z_um`, and
 `stack_bounds_z_um`, so plotting code does not need to reconstruct the stack.
 
+### 场网格参数与返回形状
+
+| 输入 | 类型、取值与单位 |
+| --- | --- |
+| `Wavelength` | `float`，正波长 `um`；`None` 使用当前 `setWavelength`。 |
+| `Components` | 字符串或字符串序列；允许 `E,H,Ex,Ey,Ez,Hx,Hy,Hz`，保留请求顺序，E/H 各为一个模长分量。 |
+| `Plane` | `"xy"`、`"xz"`、`"yz"` 或 `"auto"`；`auto` 根据结构和 `fixed_um` 推导。 |
+| `Bounds` | `((u_min,u_max),(v_min,v_max))`，两个有限实区间，不能与 `Padding` 同时给出。 |
+| `Points` | 正整数 `M` 或 `(U,V)`；每个轴等间隔采样，轴长度为 1 时取中心点。 |
+| `fixed_um` | 固定坐标的实数 `um`；`xy` 固定 z，`xz` 固定 y，`yz` 固定 x。 |
+| `Padding` | 一个实数或 `(before,after)`，仅用于自动截面的外部延伸，单位 `um`。 |
+
+若请求 C 个分量，`values.shape == (C,V,U)`；每个动态分量键为 `(V,U)`。`"E"` 和 `"H"` 各代表一个模长分量，不会展开成三个 Cartesian 分量。`layer_index` 和 `z_local_um` 都是长度 V 的一维数组。
+
+返回字典的每个固定键、嵌套键、条件键和类型均在[场网格完整字段](#场网格完整字段)中逐行列出。普通 `fieldGrid` 包含 `excitation`；`excitedFieldGrid` 不返回该单平面波字典，而返回 `source_representation`，且 `theta_deg/phi_deg` 为 `None`。
+
+`fieldPlane` 返回 `(C*V*U,)` 结构化数组，每个分量每个点一行，完整 dtype 见[逐点场字段](#逐点场字段)。单分量时可 reshape(V,U)。
+
+例如单层空气/有损薄膜在 `Points=(5,5)`、`Components="Ex"` 时，
+`field["values"].shape == (1,5,5)`、`field["Ex"].shape == (5,5)`，并且
+`field["interfaces_z_um"] == [0.0, 0.18]`。同一输入的外部通量返回
+`array([0.00515638, 0.88190134])`，表示 `[R,T]`；在薄膜内部点
+`(0,0,0.09)` 的返回字典形如
+`{"Poynting": [0,0,0.46755146], "electric_loss": 0.13160980,
+"magnetic_loss": 0.0, "loss": 0.13160980}`。这些数值采用求解器归一化场单位，
+用于说明类型和数量级。
+
 `fieldPlane` supports the same compact arguments when a structured row array
 is more convenient:
 
@@ -164,6 +193,39 @@ grid = sim.powerDensityGrid(Plane="xz", Bounds=((-0.6,0.6),(0.01,0.29)),
                                Points=(81,41), fixed_um=0)
 layers = sim.layerAbsorption(Quadrature=(16,16,24))
 ```
+
+这些接口的输入和返回类型如下：
+
+| 接口 | 输入 | 返回类型与形状 |
+| --- | --- | --- |
+| `diffractionAmplitudes(Wavelength=None)` | 无额外数组；使用当前复 s/p、端口和入射级次。 | `list[dict]`，每个保留级次和每一侧一项；`order` 为 `(m,n)`，`k/E/H/Jones` 为复向量，`efficiency` 为实标量。 |
+| `powerFlux(Layer=None, zOffset=0)` | `Layer` 为名称、非负整数索引或 `Superstrate/Substrate`；`zOffset` 为层内 `um`。 | `float64[2]`；外部为 `[R,T]`，层内为 `[forward,backward]`。 |
+| `powerFluxByOrder(Layer,zOffset)` | 必须指定有限层和层内位置。 | `dict`：`orders` 长度 `N` 的 `(m,n)` 列表，`forward/backward` 长度 `N` 的浮点列表，`net/incident` 浮点标量。 |
+| `powerDensity(Position)` | `Position` 为 `(x,y,z)` 三个有限实数 `um`；z 从有限层顶部起算。 | `dict`：`Poynting` 为长度 3 的 `list[float]`，`electric_loss/magnetic_loss/loss` 为标量。 |
+| `powerDensityGrid` | 与 `fieldGrid` 相同的 `Plane/Bounds/Points/fixed_um`。 | `Poynting.shape == (V,U,3)`，各损耗数组 shape `(V,U)`，另有 `u_um/v_um/plane/fixed_um`。 |
+| `layerAbsorption` | `Quadrature=(gx,gy,gz)`，每项整数 `1..256`；可选 `Subdivisions` 和 `ReturnDensity`。 | `list[dict]`，一层一项；`top_flux-bottom_flux == absorbed`，`loss_density`（若请求）为 `(nz,ny,nx)`。 |
+
+`powerDensity` 和 `layerAbsorption` 使用求解器归一化单位：`Poynting` 是
+`Re(E×H*)/2`，损耗是每微米体积损耗；若 E 使用 SI 的 V/m，按本节开头的
+`Z0` 换算规则才能得到 W/m² 或 W/m³。负的 `integration_residual` 或接近零的
+负损耗通常是有限阶 Fourier/求积舍入误差，不能直接截断为零后再判断收敛。
+
+每个 `layerAbsorption` 字典的完整键为：`Layer`、`top_flux`、`bottom_flux`、
+`absorbed`、`fraction`、`volume_integral`、`source_work`、`integration_residual`、
+`z_um`、`quadrature_error`、`quadrature_refinements`、`quadrature_converged`、
+`lateral_outgoing`、`by_material`、`z_weights_um`、`loss_by_z`、`x_um`、`y_um`、
+`x_weights_um`、`y_weights_um`、`loss_by_zx`、`loss_by_zy`、`loss_density`。
+其中 `by_material` 是材料名到完整四键 `electric`、`magnetic`、`volume_integral`、
+`fraction` 的字典；`loss_density` 未请求时为 `None`，请求时为
+`float64[nz,ny,nx]`。
+
+各字段的确切 Python 类型为：`Layer: str`；`top_flux`、`bottom_flux`、`absorbed`、
+`fraction`、`volume_integral`、`source_work`、`integration_residual`、
+`quadrature_error`、`lateral_outgoing: float`；`quadrature_refinements: int`、
+`quadrature_converged: bool`；`z_um`、`z_weights_um`、`loss_by_z`、`x_um`、`y_um`、
+`x_weights_um`、`y_weights_um: list[float]`；`loss_by_zx: float64[nz,nx]`、
+`loss_by_zy: float64[nz,ny]`。`by_material: dict[str,dict]` 中每个材料字典的
+`electric`、`magnetic`、`volume_integral`、`fraction` 均为 `float`。
 
 `diffractionAmplitudes(Wavelength=None)` returns a list of dictionaries,
 including evanescent orders. `order=(m,n)` and `side` (`reflection` or
@@ -379,11 +441,23 @@ the field depth locator; sample away from boundaries for volume analysis.
 fixed_um=None)` uses the field API's plane and coordinate defaults. Its
 `epsilon` and `mu` arrays have shape `(v,u,3,3)`. The `(v,u)` arrays
 `material_id` and `layer_index` identify materials and layers; `materials`
-maps material IDs to names. `perfect_boundary` is 0 for ordinary material,
+is a `list[str]` whose index is the material ID. `perfect_boundary` is 0 for ordinary material,
 1 for PEC, and 2 for PMC. In an ideal-conductor interior the material ID is
 -1 and both tensors contain NaN: an ideal boundary has no finite local
 epsilon/mu. Apertures return their filling material. Coordinates are
 `u_um`, `v_um`, `plane`, `fixed_um`; `lambda_um` records the evaluation wavelength.
+
+因此 `materialGrid` 的返回值是包含以下全部固定键的 `dict`：
+
+| 字段 | Python 类型与 shape |
+| --- | --- |
+| `u_um`, `v_um` | `numpy.float64[U]`、`numpy.float64[V]`，分别为平面两个可变轴坐标。 |
+| `plane` | `str`，`"xy"`、`"xz"` 或 `"yz"`。 |
+| `fixed_um` | `float`，固定轴坐标（µm）。 |
+| `epsilon`, `mu` | `numpy.complex128[V,U,3,3]`。 |
+| `material_id`, `layer_index`, `perfect_boundary` | `numpy.int32[V,U]`；边界编码为普通材料 `0`、PEC `1`、PMC `2`。 |
+| `materials` | `list[str]`，列表索引对应 `material_id`。 |
+| `lambda_um` | `float`，实际采样波长（µm）。 |
 
 Sampling uses the original geometry, including periodic wrapping, native
 curved/rotated shapes and last-region precedence; it does not sample a Fourier
@@ -566,6 +640,17 @@ MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` computes
 coherent source-only response and power. `SourceBloch` is real: complex Bloch
 fields do not have the same cell-orthogonal power normalization.
 
+该接口返回普通字典的完整固定键为 `response`、`source_power`、`supplied_power`、
+`top_outgoing`、`bottom_outgoing`、`absorbed`、`balance_residual`、
+`radiative_efficiency`、`absorbed_fraction`、`reference_self_response`、
+`scattered_self_response`、`emission_enhancement`、`self_term`、
+`source_representation`、`density_representation`、`layers`。其中 `response` 是
+`complex128[M,M]`；`source_power`、`reference_self_response`、`scattered_self_response`
+和 `emission_enhancement` 是 Python `list`（元素分别为 `float`、`complex`、
+`complex`、`float`）。`source_power` 长度恒为 `M`；后三项在 `ReferenceSelf=True`
+时长度为 `M`，在 `ReferenceSelf=False` 时均为空列表 `[]`。其余功率字段为 `float`；
+`layers` 是与 `layerAbsorption` 完全相同字段集合的列表。
+
 | Result | Meaning |
 |---|---|
 | `response[i,j]` | Work-conjugate response at source i due to source j; includes the current amplitudes supplied in both source dictionaries. Multiple columns share one stack factorization. |
@@ -643,6 +728,13 @@ AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` 返回与普通层吸收相同�
 与 x/y 轴一致。不同角谱分量先相干合成 E/H，再计算功率和判断空间求积收敛；
 角谱、谐波、几何精度仍需独立检查。每轮重新流式遍历激励，额外计算成本随加密轮数增长。
 
+该接口返回的每层字典字段与 `layerAbsorption` 完全相同，类型和 shape 也完全一致：
+`Layer: str`、所有通量/损耗/误差为 `float`，求积诊断为 `int`/`bool`，节点和一维边缘
+分布为 `list[float]`，`loss_by_zx: float64[nz,nx]`、`loss_by_zy: float64[nz,ny]`，
+`loss_density` 在 `ReturnDensity=False` 时为 `None`、否则为 `float64[nz,ny,nx]`。
+相干源接口中 `fraction` 以及材料项的 `fraction` 按约定为 `NaN`；`source_work` 与
+`lateral_outgoing` 仍然保留并参与 `absorbed` 的定义。
+
 | 字段 | 有限单元的定义 |
 |---|---|
 | `top_flux/bottom_flux` | 该层上、下表面内侧的有符号 z 向平均 Poynting。 |
@@ -678,6 +770,21 @@ C++ 对应 `solveExcitedPowerDensity(points, excitation)` 和
 | `overlap(first, second, weights, normal=(0,0,1), reciprocity=False)` | 两组 `(P,6)` 场与 `(P,)` 权重，返回复数重叠积分。 |
 | `srcResponse(simulation, sources, *, wavelength, plane_offset, quadrature=16, bloch=(0,0), bloch_points=(0,0), workers=1)` | `simulation` 必须是 `sRCWA.new()` 返回的原生仿真对象；返回 `(M,M)` 复响应矩阵；`plane_offset` 必填且为正。Bloch 参数遵循电磁流激励约定。各源仍按独立场解计算，但每次解在 C++ 内完成。 |
 | `feedback(response, susceptibility, drive)` | 输入两个 `(M,M)` 矩阵及 `(M,)` 向量，返回反馈结果字典。 |
+
+这些 Python 分析函数的返回字段是固定的：
+
+| 函数 | 完整返回字段（类型/形状） |
+| --- | --- |
+| `projModes` | `dict`：`coefficients: complex128[M]`、`relative_residual: float`、`rank: int`、`condition: float`。 |
+| `projField` | `dict`：`coefficients: complex128[N,2]`、`relative_residual: float`、`rank: int`、`condition: float`、`excitation: dict`。`excitation` 完整键为 `FourierFields`，其每项含 `Orders: list[(m,n)]`、`Electric: list[(Ex,Ey)]`、`BlochReduced: [complex,complex]`、`ReferenceZ: float`、`FromBottom: bool`。 |
+| `overlap` | Python `complex` 标量；不会返回额外诊断字段。 |
+| `srcResponse` | `numpy.complex128[M,M]`；行是接收源、列是驱动源，复数响应包含全部源电/磁流归一化。 |
+| `feedback` | `dict`：`amplitudes: complex128[M]`、`field: complex128[M]`、`relative_residual: float`、`supplied_power: float`、`condition: float`。 |
+
+`projModes` 的 `basis` 形状 `(P,C,M)` 会被按点/分量展开；`projField` 的 `orders`
+形状为 `(N,2)`，输出 `coefficients[n,0/1]` 分别是该级次的 `Ex/Ey` 复振幅。
+所有数组都是后端独立副本；`rank` 是 SVD 截断后的数值秩，`condition` 是相应最小/最大
+奇异值比的倒数诊断，不能当作物理场误差上界。
 
 投影权重为每个采样点的有限正实数权重，缺省最小二乘权重为等权。
 `projModes` 报告秩亏，`projField` 的最小二乘路径在不能分辨全部请求谐波时抛出异常。
@@ -805,3 +912,291 @@ the outer-axis traces and local Maxwell residuals still require harmonic
 convergence. Agreement of integrated absorption and flux is not a proof that
 local hotspots or resonant peaks have converged. Refine geometry and quadrature
 independently as well, especially for sampled or curved interfaces.
+
+## 前端调用返回值逐项表
+
+数组写为 `dtype[shape]`，均指 NumPy ndarray；列表明确写 `list`。N 为谐波数，L 为有限层数，P 为任意采样点数，C 为请求的场分量数量，U/V 为网格轴长，M 为源数或拟合模态数。点号表示嵌套字典路径，`[]` 表示列表中的每项。
+
+| 调用 | 返回类型 / shape | 完整字段表 / 含义 |
+| --- | --- | --- |
+| `Simulation.fieldGrid(...)` | `dict` | [场网格完整字段](#场网格完整字段)，含 excitation 和结构元数据 |
+| `Simulation.excitedFieldGrid(...)` | `dict` | 场网格字段，替换角度为 None；无 excitation，新增 source_representation |
+| `Simulation.fieldPlane(...)` | 结构化 `ndarray[C*V*U]` | [逐点场字段](#逐点场字段) |
+| `Simulation.excitedFields(...)` | `complex128[P,6]` | 列 Ex,Ey,Ez,Hx,Hy,Hz；无字典字段 |
+| `Simulation.diffractionAmplitudes(...)` | `list[dict]`，2N 项 | [物理振幅字段](#物理振幅字段) |
+| `Simulation.diffractionJones(...)` | `list[dict]`，2N 项 | [衍射 Jones 字段](#衍射-jones-字段) |
+| `Simulation.diffractionResult(...)` | `list[dict]`，4N 项 | 衍射 Jones 字段，两侧入射分别返回反射/透射级次 |
+| `Simulation.powerFlux(...)` | `float64[2]` | 无 Layer 为 R,T；指定层为 forward,backward |
+| `Simulation.powerFluxByOrder(...)` | `dict` | [逐阶通量字段](#逐阶通量字段) |
+| `Simulation.powerDensity(...)` | `dict` | [单点功率密度字段](#单点功率密度字段) |
+| `Simulation.powerDensityGrid(...)` | `dict` | [功率网格字段](#功率网格字段) |
+| `Simulation.excitedPowerDensity(...)` | `dict` | [相干点功率字段](#相干点功率字段) |
+| `Simulation.layerAbsorption(...)` | `list[dict]`，L 项 | [层吸收完整字段](#层吸收完整字段) |
+| `Simulation.excitedLayerAbsorption(...)` | `list[dict]`，L 项 | 层吸收完整字段；fraction 为 NaN |
+| `Simulation.materialAt(...)` | `dict` | [单点材料字段](#单点材料字段) |
+| `Simulation.materialGrid(...)` | `dict` | [材料网格完整字段](#材料网格完整字段) |
+| `Simulation.sourceObservables(...)` | `dict` | [源观测完整字段](#源观测完整字段) |
+| `projModes(...)` | `dict` | [模态投影字段](#模态投影字段) |
+| `projField(...)` | `dict` | [场投影字段](#场投影字段) |
+| `overlap(...)` | `complex` | 重叠积分；无字段 |
+| `srcResponse(...)` | `complex128[M,M]` | 行接收源，列驱动源；无字段 |
+| `feedback(...)` | `dict` | [源反馈字段](#源反馈字段) |
+
+### 场网格完整字段
+
+表中已列出固定、条件和动态字段。excitedFieldGrid 不返回 excitation；普通 fieldGrid 不返回 source_representation。显式 SamplePoints 时 U=1、V=P，坐标数组仅作存储布局，物理点请保留输入。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `values` | `complex128[C,V,U]` | 分量、v、u 顺序 |
+| `u_um` | `float64[U]` | u 轴 µm |
+| `v_um` | `float64[V]` | v 轴 µm |
+| `layer_index` | `int32[V]` | 每个 v 行所属层；不是 V×U 数组 |
+| `z_local_um` | `float64[V]` | 每个 v 行的层内 z |
+| `components` | `tuple[str,...]` | C 个分量名；E/H 各代表一个模长分量 |
+| `u_axis` | `str` | 物理坐标轴名 x/y/z |
+| `v_axis` | `str` | 物理坐标轴名 x/y/z |
+| `fixed_axis` | `str` | 物理坐标轴名 x/y/z |
+| `fixed_um` | `float` | 固定轴坐标 |
+| `plane` | `str` | xy/xz/yz |
+| `wavelength_um` | `float` | 波长 µm |
+| `polarization` | `str` | 偏振标签或 Coherent |
+| `theta_deg` | `float 或 None` | 普通接口为角度，相干接口为 None |
+| `phi_deg` | `float 或 None` | 普通接口为角度，相干接口为 None |
+| `harmonics` | `int` | 谐波数 |
+| `{u_axis}_um` | `float64[U]` | 与 u_um 共享数组 |
+| `{v_axis}_um` | `float64[V]` | 与 v_um 共享数组 |
+| `{fixed_axis}_um` | `float` | 固定坐标 |
+| `{component}` | `complex128[V,U]` | 每个请求分量 Ex/Ey/Ez/Hx/Hy/Hz/E/H 的动态键 |
+| `magnitude` | `float64[V,U]` | 仅单分量请求存在 |
+| `layer_names` | `tuple[str,...]` | L 个有限层名称 |
+| `layer_thickness_um` | `float64[L]` | 层厚 |
+| `interfaces_z_um` | `float64[L+1]` | 层界面 |
+| `stack_bounds_z_um` | `tuple[float,float]` | 有限栈 z 范围 |
+| `excitation` | `dict` | 普通平面波接口存在 |
+| `excitation.sAmplitude` | `complex` | s 振幅 |
+| `excitation.pAmplitude` | `complex` | p 振幅 |
+| `excitation.FromBottom` | `bool` | 底部入射 |
+| `excitation.Order` | `tuple[int,int]` | 入射阶次 |
+| `source_representation` | `str` | 仅 excitedFieldGrid：None/BlochPeriodic/BrillouinZoneQuadrature（均为字符串） |
+
+### 逐点场字段
+
+每行一个分量的一个采样点。多分量请求不能直接 reshape(V,U)。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长 |
+| `pol` | `U4` | 偏振标签 |
+| `theta_deg` | `float64` | 角度 |
+| `phi_deg` | `float64` | 角度 |
+| `plane` | `U2` | xy/xz/yz |
+| `component` | `U4` | 分量 |
+| `iu` | `int32` | 网格索引 / 层索引 |
+| `iv` | `int32` | 网格索引 / 层索引 |
+| `layer_index` | `int32` | 网格索引 / 层索引 |
+| `x_um` | `float64` | 物理/层内坐标 |
+| `y_um` | `float64` | 物理/层内坐标 |
+| `z_um` | `float64` | 物理/层内坐标 |
+| `z_local_um` | `float64` | 物理/层内坐标 |
+| `value_re` | `float64` | 复场实部 / 虚部 / 模长 |
+| `value_im` | `float64` | 复场实部 / 虚部 / 模长 |
+| `magnitude` | `float64` | 复场实部 / 虚部 / 模长 |
+
+### 物理振幅字段
+
+返回列表的每项是下表完整字典。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `order` | `tuple[int,int]` | (m,n) |
+| `side` | `str` | reflection/transmission |
+| `k` | `list[complex]` | 长度 3；波矢/k0、电场、阻抗归一化磁场 |
+| `E` | `list[complex]` | 长度 3；波矢/k0、电场、阻抗归一化磁场 |
+| `H` | `list[complex]` | 长度 3；波矢/k0、电场、阻抗归一化磁场 |
+| `Jones` | `list[complex]` | 长度 2；物理 s,p 电振幅 |
+| `propagating` | `bool` | 传播标志 |
+| `theta_deg` | `float` | 方向角 deg |
+| `phi_deg` | `float` | 方向角 deg |
+| `efficiency` | `float` | 有符号外向功率/入射功率 |
+
+### 衍射 Jones 字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `order` | `tuple[int,int]` | (m,n) |
+| `from_bottom` | `bool` | 入射端口 |
+| `port` | `str` | 出射端口 top/bottom |
+| `side` | `str` | reflection/transmission |
+| `k` | `list[complex]` | 3 个归一化波矢分量 |
+| `Jones` | `complex128[2,2]` | 物理 Jones；行输出 s/p，列输入 TE/TM |
+| `power_Jones` | `complex128[2,2]` | 功率归一化 Jones |
+| `E` | `complex128[3,2]` | 行 x/y/z、列 TE/TM |
+| `H` | `complex128[3,2]` | 行 x/y/z、列 TE/TM |
+| `efficiency` | `list[float]` | 长度 2，各入射偏振的总效率 |
+| `polarization_efficiency` | `float64[2,2]` | 输出偏振分解效率 |
+| `efficiency_TE` | `tuple[float,float]` | TE 入射的两输出偏振效率 |
+| `efficiency_TM` | `tuple[float,float]` | TM 入射的两输出偏振效率 |
+| `propagating` | `bool` | 传播标志 |
+| `theta_deg` | `float` | 角度 deg |
+| `phi_deg` | `float` | 角度 deg |
+
+### 逐阶通量字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `orders` | `list[tuple[int,int]]` | N 个谐波 |
+| `forward` | `list[float]` | N 个向下通量贡献 |
+| `backward` | `list[float]` | N 个向上有符号贡献 |
+| `net` | `float` | 总净通量 |
+| `incident` | `float` | 参考入射通量 |
+
+### 单点功率密度字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `Poynting` | `list[float]` | 长度 3，Px/Py/Pz |
+| `electric_loss` | `float` | 电损耗 / 磁损耗 / 两者之和 |
+| `magnetic_loss` | `float` | 电损耗 / 磁损耗 / 两者之和 |
+| `loss` | `float` | 电损耗 / 磁损耗 / 两者之和 |
+
+### 功率网格字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `u_um` | `float64[U]` | u 坐标 |
+| `v_um` | `float64[V]` | v 坐标 |
+| `plane` | `str` | xy/xz/yz |
+| `fixed_um` | `float` | 固定坐标 |
+| `Poynting` | `float64[V,U,3]` | Px/Py/Pz |
+| `electric_loss` | `float64[V,U]` | 电 / 磁 / 总损耗 |
+| `magnetic_loss` | `float64[V,U]` | 电 / 磁 / 总损耗 |
+| `loss` | `float64[V,U]` | 电 / 磁 / 总损耗 |
+
+### 相干点功率字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `Poynting` | `float64[P,3]` | Px/Py/Pz |
+| `electric_loss` | `float64[P]` | 电 / 磁 / 总损耗 |
+| `magnetic_loss` | `float64[P]` | 电 / 磁 / 总损耗 |
+| `loss` | `float64[P]` | 电 / 磁 / 总损耗 |
+
+### 层吸收完整字段
+
+layerAbsorption、excitedLayerAbsorption、PreparedStack.layerAbsorption 及 sourceObservables.layers 均使用此逐层结构。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `Layer` | `str` | 层名 |
+| `top_flux` | `float` | 上/下通量、吸收、比例、体积分、源做功及积分残差 |
+| `bottom_flux` | `float` | 上/下通量、吸收、比例、体积分、源做功及积分残差 |
+| `absorbed` | `float` | 上/下通量、吸收、比例、体积分、源做功及积分残差 |
+| `fraction` | `float` | 上/下通量、吸收、比例、体积分、源做功及积分残差 |
+| `volume_integral` | `float` | 上/下通量、吸收、比例、体积分、源做功及积分残差 |
+| `source_work` | `float` | 上/下通量、吸收、比例、体积分、源做功及积分残差 |
+| `integration_residual` | `float` | 上/下通量、吸收、比例、体积分、源做功及积分残差 |
+| `z_um` | `list[float]` | nz 个积分节点 µm |
+| `quadrature_error` | `float` | 求积误差 |
+| `quadrature_refinements` | `int` | 加密次数 |
+| `quadrature_converged` | `bool` | 是否达到求积容差 |
+| `lateral_outgoing` | `float` | 侧面净外向功率 |
+| `by_material` | `dict[str,dict]` | 按实际材料名索引 |
+| `by_material.{name}` | `dict` | 该材料的四个功率积分字段如下 |
+| `by_material.{name}.electric` | `float` | 材料电/磁损耗、体积分及比例 |
+| `by_material.{name}.magnetic` | `float` | 材料电/磁损耗、体积分及比例 |
+| `by_material.{name}.volume_integral` | `float` | 材料电/磁损耗、体积分及比例 |
+| `by_material.{name}.fraction` | `float` | 材料电/磁损耗、体积分及比例 |
+| `z_weights_um` | `list[float]` | 长度 nz；积分权重 / z 边缘损耗 |
+| `loss_by_z` | `list[float]` | 长度 nz；积分权重 / z 边缘损耗 |
+| `x_um` | `list[float]` | 长度 nx；坐标 / 权重 |
+| `x_weights_um` | `list[float]` | 长度 nx；坐标 / 权重 |
+| `y_um` | `list[float]` | 长度 ny；坐标 / 权重 |
+| `y_weights_um` | `list[float]` | 长度 ny；坐标 / 权重 |
+| `loss_by_zx` | `float64[nz,nx]` | 沿 y 平均 |
+| `loss_by_zy` | `float64[nz,ny]` | 沿 x 平均 |
+| `loss_density` | `float64[nz,ny,nx] 或 None` | ReturnDensity 决定是否存密度，键始终存在 |
+
+### 单点材料字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `epsilon` | `complex128[3,3]` | 相对材料张量 |
+| `mu` | `complex128[3,3]` | 相对材料张量 |
+| `material` | `str 或 None` | 导体内部为 None |
+| `perfect_boundary` | `str 或 None` | PEC/PMC/None |
+| `layer_index` | `int` | 有限层从 0 开始，上半空间 -1，下半空间 L |
+| `z_local_um` | `float` | 层内深度 |
+| `lambda_um` | `float` | 波长 |
+
+### 材料网格完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `u_um` | `float64[U]` | u 坐标 |
+| `v_um` | `float64[V]` | v 坐标 |
+| `plane` | `str` | xy/xz/yz |
+| `fixed_um` | `float` | 固定坐标 |
+| `epsilon` | `complex128[V,U,3,3]` | 相对材料张量 |
+| `mu` | `complex128[V,U,3,3]` | 相对材料张量 |
+| `material_id` | `int32[V,U]` | 索引 materials，导体内部 -1 |
+| `materials` | `list[str]` | 材料名列表 |
+| `layer_index` | `int32[V,U]` | 层索引 |
+| `perfect_boundary` | `int32[V,U]` | 0 普通材料，1 PEC，2 PMC |
+| `lambda_um` | `float` | 波长 |
+
+### 源观测完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `response` | `complex128[M,M]` | 接收源 × 驱动源 |
+| `source_power` | `list[float]` | M 个源功率 |
+| `supplied_power` | `float` | 总供能、两侧外向功率、吸收、残差、辐射效率、吸收比例 |
+| `top_outgoing` | `float` | 总供能、两侧外向功率、吸收、残差、辐射效率、吸收比例 |
+| `bottom_outgoing` | `float` | 总供能、两侧外向功率、吸收、残差、辐射效率、吸收比例 |
+| `absorbed` | `float` | 总供能、两侧外向功率、吸收、残差、辐射效率、吸收比例 |
+| `balance_residual` | `float` | 总供能、两侧外向功率、吸收、残差、辐射效率、吸收比例 |
+| `radiative_efficiency` | `float` | 总供能、两侧外向功率、吸收、残差、辐射效率、吸收比例 |
+| `absorbed_fraction` | `float` | 总供能、两侧外向功率、吸收、残差、辐射效率、吸收比例 |
+| `reference_self_response` | `list[complex]` | ReferenceSelf=True 时 M 个自响应；False 时 [] |
+| `scattered_self_response` | `list[complex]` | ReferenceSelf=True 时 M 个自响应；False 时 [] |
+| `emission_enhancement` | `list[float]` | ReferenceSelf=True 时 M 个相对发射增强；False 时 [] |
+| `self_term` | `str` | SymmetricFourierTrace |
+| `source_representation` | `str` | BlochPeriodic/BrillouinZoneQuadrature |
+| `density_representation` | `str` | PeriodicCell/LatticeSummedIsolated |
+| `layers` | `list[dict]` | 逐层所有字段见层吸收完整字段 |
+
+### 模态投影字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `coefficients` | `complex128[M]` | 拟合系数 |
+| `relative_residual` | `float` | 相对残差 |
+| `rank` | `int` | 数值秩 |
+| `condition` | `float` | 条件数 |
+
+### 场投影字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `coefficients` | `complex128[N,2]` | 每阶 Ex/Ey 系数 |
+| `relative_residual` | `float` | 相对残差 |
+| `rank` | `int` | 数值秩 |
+| `condition` | `float` | 条件数 |
+| `excitation` | `dict` | 可传给场求解器 |
+| `excitation.FourierFields` | `list[dict]` | 长度 1 |
+| `excitation.FourierFields[].Orders` | `list[tuple[int,int]]` | N 个阶次 |
+| `excitation.FourierFields[].Electric` | `list[tuple[complex,complex]]` | N 个 Ex/Ey 振幅 |
+| `excitation.FourierFields[].BlochReduced` | `list[complex]` | 长度 2 |
+| `excitation.FourierFields[].ReferenceZ` | `float` | 参考平面 z |
+| `excitation.FourierFields[].FromBottom` | `bool` | 底部入射标志 |
+
+### 源反馈字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `amplitudes` | `complex128[M]` | 自洽源振幅 / 响应场 |
+| `field` | `complex128[M]` | 自洽源振幅 / 响应场 |
+| `relative_residual` | `float` | 残差 / 源供能 / 条件数 |
+| `supplied_power` | `float` | 残差 / 源供能 / 条件数 |
+| `condition` | `float` | 残差 / 源供能 / 条件数 |

@@ -1,5 +1,7 @@
 # sRCWA 仿真与建模 API
 
+[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+
 仿真构造、层与图案建模、Fourier 收敛配置，以及 Python 方法签名索引。
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
@@ -48,6 +50,9 @@ from sRCWA.modes import conv1D, invOp, invS, mapK, mapModes
 `fr` 表示 forward/reverse，`proj` 表示 projection，`src` 表示 source，
 `inv` 表示 invariant，`map` 表示 coordinate mapping，`eps` 表示 epsilon。
 类型保留完整名称，例如 `Simulation`、`CoordinateMap`、`DiskWorkspace`。
+
+`solveFr` 的完整调用签名、正反角输入约束、结构化数组 dtype、字段含义和行顺序见
+[频谱 API 的 solveFr 调用约定](spectrum_api.md#solvefr-调用约定)。
 `Simulation` 方法按本文签名索引调用。
 
 本文列出的名称是当前公开接口，旧名称不作为兼容入口。`__all__` 明确限定每个模块的公开导出。
@@ -299,6 +304,20 @@ harmonic orders together and verify convergence of R/T/A and requested fields.
 
 `Orders` 传入时应写成 `(OrderX, OrderY)`；后端固定使用矩形索引范围。
 
+### 构造参数与返回类型
+
+| 参数 | Python 类型与约束 | 返回/副作用 |
+| --- | --- | --- |
+| `Lattice` | `float` 或长度为 2 的序列；每个周期必须为有限正数，标量表示 `period_x=period_y`。 | 不传周期时仍返回 `Simulation`，适合均匀多层；传入周期后可添加 1D/2D 图案。 |
+| `Orders` | `None` 或 `(int, int)`，每项为非负保留阶数。 | `None` 使用零级基组 `N=1`；`(Nx,Ny)` 产生 `(2Nx+1)(2Ny+1)` 个谐波。 |
+| `Model` | 内置模型名字符串，区分大小写按材料模型表校验。 | 单点查询返回字典；批量查询返回 NumPy 数组。 |
+| `Wavelength_um` | 实数标量，单位 `um`，必须有限且为正。 | `tensors` 返回 `dict[str, complex128[3,3]]`，键为 `epsilon`、`mu`。 |
+| `Wavelengths_um` | 一维实数组/序列；每项有限且为正。 | `tensorsBatch` 返回 `{'epsilon': complex128[L,3,3], 'mu': complex128[L,3,3]}`，`L=len(Wavelengths_um)`。 |
+
+所有 setter（材料、层、区域、激励）均返回 `None`；错误在输入阶段抛出
+`TypeError`/`ValueError`，不会返回部分构造对象。`Simulation` 方法返回的 NumPy
+数组和字典拥有独立存储，修改返回值不会修改求解器状态。
+
 ## 状态、材料与激励
 
 | `Simulation` 方法 | 说明 |
@@ -332,6 +351,15 @@ C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收�
 
 材料名是结构中的引用键。重新注册同名材料后，依赖它的预计算图案层会按色散性和
 依赖关系失效；已经添加的层不需要重新添加。
+
+### 材料与激励输入的数值格式
+
+| 接口 | 输入数值格式 | 输出或状态字段 |
+| --- | --- | --- |
+| `setMaterial` | `Epsilon/Mu` 为复标量，或形状 `(3,3)` 的 NumPy 复数组；省略 `Mu` 时为单位磁导率。 | 无返回值；后续 `materialAt`/求解使用相对 `epsilon/mu`。 |
+| `setMaterialNK` | 文件每行 `wavelength n k`，三列实数，波长严格递增；`WavelengthUnit` 为 `"um"/"nm"/"m"`。 | 无返回值；后端按 `epsilon=(n+ik)^2` 插值，超范围按 `Extrapolation` 报错或端点钳制。 |
+| `setExcitationPlanewave` | `Angles=(theta,phi)` 为长度 2 的实序列；`sAmplitude/pAmplitude` 为复标量；`Order` 为整数或 `(m,n)`。 | 无返回值；状态保存完整复振幅、端口、级次、`theta_deg/phi_deg`，供场/功率/吸收接口复用。 |
+| `setHarmonicOrders` | 两个非负整数；`Truncation` 为 `"Parallelogramic"` 或 `"Circular"`。 | 无返回值；新的谐波总数为 `harmonics`，并清空依赖旧基组的缓存。 |
 
 ## 统一层与图案结构
 
@@ -450,7 +478,7 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `layerFourierMatrices(Layer, Wavelength=None)` | 返回普通材料卷积块、Li Q 块、zz 逆块及因子分解元数据。 |
 | `layerModes(Layer, Wavelength=None, Theta=None, Phi=None)` | 返回层模态矩阵 `W`、传播常数 `gamma`、传播相位 `phase` 与模态路径标志。 |
 | `precomputeLayerCache(Layer=None, Wavelength=None)` | 预热一个或全部图案层缓存，并返回与 `layerCacheInfo` 相同的列表。 |
-| `layerCacheInfo(Layer=None)` | 返回一个或全部图案层的缓存状态列表；均匀层不在列表中。 |
+| `layerCacheInfo(Layer=None)` | 返回一个或全部图案层的缓存状态列表；均匀层也返回状态项。 |
 | `computationInfo()` | 当前执行选项和累积缓存/对称/稀疏计数，见 [Computation policies](workflow_api.md#computation-policies-mirrors-disk-cache-and-sparse-matrices)。 |
 
 `wavevectorMatrices` 字典字段：
@@ -471,15 +499,22 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `eps`, `mu` | 普通卷积块字典；键为 `xx,xy,xz,yx,yy,yz,zx,zy,zz`，值为 `complex128[N,N]`。 |
 | `li_eps_q`, `li_mu_q` | Li 正确乘积规则后的 Q 块，键和尺寸同上。 |
 | `li_eps_q_zz_inverse`, `li_mu_q_zz_inverse` | 纵向消元使用的 `complex128[N,N]` 逆块。 |
-| `metadata` | `valid`、`harmonic_count`、`factorization_complete`、`li_order`、`li_orders`、标量/对角快路径、采样适用性及 formulation 信息；`li_order` 为整体顺序，`li_orders` 为覆盖它的 12 个算子值或 `None`。 |
+| `metadata` | `dict`，包含 `valid`、`harmonic_count`、`factorization_complete`、`li_order`、`li_orders`、标量/对角快路径、采样适用性及 formulation 信息；`li_order` 为整体顺序，`li_orders` 为覆盖它的 12 个算子值或 `None`。 |
+| `field_grid` | `dict \| None`；无局部几何时为 `None`。存在时固定键为 `x,y,origin,midpoint_quadrature,epsilon,mu`：`x/y` 为 `list[float]` 坐标列表，`origin` 为二元坐标元组，`midpoint_quadrature` 为 `bool`，`epsilon/mu` 为 `complex128[S,3,3]`，`S` 为几何采样点数。 |
 
-`layerModes` 的 `kind` 可能为 `UniformBerreman`、`LamellarRcwa`、
-`PatternedRcwa` 等后端路径名。`W` 的列是模态状态向量，`gamma` 是对应传播常数，
+`layerModes` 的 `kind` 可能为 `UniformTMM`、`PatternedRcwa`、`Conductor`。`W` 的列是模态状态向量，`gamma` 是对应传播常数，
 `phase` 是穿过该层厚度后的相位因子；这些量是诊断数据，模态列次序不承诺跨版本
 稳定。
 
+`layerModes` 字典的完整键为 `layer`、`wavelength_um`、`theta_deg`、`phi_deg`、
+`harmonics`、`kind`、`uses_analytic_scalar_basis`、`used_y_mirror_symmetry_split`、
+`W: complex128[4N,4N]`、`gamma: complex128[4N]`、`phase: complex128[4N]`、
+`port_basis`（适用时）、`aperture_gamma`（导体层适用时）以及 `S11/S12/S21/S22`
+（导体/参考端口路径适用时，复矩阵）。缺省情况下不保证可选键存在；调用者应按
+`kind`/导体类型检查后再读取。
+
 缓存信息字典包含 `layer`、`kind`、`region_count`、
-`has_precomputed_tensor_cache`、`has_geometry_cache`、`sample_count_x/y`、
+`aperture_count`、`has_precomputed_tensor_cache`、`has_geometry_cache`、`sample_count_x`、`sample_count_y`、
 `material_slot_count` 和 `cached_material_dependencies`。解析 Fourier 路径可能直接
 建立张量缓存而不建立采样几何缓存，因此 `has_geometry_cache=False` 不等于未缓存。
 
@@ -529,6 +564,16 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `bandStructure(Wavelengths, BlochVectors, Branch=0, Track=True, Unwrap=True, DegeneracyTolerance=1e-7, MinimumOverlap=0.5, TrackingAxis="Wavelength")` | 模态跟踪、解缠与有效性数组。 |
 | `groupVelocity(BlochVector=(0,0), Wavelength=None, RelativeStep=1e-4, Tolerance=1e-4)` | 群速度与数值导数诊断字典。 |
 
+`findAbsorptivityPeak` 返回普通字典的完整键为
+`wavelength_um: float`、`polarization: str`、`theta_deg: float`、`phi_deg: float`、
+`harmonics: int`、`R: float`、`T: float`、`A: float`、`conservation: float`。
+`A` 是 `1-R-T`；该接口不返回峰宽或拟合系数。
+
+### 求解返回值的形状与字段
+
+各调用的完整输出按能力列在[光谱返回表](spectrum_api.md#前端调用返回值逐项表)、[场返回表](field_api.md#前端调用返回值逐项表)、[模态返回表](modes_api.md#前端调用返回值逐项表)和[工作流返回表](workflow_api.md#前端调用返回值逐项表)。
+结构化数组可以用 `rows['R']` 取列；带有字符串字段时不要将整表强制转换为二维浮点数组。
+
 支持 `Workers` 的批量和场接口接受 `0` 自动选择并发数，正整数指定线程上限，负数报错。
 耗时的原生求解阶段释放 Python GIL；参数转换及 Python 回调仍需 GIL。为了避免外层任务线程
 与 MKL/OMP 内层线程过度订阅，默认运行时把 BLAS 线程数设为 1，可用
@@ -542,3 +587,199 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 - `theta` 必须满足 `-90 < theta < 90`；`phi` 按 360 度周期归一化。
 - 光谱/衍射批量接口的空波长或角度输入返回空结果；峰值搜索、投影、模态和工作流辅助函数各自有非空约束。
 - 返回的 NumPy 数组和字典矩阵拥有独立存储，修改它们不会反向修改求解器状态。
+
+## 前端调用返回值逐项表
+
+公开函数及 Simulation 方法按职责分表。构造和配置方法的返回值也列在下面；数值字段只在其对应能力文档定义。没有列出的 Python 内部双下划线协议不作为求解输出。
+
+| 调用 | 返回类型 | 内容 / 完整字段表 |
+| --- | --- | --- |
+| `new(...)` | `Simulation` | 新仿真实例；无公开数据属性，使用查询方法 |
+| `Simulation(...)` | `Simulation` | 与 new 创建相同类型实例 |
+| `wavelengthGrid(start_um,stop_um,points)` | `float64[points]` | 等间隔波长数组，µm |
+| `Simulation.setSuperstrate(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setSubstrate(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.addLayer(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.addConductorLayer(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.addConductorAperture(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionCircle(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionRectangle(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionSegments(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionPolygon(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionFunction(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionEllipse(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionRegularPolygon(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionTriangle(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionCross(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionRing(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionRoundedRectangle(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionCapsule(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionTrapezoid(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setRegionStripe(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setExcitationPlanewave(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setFieldReconstruction(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setSymmetry(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setCache(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setSparseProducts(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setMatrixMemory(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setFieldMemory(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setScatteringMemory(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setFrequency(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setWavelength(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setHarmonicRanges(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setHarmonicOrders(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setGeometrySampling(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setFourierConvergenceOptions(...)` | `None` | 修改仿真配置，无返回字段 |
+| `Simulation.setMaterial(...)` | `None` | [材料 API 返回表](materials_api.md#前端调用返回值逐项表) |
+| `Simulation.setMaterialModel(...)` | `None` | [材料 API 返回表](materials_api.md#前端调用返回值逐项表) |
+| `Simulation.setMaterialNK(...)` | `None` | [材料 API 返回表](materials_api.md#前端调用返回值逐项表) |
+| `Simulation.setPMLMaterial(...)` | `None` | [材料 API 返回表](materials_api.md#前端调用返回值逐项表) |
+| `Simulation.prepareStack(...)` | `PreparedStack` | [工作流对象属性及方法](workflow_api.md#前端调用返回值逐项表) |
+| `Simulation.prepareResonance(...)` | `ResonanceProblem` | [复频率返回表](spectrum_api.md#前端调用返回值逐项表) |
+| `Simulation.harmonicBasis()` | 结构化 `ndarray[N]` | [谐波基字段](#谐波基字段) |
+| `Simulation.wavevectorMatrices(...)` | `dict` | [波矢矩阵字段](#波矢矩阵字段) |
+| `Simulation.layerFourierMatrices(...)` | `dict` | [层 Fourier 完整字段](#层-fourier-完整字段) |
+| `Simulation.layerModes(...)` | `dict` | [层模态诊断字段](#层模态诊断字段) |
+| `Simulation.layerCacheInfo(...)` | `list[dict]` | [层缓存字段](#层缓存字段) |
+| `Simulation.precomputeLayerCache(...)` | `list[dict]` | 预热后返回层缓存字段 |
+| `Simulation.computationInfo()` | `dict` | [计算诊断完整字段](workflow_api.md#计算诊断完整字段) |
+
+### 谐波基字段
+
+N 为保留谐波数，矩阵均按此顺序索引。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `order_index` | `int32` | 序号 / x 阶次 / y 阶次 |
+| `m` | `int32` | 序号 / x 阶次 / y 阶次 |
+| `n` | `int32` | 序号 / x 阶次 / y 阶次 |
+
+### 波矢矩阵字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `wavelength_um` | `float` | 求解波长、角度、周期 |
+| `theta_deg` | `float` | 求解波长、角度、周期 |
+| `phi_deg` | `float` | 求解波长、角度、周期 |
+| `period_x_um` | `float` | 求解波长、角度、周期 |
+| `period_y_um` | `float` | 求解波长、角度、周期 |
+| `harmonics` | `int` | N |
+| `orders` | `ndarray[N]（结构化）` | 逐项 order_index:int32、m:int32、n:int32 |
+| `Kx` | `complex128[N,N]` | 归一化波矢矩阵 |
+| `Ky` | `complex128[N,N]` | 归一化波矢矩阵 |
+| `kx_diag` | `complex128[N]` | 对角元副本 |
+| `ky_diag` | `complex128[N]` | 对角元副本 |
+
+### 层 Fourier 完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `layer` | `str` | 层名 |
+| `wavelength_um` | `float` | 波长 |
+| `harmonics` | `int` | N |
+| `orders` | `ndarray[N]（结构化）` | order_index:int32、m:int32、n:int32 |
+| `eps` | `dict` | 九个张量分量 |
+| `eps.xx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.xy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.xz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.yx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.yy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.yz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.zx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.zy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `eps.zz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu` | `dict` | 九个张量分量 |
+| `mu.xx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.xy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.xz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.yx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.yy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.yz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.zx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.zy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `mu.zz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q` | `dict` | 九个张量分量 |
+| `li_eps_q.xx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.xy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.xz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.yx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.yy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.yz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.zx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.zy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q.zz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q` | `dict` | 九个张量分量 |
+| `li_mu_q.xx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.xy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.xz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.yx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.yy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.yz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.zx` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.zy` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_mu_q.zz` | `complex128[N,N]` | 卷积/因子分解矩阵 |
+| `li_eps_q_zz_inverse` | `complex128[N,N]` | zz 逆块 |
+| `li_mu_q_zz_inverse` | `complex128[N,N]` | zz 逆块 |
+| `metadata` | `dict` | 完整子字段如下 |
+| `metadata.valid` | `bool` | 元数据有效 |
+| `metadata.harmonic_count` | `int` | 谐波数 |
+| `metadata.factorization_complete` | `bool` | 分解及标量快路径标志 |
+| `metadata.scalar_epsilon_blocks` | `bool` | 分解及标量快路径标志 |
+| `metadata.common_scalar_mu_identity` | `bool` | 分解及标量快路径标志 |
+| `metadata.common_scalar_mu` | `complex` | 公共标量磁导率 |
+| `metadata.diagonal_epsilon_blocks` | `bool` | 对角块标志 |
+| `metadata.tensor_factorization_applicability` | `str` | 张量分解适用性 |
+| `metadata.analytic_direct_convolution` | `bool` | 解析卷积 / 采样几何 / 联合收敛标志 |
+| `metadata.factorization_uses_sampled_geometry` | `bool` | 解析卷积 / 采样几何 / 联合收敛标志 |
+| `metadata.requires_joint_convergence` | `bool` | 解析卷积 / 采样几何 / 联合收敛标志 |
+| `metadata.fourier_formulation` | `str` | Fourier 形式 |
+| `metadata.lanczos_smoothing_applied` | `bool` | Lanczos 平滑 |
+| `metadata.formulation_resolution` | `int` | 形式分辨率 |
+| `metadata.li_order` | `str` | Auto/YThenX/XThenY |
+| `metadata.li_orders` | `list[int] 或 None` | 12 项覆盖顺序，0/1/-1 |
+| `field_grid` | `dict 或 None` | 无局部几何时 None；存在时包含下列六键 |
+| `field_grid.x` | `list[float]` | 局部几何分数坐标分区 |
+| `field_grid.y` | `list[float]` | 局部几何分数坐标分区 |
+| `field_grid.origin` | `tuple[float,float]` | 分数坐标原点 |
+| `field_grid.midpoint_quadrature` | `bool` | 是否采用中点求积 |
+| `field_grid.epsilon` | `complex128[S,3,3]` | S 个几何单元材料张量 |
+| `field_grid.mu` | `complex128[S,3,3]` | S 个几何单元材料张量 |
+
+### 层模态诊断字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `layer` | `str` | 层名 |
+| `wavelength_um` | `float` | 波长、角度 |
+| `theta_deg` | `float` | 波长、角度 |
+| `phi_deg` | `float` | 波长、角度 |
+| `harmonics` | `int` | N |
+| `kind` | `str` | UniformTMM/PatternedRcwa/Conductor |
+| `uses_analytic_scalar_basis` | `bool` | 优化路径标志 |
+| `used_y_mirror_symmetry_split` | `bool` | 优化路径标志 |
+| `W` | `complex128[4N,4N]` | 模态列 |
+| `gamma` | `complex128[K]` | 实际输出传播常数；读取 K=len(gamma)，常规层 K=4N |
+| `phase` | `complex128[K]` | 对应相位因子 |
+| `port_basis` | `str` | 仅导体层，HomogeneousReference |
+| `aperture_gamma` | `complex128[Na]` | 仅导体层，Na 个孔道模式传播常数 |
+| `S11` | `complex128[2N,2N]` | 仅导体层，参考端口散射块 |
+| `S12` | `complex128[2N,2N]` | 仅导体层，参考端口散射块 |
+| `S21` | `complex128[2N,2N]` | 仅导体层，参考端口散射块 |
+| `S22` | `complex128[2N,2N]` | 仅导体层，参考端口散射块 |
+
+### 层缓存字段
+
+返回列表的每项如下；均匀层也可能出现在列表中，零计数表示没有图案缓存。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `layer` | `str` | 层名 |
+| `kind` | `str` | 层类型 |
+| `aperture_count` | `int` | 孔数 / 区域数 |
+| `region_count` | `int` | 孔数 / 区域数 |
+| `has_precomputed_tensor_cache` | `bool` | 张量 / 几何缓存标志 |
+| `has_geometry_cache` | `bool` | 张量 / 几何缓存标志 |
+| `sample_count_x` | `int` | 采样数量 / 材料槽数量 |
+| `sample_count_y` | `int` | 采样数量 / 材料槽数量 |
+| `material_slot_count` | `int` | 采样数量 / 材料槽数量 |
+| `cached_material_dependencies` | `list[str]` | 缓存依赖材料名 |

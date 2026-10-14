@@ -2,7 +2,8 @@
 
 Positive, real, nondispersive epsilon, mu=1; general 1-D/2-D/3-D cells.
 3-D also accepts symmetric positive definite Cartesian dielectric tensors.
-TE and TM follow Zao naming; 3-D uses vector. See docs/pwem_api.md for boundaries.
+Canonical scalar names: TE (Hz), TM (Ez); 3-D uses vector. No aliases.
+Berry mesh solving and overlaps also live in C++; see docs/pwem_api.md.
 """
 
 from dataclasses import dataclass
@@ -27,6 +28,27 @@ def _periods(values, dimension):
     return values
 
 
+@dataclass(frozen=True)
+class PathGap:
+    """Gap on sampled k points only, above zero-based band.
+
+    lower/upper/width use the frequency unit requested in path_gaps().
+    relative_width is width divided by midgap frequency (not a percentage).
+    A path gap does not establish a complete Brillouin-zone gap.
+    """
+    band: int
+    lower: float
+    upper: float
+
+    @property
+    def width(self):
+        return self.upper - self.lower
+
+    @property
+    def relative_width(self):
+        return 2 * self.width / (self.upper + self.lower)
+
+
 @dataclass
 class BandResult:
     """Native band data; rows are sampled k points, columns are sorted bands.
@@ -49,7 +71,7 @@ class BandResult:
     periods: tuple
     normalization_length: float
     polarization: str
-    lattice_vectors: np.ndarray = None
+    lattice_vectors: np.ndarray
 
     @property
     def normalized_frequency(self):
@@ -59,27 +81,67 @@ class BandResult:
     @property
     def cartesian_kpoints(self):
         """float64[Nk,D], Cartesian wavevectors in rad/length."""
-        lattice = np.diag(self.periods) if self.lattice_vectors is None else self.lattice_vectors
-        return self.kpoints @ (2 * np.pi * np.linalg.inv(lattice).T)
+        return self.kpoints @ (2 * np.pi * np.linalg.inv(self.lattice_vectors).T)
 
-    def plot(self, ax=None, *, bands=None, x_axis="distance", ylim=None, title=None,
-             label=None, output=None, figsize=(7.0, 5.5), dpi=240, **kwargs):
-        """Plot normalized frequencies and return a matplotlib Axes.
+    @property
+    def normalized_kpoints(self):
+        """Cartesian q=k*a/(2*pi), matching BerryResult coordinates."""
+        return self.cartesian_kpoints * self.normalization_length / (2*np.pi)
+
+    def frequencies(self, unit="normalized", *, length_unit=None):
+        """Return frequencies in normalized units, Hz, GHz or THz.
+
+        length_unit declares the units used for the lattice (m, mm, um, nm).
+        It is required when converting to dimensional frequency.
+        """
+        if unit == "normalized":
+            return self.normalized_frequency
+        lengths = {"m": 1., "mm": 1e-3, "um": 1e-6, "nm": 1e-9}
+        units = {"Hz": 1., "GHz": 1e9, "THz": 1e12}
+        if unit not in units or length_unit not in lengths:
+            raise ValueError("frequency unit must be normalized/Hz/GHz/THz; length_unit must be m/mm/um/nm")
+        return self.k0 * (299792458 / (2*np.pi*lengths[length_unit]*units[unit]))
+
+    def path_gaps(self, *, frequency_unit="normalized", length_unit=None):
+        """Return tuple[PathGap] for positive gaps between adjacent bands.
+
+        Uses the maximum of each lower band and minimum of the next band
+        over all sampled points. Touching/overlapping bands are excluded.
+        Units follow frequencies(); no global band-gap claim is made.
+        """
+        frequencies = self.frequencies(frequency_unit, length_unit=length_unit)
+        lower = frequencies[:, :-1].max(axis=0)
+        upper = frequencies[:, 1:].min(axis=0)
+        return tuple(PathGap(int(i), float(lower[i]), float(upper[i]))
+                     for i in np.flatnonzero(upper > lower))
+
+    def plot(self, ax=None, *, num_bands=None, x_axis="distance", ylim=None, title=None,
+             label=None, output=None, figsize=(7.0, 5.5), dpi=240,
+             frequency_unit="normalized", length_unit=None, gap_after=None, **kwargs):
+        """Plot frequencies and return a matplotlib Axes.
 
         x_axis="distance" uses physical reciprocal distance; "segments"
         gives equal width to every path segment. "kx"/"ky"/"kz" plot the
-        Cartesian component times normalization_length (e.g. kx*a).
-        bands selects the lowest bands for display; it does not recompute.
+        Cartesian component times normalization_length/(2*pi).
+        num_bands selects the lowest bands for display; it does not recompute.
         label adds one legend entry for this polarization, useful for overlays.
         output optionally saves the figure and creates parent directories.
         kwargs go to Axes.plot (color, marker, linestyle, markersize, ...).
         The figure remains open; use plt.show() or plt.close(ax.figure).
+        frequency_unit/length_unit follow frequencies(). gap_after=N shades
+        a sampled path gap between bands N and N+1 (N is a positive count).
+        This is not a certification of a gap over the entire Brillouin zone.
         """
         from pathlib import Path
         import matplotlib.pyplot as plt
-        count = self.k0.shape[1] if bands is None else operator.index(bands)
+        count = self.k0.shape[1] if num_bands is None else operator.index(num_bands)
         if not 1 <= count <= self.k0.shape[1]:
-            raise ValueError("bands must be within the calculated band count")
+            raise ValueError("num_bands must be within the calculated band count")
+        frequencies = self.frequencies(frequency_unit, length_unit=length_unit)
+        if gap_after is not None:
+            gap_after = operator.index(gap_after)
+            if not 1 <= gap_after < count:
+                raise ValueError("gap_after must lie between two displayed bands")
         if x_axis == "distance":
             x, xlabel = self.distances, "Bloch path"
         elif x_axis == "segments":
@@ -90,13 +152,17 @@ class BandResult:
             component = ("kx", "ky", "kz").index(x_axis)
             if component >= self.kpoints.shape[1]:
                 raise ValueError(f"{x_axis} is unavailable for this crystal dimension")
-            x = self.cartesian_kpoints[:, component] * self.normalization_length
-            xlabel = rf"$k_{'xyz'[component]}a$"
+            x = self.normalized_kpoints[:, component]
+            xlabel = rf"$k_{'xyz'[component]}a/(2\pi)$"
         else:
             raise ValueError("x_axis must be distance, segments, kx, ky or kz")
         if ax is None:
             _, ax = plt.subplots(figsize=figsize, constrained_layout=True)
-        lines = ax.plot(x, self.normalized_frequency[:, :count], **kwargs)
+        lines = ax.plot(x, frequencies[:, :count], **kwargs)
+        if gap_after is not None:
+            for gap in self.path_gaps(frequency_unit=frequency_unit, length_unit=length_unit):
+                if gap.band == gap_after - 1:
+                    ax.axhspan(gap.lower, gap.upper, color="0.8", alpha=.7)
         if x_axis in ("distance", "segments"):
             ticks = x[self.vertex_indices]
             ax.set_xticks(ticks, self.labels)
@@ -104,7 +170,8 @@ class BandResult:
                 ax.axvline(position, color="0.8", linewidth=.6)
         if np.min(x) < np.max(x):
             ax.set_xlim(np.min(x), np.max(x))
-        ax.set(xlabel=xlabel, ylabel=r"$\omega a/(2\pi c_0)=a/\lambda$")
+        ylabel = r"$\omega a/(2\pi c_0)=a/\lambda$" if frequency_unit == "normalized" else f"Frequency ({frequency_unit})"
+        ax.set(xlabel=xlabel, ylabel=ylabel)
         if ylim is not None:
             ax.set_ylim(ylim)
         if title is not None:
@@ -112,6 +179,77 @@ class BandResult:
         if label is not None:
             lines[0].set_label(label)
             ax.legend(frameon=False, markerscale=3)
+        if output is not None:
+            output = Path(output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            ax.figure.savefig(output, dpi=dpi)
+        return ax
+
+
+@dataclass
+class BerryResult:
+    """Isolated-band Berry flux on plaquettes; no files are written by solving.
+
+    kpoints has shape (Nu+1,Nv+1,2) in fractional reciprocal coordinates.
+    flux has shape (Nu,Nv), oriented along increasing (u,v), in radians,
+    with A=i<u|metric grad u>. curvature is flux per signed Cartesian area
+    in q=k*a/(2*pi). Band indices are zero-based. minimum_gap is in k0.
+    """
+    kpoints: np.ndarray
+    flux: np.ndarray
+    lattice_vectors: np.ndarray
+    normalization_length: float
+    polarization: str
+    band: int
+    minimum_gap: float
+
+    @property
+    def normalized_kpoints(self):
+        return self.kpoints @ (self.normalization_length*np.linalg.inv(self.lattice_vectors).T)
+
+    @property
+    def curvature(self):
+        q = self.normalized_kpoints
+        du, dv = q[1, 0]-q[0, 0], q[0, 1]-q[0, 0]
+        return self.flux/(du[0]*dv[1]-du[1]*dv[0])
+
+    @property
+    def integral(self):
+        """Cartesian-oriented integral/(2*pi); not rounded to a Chern number.
+
+        Arbitrary patches need not be quantized. Finite Fourier truncation,
+        mesh resolution and band isolation also limit full-cell integrals.
+        """
+        return float(self.flux.sum()*np.sign(np.linalg.det(self.lattice_vectors))/(2*np.pi))
+
+    def plot(self, ax=None, *, colorbar=True, clim=None, points=None, title=None,
+             output=None, figsize=(6, 5), dpi=240, **kwargs):
+        """Plot curvature in q=k*a/(2*pi); return Axes, with no automatic show.
+
+        clim=(min,max) fixes the color scale; default is symmetric about zero.
+        points optionally maps labels to fractional reciprocal coordinates.
+        kwargs go to pcolormesh. output saves only the figure.
+        """
+        from pathlib import Path
+        import matplotlib.pyplot as plt
+        curvature = self.curvature
+        if clim is None:
+            limit = max(float(np.abs(curvature).max()), np.finfo(float).eps)
+            clim = (-limit, limit)
+        if ax is None:
+            _, ax = plt.subplots(figsize=figsize, constrained_layout=True)
+        q = self.normalized_kpoints
+        kwargs.setdefault("cmap", "viridis_r")
+        plot = ax.pcolormesh(q[..., 0], q[..., 1], curvature, shading="flat",
+                             vmin=clim[0], vmax=clim[1], **kwargs)
+        if colorbar:
+            ax.figure.colorbar(plot, ax=ax, label=r"Berry curvature $\Omega_q$")
+        reciprocal = self.normalization_length*np.linalg.inv(self.lattice_vectors).T
+        for label, point in (points or {}).items():
+            ax.annotate(label, np.asarray(point)@reciprocal, xytext=(7, 7), textcoords="offset points")
+        ax.set(aspect="equal", xlabel=r"$k_x a/(2\pi)$", ylabel=r"$k_y a/(2\pi)$")
+        if title is not None:
+            ax.set_title(title)
         if output is not None:
             output = Path(output)
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -183,14 +321,6 @@ class PWEM:
     def plane_wave_count(self):
         return self._native.plane_wave_count
 
-    def _polarization(self, polarization):
-        if polarization is None:
-            return "vector" if self.dimension == 3 else "TM"
-        name = str(polarization).upper()
-        if name not in ("TE", "TM", "VECTOR"):
-            raise ValueError("PWE polarization must be TE, TM or vector")
-        return "vector" if name == "VECTOR" else name
-
     def _bands(self, num_bands):
         if num_bands is None:
             return 0  # Native sentinel: all eigenvalues.
@@ -199,14 +329,51 @@ class PWEM:
             raise ValueError("num_bands must be positive or None")
         return count
 
-    def solve(self, kpoint, *, polarization=None, num_bands=None,
-              tm_inverse_rule="fourier"):
+    def solve(self, kpoint, *, polarization, num_bands=None,
+              inverse_rule="fourier"):
         """Return float64[Nb] sorted k0=omega/c eigenvalues in rad/length."""
         return self._native.solve(
-            kpoint, self._polarization(polarization), self._bands(num_bands), tm_inverse_rule)
+            kpoint, polarization, self._bands(num_bands), inverse_rule)
 
-    def bands(self, vertices, *, points_per_segment=20, polarization=None,
-              num_bands=8, labels=None, tm_inverse_rule="fourier"):
+    def solve_modes(self, kpoint, *, polarization, num_bands=None,
+                    inverse_rule="fourier"):
+        """Return (k0, vectors) for scalar Ez/Hz; vectors has shape (Ng, Nb).
+
+        Columns contain periodic-field Fourier coefficients in lexicographic
+        order of integer harmonics, from -orders to +orders on each axis.
+        TE (Hz) is Euclidean-normalized; TM (Ez) is epsilon-normalized, so
+        overlaps of Ez require the epsilon convolution metric. Vector/3-D
+        modes are unsupported. kpoint is in fractional reciprocal coordinates.
+        """
+        return self._native.solve_modes(
+            kpoint, polarization, self._bands(num_bands), inverse_rule)
+
+    def berry(self, *, band=0, mesh=40, k_bounds=((0., 1.), (0., 1.)),
+              polarization, inverse_rule="fourier"):
+        """Compute single-band 2-D Berry curvature entirely in native C++.
+
+        band=0 selects the lowest band. mesh is a count or (Nu,Nv) counts of
+        plaquettes; k_bounds gives (min,max) for each fractional reciprocal
+        axis. Both boundaries are solved explicitly, without a seam wrap.
+        Scalar TE/TM are supported (TM uses the epsilon metric). Degeneracy
+        at sampled nodes or vanishing overlaps raises an error. Check mesh
+        and Fourier-order convergence; unsampled crossings may be missed.
+        """
+        sizes = _tuple(mesh, 2, "mesh", integer=True)
+        index = operator.index(band)
+        bounds = np.asarray(k_bounds)
+        if (self.dimension != 2 or min(sizes) < 1 or index < 0
+                or bounds.shape != (2, 2) or np.iscomplexobj(bounds)
+                or not np.isfinite(bounds).all() or np.any(bounds[:, 1] <= bounds[:, 0])):
+            raise ValueError("berry needs a 2-D cell, positive mesh, nonnegative band and increasing real (2,2) k_bounds")
+        flux, gap = self._native.berry_curvature(bounds.ravel(), sizes, polarization, index, inverse_rule)
+        axes = [np.linspace(lo, hi, n+1) for (lo, hi), n in zip(bounds, sizes)]
+        points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
+        return BerryResult(points, flux, self.lattice_vectors.copy(), self.normalization_length,
+                           polarization, index, gap)
+
+    def bands(self, vertices, *, points_per_segment=20, polarization,
+              num_bands=8, labels=None, inverse_rule="fourier"):
         """Return BandResult; vertices are fractional reciprocal coordinates.
 
         P vertices with S=points_per_segment intervals give Nk=(P-1)*S+1
@@ -221,10 +388,9 @@ class PWEM:
         labels = tuple(str(i) for i in range(len(indices))) if labels is None else tuple(labels)
         if len(labels) != len(indices):
             raise ValueError("labels must match the path vertices")
-        pol = self._polarization(polarization)
-        k0 = self._native.solve_path(points, pol, self._bands(num_bands), tm_inverse_rule)
+        k0 = self._native.solve_path(points, polarization, self._bands(num_bands), inverse_rule)
         return BandResult(points, k0, distance, indices, labels, self.periods,
-                          self.normalization_length, pol, self.lattice_vectors.copy())
+                          self.normalization_length, polarization, self.lattice_vectors.copy())
 
 
 def sample_1d_layers(period, boundaries, epsilons, *, resolution=512):
@@ -242,4 +408,4 @@ def sample_1d_layers(period, boundaries, epsilons, *, resolution=512):
     return epsilons[np.searchsorted(boundaries[1:], x, side="right")]
 
 
-__all__ = ["BandResult", "PWEM", "reciprocal_path", "sample_1d_layers"]
+__all__ = ["BandResult", "BerryResult", "PathGap", "PWEM", "reciprocal_path", "sample_1d_layers"]

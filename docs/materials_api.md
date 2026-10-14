@@ -1,5 +1,7 @@
 # sRCWA 材料 API
 
+[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+
 本文档集中说明材料注册、NK 数据、内置色散模型、张量查询、材料目录、PML 和材料来源记录。模型求值、数据读取和插值由 C++ 后端完成。长度和波长默认使用微米，时间约定为 `exp(-i omega t)`；模型参数中显式标出的 SI、nm、eV 等单位按参数表填写。
 
 [返回使用指南](../README.md) · [API 总索引](rcwa_api_reference.md)
@@ -37,6 +39,19 @@ sim = sRCWA.new()
 | `3 x 3` NumPy array | Constant anisotropic permittivity tensor. |
 | `3 x 3` epsilon plus `3 x 3` `Mu` | Constant anisotropic epsilon and mu tensors. |
 | dict | One of the material dictionaries below. |
+
+数值输入按**相对**本构参数解释，不是 SI 绝对介电率/磁导率。标量 `epsilon`/`mu`
+是复数 `complex`；张量必须是可转换为 `numpy.ndarray` 的 `(3,3)` 数组，行列顺序
+固定为 `(x,y,z)`。该 setter 没有返回值；成功后材料以 `Name: str` 注册，后续层和
+区域只保存这个名称。重复注册会替换材料并使依赖的 Fourier/模态缓存失效。
+
+| 输入形式 | 接受的 Python 类型 | 求解时得到的数值 |
+| --- | --- | --- |
+| 常数介电率 | `complex`/`float` 标量 | `epsilon(λ)` 为同一标量，`mu(λ)=1`（除非显式给出 `Mu`）。 |
+| `kind="index"` | `n: complex` 标量 | 每个波长使用 `epsilon=n**2`，`mu=1`。 |
+| `kind="tabulated_index"` | `wavelength_um,n,k: 1-D float arrays`，长度相同且至少 2 | 先线性插值 `n+i*k`，再逐点平方为复 epsilon；输出不保存原数组引用。 |
+| `kind="tensor"` | `epsilon/mu: complex128[3,3]` | 原样作为完整张量；非对角项不会被静默清零。 |
+| `kind="builtin"` | `model: str` 与有限数值 `parameters: dict` | 后端在每个查询波长重新计算 `complex128[3,3]` 的 epsilon/mu。 |
 
 Supported material dictionaries:
 
@@ -82,6 +97,10 @@ is `"um"` by default and also accepts `"nm"` and `"m"`;
 `Extrapolation` is `"error"` by default and also accepts `"clamp"`. File
 parsing, validation, interpolation of `n + i*k`, and conversion to epsilon are
 all performed by the C++ backend.
+
+`setMaterialNK` 的 `Path` 类型为 `str` 或 `pathlib.Path`，返回 `None`。文件读取失败、
+列数错误、非有限值、重复/递减波长以及 `n<0` 或 `k<0` 均抛出异常；不会注册半个
+材料。查询表外波长时，`"error"` 抛出 `ValueError`，`"clamp"` 返回最近端点值。
 
 ## 内置色散模型
 
@@ -233,6 +252,18 @@ name; do not assume those generic names select the same model there.
 | `epsRatio(Model, Wavelengths_um, Parameters=None, Numerator=(0,2), Denominator=(0,0))` | 逐波长返回 `abs(epsilon[Numerator]) / abs(epsilon[Denominator])`；无需传入后端模块。波长校验和运算均由 C++ 完成。 |
 | `bigEps(wavelength_um, *, refractive_index_a=2.36, refractive_index_b_nm=413.0, extinction_a_nm=1660.0, extinction_b=15.2, gyration_prefactor=100.0, gyration_decay_per_nm=0.011, gyration_floor=0.0, magnetization_sign=1.0)` | 返回 Yan 等人 (2023) 使用的 BIG `complex128[3,3]` 经验张量。 |
 
+### 张量查询的返回形状
+
+| 函数 | 输入 | 返回类型与 shape |
+| --- | --- | --- |
+| `tensors` | `Model: str`、`Wavelength_um: float`、可选参数字典 | `dict`；`epsilon` 和 `mu` 各为 `numpy.complex128[3,3]`。 |
+| `tensorsBatch` | 一维 `Wavelengths_um`，长度 `L` | `dict`；`epsilon/mu` 各为 `complex128[L,3,3]`，第一轴与输入波长一一对应。 |
+| `epsRatio` | 波长一维数组；`Numerator/Denominator` 为两个 `[0,2]` 整数下标 | `float64[L]`，元素为 `abs(epsilon[i,j])` 的比值；分母为零或波长无效时抛错。 |
+| `bigEps` | 一个正波长和有限的经验参数 | `complex128[3,3]`；`magnetization_sign` 只允许有限实数，反号会改变陀螺项符号。 |
+
+输入数组按值复制，修改调用者的数组不会影响已返回的张量。`tensorsBatch` 保留输入
+顺序，即使波长未排序；材料模型参数在整批调用中只构造一次。
+
 ## 材料目录
 
 `materialCatalog()` 列出 39 种材料条目，其中九种解析模型为 SiO2-Malitson、N-BK7、N-SF10、N-SF11、
@@ -248,6 +279,21 @@ In1-xGaxP 中相应组分，范围 0–1，按 Afromowitz 透明带隙下公式�
 定位，默认保存在 `materials/`，运行时不下载数据。
 命名规则为 `材料名_来源.txt`，各向异性主轴附加 `_o` 或 `_e`；不同来源分别保存。
 文件采用无表头三列 `wavelength n k`，波长单位 µm，按波长严格递增排列。
+
+### Python 材料目录返回字段
+
+| 接口/属性 | 返回类型与完整内容 |
+| --- | --- |
+| `materialCatalog()` | `tuple[str, ...]`，按目录固定顺序返回全部可用材料名；修改结果不会影响目录。 |
+| `catalogMaterial(name, ...)` | `CatalogMaterial` 或 `TabulatedCatalogMaterial` 对象；对象公开方法为 `index`、`epsilon`、`epsilonK0`、`metadata`、`install`。 |
+| `index(wavelength_um)` | `complex` 标量（输入为标量）或与输入 NumPy 数组相同 shape 的 `complex128` 数组；实波长范围外抛错。 |
+| `epsilon(wavelength_um)` | `complex` 标量或同 shape 的 `complex128` 数组，等于 `index**2`。 |
+| `epsilonK0(k0)` | 复频 `complex` 标量或同 shape 复数组；使用模型允许的解析 `k0` 延拓。 |
+| `metadata()` | `dict`；解析模型完整含 `name`、`citation`、`valid_range_um`、`strengths`、`poles_squared`、`alloy_parameters`、`temperature_k`、`composition`、`version`；表格材料完整含 `name`、`citation`、`valid_range_um`、`source_file`、`source_sha256`、`table_file`、`version`、`interpolation`、`samples`。 |
+| `install(simulation, name=None, *, wavelengths=...)` | 返回 `None`；按显式波长网格采样后用 `setMaterial` 安装；表格材料省略 wavelengths 时用 `setMaterialNK`。 |
+
+`CatalogMaterial` 查询的数组输入按 NumPy 广播规则处理，返回独立数组；标量输入
+保持 Python 标量。`metadata()` 返回的 tuple/list 会被复制，不能用来修改材料模型。
 
 | 目录名称 | 本地文件 | 数据说明 |
 | --- | --- | --- |
@@ -391,3 +437,91 @@ parameters)` 重载。模型族为 `GrapheneKubo`、`Drude`、
 `materialPassivity(epsilon, mu)` 和 `Material::passivity(wavelengthUm)` 返回
 `MaterialPassivityResult`，包含 epsilon/mu 损耗算子的最小本征值、数值容差和
 `passive` 标志。
+
+## 前端调用返回值逐项表
+
+数组记为 dtype[shape]，均为 NumPy ndarray；单值为实际 Python 标量。下表覆盖顶层材料函数、Simulation 材料配置和目录对象方法。
+
+| 调用 | 返回类型 | 完整字段 / 含义 |
+| --- | --- | --- |
+| `Simulation.setMaterial(...)` | `None` | 注册/修改材料，不返回材料对象 |
+| `Simulation.setMaterialModel(...)` | `None` | 注册/修改材料，不返回材料对象 |
+| `Simulation.setMaterialNK(...)` | `None` | 注册/修改材料，不返回材料对象 |
+| `Simulation.setPMLMaterial(...)` | `None` | 注册/修改材料，不返回材料对象 |
+| `tensors(...)` | `dict` | [模型张量字段](#模型张量字段) |
+| `tensorsBatch(...)` | `dict` | 模型张量字段；批量维长度 W |
+| `epsRatio(...)` | `float64[W]` | 每个波长的指定张量分量模比，无字段 |
+| `bigEps(...)` | `complex128[3,3]` | BIG 相对介电张量，无字典字段 |
+| `materialCatalog()` | `tuple[str,...]` | 材料名称列表，无元数据字典 |
+| `catalogMaterial(...)` | `CatalogMaterial` 或 `TabulatedCatalogMaterial` | [目录对象属性](#目录对象属性) |
+| `CatalogMaterial(native)` | `CatalogMaterial` | 封装原生对象；常规使用 catalogMaterial 创建 |
+| `TabulatedCatalogMaterial(native,path)` | `TabulatedCatalogMaterial` | 封装原生表格材料；常规使用 catalogMaterial 创建 |
+| `CatalogMaterial.index(...)` | `complex` 或 `complex128[input.shape]` | 折射率，标量输入返回 complex |
+| `CatalogMaterial.epsilon(...)` | `complex` 或 `complex128[input.shape]` | 相对标量介电常数 |
+| `CatalogMaterial.epsilonK0(...)` | `complex` 或 `complex128[input.shape]` | 复 k0 的解析延拓；表格材料不支持，会抛异常 |
+| `CatalogMaterial.metadata()` | `dict` | [解析目录元数据字段](#解析目录元数据字段) |
+| `CatalogMaterial.install(...)` | `None` | 注册到 Simulation，无字段 |
+| `TabulatedCatalogMaterial.index(...)` | `complex` 或 `complex128[input.shape]` | 折射率，标量输入返回 complex |
+| `TabulatedCatalogMaterial.epsilon(...)` | `complex` 或 `complex128[input.shape]` | 相对标量介电常数 |
+| `TabulatedCatalogMaterial.epsilonK0(...)` | `complex` 或 `complex128[input.shape]` | 复 k0 的解析延拓；表格材料不支持，会抛异常 |
+| `TabulatedCatalogMaterial.metadata()` | `dict` | [表格目录元数据字段](#表格目录元数据字段) |
+| `TabulatedCatalogMaterial.install(...)` | `None` | 注册到 Simulation，无字段 |
+| `material.indexBatch(...)` | `complex128[W]` | 经 __getattr__ 转发原生方法，仅接受一维输入；一维波长输入对应的折射率 |
+| `material.epsilonBatch(...)` | `complex128[W]` | 经 __getattr__ 转发原生方法，仅接受一维输入；一维波长输入对应的介电常数 |
+| `material.epsilonK0Batch(...)` | `complex128[W]` | 经 __getattr__ 转发原生方法，仅接受一维输入；一维复 k0 输入对应的介电常数；表格材料不支持复频延拓 |
+
+### 模型张量字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `epsilon` | `complex128[3,3] 或 complex128[W,3,3]` | 相对介电张量，tensorsBatch 增加波长轴 |
+| `mu` | `complex128[3,3] 或 complex128[W,3,3]` | 相对磁导张量 |
+
+### 目录对象属性
+
+这些属性由 Python 包装器转发原生对象；metadata() 输出字段是下面各自的固定集合。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `name` | `str` | 目录名称、引用、版本、原始来源及哈希；解析模型的表格来源字段可为空 |
+| `citation` | `str` | 目录名称、引用、版本、原始来源及哈希；解析模型的表格来源字段可为空 |
+| `version` | `str` | 目录名称、引用、版本、原始来源及哈希；解析模型的表格来源字段可为空 |
+| `source_file` | `str` | 目录名称、引用、版本、原始来源及哈希；解析模型的表格来源字段可为空 |
+| `source_sha256` | `str` | 目录名称、引用、版本、原始来源及哈希；解析模型的表格来源字段可为空 |
+| `valid_range_um` | `tuple[float,float]` | 有效波长范围 |
+| `strengths` | `list[float]` | 解析模型系数 |
+| `poles_squared` | `list[float]` | 解析模型系数 |
+| `wavelength_um` | `list[float]` | 表格波长、折射率实部、消光系数；解析模型可为空 |
+| `n` | `list[float]` | 表格波长、折射率实部、消光系数；解析模型可为空 |
+| `k` | `list[float]` | 表格波长、折射率实部、消光系数；解析模型可为空 |
+| `alloy_parameters` | `list[float] 或 None` | 合金模型参数 |
+| `temperature_k` | `float 或 None` | 温度 / 组分参数 |
+| `composition` | `float 或 None` | 温度 / 组分参数 |
+
+### 解析目录元数据字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `name` | `str` | 名称 / 引用 |
+| `citation` | `str` | 名称 / 引用 |
+| `valid_range_um` | `tuple[float,float]` | 有效范围 |
+| `strengths` | `tuple[float,...]` | 解析模型系数；无合金参数时空 tuple |
+| `poles_squared` | `tuple[float,...]` | 解析模型系数；无合金参数时空 tuple |
+| `alloy_parameters` | `tuple[float,...]` | 解析模型系数；无合金参数时空 tuple |
+| `temperature_k` | `float 或 None` | 温度 / 组分 |
+| `composition` | `float 或 None` | 温度 / 组分 |
+| `version` | `str` | 目录版本 |
+
+### 表格目录元数据字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `name` | `str` | 名称 / 引用 |
+| `citation` | `str` | 名称 / 引用 |
+| `valid_range_um` | `tuple[float,float]` | 有效范围 |
+| `source_file` | `str` | 来源文件 / 来源哈希 / 表格路径 / 版本 / linear_nk |
+| `source_sha256` | `str` | 来源文件 / 来源哈希 / 表格路径 / 版本 / linear_nk |
+| `table_file` | `str` | 来源文件 / 来源哈希 / 表格路径 / 版本 / linear_nk |
+| `version` | `str` | 来源文件 / 来源哈希 / 表格路径 / 版本 / linear_nk |
+| `interpolation` | `str` | 来源文件 / 来源哈希 / 表格路径 / 版本 / linear_nk |
+| `samples` | `int` | 表格样本数 |

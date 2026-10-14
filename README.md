@@ -24,16 +24,25 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 无限周期光子晶体的 1D/2D/3D 平面波展开使用原生 C++ `PwemCrystal`，
 Python 入口为 `sRCWA.PWEM`；物理边界、偏振命名和截断条件见
 [PWE API](docs/pwem_api.md)。
+PWEM 保持独立建模体系，不使用 RCWA 层厚或“厚度为 0”的隐式识别。
+所有 PWEM 求解均显式指定 `polarization="TE"/"TM"/"vector"`：TE 求 Hz、TM 求 Ez、
+vector 求横向全矢量 H 场；不支持场分量别名或旧定义。逆介电规则使用 `inverse_rule`。
 二维介电区域可用 `UnitCell2D.square/triangular` 定义晶格，再用
-`add_circle/add_ring/add_rectangle` 添加图案；`cell.plot()` 预览单胞，
-`cell.pwem().bands(...)` 返回 `BandResult`，`bands.plot(output="bands.png")`
-直接保存能带图。建模示例、返回数组的形状与单位见
+`add_circle/add_ring/add_rectangle/add_triangle` 添加图案；`cell.plot()` 预览单胞，
+`cell.pwem().bands(path, polarization="TE", num_bands=4)` 返回 `BandResult`，
+`bands.plot(output="bands.png")` 直接保存能带图。
+求解和绘图的条数参数统一为 `num_bands`；`bands.path_gaps()` 提取采样路径间隙，
+不能据此直接认定全布里渊区带隙。当前为稠密全谱求解，减少返回条数不会降低本征求解成本。
+`crystal.berry(polarization="TE", band=0, mesh=40).plot(output="berry.png")`
+计算并绘制二维孤立单带 Berry 曲率。建模示例、返回数组的形状与单位见
 [区域建模与返回数据格式](docs/pwem_api.md#从介电区域开始建模)。
 三维使用通用 `UnitCell3D`，支持任意三维晶格和 `add_box/add_sphere` 区域；
 Woodpile 等结构由前端组合区域，调用同一个 C++ 矢量 PWEM 后端求解。
 三维 PWEM 支持实对称正定介电张量；通用单胞可组合长方体、球与任意方向圆柱。
 张量采样格式为 `(N1,N2,N3,3,3)`，能带频率为 `(路径点数,能带数)`；见
 [三维各向异性材料](docs/pwem_api.md#三维各向异性材料)。
+能力边界与 GitHub 项目对照见 [PWEM 完整性检查](docs/pwem_api.md#能力与完整性)，
+论文参数及历史数值记录见 [PWEM 算例说明](docs/pwem_examples.md)。
 
 工程结构、模块职责和统一测试入口见[工程化约定与检查记录](docs/engineering.md)。
 

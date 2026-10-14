@@ -1,5 +1,7 @@
 # sRCWA 计算与工作流 API
 
+[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+
 构建验证、PreparedStack 厚度复用、模块组合、磁盘矩阵、缓存和断点续算。
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
@@ -95,6 +97,28 @@ s = prepared.sParameters(profiles[1])
 | `directionalThermalChannels(Thicknesses=None, Polarizations=None)` | 顶部零级热通道结构化数组；默认 TE/TM，可选 TE/TM/LCP/RCP，与配置激励无关。 |
 | `observables(Thicknesses=None, Polarizations=None)` | 返回 `(incident_spectrum, thermal)`，共享一次 S 级联；Polarizations 只选择热通道。 |
 | `observablesBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S；光谱数组每个 profile 一项，热通道按 profile 主序、偏振次序排列。 |
+
+### PreparedStack 输入/输出类型
+
+设有限层数为 `L`、冻结谐波数为 `N`、profile 数为 `B`。所有厚度输入均为
+`float`（单位 `um`）的一维序列；长度必须等于 `L`，每项有限且非负，零厚度合法。
+
+| 成员/方法 | 输入类型 | 返回类型与形状 |
+| --- | --- | --- |
+| `layer_names` | 无 | `list[str]`，长度 `L`，从上到下排列。 |
+| `thicknesses_um` | 无 | 独立的 `list[float]`，长度 `L`；修改它不会改变对象。 |
+| `spectrum(Thicknesses, Polarizations)` | `Thicknesses: 1-D float[L]`；偏振字符串或字符串序列 | 与 `Simulation.spectrum` 相同的结构化数组，单 profile shape `(P,)`。 |
+| `spectrumBatch(ThicknessProfiles, Polarizations)` | `Sequence[Sequence[float]]` 或 `float[B,L]`；空 profile 合法 | 结构化数组 shape `(B*P,)`，profile 主序、偏振次序；没有 profile 编号字段。 |
+| `diffractionOrders` | 单个厚度向量和偏振序列 | 结构化数组 shape `(P*N,)`，偏振主序、级次次序。 |
+| `sParameters` | 单个厚度向量或 `None` | S 参数结构化数组；完整端口时长度为 `16*N*N`。 |
+| `fieldGrid` | `Plane/Bounds/Points/fixed_um` 四个关键字必须提供，厚度向量可省略 | `dict`；`values` shape `(C,V,U)`，完整字段见[冻结栈场网格字段](#冻结栈场网格字段)，结构元数据与 Simulation 版本不同。 |
+| `layerAbsorption` | `Quadrature/Subdivisions` 为整数元组或每层配置字典 | `list[dict]`，长度为 profile 的有限层数；可选 `loss_density[nz,ny,nx]`。 |
+| `observablesBatch` | `float[B,L]` 与偏振序列 | `(incident_spectrum, thermal)`；前者每个 profile 一项，后者 shape `(B*P,)`。 |
+
+`withProfile`/`withModules` 返回新的 `PreparedStack`，输入纹理索引为整数或唯一层名，
+`Shifts` 为 `(dx,dy)` 微米二元组列表；原对象的厚度、激励和缓存不被修改。`save`
+返回 `None`，`load` 返回新的 `PreparedStack`；归档损坏、版本不兼容或长度不匹配时
+抛出异常而不会静默重新求解。
 
 归档用法：
 
@@ -196,6 +220,20 @@ print(mode['bound'], mode['beta'], mode['propagation_length_um'])
 有增益时这些长度只表示变化尺度。零介电常数、表面共振奇点和传播截止会报错。
 `poynting/lorentz_integral` 沿用 `retguide` 的界面磁场归一化及积分约定，
 非束缚根返回 NaN；不能当作任意激励下的绝对 SI 功率。
+
+函数始终返回一个包含以下全部字段的 `dict`；各字段的标量类型如下：
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `beta` | `complex` | 归一化面内传播常数 `kx/k0`。 |
+| `q_metal`、`q_dielectric` | `complex` | 两侧归一化法向波数，分别对应金属和介质的出射分支。 |
+| `boundary_residual` | `float` | TM 界面边界条件残差。 |
+| `bound` | `bool` | 两侧是否满足向外衰减的束缚条件。 |
+| `propagation_length_um` | `float` | 沿传播方向的强度 `1/e` 长度（µm）。 |
+| `metal_penetration_um`、`dielectric_penetration_um` | `float` | 两侧法向强度 `1/e` 穿透深度（µm）。 |
+| `attenuation_db_per_mm` | `float` | 沿传播方向的衰减率，单位 dB/mm。 |
+| `poynting` | `float` | 归一化界面 Poynting 指标。 |
+| `lorentz_integral` | `complex` | 归一化 Lorentz 积分指标。 |
 
 ## `sRCWA` 运行时工具
 
@@ -304,6 +342,13 @@ print(small['retained_down'], small['retained_up'])
 TopOut=None, BottomOut=None)` 返回复数 NumPy `S11/S12/S21/S22`、四组实际端口索引、
 每层上下行保留模态数和阈值。约定为：
 
+返回字典的全部键和类型为：`S11`、`S12`、`S21`、`S22`（`numpy.complex128`，
+shape 分别为 `(len(top_out),len(top_in))`、`(len(top_out),len(bottom_in))`、
+`(len(bottom_out),len(top_in))`、`(len(bottom_out),len(bottom_in))`）；
+`top_in`、`bottom_in`、`top_out`、`bottom_out`（`list[int]`，完整端口索引）；
+`retained_down`、`retained_up`（`list[int]`，每个有限层保留的向下/向上模态数）；
+`cutoff`（`float`，内部模态截断阈值）。
+
 ```text
 [top outgoing   ]   [S11 S12] [top incoming   ]
 [bottom outgoing] = [S21 S22] [bottom incoming]
@@ -339,6 +384,13 @@ TopOut=None, BottomOut=None)` 返回复数 NumPy `S11/S12/S21/S22`、四组实�
 | `DiskMatrix.write(rows, columns, values, /)` | 写入形状与范围一致的二维数组；无返回值。 |
 
 `DiskMatrix` 只能由工作区创建，`shape` 和 `path` 为只读属性。
+
+`DiskMatrix` 的 Python 属性完整为 `shape: tuple[int,int]` 和 `path: pathlib.Path`；
+`read(rows=None, columns=None)` 返回独立的 `numpy.complex128[rows,columns]`，
+`write(...)` 返回 `None`。`DiskWorkspace` 的只读属性为 `directory: pathlib.Path`
+和 `closed: bool`；`empty/array/identity/block/concatenate/add/matmul/solve` 返回
+`DiskMatrix`，`scattering`/`cascade` 返回恰好含 `S11,S12,S21,S22` 四个键的字典，
+每个值都是 `DiskMatrix`。`close()` 返回 `None`，关闭后所有矩阵访问都会报错。
 
 ```python
 from sRCWA.workflow import DiskWorkspace
@@ -377,6 +429,18 @@ LU 所需最小 panel 也放不下时会报 `RuntimeError`。
 | `checkpoint.run(points, evaluate)` | 按输入顺序迭代 `(point,result)`；仅对未缓存点调用 `evaluate`。 |
 | `checkpoint.close()` | 关闭存储；也支持 `with` 管理生命周期。 |
 
+`MaterialProvenance` 是 frozen dataclass，完整字段及类型为
+`name: str`、`path: str`（绝对路径）、`sha256: str`（64 位十六进制）、
+`citation: str`、`wavelength_unit: str`（`um/nm/m`）、
+`valid_range_um: tuple[float,float]`、`extrapolation: str`（`error/clamp`）。
+`capture(...)` 返回该对象；`metadata()` 返回包含上述全部 7 个键的普通字典；
+`validate(...)`、`install(...)` 返回 `None`。`fileHash`/`fingerprint` 返回 `str`。
+
+`ScanCheckpoint.get(point)` 返回 `numpy.ndarray`（按 `np.save` 恢复，dtype/shape
+与 `put` 时相同）或 `None`；`put`、`close` 返回 `None`；`run` 返回生成器，依次
+产生 `(point, ndarray)` 二元组。检查点不会返回 Python 对象数组，因为存储始终使用
+`allow_pickle=False`。
+
 旧版 checkpoint 的内部标识仍可读取；迁移时需显式提供与创建时一致的 `solver_id`。
 默认 `fingerprint()` 会随代码和二进制变更，不保证跨版本复用缓存。
 
@@ -398,6 +462,12 @@ representation='reciprocal', reference=None)` 默认用于末两维为 `(2,2)` �
 `method='cubic'` 对齐本机 MATLAB R2024a：均匀网格使用 cubic convolution 与二次端点延拓，
 非均匀网格使用 cubic spline。MATLAB R2020b 以前的 cubic 语义不同，可显式用 `pchip`；
 也支持 `linear`、`spline`。多维表可沿参数轴逐次插值。
+
+`interpS` 返回 `numpy.complex128` 数组：输入 `scattering` 的前 `axis` 轴及最后两
+矩阵轴之外的形状保持不变，`points` 为标量时移除样本轴，为一维数组时将样本轴替换
+为 `len(points)`；返回 shape 可写成
+`scattering.shape[:axis] + points_shape + scattering.shape[axis+1:]`。函数没有额外
+元数据或诊断字段，禁止外插和非有限输入。
 
 ```python
 from sRCWA.workflow import ScanCheckpoint
@@ -483,6 +553,24 @@ including incremental rebuild changes; they are not external interchange files.
 active options. Worker copies share counters; execution policies are scoped per
 thread and separate simulations have separate counters.
 
+返回值是包含以下全部键的普通 `dict`（计数器和字节数为 Python `int`；路径为
+`str`；开关为 `bool`；未设置镜像面时 `mirror_x_um/mirror_y_um` 为 `None`）：
+
+| 键 | 类型 | 含义 |
+| --- | --- | --- |
+| `cache_hits`, `cache_misses`, `cache_writes`, `cache_rejected` | `int` | 模态缓存命中、未命中、写入和被拒绝次数。 |
+| `sparse_products` | `int` | 实际使用稀疏乘法的累计次数。 |
+| `symmetry_blocks`, `symmetry_interfaces`, `symmetry_cascades`, `symmetry_max_port` | `int` | 对称分块、接口分解、级联和最大端口统计。 |
+| `cache_directory`, `scattering_workspace_directory` | `str` | 持久模态缓存目录、散射临时工作目录；未设置时为空字符串。 |
+| `cache_read_only`, `sparse_products_enabled`, `automatic_symmetry` | `bool` | 缓存只读、稀疏乘法和自动对称选项。 |
+| `mirror_x_um`, `mirror_y_um` | `float \| None` | 显式镜像平面坐标（µm），未启用对应方向时为 `None`。 |
+| `scattering_workspace_budget_bytes`, `scattering_workspace_block_size` | `int` | 散射工作区预算（字节）和分块大小。 |
+| `disk_cascades`, `disk_cascade_bypasses` | `int` | 使用磁盘级联及因不适用而绕过磁盘级联的次数。 |
+| `field_workspace_budget_bytes` | `int` | 场求解工作区预算（字节）。 |
+| `disk_field_solves`, `disk_field_bypasses` | `int` | 使用磁盘场工作区及绕过次数。 |
+| `peak_workspace_bytes` | `int` | 工作区累计峰值字节数。 |
+| `matrix_budget_bytes`, `matrix_live_bytes`, `matrix_peak_bytes`, `matrix_rejected_allocations` | `int` | 矩阵内存预算、当前占用、峰值占用和被预算拒绝的分配次数。 |
+
 `setScatteringMemory(BudgetBytes=0, Directory="", BlockSize=128)` enables automatic
 spill for ordinary Redheffer cascade workspaces, including prepared, mirror-sector
 and selected-port paths. Zero keeps the resident path; a positive budget must be
@@ -543,3 +631,235 @@ basis** in the RCWA scattering solve.
 
 These restrictions are part of the public contract: unsupported configurations
 raise explicit errors instead of silently using an incorrect factorization.
+
+## 前端调用返回值逐项表
+
+下表逐项列出 PreparedStack、运行时、存储和稀疏矩阵调用。W 为波长数，N 为谐波数，P 为偏振数，B 为 profile 数，L 为有限层数。跨能力结果链接指向完整逐字段表，不使用“主要字段”等省略列表。
+
+| 调用 | 返回类型 | 完整字段 / 元素 |
+| --- | --- | --- |
+| `Simulation.prepareStack(...)` | `PreparedStack` | [冻结栈对象字段](#冻结栈对象字段) |
+| `PreparedStack.load(...)` | `PreparedStack` | 冻结栈对象字段 |
+| `PreparedStack.save(...)` | `None` | 归档保存，无字段 |
+| `PreparedStack.withProfile(...)` | `PreparedStack` | 新对象，字段见冻结栈对象字段 |
+| `PreparedStack.withModules(...)` | `PreparedStack` | 展开模块后的新对象 |
+| `PreparedStack.spectrum(...)` | `ndarray[P]（结构化）` | [总光谱字段](spectrum_api.md#总光谱字段) |
+| `PreparedStack.spectrumBatch(...)` | `ndarray[B*P]（结构化）` | 总光谱字段；profile 主序 |
+| `PreparedStack.diffractionOrders(...)` | `ndarray[P*N]（结构化）` | [衍射功率字段](spectrum_api.md#衍射功率字段) |
+| `PreparedStack.sParameters(...)` | `ndarray[16*N*N]（结构化）` | [S 参数字段](spectrum_api.md#s-参数字段) |
+| `PreparedStack.moduleSParameters(...)` | `ndarray[16*N*N]（结构化）` | [S 参数字段](spectrum_api.md#s-参数字段) |
+| `PreparedStack.sParametersComplexThickness(...)` | `ndarray[16*N*N]（结构化）` | [S 参数字段](spectrum_api.md#s-参数字段) |
+| `PreparedStack.scattering(...)` | `dict` | [冻结栈散射字段](#冻结栈散射字段) |
+| `PreparedStack.fieldGrid(...)` | `dict` | [冻结栈场网格字段](#冻结栈场网格字段) |
+| `PreparedStack.layerAbsorption(...)` | `list[dict]，L 项` | [层吸收完整字段](field_api.md#层吸收完整字段) |
+| `PreparedStack.powerDensity(...)` | `dict` | [单点功率密度字段](field_api.md#单点功率密度字段) |
+| `PreparedStack.powerFlux(...)` | `float64[2]` | forward/backward 有符号通量 |
+| `PreparedStack.incidentSpectrum(...)` | `dict` | [配置激励光谱字段](spectrum_api.md#配置激励光谱字段)，W=1 |
+| `PreparedStack.diffractionAmplitudes(...)` | `list[dict]，2N 项` | [物理振幅字段](field_api.md#物理振幅字段) |
+| `PreparedStack.diffractionJones(...)` | `list[dict]，2N 项` | [衍射 Jones 字段](field_api.md#衍射-jones-字段) |
+| `PreparedStack.diffractionResult(...)` | `list[dict]，4N 项` | 两入射端口的衍射 Jones 字段 |
+| `PreparedStack.directionalThermalChannels(...)` | `ndarray[P]（结构化）` | [热通道字段](spectrum_api.md#热通道字段) |
+| `PreparedStack.observables(...)` | `tuple[dict,ndarray]` | [联合观测元素](#联合观测元素) |
+| `PreparedStack.observablesBatch(...)` | `tuple[dict,ndarray]` | 联合观测元素，profile 主序 |
+| `surfacePlasmon(...)` | `dict` | [表面等离激元完整字段](#表面等离激元完整字段) |
+| `setupEnv(...)` | `None` | 设置环境；无字段 |
+| `configPath(...)` | `pathlib.Path 或 None` | 配置路径或空配置 |
+| `configPaths(...)` | `list[pathlib.Path]` | 路径列表 |
+| `configValue(...)` | `JSON 值` | str/int/float/bool/None/list/dict；键及嵌套内容由配置文件决定，无固定输出字段 |
+| `buildDir(...)` | `pathlib.Path` | 构建目录 |
+| `extDir(...)` | `pathlib.Path` | 扩展目录 |
+| `loadBackend(...)` | `types.ModuleType` | 已加载 rcwa_cpp 模块；无数值结果字段 |
+| `timer(...)` | `contextlib.AbstractContextManager[None]` | with timer(...) as value 中 value 为 None，退出打印用时 |
+| `fileHash(...)` | `str` | 64 字符 SHA-256 十六进制摘要 |
+| `fingerprint(...)` | `str` | 求解器/前端联合指纹 |
+| `MaterialProvenance(...)` | `MaterialProvenance` | [材料来源字段](#材料来源字段) |
+| `MaterialProvenance.capture(...)` | `MaterialProvenance` | 材料来源字段 |
+| `MaterialProvenance.metadata(...)` | `dict` | 材料来源字段，以字典键形式返回 |
+| `MaterialProvenance.validate(...)` | `None` | 验证；失败抛异常 |
+| `MaterialProvenance.install(...)` | `None` | 注册材料；无字段 |
+| `ScanCheckpoint(...)` | `ScanCheckpoint` | 公开 configuration:str，标准化 JSON；无求解结果 |
+| `ScanCheckpoint.get(...)` | `ndarray 或 None` | 命中时保留 put 的 shape/dtype/全部结构字段，否则 None |
+| `ScanCheckpoint.put(...)` | `None` | 写入记录；无字段 |
+| `ScanCheckpoint.close(...)` | `None` | 关闭；无字段 |
+| `ScanCheckpoint.run(...)` | `generator[tuple[object,ndarray],None,None]` | 每步 [0] 输入 point；[1] evaluate 的完整数组，shape/dtype/字段由 evaluate 决定 |
+| `interpS(...)` | `complex128 数组` | 输出 shape=scattering.shape[:axis]+points_shape+scattering.shape[axis+1:]；无字典字段 |
+| `DiskWorkspace(...)` | `DiskWorkspace` | [磁盘工作区字段](#磁盘工作区字段) |
+| `DiskWorkspace.close(...)` | `None` | 关闭；无字段 |
+| `DiskWorkspace.empty(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.identity(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.array(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.block(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.concatenate(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.add(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.matmul(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.solve(...)` | `DiskMatrix` | [磁盘矩阵字段](#磁盘矩阵字段) |
+| `DiskWorkspace.scattering(...)` | `dict[str,DiskMatrix]` | [磁盘散射字段](#磁盘散射字段) |
+| `DiskWorkspace.cascade(...)` | `dict[str,DiskMatrix]` | 磁盘散射字段 |
+| `DiskMatrix.read(...)` | `complex128[rows,columns]` | 指定半开区间子块；省略返回全矩阵 |
+| `DiskMatrix.write(...)` | `None` | 写入子块；无字段 |
+| `SparseMatrix(...)` | `SparseMatrix` | [稀疏矩阵字段](#稀疏矩阵字段) |
+| `SparseMatrix.fromDense(...)` | `SparseMatrix` | 稀疏矩阵字段 |
+| `SparseMatrix.toDense(...)` | `complex128[R,C]` | 完整矩阵 |
+| `SparseMatrix.multiply(...)` | `complex128[R,K]` | R×C 矩阵乘 C×K RHS |
+| `SparseMatrix.solve(...)` | `complex128[R,K]` | R×R 方阵求解 R×K RHS |
+| `SparseMatrix.eigenpairs(...)` | `tuple[ndarray,ndarray]` | [0]:complex128[Count] 本征值；[1]:complex128[R,Count] 本征向量列 |
+
+### 冻结栈对象字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `layer_names` | `list[str]` | L 个有限层名称 |
+| `thicknesses_um` | `list[float]` | L 个厚度副本 |
+| `modal_basis_builds` | `int` | 准备时构造模态数 |
+| `texture_names` | `list[str]` | 有限层纹理名及 Superstrate/Substrate |
+
+### 联合观测元素
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `[0]` | `dict` | 配置激励光谱字典，lambda_um/R0/T0/R/T/A 数组长度：单 profile 为 1，批量为 B；excitation 固定四字段详见配置激励光谱字段 |
+| `[1]` | `ndarray（结构化）` | 热通道全部字段；单 profile 为 (P,)，批量为 (B*P,) |
+
+### 冻结栈散射字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `S11` | `complex128[n3,n1]` | 顶部入射到顶部出射 |
+| `S12` | `complex128[n3,n2]` | 底部入射到顶部出射 |
+| `S21` | `complex128[n4,n1]` | 顶部入射到底部出射 |
+| `S22` | `complex128[n4,n2]` | 底部入射到底部出射 |
+| `top_in` | `list[int]` | 选择后实际端口索引 |
+| `bottom_in` | `list[int]` | 选择后实际端口索引 |
+| `top_out` | `list[int]` | 选择后实际端口索引 |
+| `bottom_out` | `list[int]` | 选择后实际端口索引 |
+| `retained_down` | `list[int]` | 各有限层保留向下 / 向上模态数 |
+| `retained_up` | `list[int]` | 各有限层保留向下 / 向上模态数 |
+| `cutoff` | `float` | 截断阈值 |
+
+### 冻结栈场网格字段
+
+PreparedStack.fieldGrid 没有 interfaces_z_um、stack_bounds_z_um、source_representation；layer_names/layer_thickness_um 是列表。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `values` | `complex128[C,V,U]` | 分量、v、u 顺序 |
+| `u_um` | `float64[U]` | u 轴 µm |
+| `v_um` | `float64[V]` | v 轴 µm |
+| `layer_index` | `int32[V]` | 每个 v 行所属层；不是 V×U 数组 |
+| `z_local_um` | `float64[V]` | 每个 v 行的层内 z |
+| `components` | `tuple[str,...]` | C 个分量名；E/H 各代表一个模长分量 |
+| `u_axis` | `str` | 物理坐标轴名 x/y/z |
+| `v_axis` | `str` | 物理坐标轴名 x/y/z |
+| `fixed_axis` | `str` | 物理坐标轴名 x/y/z |
+| `fixed_um` | `float` | 固定轴坐标 |
+| `plane` | `str` | xy/xz/yz |
+| `wavelength_um` | `float` | 波长 µm |
+| `polarization` | `str` | 偏振标签或 Coherent |
+| `theta_deg` | `float` | 冻结角度 |
+| `phi_deg` | `float` | 冻结角度 |
+| `harmonics` | `int` | 谐波数 |
+| `{u_axis}_um` | `float64[U]` | 与 u_um 共享数组 |
+| `{v_axis}_um` | `float64[V]` | 与 v_um 共享数组 |
+| `{fixed_axis}_um` | `float` | 固定坐标 |
+| `{component}` | `complex128[V,U]` | 每个请求分量 Ex/Ey/Ez/Hx/Hy/Hz/E/H 的动态键 |
+| `magnitude` | `float64[V,U]` | 仅单分量请求存在 |
+| `layer_names` | `list[str]` | L 个名称 |
+| `layer_thickness_um` | `list[float]` | 本次 profile 厚度 |
+| `excitation` | `dict` | 普通平面波接口存在 |
+| `excitation.sAmplitude` | `complex` | s 振幅 |
+| `excitation.pAmplitude` | `complex` | p 振幅 |
+| `excitation.FromBottom` | `bool` | 底部入射 |
+| `excitation.Order` | `tuple[int,int]` | 入射阶次 |
+
+### 表面等离激元完整字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `beta` | `complex` | 归一化面内 / 金属法向 / 介质法向波数 |
+| `q_metal` | `complex` | 归一化面内 / 金属法向 / 介质法向波数 |
+| `q_dielectric` | `complex` | 归一化面内 / 金属法向 / 介质法向波数 |
+| `boundary_residual` | `float` | 边界残差 |
+| `bound` | `bool` | 是否束缚 |
+| `propagation_length_um` | `float` | 传播长度 / 两侧穿透长度 |
+| `metal_penetration_um` | `float` | 传播长度 / 两侧穿透长度 |
+| `dielectric_penetration_um` | `float` | 传播长度 / 两侧穿透长度 |
+| `attenuation_db_per_mm` | `float` | dB/mm |
+| `poynting` | `float` | 归一化 Poynting 积分 |
+| `lorentz_integral` | `complex` | Lorentz 积分 |
+
+### 材料来源字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `name` | `str` | 名称 / 绝对路径 / 哈希 / 引用 / 波长单位 |
+| `path` | `str` | 名称 / 绝对路径 / 哈希 / 引用 / 波长单位 |
+| `sha256` | `str` | 名称 / 绝对路径 / 哈希 / 引用 / 波长单位 |
+| `citation` | `str` | 名称 / 绝对路径 / 哈希 / 引用 / 波长单位 |
+| `wavelength_unit` | `str` | 名称 / 绝对路径 / 哈希 / 引用 / 波长单位 |
+| `valid_range_um` | `tuple[float,float]` | 有效波长范围 µm |
+| `extrapolation` | `str` | error/clamp |
+
+### 磁盘工作区字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `directory` | `pathlib.Path` | 工作区子目录 |
+| `closed` | `bool` | 是否已关闭 |
+
+### 磁盘矩阵字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `shape` | `tuple[int,int]` | 行列数 |
+| `path` | `pathlib.Path` | 矩阵文件路径 |
+
+### 磁盘散射字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `S11` | `DiskMatrix` | 各块 shape/path 见磁盘矩阵字段；不返回其他元数据 |
+| `S12` | `DiskMatrix` | 各块 shape/path 见磁盘矩阵字段；不返回其他元数据 |
+| `S21` | `DiskMatrix` | 各块 shape/path 见磁盘矩阵字段；不返回其他元数据 |
+| `S22` | `DiskMatrix` | 各块 shape/path 见磁盘矩阵字段；不返回其他元数据 |
+
+### 稀疏矩阵字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `shape` | `tuple[int,int]` | 行列数 |
+| `nnz` | `int` | 非零元数量 |
+
+### 计算诊断完整字段
+
+Simulation.computationInfo() 固定返回下表全部 28 个键。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `cache_hits` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `cache_misses` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `cache_writes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `cache_rejected` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `sparse_products` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `symmetry_blocks` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `symmetry_interfaces` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `symmetry_cascades` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `symmetry_max_port` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `scattering_workspace_budget_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `scattering_workspace_block_size` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `disk_cascades` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `disk_cascade_bypasses` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `field_workspace_budget_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `disk_field_solves` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `disk_field_bypasses` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `peak_workspace_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `matrix_budget_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `matrix_live_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `matrix_peak_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `matrix_rejected_allocations` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `cache_directory` | `str` | 配置路径字符串 |
+| `scattering_workspace_directory` | `str` | 配置路径字符串 |
+| `cache_read_only` | `bool` | 当前开关 |
+| `sparse_products_enabled` | `bool` | 当前开关 |
+| `automatic_symmetry` | `bool` | 当前开关 |
+| `mirror_x_um` | `float 或 None` | 显式镜像坐标；未设置时 None |
+| `mirror_y_um` | `float 或 None` | 显式镜像坐标；未设置时 None |

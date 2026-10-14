@@ -128,6 +128,7 @@ def plot_spectrum(spectrum: np.ndarray) -> None:
 def main() -> np.ndarray:
     print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     spectrum = solve_spectrum()
+    print(spectrum)
     plot_spectrum(spectrum)
     return spectrum
 

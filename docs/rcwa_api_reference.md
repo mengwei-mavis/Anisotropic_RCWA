@@ -29,6 +29,20 @@ PWEM 和单胞建模沿用下划线参数与方法名，例如 `num_bands`、`ad
 
 ## 常用入口
 
+所有公开前端调用的返回类型、shape、字典嵌套键、结构化 dtype 和结果对象属性，均在对应能力文档的“前端调用返回值逐项表”中逐项列出；条件字段注明出现条件，返回 `None` 的配置、打印和存储方法也明确列出。
+
+| 返回表 | 对应能力 |
+| --- | --- |
+| [Simulation](simulation_api.md#前端调用返回值逐项表) | 创建、配置、几何、诊断 |
+| [Spectrum](spectrum_api.md#前端调用返回值逐项表) | 光谱、衍射、S 参数、solveFr、峰值、复根、QNM |
+| [Field](field_api.md#前端调用返回值逐项表) | 场、功率、吸收、源、投影 |
+| [Materials](materials_api.md#前端调用返回值逐项表) | 张量查询、材料注册和目录 |
+| [Modes](modes_api.md#前端调用返回值逐项表) | 模态、能带、映射、S/G 运算 |
+| [PWEM](pwem_api.md#前端调用返回值逐项表) | 单胞、实频能带、Berry、绘图 |
+| [Workflow](workflow_api.md#前端调用返回值逐项表) | PreparedStack、运行时、检查点、磁盘、稀疏矩阵 |
+
+这里的公开模块是 `sRCWA` 及 `analysis/spectrum/modes/workflow/runtime/pwem/unit_cell/catalog`；内部 `_backend` 辅助入口不作为独立的前端 API。`__version__: str`、`CONFIG_FILE: pathlib.Path` 是常量；`PEC/PMC` 是 `PerfectBoundary` 枚举成员，公开属性为 `name: str` 和 `value: int`。`ModeSolution/MappedModes/MappedFieldSolution/RootResult/PeakMetrics/ResonanceMode/DiskMatrix` 由工厂或求解方法返回，不应直接调用构造器。
+
 | 任务 | 对应章节 |
 | --- | --- |
 | 构建、测试或打包 | [构建与验证](workflow_api.md#构建与验证) |

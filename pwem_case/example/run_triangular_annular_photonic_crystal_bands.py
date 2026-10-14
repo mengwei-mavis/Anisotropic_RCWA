@@ -30,7 +30,7 @@ grid_size = 2048
 order = 13
 samples = 101  # 每段含端点的采样数
 num_bands = 8
-polarization = "TE"  # 本地 / Zao 的 TE = Ez，与参考图的电场沿柱轴一致
+polarization = "TM"  # TM = Ez，电场沿柱轴
 # k = k1*b1 + k2*b2，a_i dot b_j = 2*pi*delta_ij。
 kpoints = [(0.5, 0.0), (0.0, 0.0), (2/3, 1/3), (0.5, 0.0)]
 labels = ["M", r"$\Gamma$", "K", "M"]

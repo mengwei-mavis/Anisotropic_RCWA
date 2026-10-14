@@ -239,7 +239,9 @@ struct Eigensystem {
 [[nodiscard]] Eigensystem eig(const Matrix &A);
 // Ascending real eigenvalues of A x=lambda B x. A is Hermitian; optional
 // B is Hermitian positive definite. Uses the corresponding LAPACK driver.
-[[nodiscard]] std::vector<Real> hermitianEigenvalues(const Matrix& a, const Matrix* b = nullptr);
+// Optional eigenvectors are columns, normalized with B (identity if omitted).
+[[nodiscard]] std::vector<Real> hermitianEigenvalues(
+    const Matrix& a, const Matrix* b = nullptr, Matrix* vectors = nullptr);
 struct GeneralizedEigensystem {
     std::vector<Complex> alpha, beta;
     Matrix vectors, leftVectors;

@@ -26,19 +26,19 @@ grid_size = 512
 order = 5
 samples = 500  # 每段含端点的采样数，连接点只保留一次
 num_bands = 4  # None：全部能带
-polarizations = ("TE", "TM")  # 本地 / Zao 命名：TE = Ez，TM = Hz
-tm_inverse_rule = "matrix"  # 与 Zao 的 inverse(C_epsilon) 一致
+polarizations = ("TM", "TE")  # TM = Ez，TE = Hz
+inverse_rule = "matrix"  # 与 Zao 的 inverse(C_epsilon) 一致
 kpoints = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.0)]
 labels = [r"$\Gamma$", "X", "M", r"$\Gamma$"]
 ylim = (0.0, 0.8)
 figsize = (7.0, 5.5)
 dpi = 240
 
-# 书中偏振命名与本地 / Zao 相反，图例同时注明本地接口名称。
-colors = {"TE": "#1b60b5", "TM": "#f32732"}
+# 图例与求解接口使用同一套偏振定义。
+colors = {"TM": "#1b60b5", "TE": "#f32732"}
 legends = {
-    "TE": r"TM ($E_z$; local TE)",
-    "TM": r"TE ($H_z$; local TM)",
+    "TM": r"TM ($E_z$)",
+    "TE": r"TE ($H_z$)",
 }
 
 
@@ -46,14 +46,14 @@ legends = {
 cell = UnitCell2D.square(period, background=background, resolution=grid_size,
                          sampling="node")
 cell.add_circle(radius=radius, epsilon=epsilon)
-# 可选预览：cell.plot()
+cell.plot()
 
 # 能带：两种偏振共用 C++ Fourier 算子，横轴为实际倒空间累计距离。
 crystal = cell.pwem(orders=order)
 results = {
     polarization: crystal.bands(
         kpoints, points_per_segment=samples - 1, polarization=polarization,
-        num_bands=num_bands, tm_inverse_rule=tm_inverse_rule, labels=labels,
+        num_bands=num_bands, inverse_rule=inverse_rule, labels=labels,
     )
     for polarization in polarizations
 }

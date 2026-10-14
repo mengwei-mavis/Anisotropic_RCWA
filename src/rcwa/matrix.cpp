@@ -1592,7 +1592,7 @@ Eigensystem eig(const Matrix& A) {
     return out;
 }
 
-std::vector<Real> hermitianEigenvalues(const Matrix& a, const Matrix* b) {
+std::vector<Real> hermitianEigenvalues(const Matrix& a, const Matrix* b, Matrix* vectors) {
     if (a.empty() || a.rows() != a.cols() || !allFinite(a) ||
         a.rows() > std::size_t(std::numeric_limits<lapack_int>::max()) ||
         (b && (b->rows() != a.rows() || b->cols() != a.cols() || !allFinite(*b))))
@@ -1610,21 +1610,22 @@ std::vector<Real> hermitianEigenvalues(const Matrix& a, const Matrix* b) {
     std::vector<LapackComplex> ac, bc;
     copyToColMajorLapack(a, ac);
     std::vector<Real> values(a.rows());
+    const char job = vectors ? 'V' : 'N';
     lapack_int info{};
     if (b) {
         copyToColMajorLapack(*b, bc);
 #ifdef RCWA_SINGLE_PRECISION
-        info = LAPACKE_chegvd(LAPACK_COL_MAJOR, 1, 'N', 'U', n, ac.data(), n,
+        info = LAPACKE_chegvd(LAPACK_COL_MAJOR, 1, job, 'U', n, ac.data(), n,
                              bc.data(), n, values.data());
 #else
-        info = LAPACKE_zhegvd(LAPACK_COL_MAJOR, 1, 'N', 'U', n, ac.data(), n,
+        info = LAPACKE_zhegvd(LAPACK_COL_MAJOR, 1, job, 'U', n, ac.data(), n,
                              bc.data(), n, values.data());
 #endif
     } else {
 #ifdef RCWA_SINGLE_PRECISION
-        info = LAPACKE_cheevd(LAPACK_COL_MAJOR, 'N', 'U', n, ac.data(), n, values.data());
+        info = LAPACKE_cheevd(LAPACK_COL_MAJOR, job, 'U', n, ac.data(), n, values.data());
 #else
-        info = LAPACKE_zheevd(LAPACK_COL_MAJOR, 'N', 'U', n, ac.data(), n, values.data());
+        info = LAPACKE_zheevd(LAPACK_COL_MAJOR, job, 'U', n, ac.data(), n, values.data());
 #endif
     }
     if (info > n && b)
@@ -1632,6 +1633,7 @@ std::vector<Real> hermitianEigenvalues(const Matrix& a, const Matrix* b) {
     if (info != 0)
         throw std::runtime_error("Hermitian LAPACK eigensolver failed: " + std::to_string(info));
     for (Real value : values) requireFinite(value, "Hermitian eigenvalue");
+    if (vectors) *vectors = fromColMajorLapack(ac, a.rows(), a.rows());
     return values;
 }
 

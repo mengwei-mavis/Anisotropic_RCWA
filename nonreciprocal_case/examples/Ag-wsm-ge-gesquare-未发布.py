@@ -143,6 +143,8 @@ def main() -> np.ndarray:
             workers_per_angle=workers_per_angle,
         )
         summarizeFr(spectrum, polarizations)
+        print(spectrum)
+        print(summarizeFr(spectrum, polarizations))
     with sRCWA.timer("plot spectrum"):
         plot_spectrum(spectrum)
     return spectrum

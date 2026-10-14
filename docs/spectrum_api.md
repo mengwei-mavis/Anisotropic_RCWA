@@ -1,5 +1,7 @@
 # sRCWA 光谱、散射与共振 API
 
+[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+
 反射、透射、吸收、衍射、散射参数、峰值与复频共振分析。
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
@@ -130,6 +132,44 @@ Structured-array fields:
 | `A` | `1 - R - T`. |
 | `conservation` | `R + T`; compare with 1 only for a lossless finite stack. |
 
+### 光谱/衍射输入与输出类型
+
+| 参数 | 类型与数值约束 |
+| --- | --- |
+| `Wavelengths` | 一维 `Sequence[float]` 或 `numpy.ndarray[float64]`，单位 `um`；可为空（返回长度为 0 的结构化数组），每项必须有限且为正。 |
+| `Polarizations` | `None`、单个字符串或字符串序列；允许 `TE/TM/Both/LCP/RCP`。`None` 使用当前命名偏振，复数 s/p 配置请用 `incidentSpectrum`。 |
+| `Angles` | 一维实数角度序列，单位 `deg`；与波长扫描组合时每个角度都会产生完整的波长/偏振行。 |
+| `Workers` | Python `int`；`0` 自动选择并发数，正数为上限，负数报错。 |
+
+设 `W=len(Wavelengths)`、`P=len(Polarizations)`、`N=harmonics`：
+
+| 调用 | 返回类型与行顺序 |
+| --- | --- |
+| `spectrum` | `numpy.ndarray`，shape `(W*P,)`；波长主序、偏振次序。 |
+| `spectrumForAngles` | 同一结构化 dtype，shape `(len(Angles)*W*P,)`；角度主序、波长次序、偏振次序。 |
+| `spectrumForAnglePolarizationPairs` | shape `(len(Angles)*W,)`；请求主序、波长次序。 |
+| `diffractionOrders` | shape `(W*P*N,)`；每条光谱行按 `order_index` 展开。完整字段见[衍射功率字段](#衍射功率字段)，不含 R0/T0/A/conservation。 |
+| `diffractionOrdersForAngles` | shape `(len(Angles)*W*P*N,)`；保留角度/波长/偏振/级次顺序。 |
+| `incidentSpectrum` | `dict`；`lambda_um,R0,T0,R,T,A` 均为 shape `(W,)` 的 `float64` 数组，另有 `excitation` 元数据字典。 |
+
+例如 `sim.spectrum([0.8, 0.9], ["TE", "TM"])` 返回 `(4,)`，而不是 `(2,2)`；
+可用 `rows["R"].reshape(2, 2)` 恢复“波长 × 偏振”视图。返回表中的 `R0/T0`
+始终只表示 `(m,n)=(0,0)` 出射级次，`R/T` 才是所有传播出射级次之和；倏逝级次
+在 `diffractionOrders` 中保留一行，但其效率为零。
+
+例如空气/有损薄膜（`epsilon=(2+0.03j)**2`、厚度 `0.18 um`、正入射）在
+`lambda_um=0.70` 的一行可打印为：
+
+```text
+(lambda_um=0.70, pol='TE', theta_deg=0.0, phi_deg=0.0,
+ harmonics=1, R0=0.00515638, T0=0.88190134,
+ R=0.00515638, T=0.88190134, A=0.11294228,
+ conservation=0.88705772)
+```
+
+这是归一化功率效率，不是电场振幅；改变层厚度、材料或 Fourier 阶数后数值应重新
+计算，文档中的小数只用于确认字段和数量级。
+
 `spectrum` calls the C++ batch wavelength API. The Python bridge caches
 precomputed patterned-layer Fourier matrices by material dependency: changing
 a wavelength-dependent uniform layer such as `WSM`, `InAs`, or `Ag` does not
@@ -252,6 +292,13 @@ to power with the appropriate incident/reflected/transmitted flux weights; do
 not treat `|S|^2` as a transmission efficiency when the two ports have
 different media.
 
+`Wavelength` 是有限正实数标量；`Theta/Phi` 为可选实数角度（度），省略时沿用
+当前激励。返回值是一维结构化数组，不是四个二维 NumPy 矩阵：若保留 `N` 个级次，
+每个 `S11/S12/S21/S22` 块含 `(N×2)×(N×2)` 个复元素，完整返回长度为
+`16*N*N`。`out_port/in_port` 使用 1（顶部）和 2（底部），`out_m/out_n` 与
+`in_m/in_n` 是整数级次，`out_pol/in_pol` 为 `"TE"` 或 `"TM"`；复数值必须由
+`value_re + 1j*value_im` 重建。
+
 ### Bottom perfect boundary
 
 `spectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`,
@@ -368,16 +415,93 @@ radiative far-field transmission; power entering that substrate contributes to
 | `summarizeFr(spectrum, polarizations, *, include_peak_values=False)` | 打印每种偏振最大 `\|A-e\|`。 |
 | `plotFr(axes, spectrum, polarizations, *, markers=None)` | 在已有 Matplotlib axes 上绘制 A、e 和 eta。 |
 
+### `solveFr` 调用约定
+
+`solveFr` 是 Python 层的高层封装，完整签名为：
+
+```python
+solveFr(
+    *,
+    rcwa,
+    build_simulation,
+    wavelengths_um,
+    polarizations,
+    angles_deg,
+    phi_deg,
+    workers_per_angle=0,
+) -> numpy.ndarray
+```
+
+| 参数 | 类型与约束 |
+| --- | --- |
+| `rcwa` | 传给 `build_simulation` 的对象；通常直接传入 `sRCWA` 模块。该参数本身不会被求解器修改。 |
+| `build_simulation` | `Callable[[object], Simulation]`。函数只调用一次，必须返回已经完成材料、晶格、层和纹理配置的 `Simulation`；回调参数就是 `rcwa`。波长、角度和偏振由 `solveFr` 后续批量求解。 |
+| `wavelengths_um` | 非空的一维 `Sequence[float]`/NumPy 数组，单位 µm；每项必须有限、严格为正且互不重复。输出行按数值波长升序匹配，不依赖输入排列。 |
+| `polarizations` | 非空字符串序列；每项只能是唯一的 `"TE"`、`"TM"`、`"LCP"` 或 `"RCP"`，不能使用 `"Both"`、重复偏振或空序列。 |
+| `angles_deg` | **恰好两个**有限、非零、互为相反数且不相等的角度，例如 `(+5.0,-5.0)`；第一个是正向/前向角，第二个是反向角。 |
+| `phi_deg` | 有限 `float`，单位度；同一方位角用于正反向求解。 |
+| `workers_per_angle` | 非负 Python `int`；`0` 使用后端自动并发，正数指定每个角度的 worker 上限，负数抛出 `ValueError`。 |
+
+典型调用如下：
+
+```python
+from sRCWA import solveFr
+
+rows = solveFr(
+    rcwa=sRCWA,
+    build_simulation=lambda module: build_simulation(module, phase="IST"),
+    wavelengths_um=np.linspace(.60, .90, 301),
+    polarizations=("TE", "TM"),
+    angles_deg=(+5.0, -5.0),
+    phi_deg=0.0,
+    workers_per_angle=4,
+)
+```
+
+`build_simulation` 返回的仿真配置决定谐波数、材料和结构；它不应在回调中依赖
+当前循环波长来修改同一对象。`solveFr` 通过一次融合批处理同时计算两个角度的散射和
+方向热通道：`A` 是前向角总热吸收率，`R/T` 是前向反射及进入辐射外部通道的透射率；
+对于有损半空间，进入该半空间的功率归入 `A`，不会计入辐射 `T`。
+
+返回值是 `numpy.ndarray` 的一维结构化数组，长度严格为
+`len(wavelengths_um) * len(polarizations)`。底层 dtype 的字段及 NumPy dtype 为：
+
+| 字段 | dtype | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长（µm）。 |
+| `pol` | `U4` | 偏振标签字符串。 |
+| `theta_deg`、`phi_deg` | `float64` | 前向角和方位角（度）；`theta_deg` 对应 `angles_deg[0]`。 |
+| `harmonics` | `int32` | 实际保留的谐波总数 `N`。 |
+| `R`、`T`、`A` | `float64` | 前向反射、辐射透射和总吸收率，满足 `A=1-R-T`（允许浮点误差）。 |
+| `R_reverse`、`T_reverse`、`A_reverse` | `float64` | 反向角 `angles_deg[1]` 的对应三项。 |
+| `emissivity_same_channel` | `float64` | 与前向入射通道时间反演对应的精确发射率；不能替换为 `1-R_reverse`。 |
+| `emissivity_reverse_channel` | `float64` | 反向物理通道的精确发射率。 |
+| `eta` | `float64` | `abs(A-emissivity_same_channel)`。 |
+| `conservation` | `float64` | 前向 `R+T+A`。 |
+| `reverse_conservation` | `float64` | 反向 `R_reverse+T_reverse+A_reverse`。 |
+
+行顺序是按 `(lambda_um, pol)` 的字典序排列，即先按波长、再按偏振标签字符串排序；它不
+保证沿用 `polarizations` 输入序列的排列。输出中不单独保留反向角列，因此用
+`R_reverse/T_reverse/A_reverse` 读取第二个角度。
+例如 `W=301`、两个偏振时 `rows.shape == (602,)`，`rows['A'].reshape(301, 2)` 可恢复
+波长 × 偏振视图。`rows['R']`、`rows['A']` 等列是原结构化数组的 `float64` 视图，修改输出不会
+改变仿真状态。
+
 `PeakMetrics` 是原生绑定的只读结果对象，字段为 `wavelength_um`、`value`、`fwhm_um`、
 `left_half_max_um`、`right_half_max_um`。峰位位于窗口边界、样本少于 3、波长非严格
 递增或两侧没有半高交点时，`peak` 会拒绝返回误导性线宽。
 
-正反向合并数组字段为 `lambda_um, pol, theta_deg, phi_deg, harmonics, R, T, A,
-R_reverse, T_reverse, A_reverse, emissivity_same_channel,
-emissivity_reverse_channel, eta, conservation, reverse_conservation`，其中
-`eta = abs(A - emissivity_same_channel)`。此合并表的 `conservation` 为
-`R+T+A`，`reverse_conservation` 为反向对应值；与普通光谱表的 `R+T` 定义不同。
-`angles_deg` 必须是非零、等幅异号的两个角度；波长和偏振均须非空且不重复。
+`PeakMetrics` 的 5 个属性均为 Python `float`（单位均为 `um` 的字段除 `value` 外，
+`value` 与输入 `values` 使用相同的无量纲/物理单位）：
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `wavelength_um` | `float` | 二次插值得到的峰值横坐标。 |
+| `value` | `float` | 峰值纵坐标。 |
+| `fwhm_um` | `float` | 两侧半峰交点间距；无法可靠求得时函数直接报错。 |
+| `left_half_max_um` / `right_half_max_um` | `float` | 左/右半峰交点横坐标。 |
+
+正反向表的每个字段和 dtype 见[正反向配对字段](#正反向配对字段)。每对波长/偏振只返回一行，按波长和偏振名称排序；两个 conservation 均为 R+T+A。
 
 ## 通用收敛扫描
 
@@ -409,6 +533,17 @@ for step in report['history']:
 默认首次通过即停止；`stop_on_convergence=False` 扫完全部，`converged` 取最后级别的判定。
 返回 `history` 保存每次设置副本、观测量副本、两种变化、`accepted` 和计算耗时；
 顶层 `level/values` 为最后结果，并保留容差与窗口设置。历史存储随级别和采样数增长。
+
+`converge` 返回普通 Python `dict`，完整顶层键为：
+
+| 键 | 类型 | 内容 |
+| --- | --- | --- |
+| `converged` | `bool` | 是否达到稳定窗口判据。 |
+| `history` | `list[dict]` | 每个级别一项，字段完整为 `absolute_change: float`、`scaled_change: float`、`accepted: bool`、`level: object`、`values: dict[str,numpy.ndarray]`、`elapsed_s: float`。 |
+| `level` | `object` | 最后一次实际评估的级别副本。 |
+| `values` | `dict[str,numpy.ndarray]` | 最后级别的观测量副本；键为 callback 返回的字符串，数组形状在各级别必须一致。 |
+| `atol` / `rtol` | `float` | 使用的绝对/相对容差。 |
+| `stable_steps` | `int` | 连续比较窗口长度。 |
 
 此准则衡量观测稳定性，不是对精确 Maxwell 解的误差上界。混合不同单位的观测量时，
 先按物理尺度归一化或分别扫描；积分残差的稳定非零值仍可能通过，须独立检查守恒。
@@ -447,7 +582,17 @@ if not result.converged:
 q = qFactor(result.root, variable='frequency')
 ```
 
-`RootResult` 提供 `root/value/residual/error/iterations/converged/status/history`，error 是最近步长估计。
+`RootResult` 是只读原生对象，完整属性为：
+
+| 属性 | 类型 | 含义 |
+| --- | --- | --- |
+| `root` / `value` | `complex` | 求得的复根；两者为同一根的兼容命名。 |
+| `residual` / `error` | `float` | 函数残差绝对值/最近一步长估计。 |
+| `iterations` | `int` | 实际迭代次数。 |
+| `converged` | `bool` | 是否同时满足根和残差判据。 |
+| `status` | `str` | 后端终止状态，例如收敛、越界、奇异或迭代耗尽。 |
+| `history` | `list[tuple[complex,complex]]` | 每次迭代的 `(z, function(z))`，按求解顺序保存。 |
+
 `analytic=False` 用实部/虚部的局部 Jacobian；`bounds=(xmin,xmax,ymin,ymax)` 限定搜索区域。
 回调自身的异常会传递，不会被当作成功或零点。
 
@@ -463,6 +608,17 @@ q = qFactor(result.root, variable='frequency')
 ## 复频率谐振
 
 `uniformFourier(epsilon, mu=1, *, orders=((0,0),))` 从标量/3×3 完整张量建立均匀 Li 块。
+返回一个固定字段的 `dict`（设保留谐波数为 `N=len(orders)`）：
+
+| 字段 | Python 类型与 shape | 含义 |
+| --- | --- | --- |
+| `li_eps_q`、`li_mu_q` | `dict[str, numpy.ndarray]`；每个字典恰有 `xx,xy,xz,yx,yy,yz,zx,zy,zz` 九键，每个值为 `complex128[N,N]` | 均匀材料的 Li Q 卷积块，键名是张量分量。 |
+| `li_eps_q_zz_inverse`、`li_mu_q_zz_inverse` | `numpy.ndarray`, `complex128[N,N]` | z-z 分量的 Li 逆卷积块。 |
+| `orders` | 与输入 `orders` 相同的谐波序列（通常为 `list[tuple[int,int]]` 或 `(N,2)` 整数数组） | 输出保留原顺序，便于与矩阵行列对应。 |
+| `field_grid` | `dict`，固定键 `x,y,origin,epsilon,mu` | 均匀材料的几何快照：`x=(-0.5,0.5)`、`y=(-0.5,0.5)`、`origin=(0,0)` 均为 `tuple[float,float]`/`tuple[int,int]`；`epsilon` 与 `mu` 为 `complex128[1,3,3]`。 |
+
+输入 `epsilon`/`mu` 可为复标量或 `3×3` 复张量；标量会扩展为各向同性对角张量，默认 `mu=1`。
+所有九个分量以及两个 zz 逆块都会返回，即使张量为标量或对角形式也不会省略字段。
 `ResonanceProblem(layers, thicknesses, *, orders=((0,0),), period=(1,1), reference_k0,
 top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配问题。
 频率为 `k0=omega/c`（rad/µm），时间因子 exp(-iωt)；横向 Bloch 波矢固定。
@@ -483,6 +639,15 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 左右伙伴归一化。`mode.residue(rhs)` 提供出射匹配逆算子的简单极点留数。
 `problem.solveModes(initial, **options)` 使用与 solve 相同的参数，返回同一极点的独立
 模态列表；半单简并时 `mode.multiplicity>1`，使用投影频率导数检查零空间配对是否可逆。
+
+`ResonanceMode` 的公开属性完整为：`k0: complex`、`residual: float`、
+`quality_factor: float`、`derivative_pairing: complex`、`singular_values: list[float]`、
+`multiplicity: int`、`matching_size: int`、`derivative_error: float`、
+`qnm_normalization: complex`、`qnm_normalization_factor: complex`；方法返回值分别列在[逐调用表](#前端调用返回值逐项表)。
+其中 `fields`/`qnmFields` 输入 `(P,3)` 点并返回 `complex128[P,6]`（列为
+`Ex,Ey,Ez,Hx,Hy,Hz`）；`normalization(...)` 返回字典的完整键为 `norm: complex`、`volume: complex`、
+`exterior: complex`、`quadrature_error: float`、`derivative_error: float`；
+`qnm_normalization` 等属性分别对应 `norm` 及其平方根倒数。
 `solve` 仍要求简单极点；简并模态不能调用简单极点 residue 或 QNM normalization。
 `problem.matrix(k0)` 暴露出射矩阵；单点极点使用 `solve` / `solveModes`。
 沿面内 Bloch 路径的复频扫描使用
@@ -504,3 +669,277 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 ```
 
 材料目录的名称、参数、数据来源、安装和复频适用范围见[材料 API：材料目录](materials_api.md#材料目录)。
+
+## 前端调用返回值逐项表
+
+本节按公开调用列出返回值。下文 `float64[...]`、`complex128[...]` 均表示 `numpy.ndarray` 的 dtype 和 shape；`float`、`int`、`list` 表示实际 Python 类型。W 是波长数，P 是展开后的偏振数，N 是谐波数，J 是角度请求数。相同返回结构共用一张完整字段表，每个调用均在下表指定对应表。
+
+| 调用 | 返回类型 | 形状 / 字段数 | 完整字段表 / 含义 |
+| --- | --- | --- | --- |
+| `Simulation.spectrum(...)` | `ndarray`（结构化） | (W*P,) | [总光谱字段](#总光谱字段) |
+| `Simulation.spectrumForAngles(...)` | `ndarray`（结构化） | (J*W*P,) | [总光谱字段](#总光谱字段) |
+| `Simulation.spectrumForAnglePolarizationPairs(...)` | `ndarray`（结构化） | (J*W,) | [总光谱字段](#总光谱字段) |
+| `Simulation.spectrumWithPerfectBoundary(...)` | `ndarray`（结构化） | (P,)，使用配置偏振 | [总光谱字段](#总光谱字段) |
+| `Simulation.diffractionOrders(...)` | `ndarray`（结构化） | (W*P*N,) | [衍射功率字段](#衍射功率字段) |
+| `Simulation.diffractionOrdersForAngles(...)` | `ndarray`（结构化） | (J*W*P*N,) | [衍射功率字段](#衍射功率字段) |
+| `Simulation.diffractionOrdersForAnglePolarizationPairs(...)` | `ndarray`（结构化） | (J*W*N,) | [衍射功率字段](#衍射功率字段) |
+| `Simulation.diffractionOrdersWithPerfectBoundary(...)` | `ndarray`（结构化） | (P*N,) | [衍射功率字段](#衍射功率字段) |
+| `Simulation.sParameters(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
+| `Simulation.repeatedSParameters(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
+| `Simulation.sParametersAnalyticContinuation(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
+| `Simulation.sParametersAnalyticContinuationAtGamma(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
+| `Simulation.sParametersWithPerfectBoundary(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
+| `Simulation.zeroOrderAmplitudes(...)` | `ndarray`（结构化） | (8*W,) | [零级振幅字段](#零级振幅字段) |
+| `Simulation.directionalThermalChannels(...)` | `ndarray`（结构化） | (W*P,) | [热通道字段](#热通道字段) |
+| `Simulation.spectrumAndDirectionalThermalChannelsForAngles(...)` | `tuple[ndarray,ndarray]` | 两项均 (J*W*P,) | 第 0 项为总光谱表，第 1 项为热通道表 |
+| `Simulation.incidentSpectrum(...)` | `dict` | 每个数值数组 (W,) | [配置激励光谱字段](#配置激励光谱字段) |
+| `Simulation.findAbsorptivityPeak(...)` | `dict` | 标量字段 | [吸收峰字段](#吸收峰字段) |
+| `solveFr(...)` | `ndarray`（结构化） | (W*P,) | [正反向配对字段](#正反向配对字段) |
+| `combineFr(...)` | `ndarray`（结构化） | 每个唯一波长/偏振配对一行 | [正反向配对字段](#正反向配对字段) |
+| `summarizeFr(...)` | `None` | 无字段 | 打印摘要；不返回字典或字符串 |
+| `plotFr(...)` | `None` | 无字段 | 原地修改传入 Axes；不返回 Figure/Axes |
+| `peak(...)` | `PeakMetrics` | 5 个属性 | [峰值对象字段](#峰值对象字段) |
+| `converge(...)` | `dict` | 包含 history 列表 | [收敛扫描字段](#收敛扫描字段) |
+| `root(...)` | `RootResult` | 8 个属性 | [复根对象字段](#复根对象字段) |
+| `zerosPoles(...)` | `dict` | 含尝试列表 | [零极点搜索字段](#零极点搜索字段) |
+| `winding(...)` | `int` | 无字段 | 轮廓内零点数减极点数 |
+| `qFactor(...)` | `float` | 无字段 | 无量纲 Q |
+| `qThickness(...)` | `dict` | 3 个字段 | [厚度极点字段](#厚度极点字段) |
+| `ResonanceProblem(...)` | `ResonanceProblem` | 无公开数据属性 | 调用 matrix/solve/solveModes |
+| `ResonanceProblem.matrix(k0)` | `complex128[M,M]` | M 为出射匹配系统大小 | 出射匹配矩阵 |
+| `ResonanceProblem.solve(...)` | `ResonanceMode` | 10 个属性 | [共振模态对象字段](#共振模态对象字段) |
+| `ResonanceProblem.solveModes(...)` | `list[ResonanceMode]` | 每个独立模态一项 | [共振模态对象字段](#共振模态对象字段) |
+| `ResonanceMode.fields(points)` | `complex128[K,6]` | K=len(points) | Ex,Ey,Ez,Hx,Hy,Hz |
+| `ResonanceMode.qnmFields(points)` | `complex128[K,6]` | K=len(points) | QNM 归一化的 Ex,Ey,Ez,Hx,Hy,Hz |
+| `ResonanceMode.normalization(...)` | `dict` | 5 个字段 | [QNM 归一化字段](#qnm-归一化字段) |
+| `ResonanceMode.residue(rhs)` | `complex128[M]` 或 `complex128[M,K]` | 与 rhs 维数一致 | 简单极点留数作用于右端项 |
+| `uniformFourier(...)` | `dict` | 6 个顶层字段 | [均匀 Fourier 字段](modes_api.md#均匀-fourier-字段) |
+
+### 总光谱字段
+
+表中类型是结构化数组的字段 dtype；每行只有这些字段。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长 µm |
+| `pol` | `U4` | 偏振标签 |
+| `theta_deg` | `float64` | 入射极角 deg |
+| `phi_deg` | `float64` | 方位角 deg |
+| `harmonics` | `int32` | 保留谐波数 |
+| `R0` | `float64` | 零级反射效率 |
+| `T0` | `float64` | 零级透射效率 |
+| `R` | `float64` | 总反射效率 |
+| `T` | `float64` | 总透射效率 |
+| `A` | `float64` | 1-R-T |
+| `conservation` | `float64` | R+T |
+
+### 衍射功率字段
+
+表中类型是结构化数组的字段 dtype；每行只有这些字段。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长 µm |
+| `pol` | `U4` | 偏振标签 |
+| `theta_deg` | `float64` | 入射极角 deg |
+| `phi_deg` | `float64` | 方位角 deg |
+| `harmonics` | `int32` | 保留谐波数 |
+| `order_index` | `int32` | 谐波基中的零基索引 |
+| `m` | `int32` | x 方向衍射阶次 |
+| `n` | `int32` | y 方向衍射阶次 |
+| `R` | `float64` | 本级次反射/透射效率 |
+| `T` | `float64` | 本级次反射/透射效率 |
+
+### S 参数字段
+
+表中类型是结构化数组的字段 dtype；每行只有这些字段。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长 µm |
+| `theta_deg` | `float64` | 入射极角 deg |
+| `phi_deg` | `float64` | 方位角 deg |
+| `harmonics` | `int32` | 保留谐波数 |
+| `block` | `U3` | S11/S12/S21/S22 |
+| `out_port` | `int32` | 端口索引或输出谐波阶次 |
+| `in_port` | `int32` | 端口索引或输出谐波阶次 |
+| `out_m` | `int32` | 端口索引或输出谐波阶次 |
+| `out_n` | `int32` | 端口索引或输出谐波阶次 |
+| `out_pol` | `U2` | 输出 TE/TM |
+| `in_m` | `int32` | 输入谐波阶次 |
+| `in_n` | `int32` | 输入谐波阶次 |
+| `in_pol` | `U2` | 输入 TE/TM |
+| `value_re` | `float64` | 复振幅实部 |
+| `value_im` | `float64` | 复振幅虚部 |
+| `magnitude` | `float64` | 复振幅的模 |
+| `phase_rad` | `float64` | 复振幅相位，rad |
+
+### 热通道字段
+
+表中类型是结构化数组的字段 dtype；每行只有这些字段。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长 µm |
+| `pol` | `U4` | 偏振标签 |
+| `theta_deg` | `float64` | 入射极角 deg |
+| `phi_deg` | `float64` | 方位角 deg |
+| `harmonics` | `int32` | 保留谐波数 |
+| `absorptivity` | `float64` | 入射通道吸收率 |
+| `emissivity` | `float64` | 出射通道发射率 |
+| `incident_scattering` | `float64` | 该入射通道散射矩阵列的功率和 |
+| `outgoing_scattering` | `float64` | 该出射通道散射矩阵行的功率和 |
+
+### 正反向配对字段
+
+表中类型是结构化数组的字段 dtype；每行只有这些字段。
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长 µm |
+| `pol` | `U4` | 偏振标签 |
+| `theta_deg` | `float64` | 入射极角 deg |
+| `phi_deg` | `float64` | 方位角 deg |
+| `harmonics` | `int32` | 保留谐波数 |
+| `R` | `float64` | 前向角总反射率 |
+| `T` | `float64` | 前向角向可辐射外部通道的总透射率 |
+| `A` | `float64` | 前向角热力学吸收率，含进入有损外部半空间的功率 |
+| `R_reverse` | `float64` | 反向角总反射率 |
+| `T_reverse` | `float64` | 反向角向可辐射外部通道的总透射率 |
+| `A_reverse` | `float64` | 反向角热力学吸收率 |
+| `emissivity_same_channel` | `float64` | 前向入射通道的时间反演出射通道发射率，由反向求解的散射行亏损得到 |
+| `emissivity_reverse_channel` | `float64` | 反向入射通道的时间反演出射通道发射率，由前向求解的散射行亏损得到 |
+| `eta` | `float64` | abs(A-emissivity_same_channel) |
+| `conservation` | `float64` | R+T+A |
+| `reverse_conservation` | `float64` | R_reverse+T_reverse+A_reverse |
+
+### 零级振幅字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64` | 波长 µm |
+| `theta_deg` | `float64` | 入射极角 deg |
+| `phi_deg` | `float64` | 方位角 deg |
+| `harmonics` | `int32` | 保留谐波数 |
+| `block` | `U1` | R 或 T |
+| `out_pol` | `U2` | 输出偏振 TE/TM |
+| `in_pol` | `U2` | 输入偏振 TE/TM |
+| `value_re` | `float64` | 复振幅实部 |
+| `value_im` | `float64` | 复振幅虚部 |
+| `magnitude` | `float64` | 复振幅的模 |
+| `phase_rad` | `float64` | 复振幅相位，rad |
+
+### 配置激励光谱字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `lambda_um` | `float64[W]` | 输入波长顺序 |
+| `R0` | `float64[W]` | 零级反射效率 |
+| `T0` | `float64[W]` | 零级透射效率 |
+| `R` | `float64[W]` | 总反射效率 |
+| `T` | `float64[W]` | 总透射效率 |
+| `A` | `float64[W]` | 输入波长顺序 |
+| `excitation` | `dict` | 本次平面波激励 |
+| `excitation.sAmplitude` | `complex` | s 振幅 |
+| `excitation.pAmplitude` | `complex` | p 振幅 |
+| `excitation.FromBottom` | `bool` | 是否底部入射 |
+| `excitation.Order` | `tuple[int,int]` | 入射 (m,n) |
+
+### 吸收峰字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `wavelength_um` | `float` | 峰值波长 |
+| `polarization` | `str` | 偏振 |
+| `theta_deg` | `float` | 角度 deg |
+| `phi_deg` | `float` | 角度 deg |
+| `harmonics` | `int` | 谐波数 |
+| `R` | `float` | 峰值处效率 |
+| `T` | `float` | 峰值处效率 |
+| `A` | `float` | 峰值处效率 |
+| `conservation` | `float` | R+T；不是 R+T+A |
+
+### 峰值对象字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `wavelength_um` | `float` | 插值峰位 µm |
+| `value` | `float` | 峰值 |
+| `fwhm_um` | `float` | 半高全宽，µm |
+| `left_half_max_um` | `float` | 左半高交点波长，µm |
+| `right_half_max_um` | `float` | 右半高交点波长，µm |
+
+### 收敛扫描字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `converged` | `bool` | 是否达到稳定要求 |
+| `history` | `list[dict]` | 各级结果 |
+| `level` | `object` | 最终 level 的副本 |
+| `values` | `dict[str,ndarray]` | evaluate 返回的所有命名观测量，shape/dtype 随输入；键集合固定 |
+| `atol` | `float` | 绝对容差 |
+| `rtol` | `float` | 相对容差 |
+| `stable_steps` | `int` | 要求的连续稳定步数 |
+| `history[].absolute_change` | `float` | 最大绝对变化 |
+| `history[].scaled_change` | `float` | 按容差缩放的最大变化 |
+| `history[].accepted` | `bool` | 是否满足稳定条件 |
+| `history[].level` | `object` | 该级配置副本 |
+| `history[].values` | `dict[str,ndarray]` | 该级所有观测量副本 |
+| `history[].elapsed_s` | `float` | 该级 evaluate 用时 s |
+
+### 复根对象字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `root` | `complex` | 复根位置 |
+| `value` | `complex` | 根位置的函数值 |
+| `residual` | `float` | 函数残差 |
+| `error` | `float` | 迭代步长误差 |
+| `iterations` | `int` | 迭代次数 |
+| `converged` | `bool` | 收敛标志 |
+| `status` | `str` | 状态 |
+| `history` | `list[tuple[complex,complex]]` | 迭代 (位置,函数值) 历史 |
+
+### 零极点搜索字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `zeros` | `list[complex]` | 接受的零点 |
+| `poles` | `list[complex]` | 接受的极点 |
+| `attempts` | `list[dict]` | 全部搜索尝试 |
+| `attempts[].kind` | `str` | zero/pole |
+| `attempts[].accepted` | `bool` | 该尝试是否被接受 |
+| `attempts[].result` | `RootResult` | 完整字段见复根对象字段 |
+
+### 厚度极点字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `Q` | `float` | Q 因子 |
+| `wavelength_pole` | `complex` | 插值得到的复波长极点 |
+| `height` | `float` | 目标实厚度 |
+
+### 共振模态对象字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `k0` | `complex` | omega/c |
+| `multiplicity` | `int` | 模态重数 |
+| `residual` | `float` | 匹配残差 |
+| `quality_factor` | `float` | Q |
+| `derivative_pairing` | `complex` | 左右模态的频率导数配对 |
+| `derivative_error` | `float` | 导数误差 |
+| `singular_values` | `list[float]` | 出射匹配矩阵奇异值 |
+| `matching_size` | `int` | 匹配矩阵大小 M |
+| `qnm_normalization` | `complex` | QNM 范数；不适用时抛出异常 |
+| `qnm_normalization_factor` | `complex` | 范数平方根的倒数；不适用时抛出异常 |
+
+### QNM 归一化字段
+
+| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
+| --- | --- | --- |
+| `norm` | `complex` | 总 QNM 范数 |
+| `volume` | `complex` | 体积分贡献 |
+| `exterior` | `complex` | 外端口尾项贡献 |
+| `quadrature_error` | `float` | 积分误差估计 |
+| `derivative_error` | `float` | 导数误差估计 |
