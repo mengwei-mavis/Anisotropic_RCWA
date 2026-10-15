@@ -130,7 +130,7 @@ def build_simulation(magnetic_field_t: float) -> object:
     simulation.setMaterialModel("Si", "Si")
     simulation.setMaterialModel(
         "InAs",
-        "Drude",
+        "MagnetoDrude",
         {
             **inas_base_parameters,
             "B_T": (

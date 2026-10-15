@@ -17,7 +17,7 @@ wavelengthGrid = _backend.wavelengthGrid
 
 from .analysis import (
     projModes, projField, overlap, srcResponse, feedback,
-    RootResult, root, zerosPoles, winding, qFactor, qThickness, PeakMetrics, peak, surfacePlasmon,
+    RootResult, root, zerosPoles, winding, qFactor, qThickness, surfacePlasmon,
 )
 tensors = _backend.materialModelTensors
 tensorsBatch = _backend.materialModelTensorsBatch
@@ -29,7 +29,7 @@ ResonanceMode = _backend.ResonanceMode
 uniformFourier = _backend.uniformFourier
 from .catalog import CatalogMaterial, TabulatedCatalogMaterial, materialCatalog, catalogMaterial
 from .modes import ResonanceBands, resonanceBands, CoordinateMap, conv1D, invOp, invS, cascade, sToG, gToS, cascadeG, translateS, translateG, mapK, maxwell, MappedModes, mapModes, MappedStack, MappedFieldSolution
-from .spectrum import solveFr, combineFr, summarizeFr, plotFr, converge
+from .spectrum import solveFr, combineFr, summarizeFr, plotFr, converge, PeakMetrics, peak
 from .workflow import fileHash, fingerprint, interpS, MaterialProvenance, ScanCheckpoint, DiskMatrix, DiskWorkspace
 from .pwem import (
     BandResult, BerryResult, PathGap, PWEM, reciprocal_path, sample_1d_layers,

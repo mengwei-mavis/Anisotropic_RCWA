@@ -236,7 +236,7 @@ struct BlackPhosphorusModelParameters {
     Real twistDeg = 0.0;
 };
 
-struct InAsMagnetoModelParameters {
+struct MagnetoDrudeModelParameters {
     // Signed +y field in the project-wide exp(-i*omega*t) convention.
     Real magneticFieldT = 0.0;
     Real epsInf = 12.37;
@@ -245,33 +245,13 @@ struct InAsMagnetoModelParameters {
     Real dampingRateRadS = 1.55e11;
 };
 
-struct CdTeLorentzDrudeModelParameters {
-    // Signed +y field in the project-wide exp(-i*omega*t) convention.
-    Real magneticFieldT = 0.0;
-    Real epsInf = 7.1;
-    Real carrierDensityCm3 = 3.0e17;
-    Real effectiveMassRatio = 0.09;
-    Real transverseResonanceRadS = 2.652e13;
-    Real dampingRateRadS = 1.24e12;
-};
-
-struct InSbLorentzDrudeModelParameters {
-    // Signed +y field in the project-wide exp(-i*omega*t) convention.
-    Real magneticFieldT = 0.0;
-    Real epsInf = 15.68;
-    Real carrierDensityCm3 = 5.8e17;
-    Real effectiveMassRatio = 0.014;
-    Real transverseResonanceRadS = 3.376e13;
-    Real dampingRateRadS = 2.017e12;
-};
-
 struct LorentzDrudeModelParameters {
     Real B_T = 0.0;
-    Real eps_inf = 7.1;
-    Real n_cm3 = 3.0e17;
-    Real m_eff = 0.09;
-    Real wt_rad_s = 2.652e13;
-    Real gamma_rad_s = 1.24e12;
+    Real eps_inf = std::numeric_limits<Real>::quiet_NaN();
+    Real n_cm3 = std::numeric_limits<Real>::quiet_NaN();
+    Real m_eff = std::numeric_limits<Real>::quiet_NaN();
+    Real wt_rad_s = std::numeric_limits<Real>::quiet_NaN();
+    Real gamma_rad_s = std::numeric_limits<Real>::quiet_NaN();
 };
 
 bool isGrapheneMaterialModel(const std::string& model);
@@ -280,9 +260,7 @@ bool isPhononPolaritonMaterialModel(const std::string& model);
 bool isYigMaterialModel(const std::string& model);
 bool isWsmMaterialModel(const std::string& model);
 bool isBlackPhosphorusMaterialModel(const std::string& model);
-bool isInasMagnetoMaterialModel(const std::string& model);
-bool isCdteLorentzDrudeMaterialModel(const std::string& model);
-bool isInsbLorentzDrudeMaterialModel(const std::string& model);
+bool isMagnetoDrudeMaterialModel(const std::string& model);
 bool isLorentzDrudeMaterialModel(const std::string& model);
 
 GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model);
@@ -293,11 +271,7 @@ YigModelParameters defaultYigModelParameters(const std::string& model);
 WsmModelParameters defaultWsmModelParameters(const std::string& model);
 BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
     const std::string& model);
-InAsMagnetoModelParameters defaultInasMagnetoModelParameters(const std::string& model);
-CdTeLorentzDrudeModelParameters defaultCdteLorentzDrudeModelParameters(
-    const std::string& model);
-InSbLorentzDrudeModelParameters defaultInsbLorentzDrudeModelParameters(
-    const std::string& model);
+MagnetoDrudeModelParameters defaultMagnetoDrudeModelParameters(const std::string& model);
 LorentzDrudeModelParameters defaultLorentzDrudeModelParameters(
     const std::string& model);
 
@@ -322,13 +296,7 @@ Material builtinMaterialModel(const std::string& name,
                                 const BlackPhosphorusModelParameters& parameters);
 Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
-                                const InAsMagnetoModelParameters& parameters);
-Material builtinMaterialModel(const std::string& name,
-                                const std::string& model,
-                                const CdTeLorentzDrudeModelParameters& parameters);
-Material builtinMaterialModel(const std::string& name,
-                                const std::string& model,
-                                const InSbLorentzDrudeModelParameters& parameters);
+                                const MagnetoDrudeModelParameters& parameters);
 Material builtinMaterialModel(const std::string& name,
                                 const std::string& model,
                                 const LorentzDrudeModelParameters& parameters);

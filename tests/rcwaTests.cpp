@@ -987,10 +987,10 @@ TEST_CASE("built-in material models are available from the core library") {
         builtinMaterialModel("invalid YIG direction", "YIG", yig),
         std::invalid_argument);
 
-    InAsMagnetoModelParameters inas;
+    MagnetoDrudeModelParameters inas;
     inas.magneticFieldT = 1.5;
     const Material magnetizedInAs =
-        builtinMaterialModel("InAs +y", "InAsMagneto", inas);
+        builtinMaterialModel("InAs +y", "MagnetoDrude", inas);
     const auto epsInAs = magnetizedInAs.epsilonTensor(15.7);
     REQUIRE(std::imag(epsInAs(0, 0)) > 0.0);
     REQUIRE(std::imag(epsInAs(1, 1)) > 0.0);
@@ -1000,16 +1000,16 @@ TEST_CASE("built-in material models are available from the core library") {
 
     inas.magneticFieldT = -inas.magneticFieldT;
     const auto epsInAsReversed =
-        builtinMaterialModel("InAs -y", "InAsMagneto", inas)
+        builtinMaterialModel("InAs -y", "MagnetoDrude", inas)
             .epsilonTensor(15.7);
     REQUIRE(std::abs(epsInAsReversed(0, 2) + epsInAs(0, 2)) ==
             Catch::Approx(0.0).margin(1e-12));
     REQUIRE(std::abs(epsInAsReversed(2, 0) + epsInAs(2, 0)) ==
             Catch::Approx(0.0).margin(1e-12));
 
-    InSbLorentzDrudeModelParameters insb;
-    insb.magneticFieldT = 3.0;
-    const Material magnetizedInsb = builtinMaterialModel("InSb", "InSbLorentzDrude", insb);
+    LorentzDrudeModelParameters insb{
+        3.0, 15.68, 5.8e17, 0.014, 3.376e13, 2.017e12};
+    const Material magnetizedInsb = builtinMaterialModel("InSb", "LorentzDrude", insb);
     REQUIRE(magnetizedInsb.isDispersive());
     const auto epsInsb = magnetizedInsb.epsilonTensor(5.153);
     REQUIRE(std::abs(epsInsb(0, 2)) > 0.0);
@@ -1017,9 +1017,9 @@ TEST_CASE("built-in material models are available from the core library") {
             Catch::Approx(0.0).margin(1e-12));
     REQUIRE(std::imag(epsInsb(0, 2)) < 0.0);
 
-    insb.magneticFieldT = -insb.magneticFieldT;
+    insb.B_T = -insb.B_T;
     const auto epsInsbReversed =
-        builtinMaterialModel("InSb -y", "InSbLorentzDrude", insb)
+        builtinMaterialModel("InSb -y", "LorentzDrude", insb)
             .epsilonTensor(5.153);
     REQUIRE(std::abs(epsInsbReversed(0, 2) + epsInsb(0, 2)) ==
             Catch::Approx(0.0).margin(1e-12));
@@ -1080,6 +1080,87 @@ TEST_CASE("built-in material models are available from the core library") {
 
     const Material bpAlias = builtinMaterialModel("BP alias", "BP");
     REQUIRE(bpAlias.isDispersive());
+}
+
+TEST_CASE("MagnetoDrude and Drude select formulas independently of material names", "[material]") {
+    using namespace rcwa;
+
+    MagnetoDrudeModelParameters magneto;
+    magneto.magneticFieldT = 1.5;
+    const auto expected = builtinMaterialModel("reference", "MagnetoDrude", magneto)
+                              .epsilonTensor(15.7);
+    DrudeModelParameters scalar;
+    scalar.epsInf = 3.4;
+    scalar.plasmaFrequencyRadS = 1.39e16;
+    scalar.dampingRateRadS = 2.7e13;
+    const auto expectedScalar = builtinMaterialModel("Ag", "Drude", scalar)
+                                    .epsilonTensor(15.7);
+    const auto expectedDefault = builtinMaterialModel("reference", "MagnetoDrude")
+                                     .epsilonTensor(15.7);
+    REQUIRE(isMagnetoDrudeMaterialModel("MagnetoDrude"));
+    REQUIRE_FALSE(isMagnetoDrudeMaterialModel("Drude"));
+    REQUIRE_FALSE(isMagnetoDrudeMaterialModel("InAsMagneto"));
+    for (const auto* name : {"InAs", "InAs +y", "Ag", "arbitrary material"}) {
+        CAPTURE(name);
+        requireTensorClose(builtinMaterialModel(name, "MagnetoDrude", magneto)
+                               .epsilonTensor(15.7), expected, 2e-12);
+        requireTensorClose(builtinMaterialModel(name, "Drude", scalar)
+                               .epsilonTensor(15.7), expectedScalar, 2e-12);
+        requireTensorClose(builtinMaterialModel(name, "MagnetoDrude")
+                               .epsilonTensor(15.7), expectedDefault, 2e-12);
+        REQUIRE_THROWS_AS(builtinMaterialModel(name, "Drude", magneto),
+                          std::invalid_argument);
+        REQUIRE_THROWS_AS(builtinMaterialModel(name, "MagnetoDrude", scalar),
+                          std::invalid_argument);
+        REQUIRE_THROWS_AS(builtinMaterialModel(name, "InAsMagneto", magneto),
+                          std::invalid_argument);
+        REQUIRE_THROWS_AS(builtinMaterialModel(name, "InAsMagneto"),
+                          std::invalid_argument);
+        REQUIRE_THROWS_AS(builtinMaterialModel(name, "Drude"),
+                          std::invalid_argument);
+    }
+}
+
+TEST_CASE("LorentzDrude requires explicit parameters independent of material name", "[material]") {
+    using namespace rcwa;
+
+    const LorentzDrudeModelParameters inp{
+        0.0, 9.61, 1.0e18, 0.0681, 5.7246e13, 2.3185e12};
+    const Real omega = twoPi * Real{299792458} / Real{9e-6};
+    const Real plasmaSquared = inp.n_cm3 * Real{1e6} *
+        Real{1.602176634e-19} * Real{1.602176634e-19} /
+        (Real{8.8541878128e-12} * inp.m_eff * Real{9.1093837015e-31});
+    const auto expected = Tensor3::isotropic(inp.eps_inf *
+        (Complex{1} + plasmaSquared /
+            Complex{inp.wt_rad_s * inp.wt_rad_s - omega * omega,
+                    -inp.gamma_rad_s * omega}));
+    for (const auto* name : {"InP", "CdTe", "InSb", "arbitrary material"}) {
+        CAPTURE(name);
+        requireTensorClose(
+            builtinMaterialModel(name, "LorentzDrude", inp).epsilonTensor(9),
+            expected, 2e-12);
+        REQUIRE_THROWS_AS(builtinMaterialModel(name, "LorentzDrude"),
+                          std::invalid_argument);
+    }
+
+    for (const auto* model : {"LegacyLorentzDrude", "MaterialSpecificLorentzDrude"}) {
+        CAPTURE(model);
+        REQUIRE_THROWS_AS(builtinMaterialModel("InP", model, inp),
+                          std::invalid_argument);
+        REQUIRE_THROWS_AS(builtinMaterialModel("InP", model),
+                          std::invalid_argument);
+    }
+
+    for (auto member : {&LorentzDrudeModelParameters::eps_inf,
+                       &LorentzDrudeModelParameters::n_cm3,
+                       &LorentzDrudeModelParameters::m_eff,
+                       &LorentzDrudeModelParameters::wt_rad_s,
+                       &LorentzDrudeModelParameters::gamma_rad_s}) {
+        auto missing = inp;
+        missing.*member = std::numeric_limits<Real>::quiet_NaN();
+        REQUIRE_THROWS_AS(builtinMaterialModel("InP", "LorentzDrude", missing),
+                          std::invalid_argument);
+    }
 }
 
 TEST_CASE("tabulated nk materials are parsed and interpolated in the core library") {
@@ -1227,7 +1308,7 @@ TEST_CASE("material models match independently evaluated SI reference values") {
         expectedBp,
         2e-11);
 
-    InAsMagnetoModelParameters inas;
+    MagnetoDrudeModelParameters inas;
     inas.magneticFieldT = 1.5;
     Tensor3 expectedInas = Tensor3::isotropic(
         {7.1207922273044399, 0.0068419706767821695});
@@ -1235,31 +1316,31 @@ TEST_CASE("material models match independently evaluated SI reference values") {
     expectedInas(0, 2) = {-0.00090778755743952972, -0.34977607940070787};
     expectedInas(2, 0) = {0.00090778755743952972, 0.34977607940070787};
     requireTensorClose(
-        builtinMaterialModel("InAs", "InAsMagneto", inas).epsilonTensor(15.7),
+        builtinMaterialModel("InAs", "MagnetoDrude", inas).epsilonTensor(15.7),
         expectedInas,
         2e-12);
 
-    CdTeLorentzDrudeModelParameters cdte;
-    cdte.magneticFieldT = 2.0;
+    LorentzDrudeModelParameters cdte{
+        2.0, 7.1, 3.0e17, 0.09, 2.652e13, 1.24e12};
     Tensor3 expectedCdte =
         Tensor3::isotropic({4.933367738722187, 0.014563946286959782});
     expectedCdte(1, 1) = {4.9343192203610098, 0.014544894438219902};
     expectedCdte(0, 2) = {-8.4241778250072997e-05, -0.0063313618048943749};
     expectedCdte(2, 0) = {8.4241778250072997e-05, 0.0063313618048943749};
     requireTensorClose(
-        builtinMaterialModel("CdTe", "CdTeLorentzDrude", cdte).epsilonTensor(10.0),
+        builtinMaterialModel("CdTe", "LorentzDrude", cdte).epsilonTensor(10.0),
         expectedCdte,
         2e-12);
 
-    InSbLorentzDrudeModelParameters insb;
-    insb.magneticFieldT = 3.0;
+    LorentzDrudeModelParameters insb{
+        3.0, 15.68, 5.8e17, 0.014, 3.376e13, 2.017e12};
     Tensor3 expectedInsb =
         Tensor3::isotropic({-0.093781373005735705, 0.089679902329608124});
     expectedInsb(1, 1) = {0.075316063547777076, 0.086844166856798383};
     expectedInsb(0, 2) = {-0.0011619614077712163, -0.10371393221133007};
     expectedInsb(2, 0) = {0.0011619614077712163, 0.10371393221133007};
     requireTensorClose(
-        builtinMaterialModel("InSb", "InSbLorentzDrude", insb).epsilonTensor(5.153),
+        builtinMaterialModel("InSb", "LorentzDrude", insb).epsilonTensor(5.153),
         expectedInsb,
         2e-12);
 }
@@ -1585,7 +1666,7 @@ TEST_CASE("vacuum and Fresnel stacks conserve power") {
     cutoffFieldRequest.vPoints = 1;
     cutoffFieldRequest.components = {FieldComponent::E};
     REQUIRE_THROWS_AS(
-        cutoffField.solveFieldPlane(cutoffFieldRequest),
+        cutoffField.solveFieldGrid(cutoffFieldRequest),
         std::invalid_argument);
 
     GratingLayer grazingGrating;
@@ -1719,7 +1800,7 @@ TEST_CASE("bidirectional diffraction result exposes Reticolo order efficiencies"
     solver.setSubstrate(Material::fromIndex("glass", {1.52, 0.0}));
     solver.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.11);
 
-    const auto rows = solver.solveDiffractionJonesBoth();
+    const auto rows = solver.solveDiffractionJones(std::nullopt);
     REQUIRE(rows.size() == 4);
     for (const auto& row : rows) {
         REQUIRE(row.order.m == 0);
@@ -1777,7 +1858,7 @@ TEST_CASE("bidirectional diffraction result exposes Reticolo order efficiencies"
     }
 
     const auto prepared = solver.prepareStackSolver();
-    const auto preparedRows = prepared.solveDiffractionJonesBoth({0.11});
+    const auto preparedRows = prepared.solveDiffractionJones({0.11}, std::nullopt);
     REQUIRE(preparedRows.size() == rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i) {
         REQUIRE(preparedRows[i].fromBottom == rows[i].fromBottom);
@@ -1788,8 +1869,8 @@ TEST_CASE("bidirectional diffraction result exposes Reticolo order efficiencies"
     auto changed = solver;
     changed.clearLayers();
     changed.addUniformLayer(Material::fromIndex("film", {2.1, 0.0}), 0.19);
-    const auto changedRows = changed.solveDiffractionJonesBoth();
-    const auto changedPreparedRows = prepared.solveDiffractionJonesBoth({0.19});
+    const auto changedRows = changed.solveDiffractionJones(std::nullopt);
+    const auto changedPreparedRows = prepared.solveDiffractionJones({0.19}, std::nullopt);
     for (std::size_t i = 0; i < changedRows.size(); ++i)
         for (std::size_t j = 0; j < changedRows[i].jones.size(); ++j)
             REQUIRE(std::abs(changedPreparedRows[i].jones[j] - changedRows[i].jones[j]) < 1e-10);
@@ -2481,18 +2562,18 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
         FieldComponent::Hz,
         FieldComponent::E,
     };
-    const auto fields = solver.solveFieldPlane(fieldRequest);
-    REQUIRE(fields.samples.size() == 14);
-    REQUIRE(std::abs(fields.samples[0].value) == Catch::Approx(0.0).margin(1e-10));
-    REQUIRE(std::abs(fields.samples[1].value) == Catch::Approx(1.0).margin(1e-10));
-    REQUIRE(std::abs(fields.samples[2].value) == Catch::Approx(0.0).margin(1e-10));
-    REQUIRE(std::abs(fields.samples[3].value) == Catch::Approx(1.0).margin(1e-10));
-    REQUIRE(std::abs(fields.samples[4].value) == Catch::Approx(0.0).margin(1e-10));
-    REQUIRE(std::abs(fields.samples[5].value) == Catch::Approx(0.0).margin(1e-10));
-    REQUIRE(fields.samples[6].magnitude == Catch::Approx(1.0).margin(1e-10));
-    REQUIRE(fields.samples[7].iv == 1);
-    REQUIRE(fields.samples[7].zUm == Catch::Approx(0.25).margin(1e-12));
-    REQUIRE(std::abs(fields.samples[8].value) == Catch::Approx(1.0).margin(1e-10));
+    const auto fields = solver.solveFieldGrid(fieldRequest);
+    REQUIRE(fields.values.size() == 14);
+    REQUIRE(std::abs(fields.values[0]) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(std::abs(fields.values[2]) == Catch::Approx(1.0).margin(1e-10));
+    REQUIRE(std::abs(fields.values[4]) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(std::abs(fields.values[6]) == Catch::Approx(1.0).margin(1e-10));
+    REQUIRE(std::abs(fields.values[8]) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(std::abs(fields.values[10]) == Catch::Approx(0.0).margin(1e-10));
+    REQUIRE(std::abs(fields.values[12]) == Catch::Approx(1.0).margin(1e-10));
+    REQUIRE(fields.vPoints == 2);
+    REQUIRE(fields.vUm[1] == Catch::Approx(0.25).margin(1e-12));
+    REQUIRE(std::abs(fields.values[3]) == Catch::Approx(1.0).margin(1e-10));
 
     FieldPlaneRequest outsideRequest;
     outsideRequest.plane = FieldPlane::XZ;
@@ -2504,12 +2585,12 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     outsideRequest.vPoints = 3;
     outsideRequest.fixedUm = 0.0;
     outsideRequest.components = {FieldComponent::E};
-    const auto outside = solver.solveFieldPlane(outsideRequest);
-    REQUIRE(outside.samples.size() == 3);
-    REQUIRE(outside.samples[0].layerIndex == -1);
-    REQUIRE(outside.samples[2].layerIndex == 1);
-    for (const auto& sample : outside.samples) {
-        REQUIRE(sample.magnitude == Catch::Approx(1.0).margin(1e-10));
+    const auto outside = solver.solveFieldGrid(outsideRequest);
+    REQUIRE(outside.values.size() == 3);
+    REQUIRE(outside.layerIndexByV[0] == -1);
+    REQUIRE(outside.layerIndexByV[2] == 1);
+    for (const auto& value : outside.values) {
+        REQUIRE(std::abs(value) == Catch::Approx(1.0).margin(1e-10));
     }
 
     FieldPlaneRequest substrateRequest;
@@ -2522,10 +2603,10 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     substrateRequest.vPoints = 1;
     substrateRequest.fixedUm = 0.75;
     substrateRequest.components = {FieldComponent::E};
-    const auto substratePlane = solver.solveFieldPlane(substrateRequest);
-    REQUIRE(substratePlane.samples.size() == 1);
-    REQUIRE(substratePlane.samples[0].layerIndex == 1);
-    REQUIRE(substratePlane.samples[0].magnitude == Catch::Approx(1.0).margin(1e-10));
+    const auto substratePlane = solver.solveFieldGrid(substrateRequest);
+    REQUIRE(substratePlane.values.size() == 1);
+    REQUIRE(substratePlane.layerIndexByV[0] == 1);
+    REQUIRE(std::abs(substratePlane.values[0]) == Catch::Approx(1.0).margin(1e-10));
 
     RcwaSolver physicalIncident;
     physicalIncident.setWavelength(1.0);
@@ -2544,13 +2625,13 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     transmittedFieldRequest.vPoints = 2;
     transmittedFieldRequest.fixedUm = 0.0;
     transmittedFieldRequest.components = {FieldComponent::E, FieldComponent::H};
-    const auto transmittedField = physicalIncident.solveFieldPlane(transmittedFieldRequest);
+    const auto transmittedField = physicalIncident.solveFieldGrid(transmittedFieldRequest);
     const double expectedT = 2.0 * 1.45 / (1.45 + 1.0);
-    REQUIRE(transmittedField.samples.size() == 4);
-    REQUIRE(transmittedField.samples[0].magnitude == Catch::Approx(expectedT).margin(1e-10));
-    REQUIRE(transmittedField.samples[1].magnitude == Catch::Approx(expectedT).margin(1e-10));
-    REQUIRE(transmittedField.samples[2].magnitude == Catch::Approx(expectedT).margin(1e-10));
-    REQUIRE(transmittedField.samples[3].magnitude == Catch::Approx(expectedT).margin(1e-10));
+    REQUIRE(transmittedField.values.size() == 4);
+    REQUIRE(std::abs(transmittedField.values[0]) == Catch::Approx(expectedT).margin(1e-10));
+    REQUIRE(std::abs(transmittedField.values[2]) == Catch::Approx(expectedT).margin(1e-10));
+    REQUIRE(std::abs(transmittedField.values[1]) == Catch::Approx(expectedT).margin(1e-10));
+    REQUIRE(std::abs(transmittedField.values[3]) == Catch::Approx(expectedT).margin(1e-10));
 
     FieldPlaneRequest xzPlaneRequest;
     xzPlaneRequest.plane = FieldPlane::XZ;
@@ -2572,32 +2653,25 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     phased.setSubstrate(Material::vacuum());
     phased.setPolarization(Polarization::TE);
     phased.addUniformLayer(Material::vacuum(), 0.5);
-    const auto xzPlane = phased.solveFieldPlane(xzPlaneRequest);
-    const auto xzGrid = phased.solveFieldGrid(xzPlaneRequest);
-    REQUIRE(xzPlane.samples.size() == 3);
-    REQUIRE(xzGrid.values.size() == 3);
-    REQUIRE(xzGrid.components == xzPlaneRequest.components);
-    REQUIRE(xzGrid.uUm.size() == 3);
-    REQUIRE(xzGrid.uUm[0] == Catch::Approx(0.0));
-    REQUIRE(xzGrid.uUm[1] == Catch::Approx(0.1));
-    REQUIRE(xzGrid.uUm[2] == Catch::Approx(0.2));
-    REQUIRE(xzGrid.vUm.size() == 1);
-    REQUIRE(xzGrid.vUm[0] == Catch::Approx(0.17));
-    REQUIRE(xzGrid.layerIndexByV == std::vector<int>{0});
-    REQUIRE(xzGrid.zLocalUmByV.size() == 1);
-    REQUIRE(xzGrid.zLocalUmByV[0] == Catch::Approx(0.17));
+    const auto xzPlane = phased.solveFieldGrid(xzPlaneRequest);
+    REQUIRE(xzPlane.values.size() == 3);
+    REQUIRE(xzPlane.components == xzPlaneRequest.components);
+    REQUIRE(xzPlane.uUm.size() == 3);
+    REQUIRE(xzPlane.uUm[0] == Catch::Approx(0.0));
+    REQUIRE(xzPlane.uUm[1] == Catch::Approx(0.1));
+    REQUIRE(xzPlane.uUm[2] == Catch::Approx(0.2));
+    REQUIRE(xzPlane.vUm.size() == 1);
+    REQUIRE(xzPlane.vUm[0] == Catch::Approx(0.17));
+    REQUIRE(xzPlane.layerIndexByV == std::vector<int>{0});
+    REQUIRE(xzPlane.zLocalUmByV.size() == 1);
+    REQUIRE(xzPlane.zLocalUmByV[0] == Catch::Approx(0.17));
     REQUIRE(std::string(fieldPlaneName(xzPlane.plane)) == "xz");
     const Complex expectedXPhase =
         std::exp(Complex{0.0, 2.0 * pi * std::sin(23.0 * pi / 180.0) * 0.1});
-    for (std::size_t i = 0; i < xzPlane.samples.size(); ++i) {
-        REQUIRE(xzPlane.samples[i].iu == static_cast<int>(i));
-        REQUIRE(xzPlane.samples[i].iv == 0);
-        REQUIRE(xzPlane.samples[i].yUm == Catch::Approx(0.0).margin(1e-12));
-        REQUIRE(xzPlane.samples[i].zUm == Catch::Approx(0.17).margin(1e-12));
-    }
-    REQUIRE(std::abs(xzPlane.samples[1].value / xzPlane.samples[0].value -
+    REQUIRE(xzPlane.fixedUm == Catch::Approx(0.0).margin(1e-12));
+    REQUIRE(std::abs(xzPlane.values[1] / xzPlane.values[0] -
                      expectedXPhase) == Catch::Approx(0.0).margin(1e-12));
-    REQUIRE(std::abs(xzPlane.samples[2].value / xzPlane.samples[1].value -
+    REQUIRE(std::abs(xzPlane.values[2] / xzPlane.values[1] -
                      expectedXPhase) == Catch::Approx(0.0).margin(1e-12));
 
     FieldPlaneRequest xyPlaneRequest;
@@ -2611,14 +2685,14 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     xyPlaneRequest.fixedUm = 0.17;
     xyPlaneRequest.components = {FieldComponent::Ey};
     xyPlaneRequest.workers = 2;
-    const auto xyPlane = phased.solveFieldPlane(xyPlaneRequest);
-    REQUIRE(xyPlane.samples.size() == 3);
+    const auto xyPlane = phased.solveFieldGrid(xyPlaneRequest);
+    REQUIRE(xyPlane.values.size() == 3);
     REQUIRE(std::string(fieldPlaneName(xyPlane.plane)) == "xy");
-    for (std::size_t i = 0; i < xyPlane.samples.size(); ++i) {
-        REQUIRE(xyPlane.samples[i].xUm == Catch::Approx(xzPlane.samples[i].xUm).margin(1e-12));
-        REQUIRE(xyPlane.samples[i].yUm == Catch::Approx(0.0).margin(1e-12));
-        REQUIRE(xyPlane.samples[i].zUm == Catch::Approx(0.17).margin(1e-12));
-        REQUIRE(std::abs(xyPlane.samples[i].value - xzPlane.samples[i].value) ==
+    for (std::size_t i = 0; i < xyPlane.values.size(); ++i) {
+        REQUIRE(xyPlane.uUm[i] == Catch::Approx(xzPlane.uUm[i]).margin(1e-12));
+        REQUIRE(xyPlane.vUm[0] == Catch::Approx(0.0).margin(1e-12));
+        REQUIRE(xyPlane.fixedUm == Catch::Approx(0.17).margin(1e-12));
+        REQUIRE(std::abs(xyPlane.values[i] - xzPlane.values[i]) ==
                 Catch::Approx(0.0).margin(1e-12));
     }
 
@@ -2633,13 +2707,13 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     yzPlaneRequest.fixedUm = 0.0;
     yzPlaneRequest.components = {FieldComponent::Ey};
     yzPlaneRequest.workers = 2;
-    const auto yzPlane = phased.solveFieldPlane(yzPlaneRequest);
-    REQUIRE(yzPlane.samples.size() == 3);
+    const auto yzPlane = phased.solveFieldGrid(yzPlaneRequest);
+    REQUIRE(yzPlane.values.size() == 3);
     REQUIRE(std::string(fieldPlaneName(yzPlane.plane)) == "yz");
-    for (std::size_t i = 0; i < yzPlane.samples.size(); ++i) {
-        REQUIRE(yzPlane.samples[i].xUm == Catch::Approx(0.0).margin(1e-12));
-        REQUIRE(yzPlane.samples[i].zUm == Catch::Approx(0.17).margin(1e-12));
-        REQUIRE(std::abs(yzPlane.samples[i].value - yzPlane.samples[0].value) ==
+    for (std::size_t i = 0; i < yzPlane.values.size(); ++i) {
+        REQUIRE(yzPlane.fixedUm == Catch::Approx(0.0).margin(1e-12));
+        REQUIRE(yzPlane.vUm[0] == Catch::Approx(0.17).margin(1e-12));
+        REQUIRE(std::abs(yzPlane.values[i] - yzPlane.values[0]) ==
                 Catch::Approx(0.0).margin(1e-12));
     }
 
@@ -2667,13 +2741,13 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
             FieldComponent::Hx,
             FieldComponent::Hy,
         };
-        const auto result = circular.solveFieldPlane(request);
-        REQUIRE(result.samples.size() == 4);
+        const auto result = circular.solveFieldGrid(request);
+        REQUIRE(result.values.size() == 4);
         return std::vector<Complex>{
-            result.samples[0].value,
-            result.samples[1].value,
-            result.samples[2].value,
-            result.samples[3].value,
+            result.values[0],
+            result.values[1],
+            result.values[2],
+            result.values[3],
         };
     };
     const auto lcpField = circularFieldComponents(Polarization::LCP);
@@ -2689,7 +2763,7 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
 
     FieldPlaneRequest bad = xzPlaneRequest;
     bad.components.clear();
-    REQUIRE_THROWS_AS(solver.solveFieldPlane(bad), std::invalid_argument);
+    REQUIRE_THROWS_AS(solver.solveFieldGrid(bad), std::invalid_argument);
 
     RcwaSolver reflective;
     reflective.setWavelength(1.0);
@@ -2708,9 +2782,9 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
     reflectiveRequest.vPoints = 2;
     reflectiveRequest.fixedUm = 0.0;
     reflectiveRequest.components = {FieldComponent::Ey};
-    const auto reflectiveFields = reflective.solveFieldPlane(reflectiveRequest);
-    REQUIRE(reflectiveFields.samples.size() == 2);
-    REQUIRE(std::abs(reflectiveFields.samples[0].value - reflectiveFields.samples[1].value) >
+    const auto reflectiveFields = reflective.solveFieldGrid(reflectiveRequest);
+    REQUIRE(reflectiveFields.values.size() == 2);
+    REQUIRE(std::abs(reflectiveFields.values[0] - reflectiveFields.values[1]) >
             1e-3);
 
     RcwaSolver continuity;
@@ -2738,20 +2812,12 @@ TEST_CASE("spectrum and field calculations are separate S4-style entry points") 
         FieldComponent::Hy,
         FieldComponent::Hz,
     };
-    const auto continuityFields = continuity.solveFieldPlane(continuityRequest);
     const auto continuityGrid = continuity.solveFieldGrid(continuityRequest);
-    REQUIRE(continuityFields.samples.size() == 12);
     REQUIRE(continuityGrid.values.size() == 12);
     REQUIRE(continuityGrid.layerIndexByV == std::vector<int>{0, 1});
-    REQUIRE(continuityFields.samples[0].layerIndex == 0);
-    REQUIRE(continuityFields.samples[6].layerIndex == 1);
     for (std::size_t component = 0; component < 6; ++component) {
         REQUIRE(std::abs(continuityGrid.values[2 * component] -
-                         continuityFields.samples[component].value) < 1e-12);
-        REQUIRE(std::abs(continuityGrid.values[2 * component + 1] -
-                         continuityFields.samples[6 + component].value) < 1e-12);
-        REQUIRE(std::abs(continuityFields.samples[component].value -
-                         continuityFields.samples[6 + component].value) ==
+                         continuityGrid.values[2 * component + 1]) ==
                 Catch::Approx(0.0).margin(1e-7));
     }
 
@@ -2786,14 +2852,14 @@ TEST_CASE("direct Bloch S parameters match the equivalent real incidence") {
     requireMatrixClose(bloch.S21, angle.S21, 2e-11);
     requireMatrixClose(bloch.S22, angle.S22, 2e-11);
 
-    const SParameterResult gamma =
-        solver.solveSParametersAnalyticContinuationAtGamma();
+    solver.setIncidence(0.0, 0.0);
+    const SParameterResult gamma = solver.solveSParameters();
     const SParameterResult directGamma =
         solver.solveSParametersAnalyticContinuation(0.0, 0.0);
-    requireMatrixClose(directGamma.S11, gamma.S11, 0.0);
-    requireMatrixClose(directGamma.S12, gamma.S12, 0.0);
-    requireMatrixClose(directGamma.S21, gamma.S21, 0.0);
-    requireMatrixClose(directGamma.S22, gamma.S22, 0.0);
+    requireMatrixClose(directGamma.S11, gamma.S11, 2e-11);
+    requireMatrixClose(directGamma.S12, gamma.S12, 2e-11);
+    requireMatrixClose(directGamma.S21, gamma.S21, 2e-11);
+    requireMatrixClose(directGamma.S22, gamma.S22, 2e-11);
 }
 
 TEST_CASE("reconstructed fields satisfy Maxwell curls and material interface conditions") {
@@ -2834,27 +2900,27 @@ TEST_CASE("reconstructed fields satisfy Maxwell curls and material interface con
         request.vPoints = vMin == vMax ? 1 : 3;
         request.fixedUm = fixed;
         request.components = components;
-        return planeWave.solveFieldPlane(request);
+        return planeWave.solveFieldGrid(request);
     };
 
-    const FieldPlaneResult xLine =
+    const FieldGridResult xLine =
         sampleLine(FieldPlane::XZ, -h, h, 0.2, 0.2, 0.0);
-    const FieldPlaneResult yLine =
+    const FieldGridResult yLine =
         sampleLine(FieldPlane::YZ, -h, h, 0.2, 0.2, 0.0);
-    const FieldPlaneResult zLine =
+    const FieldGridResult zLine =
         sampleLine(FieldPlane::XZ, 0.0, 0.0, 0.2 - h, 0.2 + h, 0.0);
-    REQUIRE(xLine.samples.size() == 18);
-    REQUIRE(yLine.samples.size() == 18);
-    REQUIRE(zLine.samples.size() == 18);
+    REQUIRE(xLine.values.size() == 18);
+    REQUIRE(yLine.values.size() == 18);
+    REQUIRE(zLine.values.size() == 18);
 
-    const auto derivative = [&](const FieldPlaneResult& line, std::size_t component) {
-        return (line.samples[12 + component].value -
-                line.samples[component].value) /
+    const auto derivative = [&](const FieldGridResult& line, std::size_t component) {
+        return (line.values[3 * component + 2] -
+                line.values[3 * component]) /
             (Real{2.0} * h);
     };
     std::array<Complex, 6> center{};
     for (std::size_t component = 0; component < center.size(); ++component) {
-        center[component] = zLine.samples[6 + component].value;
+        center[component] = zLine.values[3 * component + 1];
     }
     const Complex dExDx = derivative(xLine, 0);
     const Complex dEyDx = derivative(xLine, 1);
@@ -2917,22 +2983,22 @@ TEST_CASE("reconstructed fields satisfy Maxwell curls and material interface con
     interfaceRequest.vPoints = 2;
     interfaceRequest.fixedUm = 0.0;
     interfaceRequest.components = components;
-    const FieldPlaneResult interfaceFields = interface.solveFieldPlane(interfaceRequest);
-    REQUIRE(interfaceFields.samples.size() == 12);
-    REQUIRE(interfaceFields.samples[0].layerIndex == 0);
-    REQUIRE(interfaceFields.samples[6].layerIndex == 1);
+    const FieldGridResult interfaceFields = interface.solveFieldGrid(interfaceRequest);
+    REQUIRE(interfaceFields.values.size() == 12);
+    REQUIRE(interfaceFields.layerIndexByV[0] == 0);
+    REQUIRE(interfaceFields.layerIndexByV[1] == 1);
     for (const std::size_t tangential : {std::size_t{0}, std::size_t{1},
                                          std::size_t{3}, std::size_t{4}}) {
-        REQUIRE(std::abs(interfaceFields.samples[tangential].value -
-                         interfaceFields.samples[6 + tangential].value) < 2e-7);
+        REQUIRE(std::abs(interfaceFields.values[2 * tangential] -
+                         interfaceFields.values[2 * tangential + 1]) < 2e-7);
     }
     const Complex dzAbove = Complex{1.4 * 1.4, 0.0} *
-        interfaceFields.samples[2].value;
+        interfaceFields.values[4];
     const Complex dzBelow = Complex{1.9 * 1.9, 0.0} *
-        interfaceFields.samples[8].value;
+        interfaceFields.values[5];
     REQUIRE(std::abs(dzAbove - dzBelow) < 2e-7);
-    REQUIRE(std::abs(interfaceFields.samples[5].value -
-                     interfaceFields.samples[11].value) < 2e-7);
+    REQUIRE(std::abs(interfaceFields.values[10] -
+                     interfaceFields.values[11]) < 2e-7);
 }
 
 TEST_CASE("anisotropic uniform layers remain finite and conservative") {
@@ -8470,7 +8536,7 @@ TEST_CASE("periodic modes handle scalar and tensor epsilon blocks") {
     request.vPoints = 1;
     request.fixedUm = 0.09;
     request.components = {FieldComponent::Hz};
-    REQUIRE_THROWS_AS(legacySolver.solveFieldPlane(request), std::invalid_argument);
+    REQUIRE_THROWS_AS(legacySolver.solveFieldGrid(request), std::invalid_argument);
 }
 
 TEST_CASE("Lanczos smoothing preserves DC and damps nonzero Fourier orders") {

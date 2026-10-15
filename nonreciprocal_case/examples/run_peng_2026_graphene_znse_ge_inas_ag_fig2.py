@@ -114,7 +114,7 @@ def build_simulation() -> object:
     simulation.setMaterial("ZnSe", znse_epsilon + 0.0j)
     simulation.setMaterial("Ge", ge_refractive_index**2 + 0.0j)
     simulation.setMaterialModel("Graphene", "GrapheneKubo", graphene_parameters)
-    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     simulation.setMaterialModel("Ag", "Drude", ag_drude_parameters)
 
     simulation.setSuperstrate("Air")

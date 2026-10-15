@@ -175,30 +175,6 @@ struct FieldSamplingOptions {
     int workers{};
 };
 
-struct FieldPlaneSample {
-    int iu{};
-    int iv{};
-    int layerIndex{};
-    Real xUm{};
-    Real yUm{};
-    Real zUm{};
-    Real zLocalUm{};
-    FieldComponent component{FieldComponent::E};
-    Complex value{};
-    Real magnitude{};
-};
-
-struct FieldPlaneResult {
-    std::vector<FieldPlaneSample> samples;
-    FieldPlane plane{FieldPlane::XY};
-    Real wavelengthUm{};
-    Real thetaDeg{};
-    Real phiDeg{};
-    int N{};
-    int uPoints{};
-    int vPoints{};
-};
-
 // Compact component-major field storage. Values are contiguous in
 // [component][v][u] order; axes and depth metadata are stored only once.
 struct FieldGridResult {

@@ -1,5 +1,7 @@
 # sRCWA 仿真与建模 API
 
+本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
 仿真构造、层与图案建模、Fourier 收敛配置，以及 Python 方法签名索引。
@@ -98,6 +100,10 @@ factorization with no Lanczos smoothing and the stable scattering-matrix stack
 recurrence. `setFourierConvergenceOptions` exposes the optional S4-style
 convergence controls; geometry-cell resolution remains automatic unless an
 explicit `Resolution` is supplied.
+
+扩展加载与公开 Python 入口的关系：`loadBackend()` 返回底层扩展模块；
+应用使用 `conv1D`、`overlap`、`feedback`、`epsRatio` 等公开名称。
+扩展模块不是第二套用户 API，其底层名称不用于替换本文的公开签名。
 
 ## Python Stack Setup
 
@@ -203,6 +209,10 @@ construction model instead of hidden structure-specific builders.
 
 `setMaterial`、`setMaterialNK`、`setMaterialModel` 的输入格式、模型参数、单位与用例见[材料 API](materials_api.md#python-材料注册)。
 
+磁化 InAs 使用 `setMaterialModel("InAs", "MagnetoDrude", inas_parameters)`，
+Ag 使用 `setMaterialModel("Ag", "Drude", ag_parameters)`。`Name` 仅为材料标签，
+模型选择只由 `Model` 决定，不按材料名自动切换，也不接受旧磁化模型别名。
+
 ## Python PML materials
 
 坐标拉伸材料的变换、参数及用例见[材料 API：PML 材料](materials_api.md#pml-材料)。
@@ -270,8 +280,7 @@ sim.setRegionRectangle('wave', 'air', Center=(0,0), Angle=0, Halfwidths=(.03,.03
 不能因提供了连续函数就认为离散几何和场已经收敛。
 理想导体层继续使用 `addConductorAperture` 的既有孔型范围。
 
-C++ 对应 `PatternRegion::functionBand(material, center, angleDeg, x, lower, upper)`，
-接受采样向量并返回已校验的 Rectangle 或 Polygon，可追加到 `PatternedLayer2D::regions`。
+原生接口见 [C++ 函数边界图案](cpp_api.md#函数边界图案)。
 
 Full-height or full-width scalar lamellar rectangles use analytic 1D Li
 factorization. A single full-height or full-width tensor rectangle also
@@ -310,7 +319,7 @@ harmonic orders together and verify convergence of R/T/A and requested fields.
 | --- | --- | --- |
 | `Lattice` | `float` 或长度为 2 的序列；每个周期必须为有限正数，标量表示 `period_x=period_y`。 | 不传周期时仍返回 `Simulation`，适合均匀多层；传入周期后可添加 1D/2D 图案。 |
 | `Orders` | `None` 或 `(int, int)`，每项为非负保留阶数。 | `None` 使用零级基组 `N=1`；`(Nx,Ny)` 产生 `(2Nx+1)(2Ny+1)` 个谐波。 |
-| `Model` | 内置模型名字符串，区分大小写按材料模型表校验。 | 单点查询返回字典；批量查询返回 NumPy 数组。 |
+| `Model` | 内置模型名字符串，不区分大小写；按材料模型表校验，如 `MagnetoDrude`、`Drude`。 | 单点和批量张量查询均返回包含 `epsilon`、`mu` 数组的字典。 |
 | `Wavelength_um` | 实数标量，单位 `um`，必须有限且为正。 | `tensors` 返回 `dict[str, complex128[3,3]]`，键为 `epsilon`、`mu`。 |
 | `Wavelengths_um` | 一维实数组/序列；每项有限且为正。 | `tensorsBatch` 返回 `{'epsilon': complex128[L,3,3], 'mu': complex128[L,3,3]}`，`L=len(Wavelengths_um)`。 |
 
@@ -322,13 +331,12 @@ harmonic orders together and verify convergence of R/T/A and requested fields.
 
 | `Simulation` 方法 | 说明 |
 | --- | --- |
-| `setMaterial(Name, Epsilon, Mu=None)` | 注册或替换材料。标量为各向同性值；NumPy `3x3` 复数组为张量；`Mu` 缺省时使用材料对象中的值或单位磁导率。 |
+| `setMaterial(Name, Epsilon, Mu=None)` | 注册或替换材料。标量为各向同性值；NumPy `3x3` 复数组为张量；`Mu` 缺省时使用单位磁导率；字典仅支持 tabulated_index。 |
 | `setMaterialNK(Name, Path, WavelengthUnit="um", Extrapolation="error")` | 直接注册三列 `wavelength n k` 文本文件；支持 `um`、`nm`、`m`，空行/注释行和逗号分隔；读取、校验、插值和介电常数转换均由 C++ 后端完成。 |
 | `setMaterialModel(Name, Model, Parameters=None)` | 以可选参数字典注册内置色散材料。未知模型、未知参数键和缺失必填物理参数会抛出 `ValueError`。 |
 | `setSuperstrate(Material)` | 设置入射半空间；材料必须已注册。远场功率接口要求其各向同性、无损且折射率实部为正。 |
 | `setSubstrate(Material)` | 设置透射半空间；材料必须已注册，可为有损或各向异性材料。 |
 | `setWavelength(Wavelength)` | 设置单状态接口使用的正波长，单位 um。 |
-| `setFrequency(Frequency)` | 设置归一化频率并令 `wavelength_um = 1 / Frequency`；不是 Hz 接口。 |
 | `setExcitationPlanewave(Angles, sAmplitude=1+0j, pAmplitude=0j, Order=0, *, FromBottom=False)` | 设置 `(theta_deg, phi_deg)`、物理 s/p 复电场振幅、入射级次与端口；`Order=m` 等价于 `(m,0)`，也接受 `(m,n)`。场、功率、吸收和 `incidentSpectrum` 共用完整配置。 |
 | `setHarmonicOrders(OrderX, OrderY, *, Truncation="Parallelogramic")` | 显式非负阶数；可选 `Circular`，默认矩形。清空非对称范围与图案层缓存，所有求解/场/模式入口使用同一保留基组。 |
 | `setHarmonicRanges(X, Y=(0,0))` | 含端点的非对称整数范围，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
@@ -346,8 +354,7 @@ harmonic orders together and verify convergence of R/T/A and requested fields.
 `FromBottom=True` 保持该横向动量，改变传播方向，因此不同包层折射率下的实际入射角不同。
 所选级次必须保留在 Fourier 基中且可传播，入射包层必须各向同性、正值、无损；
 精确外部 Rayleigh 截止仍明确报错。旧命名偏振扫描仍使用上入射零级语义。
-C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收重载；
-均匀结构需要通过 `setPeriod({px,py})` 设置非零级次所用的周期。
+原生激励与对应求解重载见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
 材料名是结构中的引用键。重新注册同名材料后，依赖它的预计算图案层会按色散性和
 依赖关系失效；已经添加的层不需要重新添加。
@@ -369,6 +376,21 @@ C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收�
 
 普通材料层的构造见 [Python Stack Setup](#python-stack-setup)；理想导体层使用 `addConductorLayer`。
 
+```python
+sim.addConductorLayer(Name="screen", Thickness=0.2, Boundary="PEC")
+sim.addConductorAperture(
+    Layer="screen", Material="Air", Center=(0.0, 0.0),
+    Widths=(0.4, 0.3), ModeOrders=(2, 2),
+)
+# Widths=(0.4, float("inf")) instead creates an infinite y-directed slit.
+rows = sim.spectrum(Wavelengths=[1.3], Polarizations=["TE", "TM"])
+```
+
+导体层模态查询返回 `aperture_gamma` 和 `S11/S12/S21/S22`；`W`、`gamma`、
+`phase` 描述由 `port_basis` 标识的辅助均匀端口，而非导体材料本征模式。
+`layerFourierMatrices` 拒绝理想导体层，因为不存在有限材料张量卷积。
+内部导体层与 `spectrumWithPerfectBoundary` 的底部端口终止是不同接口。
+
 ## 二维区域
 
 后添加的区域覆盖先添加区域。`Center=(x_um, y_um)`；`Angle` 为绕局部原点的逆时针
@@ -383,7 +405,6 @@ C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收�
 | `setRegionFunction(Layer, Material, X, Lower, Upper, *, Samples=129, Center=(0,0), Angle=0)` | 在已有层上添加采样函数边界图案；返回几何采样及表示方式，详见[函数边界图案](#函数边界图案)。 |
 | `setRegionEllipse(Layer, Material, Center, Angle, Radii, Vertices=96)` | 原生椭圆，`Radii=(rx, ry)`，优先解析直接卷积；Vertices 仅控制边界辅助近似。 |
 | `setRegionRegularPolygon(Layer, Material, Center, Angle, Sides, Radius)` | 添加正多边形，`Sides >= 3`。 |
-| `setRegionTriangle(Layer, Material, Center, Angle, Radius)` | 正三角形便捷接口。 |
 | `setRegionCross(Layer, Material, Center, Angle, ArmLength, ArmWidth)` | 原生十字区域；轴对齐时直接卷积和 Li 分解使用精确分区，旋转后优先解析直接卷积。 |
 | `setRegionRing(Layer, Material, HoleMaterial, Center, OuterRadius, InnerRadius)` | 原生圆环及孔材料内圆，优先解析直接卷积；要求 `0 <= InnerRadius < OuterRadius`。 |
 | `setRegionRoundedRectangle(Layer, Material, Center, Angle, Halfwidths, CornerRadius, VerticesPerCorner=16)` | 原生圆角矩形，优先解析直线与圆弧级数积分；Li 分解仍需采样收敛。 |
@@ -391,7 +412,6 @@ C++ 对应 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收�
 | `addConductorLayer(Name, Thickness, Boundary="PEC")` | 添加内部理想导体层；支持 PEC/PMC，未添加孔时为实心板。 |
 | `addConductorAperture(Layer, Material, Center, Widths, ModeOrders=(0,0))` | 添加互不重叠的轴对齐矩形孔；Widths 为全尺寸，大于周期（含正无穷）表示该方向无限长。孔内使用均匀、无源、各向同性材料。 |
 | `setRegionTrapezoid(Layer, Material, Center, Angle, BottomWidth, TopWidth, Height)` | 等腰梯形，宽高为全尺寸；优先解析边界积分。 |
-| `setRegionStripe(Layer, Material, Center, Angle, Width)` | 添加跨越周期单胞的条带。 |
 
 ## Fourier 收敛
 
@@ -460,12 +480,9 @@ assert sim.layerFourierMatrices("grating", Wavelength=.83)["metadata"]["li_order
 支持 `YThenX/XThenY`。圆形截断的模式仍使用原保留级次；场恢复在完整矩形包络内完成，
 不丢弃中间生成的 D/B 分量。Python 默认矩形，也可显式选择圆形截断。
 
-C++ 使用 `FourierConvergenceOptions::liOrder = LiOrder::Auto`，随后调用
-`solver.setFourierConvergenceOptions(options)`；`tensorFourierMatricesFromSamples2d`
-的两个重载也接受末尾可选的 `LiOrder` 和 `std::optional<LiOperatorOrders>` 参数。
-C++ 逐算子设置为 `FourierConvergenceOptions::liOperatorOrders`，数组元素使用 `LiOrder` 枚举。
+原生选项见 [C++ Fourier 收敛](cpp_api.md#fourier-收敛)。
 Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完整逐算子设置。
-已有 prepared 和 C++ 预计算 Fourier 块是冻结结果，切换顺序后须重新准备。
+已有 prepared 快照是冻结结果，切换顺序后须重新准备。
 
 曲线及斜边界的 Li 块仍需联合检查几何分辨率和 `Orders` 收敛。
 
@@ -531,16 +548,13 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `diffractionOrdersForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 配对请求的逐级次版本。 |
 | `spectrumAndDirectionalThermalChannelsForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 返回 `(spectrum, thermal)`，共享一次准备和完整散射级联。 |
 | `findAbsorptivityPeak(WavelengthBracket, Polarization, Theta=None, Phi=None, GridPoints=65, Refinements=5, Workers=1)` | 返回峰值字典；全区间逐级加密，边界最大值按边界采样点返回。 |
-| `sParameters(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素。 |
-| `diffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices for every retained order. |
-| `diffractionResult(Wavelength=None, IncidentOrder=(0,0))` | Reticolo `res2`-style rows for both incidence ports, with TE/TM order efficiencies and Jones matrices. |
+| `S(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素，返回原有结构化数组。 |
+| `diffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices; FromBottom=None requests both incidence ports with one prepared stack. |
 | `repeatedSParameters(Repetitions, Wavelength=None)` | Logarithmic cascade of a finite cell with identical exterior materials. |
 | `sParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的解析分支，不作为功率效率。 |
-| `sParametersAnalyticContinuationAtGamma(Wavelength)` | 上一接口在 Gamma 点的便捷形式。 |
 | `zeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
 | `directionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |
 | `fieldGrid(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 返回自动推导截面与范围的紧凑复场网格，并提供分量名、坐标名和层界面键。 |
-| `fieldPlane(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 与上一接口使用相同自动参数，返回逐点结构化数组。 |
 | `incidentSpectrum(Wavelengths, Workers=1)` | 完整物理激励的功率字典，见 [Python Spectrum API](spectrum_api.md#python-spectrum-api)。 |
 | `spectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的单状态总功率，见 [Bottom perfect boundary](spectrum_api.md#bottom-perfect-boundary)。 |
 | `diffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的逐级次功率。 |
@@ -554,13 +568,11 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `materialAt(Position, Wavelength=None)` | 单点材料张量，见 [Material sampling](field_api.md#material-sampling-without-a-field-solve)。 |
 | `materialGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格材料张量与材料编号。 |
 | `excitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` | 相干波束、Fourier 场及电磁流激励，见 [Coherent beams and impressed currents](field_api.md#coherent-beams-and-impressed-currents)。 |
-| `excitedFields(Excitation, Points, Wavelength=None, Workers=0)` | 任意采样点 `(P,6)` 复场。 |
 | `excitedPowerDensity(Excitation, Points, Wavelength=None)` | 任意点相干 Poynting 与电/磁损耗，见[相干光束与源的功率](field_api.md#相干光束与源的功率)。 |
 | `excitedLayerAbsorption(Excitation, Wavelength=None, *, Quadrature=(10,10,16), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False, MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` | 中央单元内的相干层/材料吸收、侧面能流、源做功及自适应求积诊断。 |
 | `layerEigenmodes(Layer, BlochVector=(0,0), Wavelength=None)` | 无限延伸单层模态，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
 | `blochModes(BlochVector=(0,0), Wavelength=None, Branch=0)` | 沿 z 周期重复有限栈的 `ModeSolution`。 |
 | `prepareResonance(ReferenceWavelength=None, *, MaterialModels={}, Subdivisions=1)` | 独立的开放复频问题快照；参考波长默认当前仿真波长。详见 [开放超表面复频能带](modes_api.md#开放超表面复频能带)。 |
-| `resonanceBands(Seeds, **options)` | 有限厚度超表面 `omega(kx,ky)` 的 `ResonanceBands`，默认 Γ–X–M–Γ 路径；参数与 `sRCWA.resonanceBands` 相同。 |
 | `bandStructure(Wavelengths, BlochVectors, Branch=0, Track=True, Unwrap=True, DegeneracyTolerance=1e-7, MinimumOverlap=0.5, TrackingAxis="Wavelength")` | 模态跟踪、解缠与有效性数组。 |
 | `groupVelocity(BlochVector=(0,0), Wavelength=None, RelativeStep=1e-4, Tolerance=1e-4)` | 群速度与数值导数诊断字典。 |
 
@@ -609,13 +621,11 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `Simulation.setRegionFunction(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setRegionEllipse(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setRegionRegularPolygon(...)` | `None` | 修改仿真配置，无返回字段 |
-| `Simulation.setRegionTriangle(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setRegionCross(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setRegionRing(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setRegionRoundedRectangle(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setRegionCapsule(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setRegionTrapezoid(...)` | `None` | 修改仿真配置，无返回字段 |
-| `Simulation.setRegionStripe(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setExcitationPlanewave(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setFieldReconstruction(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setSymmetry(...)` | `None` | 修改仿真配置，无返回字段 |
@@ -624,7 +634,6 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `Simulation.setMatrixMemory(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setFieldMemory(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setScatteringMemory(...)` | `None` | 修改仿真配置，无返回字段 |
-| `Simulation.setFrequency(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setWavelength(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setHarmonicRanges(...)` | `None` | 修改仿真配置，无返回字段 |
 | `Simulation.setHarmonicOrders(...)` | `None` | 修改仿真配置，无返回字段 |

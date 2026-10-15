@@ -59,7 +59,7 @@ kpoints = [(.5, 0, .5), (.625, .25, .625), (.5, .5, .5),
            (0, 0, 0), (.5, 0, .5), (.5, .25, .75), (.375, .375, .75)]
 labels = ["X", "U", "L", r"$\Gamma$", "X", "W", "K"]
 
-# 返回 BandResult；normalized_frequency 形状为 (路径点数, num_bands)。
+# 返回 BandResult；frequencies() 形状为 (路径点数, num_bands)。
 crystal = cell.pwem(orders=order, normalization_length=period)
 bands = crystal.bands(
     kpoints, points_per_segment=samples-1, labels=labels,
@@ -80,7 +80,7 @@ axis.figure.savefig(output, dpi=dpi)
 plt.close(axis.figure)
 
 # 通用体素预览：单独用四层常规胞显示，避免斜原胞截面遮挡结构。
-preview = UnitCell3D.orthorhombic((3*period, 3*period, c), background=background, resolution=36)
+preview = UnitCell3D(np.diag((3*period, 3*period, c)), background=background, resolution=36)
 for size, center in layers:
     direction = 0 if size[0] == period else 1
     extended_size = list(size)

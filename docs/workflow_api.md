@@ -1,5 +1,7 @@
 # sRCWA 计算与工作流 API
 
+本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
 构建验证、PreparedStack 厚度复用、模块组合、磁盘矩阵、缓存和断点续算。
@@ -41,7 +43,7 @@ cmake --build build-cpp --parallel
 ctest --test-dir build-cpp --output-on-failure
 ```
 
-Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python 环境中已安装的 `build`、`twine`、`scikit-build-core`、`pybind11` 和 `numpy`，通过 `--no-isolation` 构建，不安装或升级依赖。版本号在 `sRCWA/_version.py`。下游 CMake 项目可用 `add_subdirectory` 引入本仓库并链接 `rcwa::rcwa`。
+Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python 环境中已安装的 `build`、`twine`、`scikit-build-core`、`pybind11` 和 `numpy`，通过 `--no-isolation` 构建，不安装或升级依赖。版本号在 `sRCWA/_version.py`。下游 CMake 集成见 [C++ API](cpp_api.md#c-api)。
 
 | CMake 选项 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -66,7 +68,7 @@ print(prepared.layer_names, prepared.thicknesses_um)
 profiles = [prepared.thicknesses_um, [0.2] * len(prepared.layer_names)]
 rows = prepared.spectrumBatch(profiles, ["TE", "TM"], Workers=2)
 orders = prepared.diffractionOrders(profiles[1], ["TE", "TM"])
-s = prepared.sParameters(profiles[1])
+s = prepared.S(profiles[1])
 ```
 
 | 属性或方法 | 参数与结果 |
@@ -78,7 +80,7 @@ s = prepared.sParameters(profiles[1])
 | `modal_basis_builds` | 准备阶段未通过同栈纹理复用获得的有限层模态数量；不含上下半空间，也不等于底层 LAPACK 调用数。查询不重做准备。 |
 | `spectrum(Thicknesses=None, Polarizations=None)` | 与 `Simulation.spectrum` 相同的结构化数组字段，按请求偏振顺序排列。 |
 | `diffractionOrders(Thicknesses=None, Polarizations=None)` | 与已有衍射 API 相同的字段，偏振主序、衍射阶次序。 |
-| `sParameters(Thicknesses=None)` | 与 `Simulation.sParameters` 相同的全部四个 S 块复振幅结构化数组。 |
+| `S(Thicknesses=None)` | 与 `Simulation.S` 相同的全部四个 S 块复振幅结构化数组。 |
 | `spectrumBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S，共享给该 profile 的全部请求偏振；结果为 profile 主序、偏振次序。 |
 | `texture_names` | 当前纹理池：有限层名称后追加 `Superstrate`、`Substrate`。 |
 | `withProfile(Textures, Thicknesses, *, SuperstrateTexture=None, SubstrateTexture=None, Shifts=None)` | 纹理按索引或唯一层名选择；可重排、重复、更换上下均匀外介质，`Shifts` 为各层 `(dx,dy)` 微米位移，不重新求普通纹理本征模。 |
@@ -92,8 +94,7 @@ s = prepared.sParameters(profiles[1])
 | `powerFlux(Layer, zOffset=0., Thicknesses=None)` | 有符号 `[forward, backward]`；Layer 为名称、整数索引或 `Superstrate/Substrate`。 |
 | `incidentSpectrum(Thicknesses=None)` | 冻结的完整配置激励下的字典，含长度为 1 的 `lambda_um/R0/T0/R/T/A` 数组及 `excitation` 元数据。 |
 | `diffractionAmplitudes(Thicknesses=None)` | 各反射/透射级次的 `order/side/k/E/H/Jones/propagating/theta_deg/phi_deg/efficiency` 字典列表，格式同 Simulation。 |
-| `diffractionJones(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))` | Reuses the prepared modal stack and returns per-order physical and power-normalized 2x2 Jones matrices with direct TE/TM efficiencies. |
-| `diffractionResult(Thicknesses=None, IncidentOrder=(0,0))` | Reticolo `res2`-style result for both top and bottom incidence, suitable for thickness scans. |
+| `diffractionJones(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))` | Reuses the prepared modal stack; FromBottom=None returns both incidence ports with one cascade. False/True selects one port. |
 | `directionalThermalChannels(Thicknesses=None, Polarizations=None)` | 顶部零级热通道结构化数组；默认 TE/TM，可选 TE/TM/LCP/RCP，与配置激励无关。 |
 | `observables(Thicknesses=None, Polarizations=None)` | 返回 `(incident_spectrum, thermal)`，共享一次 S 级联；Polarizations 只选择热通道。 |
 | `observablesBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S；光谱数组每个 profile 一项，热通道按 profile 主序、偏振次序排列。 |
@@ -110,7 +111,7 @@ s = prepared.sParameters(profiles[1])
 | `spectrum(Thicknesses, Polarizations)` | `Thicknesses: 1-D float[L]`；偏振字符串或字符串序列 | 与 `Simulation.spectrum` 相同的结构化数组，单 profile shape `(P,)`。 |
 | `spectrumBatch(ThicknessProfiles, Polarizations)` | `Sequence[Sequence[float]]` 或 `float[B,L]`；空 profile 合法 | 结构化数组 shape `(B*P,)`，profile 主序、偏振次序；没有 profile 编号字段。 |
 | `diffractionOrders` | 单个厚度向量和偏振序列 | 结构化数组 shape `(P*N,)`，偏振主序、级次次序。 |
-| `sParameters` | 单个厚度向量或 `None` | S 参数结构化数组；完整端口时长度为 `16*N*N`。 |
+| `S` | 单个厚度向量或 `None` | S 参数结构化数组；完整端口时长度为 `16*N*N`。 |
 | `fieldGrid` | `Plane/Bounds/Points/fixed_um` 四个关键字必须提供，厚度向量可省略 | `dict`；`values` shape `(C,V,U)`，完整字段见[冻结栈场网格字段](#冻结栈场网格字段)，结构元数据与 Simulation 版本不同。 |
 | `layerAbsorption` | `Quadrature/Subdivisions` 为整数元组或每层配置字典 | `list[dict]`，长度为 profile 的有限层数；可选 `loss_density[nz,ny,nx]`。 |
 | `observablesBatch` | `float[B,L]` 与偏振序列 | `(incident_spectrum, thermal)`；前者每个 profile 一项，后者 shape `(B*P,)`。 |
@@ -140,8 +141,8 @@ Fourier 算子或本征模；可继续改厚度、重组纹理/外端口、求�
 不会静默重新计算。要求这些格式属性兼容，不是外部软件文件互换格式。流式写入避免复制整套
 稠密数据；临时文件完整写入后再原子发布。缓存路径、磁盘临时目录和统计计数是进程资源，
 加载时重置；级联预算和块大小保留，临时目录回到系统默认。Python 归档另保存层名、偏振标签、
-复 s/p、方向和级次；不使用 pickle 执行对象构造。Python load 要求 Python save 的元数据，
-C++ load 可读取 Python 保存的归档并选择回读该元数据。
+复 s/p、方向和级次；不使用 pickle 执行对象构造。加载要求归档包含本接口保存的元数据；
+跨语言回读方式见 [C++ 厚度复用](cpp_api.md#c-厚度复用)。
 当前写入格式为版本 2，额外保存采样网格的局部原点；仍可读取版本 1，缺少的原点默认为零。
 
 `Thicknesses` 是按 `layer_names` 排列的完整一维厚度向量，单位微米；长度必须匹配，
@@ -172,7 +173,7 @@ batch_spectrum, batch_thermal = prepared.observablesBatch(
 Jones 是本次激励的两个复振幅分量，不是完整的 2×2 Jones 矩阵。
 热通道使用顶部零级通道的完整功率归一化 S 行/列亏损；不随上述底部/非零级配置激励改变。
 材料被动性基于冻结材料检查一次，结果在线程间共享；有源材料仍可进行普通散射计算，
-但热通道及联合接口会报错。C++ 预计算 Fourier 层须保留 `sourceMaterials` 才能验证被动性。
+但热通道及联合接口会报错。
 热通道不包含内部热源、局部温度或多温度辐射求解。
 
 `Workers=0` 自动选择外层线程数，正整数指定上限，负数报错。对象支持并发读取，求解时释放 GIL。
@@ -200,7 +201,7 @@ Jones 是本次激励的两个复振幅分量，不是完整的 2×2 Jones 矩�
 `sRCWA.surfacePlasmon(metal_epsilon, dielectric_epsilon=1, wavelength_um=1,
 ky_normalized=0)` 对应 Reticolo `retguide` 的非磁性平面 TM 表面模。
 输入为相对介电常数；Reticolo 的折射率输入需先平方。
-Python 仅绑定 `rcwa::planarSurfacePlasmon`，复用后端已有的复平方根延拓分支。
+该接口复用后端的复平方根延拓分支。原生接口见 [C++ 公共原生扩展](cpp_api.md#公共原生扩展)。
 
 ```python
 mode = sRCWA.surfacePlasmon(-10 + .5j, 1, wavelength_um=.8)
@@ -321,7 +322,7 @@ shifted_s = base.moduleSParameters([
 导体移动时重建解析孔模重叠和孔面约束；跨模块或重复单元的导体接缝会展开并联合匹配，
 耗时/存储随展开层数增长。这类组合不保证二进制重复的对数复杂度。
 整周期位移视为零；零次重复和空模块跳过，但所有位移仍须有限。
-C++ 对应 `ProfileModule::shiftUm`，字段顺序为 `textures, thicknessesUm, repetitions, shiftUm`。
+原生模块结构见 [C++ 厚度复用](cpp_api.md#c-厚度复用)。
 
 冻结状态、厚度约束、返回形状与近场支持范围统一见 [Python prepared stack API](#python-prepared-stack-api)。
 
@@ -356,7 +357,7 @@ shape 分别为 `(len(top_out),len(top_in))`、`(len(top_out),len(bottom_in))`�
 
 四组索引均指完整外部单向模态列（不是 `(m,n)` 阶次对），范围为 `0..2N-1`；
 顺序按给定列表保持，不能重复；`None` 表示全选，`[]` 表示空端口。
-外端口可用 `layerModes` 的 W 和 `sParameters` 的阶次/偏振字段解释。
+外端口可用 `layerModes` 的 W 和 `S` 的阶次/偏振字段解释。
 外部选择是输出子矩阵；它本身不会避免完整外部 S 的生成。
 
 内部 `0 <= Cutoff < 1` 按每层厚度及正反向衰减分别筛选，0 不截断。
@@ -595,7 +596,7 @@ Enable this for memory pressure; disk operations can be considerably slower.
 ```python
 sim.setScatteringMemory(BudgetBytes=64 * 1024**2, BlockSize=128)
 prepared = sim.prepareStack()  # captures the policy
-s = prepared.sParameters()
+s = prepared.S()
 print(sim.computationInfo()["disk_cascades"])
 ```
 
@@ -646,7 +647,7 @@ raise explicit errors instead of silently using an incorrect factorization.
 | `PreparedStack.spectrum(...)` | `ndarray[P]（结构化）` | [总光谱字段](spectrum_api.md#总光谱字段) |
 | `PreparedStack.spectrumBatch(...)` | `ndarray[B*P]（结构化）` | 总光谱字段；profile 主序 |
 | `PreparedStack.diffractionOrders(...)` | `ndarray[P*N]（结构化）` | [衍射功率字段](spectrum_api.md#衍射功率字段) |
-| `PreparedStack.sParameters(...)` | `ndarray[16*N*N]（结构化）` | [S 参数字段](spectrum_api.md#s-参数字段) |
+| `PreparedStack.S(...)` | `ndarray[16*N*N]（结构化）` | [S 参数字段](spectrum_api.md#s-参数字段) |
 | `PreparedStack.moduleSParameters(...)` | `ndarray[16*N*N]（结构化）` | [S 参数字段](spectrum_api.md#s-参数字段) |
 | `PreparedStack.sParametersComplexThickness(...)` | `ndarray[16*N*N]（结构化）` | [S 参数字段](spectrum_api.md#s-参数字段) |
 | `PreparedStack.scattering(...)` | `dict` | [冻结栈散射字段](#冻结栈散射字段) |
@@ -656,8 +657,7 @@ raise explicit errors instead of silently using an incorrect factorization.
 | `PreparedStack.powerFlux(...)` | `float64[2]` | forward/backward 有符号通量 |
 | `PreparedStack.incidentSpectrum(...)` | `dict` | [配置激励光谱字段](spectrum_api.md#配置激励光谱字段)，W=1 |
 | `PreparedStack.diffractionAmplitudes(...)` | `list[dict]，2N 项` | [物理振幅字段](field_api.md#物理振幅字段) |
-| `PreparedStack.diffractionJones(...)` | `list[dict]，2N 项` | [衍射 Jones 字段](field_api.md#衍射-jones-字段) |
-| `PreparedStack.diffractionResult(...)` | `list[dict]，4N 项` | 两入射端口的衍射 Jones 字段 |
+| `PreparedStack.diffractionJones(...)` | `list[dict]，2N 项（FromBottom=None 时为 4N）` | [衍射 Jones 字段](field_api.md#衍射-jones-字段) |
 | `PreparedStack.directionalThermalChannels(...)` | `ndarray[P]（结构化）` | [热通道字段](spectrum_api.md#热通道字段) |
 | `PreparedStack.observables(...)` | `tuple[dict,ndarray]` | [联合观测元素](#联合观测元素) |
 | `PreparedStack.observablesBatch(...)` | `tuple[dict,ndarray]` | 联合观测元素，profile 主序 |

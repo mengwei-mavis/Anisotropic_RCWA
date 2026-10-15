@@ -54,7 +54,6 @@ using rcwa::FieldGridResult;
 using rcwa::FieldPlane;
 using rcwa::FieldPlaneBounds;
 using rcwa::FieldPlaneRequest;
-using rcwa::FieldPlaneResult;
 using rcwa::FieldSamplingOptions;
 using rcwa::LatticeTruncation;
 using rcwa::Polarization;
@@ -808,14 +807,6 @@ public:
         rotateLastRegionAbout(layer, c.first, c.second, angle);
     }
 
-    void setRegionTriangle(const std::string& layer,
-                           const std::string& material,
-                           py::object center,
-                           Real angle,
-                           Real radius) {
-        setRegionRegularPolygon(layer, material, center, angle, 3, radius);
-    }
-
     void setRegionCross(const std::string& layer, const std::string& material,
                         py::object center, Real angle, Real armLength, Real armWidth) {
         const auto c = pairFromObject(center, "Center");
@@ -870,21 +861,6 @@ public:
             {{-b, -h}, {b, -h}, {t, h}, {-t, h}}));
     }
 
-    void setRegionStripe(const std::string& layer,
-                         const std::string& material,
-                         py::object center,
-                         Real angle,
-                         Real width) {
-        rcwa::requirePositive(width, "stripe width");
-        setRegionRectangle(
-            layer,
-            material,
-            center,
-            angle,
-            py::make_tuple(Real{0.5} * std::hypot(mPeriodXUm, mPeriodYUm) + width,
-                           Real{0.5} * width));
-    }
-
     void setExcitationPlanewave(py::object angles,
                                 Complex sAmplitude,
                                 Complex pAmplitude,
@@ -915,13 +891,6 @@ public:
         } else {
             mPolarization = Polarization::TE;
         }
-    }
-
-    void setFrequency(Real frequency) {
-        if (!(frequency > 0.0)) {
-            throw std::invalid_argument("frequency must be positive");
-        }
-        mWavelengthUm = Real{1.0} / frequency;
     }
 
     void setWavelength(Real wavelengthUm) {
@@ -1631,7 +1600,7 @@ public:
             harmonicBasis().orders);
     }
 
-    py::array getSParameters(Real wavelengthUm, py::object theta, py::object phi) const {
+    py::array getS(Real wavelengthUm, py::object theta, py::object phi) const {
         const Real thetaDeg = theta.is_none() ? mThetaDeg : theta.cast<Real>();
         const Real phiDeg = phi.is_none() ? mPhiDeg : phi.cast<Real>();
         auto solver = makeSolver(wavelengthUm, mPolarization);
@@ -1657,17 +1626,6 @@ public:
         {
             py::gil_scoped_release release;
             result = solver.solveSParametersWithPerfectBoundary(boundary);
-        }
-        return sparameterArray(result);
-    }
-
-    py::array getSParametersAnalyticContinuationAtGamma(Real wavelengthUm) const {
-        auto solver = makeSolver(wavelengthUm, mPolarization);
-        solver.setIncidence(0.0, 0.0);
-        SParameterResult result;
-        {
-            py::gil_scoped_release release;
-            result = solver.solveSParametersAnalyticContinuationAtGamma();
         }
         return sparameterArray(result);
     }
@@ -1735,39 +1693,6 @@ public:
                 workerCount);
         }
         return directionalThermalChannelArray(results, channels);
-    }
-
-    py::array getFieldPlaneAutomatic(py::object wavelength,
-                                     py::object components,
-                                     py::object plane,
-                                     py::object bounds,
-                                     py::object points,
-                                     py::object fixedUm,
-                                     py::object padding,
-                                     py::object polarization,
-                                     py::object theta,
-                                     py::object phi,
-                                     int workers) const {
-        const AutomaticFieldRequest automatic = makeAutomaticFieldRequest(
-            std::move(wavelength),
-            std::move(components),
-            std::move(plane),
-            std::move(bounds),
-            std::move(points),
-            std::move(fixedUm),
-            std::move(padding),
-            std::move(polarization),
-            std::move(theta),
-            std::move(phi),
-            workers);
-        auto solver = makeSolver(automatic.wavelengthUm, automatic.polarization);
-        solver.setIncidence(automatic.thetaDeg, automatic.phiDeg);
-        FieldPlaneResult result;
-        {
-            py::gil_scoped_release release;
-            result = solver.solveFieldPlane(solver.makeFieldPlaneRequest(automatic.options),automatic.excitation);
-        }
-        return fieldPlaneArray(automatic.configuredExcitation?"User":polarizationName(automatic.polarization), result);
     }
 
     py::dict getFieldGridAutomatic(py::object wavelength,
@@ -1889,24 +1814,13 @@ public:
         return sparameterArray(result);
     }
 
-    py::list getDiffractionJones(py::object wavelength, bool fromBottom,
+    py::list getDiffractionJones(py::object wavelength, std::optional<bool> fromBottom,
                                  std::array<int,2> incidentOrder) const {
         auto solver = makeAnalysisSolver(optionalReal(wavelength, mWavelengthUm));
         std::vector<rcwa::DiffractionJonesResult> values;
         {
             py::gil_scoped_release release;
             values = solver.solveDiffractionJones(fromBottom, {incidentOrder[0], incidentOrder[1]});
-        }
-        return diffractionJonesList(values);
-    }
-
-    py::list getDiffractionResult(py::object wavelength,
-                                  std::array<int,2> incidentOrder) const {
-        auto solver = makeAnalysisSolver(optionalReal(wavelength, mWavelengthUm));
-        std::vector<rcwa::DiffractionJonesResult> values;
-        {
-            py::gil_scoped_release release;
-            values = solver.solveDiffractionJonesBoth({incidentOrder[0], incidentOrder[1]});
         }
         return diffractionJonesList(values);
     }
@@ -3128,52 +3042,6 @@ private:
         return out;
     }
 
-    static py::array fieldPlaneArray(const std::string& pol, const FieldPlaneResult& result) {
-        py::dtype dtype = makeDtype({
-            {"lambda_um", "f8"},
-            {"pol", "U4"},
-            {"theta_deg", "f8"},
-            {"phi_deg", "f8"},
-            {"plane", "U2"},
-            {"component", "U4"},
-            {"iu", "i4"},
-            {"iv", "i4"},
-            {"layer_index", "i4"},
-            {"x_um", "f8"},
-            {"y_um", "f8"},
-            {"z_um", "f8"},
-            {"z_local_um", "f8"},
-            {"value_re", "f8"},
-            {"value_im", "f8"},
-            {"magnitude", "f8"},
-        });
-        py::array out = makeStructuredArray(dtype, result.samples.size());
-        py::buffer_info buffer = out.request();
-        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
-        char* data = static_cast<char*>(buffer.ptr);
-        for (std::size_t i = 0; i < result.samples.size(); ++i) {
-            const auto& sample = result.samples[i];
-            char* row = data + i * stride;
-            writeUnaligned(row, 0, static_cast<double>(result.wavelengthUm));
-            writeNumpyText(row, 8, pol, 4);
-            writeUnaligned(row, 24, static_cast<double>(result.thetaDeg));
-            writeUnaligned(row, 32, static_cast<double>(result.phiDeg));
-            writeNumpyText(row, 40, rcwa::fieldPlaneName(result.plane), 2);
-            writeNumpyText(row, 48, rcwa::fieldComponentName(sample.component), 4);
-            writeUnaligned(row, 64, static_cast<std::int32_t>(sample.iu));
-            writeUnaligned(row, 68, static_cast<std::int32_t>(sample.iv));
-            writeUnaligned(row, 72, static_cast<std::int32_t>(sample.layerIndex));
-            writeUnaligned(row, 76, static_cast<double>(sample.xUm));
-            writeUnaligned(row, 84, static_cast<double>(sample.yUm));
-            writeUnaligned(row, 92, static_cast<double>(sample.zUm));
-            writeUnaligned(row, 100, static_cast<double>(sample.zLocalUm));
-            writeUnaligned(row, 108, static_cast<double>(std::real(sample.value)));
-            writeUnaligned(row, 116, static_cast<double>(std::imag(sample.value)));
-            writeUnaligned(row, 124, static_cast<double>(sample.magnitude));
-        }
-        return out;
-    }
-
     static py::dict fieldGridDict(const std::string& pol, FieldGridResult result) {
         const auto componentCount = static_cast<py::ssize_t>(result.components.size());
         const auto vPoints = static_cast<py::ssize_t>(result.vPoints);
@@ -4014,7 +3882,7 @@ void Simulation::bindPreparedStack(py::module_& m) {
                 [&](std::size_t i) { return pols.at(i); });
         }, py::arg("Thicknesses") = py::none(), py::arg("Polarizations") = py::none())
         .def("diffractionJones", [heights](const PreparedSimulation& self, py::object values,
-                bool fromBottom, std::array<int,2> incidentOrder) {
+                std::optional<bool> fromBottom, std::array<int,2> incidentOrder) {
             const auto thicknesses = heights(self, values);
             std::vector<rcwa::DiffractionJonesResult> rows;
             { py::gil_scoped_release release;
@@ -4023,17 +3891,7 @@ void Simulation::bindPreparedStack(py::module_& m) {
             return diffractionJonesList(rows);
         }, py::arg("Thicknesses") = py::none(), py::arg("FromBottom") = false,
            py::arg("IncidentOrder") = std::array<int,2>{0,0})
-        .def("diffractionResult", [heights](const PreparedSimulation& self, py::object values,
-                std::array<int,2> incidentOrder) {
-            const auto thicknesses = heights(self, values);
-            std::vector<rcwa::DiffractionJonesResult> rows;
-            { py::gil_scoped_release release;
-              rows = self.solver.solveDiffractionJonesBoth(
-                  thicknesses, {incidentOrder[0], incidentOrder[1]}); }
-            return diffractionJonesList(rows);
-        }, py::arg("Thicknesses") = py::none(),
-           py::arg("IncidentOrder") = std::array<int,2>{0,0})
-        .def("sParameters", [heights](const PreparedSimulation& self, py::object values) {
+        .def("S", [heights](const PreparedSimulation& self, py::object values) {
             const auto thicknesses = heights(self, values);
             SParameterResult result;
             { py::gil_scoped_release release; result = self.solver.solveSParameters(thicknesses); }
@@ -4177,13 +4035,6 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Angle"),
              py::arg("Sides"),
              py::arg("Radius"))
-        .def("setRegionTriangle",
-             &Simulation::setRegionTriangle,
-             py::arg("Layer"),
-             py::arg("Material"),
-             py::arg("Center"),
-             py::arg("Angle"),
-             py::arg("Radius"))
         .def("setRegionCross",
              &Simulation::setRegionCross,
              py::arg("Layer"),
@@ -4222,13 +4073,6 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Layer"), py::arg("Material"), py::arg("Center"),
              py::arg("Angle"), py::arg("BottomWidth"), py::arg("TopWidth"),
              py::arg("Height"))
-        .def("setRegionStripe",
-             &Simulation::setRegionStripe,
-             py::arg("Layer"),
-             py::arg("Material"),
-             py::arg("Center"),
-             py::arg("Angle"),
-             py::arg("Width"))
         .def("setExcitationPlanewave",
              &Simulation::setExcitationPlanewave,
              py::arg("Angles"),
@@ -4247,15 +4091,10 @@ void bindRcwaCpp(py::module_& m) {
         .def("setScatteringMemory", &Simulation::setScatteringMemory, py::arg("BudgetBytes")=0,
              py::arg("Directory")="", py::arg("BlockSize")=128)
         .def("computationInfo", &Simulation::getComputationInfo)
-        .def("setFrequency", &Simulation::setFrequency, py::arg("Frequency"))
         .def("setWavelength", &Simulation::setWavelength, py::arg("Wavelength"))
         .def("prepareResonance", &Simulation::prepareResonance,
              py::arg("ReferenceWavelength")=py::none(),py::kw_only(),
              py::arg("MaterialModels")=py::dict(),py::arg("Subdivisions")=1)
-        .def("resonanceBands", [](const Simulation& self,py::object seeds,py::kwargs options) {
-            return py::module_::import("sRCWA.modes").attr("resonanceBands")(
-                py::cast(&self,py::return_value_policy::reference),seeds,**options);
-        },py::arg("Seeds"))
         .def("blochModes", &Simulation::getBlochModes, py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none(), py::arg("Branch")=0)
         .def("layerEigenmodes", &Simulation::getLayerEigenmodes, py::arg("Layer"), py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none())
         .def("bandStructure", &Simulation::trackBands, py::arg("Wavelengths"), py::arg("BlochVectors"), py::arg("Branch")=0, py::arg("Track")=true, py::arg("Unwrap")=true, py::arg("DegeneracyTolerance")=1e-7, py::arg("MinimumOverlap")=.5, py::arg("TrackingAxis")="Wavelength")
@@ -4343,12 +4182,8 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Wavelength")=py::none(), py::arg("FromBottom")=false,
              py::arg("IncidentOrder")=std::array<int,2>{0,0},
              "Return the complete 2x2 (output s/p, input TE/TM) Jones matrix "
-             "for every reflected and transmitted diffraction order.")
-        .def("diffractionResult", &Simulation::getDiffractionResult,
-             py::arg("Wavelength")=py::none(),
-             py::arg("IncidentOrder")=std::array<int,2>{0,0},
-             "Return Reticolo res2-style rows for both top and bottom incidence, "
-             "including TE/TM order efficiencies and Jones matrices.")
+             "for every reflected and transmitted diffraction order. "
+             "FromBottom=None samples both incidence ports with one prepared stack.")
         .def("repeatedSParameters", &Simulation::getRepeatedSParameters,
              py::arg("Repetitions"), py::arg("Wavelength")=py::none(),
              "Repeat the finite cell with logarithmic S-matrix cascading; exterior materials must match.")
@@ -4424,8 +4259,8 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Polarizations"),
              py::arg("Phi") = 0.0,
              py::arg("Workers") = 1)
-        .def("sParameters",
-             &Simulation::getSParameters,
+        .def("S",
+             &Simulation::getS,
              py::arg("Wavelength"),
              py::arg("Theta") = py::none(),
              py::arg("Phi") = py::none())
@@ -4435,12 +4270,6 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Boundary"),
              py::arg("Theta") = py::none(),
              py::arg("Phi") = py::none())
-        .def("sParametersAnalyticContinuationAtGamma",
-             &Simulation::getSParametersAnalyticContinuationAtGamma,
-             py::arg("Wavelength"),
-             "Return the complete amplitude S matrix at Gamma without real-power "
-             "normalization. This is intended for complex-frequency analytic "
-             "continuation represented through complex-scaled epsilon and mu.")
         .def("sParametersAnalyticContinuation",
              &Simulation::getSParametersAnalyticContinuation,
              py::arg("Wavelength"),
@@ -4460,36 +4289,12 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Phi") = py::none(),
              py::arg("Workers") = 1,
              py::arg("Polarizations") = py::none())
-         .def("fieldPlane",
-             &Simulation::getFieldPlaneAutomatic,
-             py::arg("Wavelength") = py::none(),
-             py::arg("Components") = py::str("E"),
-             py::kw_only(),
-             py::arg("Plane") = py::str("auto"),
-             py::arg("Bounds") = py::none(),
-             py::arg("Points") = py::none(),
-             py::arg("fixed_um") = py::none(),
-             py::arg("Padding") = py::none(),
-             py::arg("Polarization") = py::none(),
-             py::arg("Theta") = py::none(),
-             py::arg("Phi") = py::none(),
-             py::arg("Workers") = 0,
-             "Sample near fields with geometry-aware defaults. Components may be "
-             "one name or a sequence. The current excitation is inherited; the "
-             "default cross section spans one periodic cell and the finite stack.")
          .def("excitedFieldGrid", &Simulation::getExcitedFieldGrid,
              py::arg("Excitation"), py::arg("Wavelength")=py::none(),
              py::arg("Components")=py::str("E"), py::kw_only(),
              py::arg("Plane")=py::str("auto"), py::arg("Bounds")=py::none(),
              py::arg("Points")=py::none(), py::arg("fixed_um")=py::none(), py::arg("Workers")=0,
              py::arg("SamplePoints")=py::none())
-         .def("excitedFields", [](const Simulation& self, py::dict excitation, py::object points,
-                                     py::object wavelength, int workers) {
-             const auto components=py::make_tuple("Ex","Ey","Ez","Hx","Hy","Hz");
-             auto out=self.getExcitedFieldGrid(excitation,wavelength,components,py::str("xz"),py::none(),
-                 py::none(),py::none(),workers,points);
-             return out["values"].attr("reshape")(6,-1).attr("T").attr("copy")();
-         },py::arg("Excitation"),py::arg("Points"),py::arg("Wavelength")=py::none(),py::arg("Workers")=0)
          .def("fieldGrid",
              &Simulation::getFieldGridAutomatic,
              py::arg("Wavelength") = py::none(),

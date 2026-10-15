@@ -233,10 +233,6 @@ SParameterResult RcwaSolver::solveSParametersWithPerfectBoundary(
                                 s.thetaDeg, s.phiDeg);
 }
 
-SParameterResult RcwaSolver::solveSParametersAnalyticContinuationAtGamma() const {
-    return solveSParametersAnalyticContinuation(Real{0}, Real{0});
-}
-
 SParameterResult RcwaSolver::solveSParametersAnalyticContinuation(
     Complex blochKxReduced,
     Complex blochKyReduced,

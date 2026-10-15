@@ -243,7 +243,7 @@ def draw_fig3(axes: np.ndarray, spectra: dict[int, np.ndarray]) -> None:
     axes[0].legend(frameon=False, fontsize=7, ncol=2, loc="upper left")
 
 
-def solve_field_profile(angle_deg: float) -> np.ndarray:
+def solve_field_profile(angle_deg: float) -> dict:
     simulation = build_simulation(
         metal_lossy_damping_rad_s,
         field_probe_metal_thickness_um,
@@ -253,7 +253,7 @@ def solve_field_profile(angle_deg: float) -> np.ndarray:
         sAmplitude=0j,
         pAmplitude=1.0,
     )
-    return simulation.fieldPlane(
+    return simulation.fieldGrid(
         field_probe_wavelength_um,
         "Hy",
         Points=(1, field_z_point_count),
@@ -262,12 +262,12 @@ def solve_field_profile(angle_deg: float) -> np.ndarray:
     )
 
 
-def draw_field_profiles(axis: object, profiles: dict[float, np.ndarray]) -> None:
+def draw_field_profiles(axis: object, profiles: dict[float, dict]) -> None:
     for angle, color in ((+theta_deg, "#c62828"), (-theta_deg, "#1565c0")):
-        rows = np.sort(profiles[angle], order="z_um")
+        rows = profiles[angle]
         axis.plot(
             rows["z_um"],
-            rows["magnitude"],
+            rows["magnitude"][:, 0],
             color=color,
             linewidth=1.7,
             label=rf"$\theta={angle:+g}^\circ$",
@@ -315,7 +315,7 @@ def plot_combined_figure(
     lossless: dict[float, np.ndarray],
     lossy: dict[float, np.ndarray],
     fig3_spectra: dict[int, np.ndarray],
-    field_profiles: dict[float, np.ndarray],
+    field_profiles: dict[float, dict],
 ) -> None:
     layout = [
         ["fig2a", "fig2a", "fig2a", "fig2b", "fig2b", "fig2b"],

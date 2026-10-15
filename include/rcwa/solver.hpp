@@ -143,19 +143,13 @@ public:
     // tensors ensure that adjacent cells share the same reference port basis.
     [[nodiscard]] SParameterResult solveRepeatedSParameters(std::uint64_t repetitions) const;
     [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJones(
-        bool fromBottom = false, HarmonicIndex incidentOrder = {}) const;
-    // Reticolo res2-style bidirectional result. One stack preparation supplies
-    // both top and bottom incident ports; each row contains TE/TM efficiencies
-    // and the complete output-s/p Jones matrix for that retained order.
-    [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJonesBoth(
-        HarmonicIndex incidentOrder = {}) const;
+        std::optional<bool> fromBottom = false, HarmonicIndex incidentOrder = {}) const;
     [[nodiscard]] SParameterResult solveSParametersWithPerfectBoundary(
         PerfectBoundary boundary) const;
     [[nodiscard]] SParameterResult solveSParametersAnalyticContinuation(
         Complex blochKxReduced,
         Complex blochKyReduced,
         std::optional<Vec2> periodUm = std::nullopt) const;
-    [[nodiscard]] SParameterResult solveSParametersAnalyticContinuationAtGamma() const;
     [[nodiscard]] SpectrumResult findAbsorptivityPeak(
         Real wavelengthMinUm,
         Real wavelengthMaxUm,
@@ -191,9 +185,6 @@ public:
     [[nodiscard]] SourceObservables solveSourceObservables(const std::vector<CurrentSource>& sources,
         std::array<Real,2> bloch = {}, const AbsorptionOptions& options = {},
         bool referenceSelf = false, std::array<int,2> blochPoints = {}) const;
-    [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request) const;
-    [[nodiscard]] FieldPlaneResult solveFieldPlane(const FieldPlaneRequest& request,
-        const PlaneWaveExcitation& excitation) const;
     [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request) const;
     [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request,
         const PlaneWaveExcitation& excitation) const;

@@ -228,8 +228,8 @@ def solve_pole_map() -> tuple[np.ndarray, np.ndarray]:
             rows = build_simulation(
                 pole_orders,
                 solver_frequency,
-            ).sParametersAnalyticContinuationAtGamma(
-                pole_reference_wavelength_um
+            ).sParametersAnalyticContinuation(
+                pole_reference_wavelength_um, BlochWavevector=(0, 0)
             )
             _, log_abs_determinant[imag_index, real_index] = np.linalg.slogdet(
                 full_smatrix(rows)

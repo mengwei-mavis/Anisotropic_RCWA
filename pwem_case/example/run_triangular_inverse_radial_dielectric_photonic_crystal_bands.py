@@ -48,11 +48,11 @@ output = root / "pwem_case/images/triangular_inverse_radial_dielectric_photonic_
 geometry_output = root / "pwem_case/images/triangular_inverse_radial_dielectric_unit_cell.png"
 
 
-cell = UnitCell2D.triangular(period, background=background, resolution=grid_size)
+cell = UnitCell2D(((period, 0), (period / 2, np.sqrt(3) * period / 2)), background=background, resolution=grid_size)
 cell.add_circle(radius=radius, epsilon=lambda x, y: b + profile_k/(np.hypot(x, y)*1e-6 + offset_d))
 crystal = cell.pwem(orders=order)
 results = {}
-# results["TM"/"TE"].normalized_frequency: (181,20)，omega*a/(2*pi*c)。
+# results["TM"/"TE"].frequencies(): (181,20)，omega*a/(2*pi*c)。
 figure, axes = plt.subplots(1, 2, figsize=figsize, sharey=True, constrained_layout=True)
 figure.suptitle(
     rf"Triangular radial dielectric: $\epsilon(r)=k/(r+d)+{b:g}$, $R={radius/period:g}a$"

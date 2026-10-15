@@ -54,7 +54,8 @@ for case, (period, ratio) in enumerate(zip(periods, ratios)):
         sim.setRegionRectangle("grating", "silicon", Center=(center, 0),
                                Angle=0, Halfwidths=(fill*period/2, 0.5))
     # 3. 求能带：预测、重试和模式匹配由 C++ 自动完成。
-    bands = sim.resonanceBands(
+    bands = sRCWA.resonanceBands(
+        sim,
         seeds[case]*k0_per_thz, Path=[(0, 0), (0.5, 0)],
         PointsPerSegment=points-1, Labels=[r"$\Gamma$", "X"],
         SeedPoint=round(0.6*(points-1)), SearchRange=np.array([90.0, 310.0])*k0_per_thz,

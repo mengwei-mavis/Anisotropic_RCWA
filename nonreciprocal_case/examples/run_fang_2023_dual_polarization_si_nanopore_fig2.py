@@ -105,7 +105,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.setMaterialModel("Air", "Air")
     sim.setMaterialModel("Si", "Si")
-    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     sim.setMaterialModel("Al", "Drude", al_parameters)
     sim.setSuperstrate("Air")
     sim.setSubstrate("Si")

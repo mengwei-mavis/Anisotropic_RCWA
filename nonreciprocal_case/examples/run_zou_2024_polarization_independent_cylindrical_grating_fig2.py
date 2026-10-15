@@ -31,7 +31,7 @@ ag_height_um = 0.50
 silicon_refractive_index = 3.48
 
 # The paper gives the InAs plasma frequency in Eq. (4).  The repository's
-# built-in Drude model takes carrier density and effective mass instead;
+# built-in MagnetoDrude model takes carrier density and effective mass instead;
 # this density is the equivalent value for wp=2.7396e14 rad/s and m*=0.033 me.
 inas_plasma_frequency_rad_s = 2.7396e14
 inas_parameters = {
@@ -103,7 +103,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.setMaterialModel("Air", "Air")
     sim.setMaterialModel("Si", "Si")
-    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     sim.setMaterialModel("Ag", "Drude", ag_parameters)
     sim.setSuperstrate("Air")
     # The 0.5-um Ag reflector is treated as the opaque bottom layer; Air is

@@ -120,7 +120,7 @@ def build_simulation(rcwa: object) -> object:
     )
     simulation.setMaterial("Air", 1.0 + 0.0j)
     simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     simulation.setMaterialModel("Al", "Drude", al_drude_parameters)
     simulation.setSuperstrate("Air")
     simulation.setSubstrate("SiO2")

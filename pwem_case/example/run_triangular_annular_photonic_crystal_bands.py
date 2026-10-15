@@ -40,11 +40,11 @@ dpi = 240
 
 
 # 单胞：所有半径和中心位置使用实际长度，周期边界由建模接口处理。
-cell = UnitCell2D.triangular(period, background=background, resolution=grid_size)
+cell = UnitCell2D(((period, 0), (period / 2, 3**0.5 * period / 2)), background=background, resolution=grid_size)
 cell.add_ring(inner_radius=inner_radius, outer_radius=outer_radius, epsilon=epsilon)
 # 可选预览：cell.plot(output=root / "pwem_case/images/triangular_annular_cell.png")
 
-# 能带：返回 BandResult；默认 k0 和 normalized_frequency 均为 (301, 8) 数组。
+# 能带：返回 BandResult；默认 k0 和 frequencies() 均为 (301, 8) 数组。
 crystal = cell.pwem(orders=order, normalization_length=period)
 bands = crystal.bands(
     kpoints, points_per_segment=samples - 1, polarization=polarization,

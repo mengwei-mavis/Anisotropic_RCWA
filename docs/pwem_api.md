@@ -1,5 +1,7 @@
 # PWEM API：独立的周期晶体能带体系
 
+本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
 PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
@@ -25,7 +27,7 @@ PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
 import matplotlib.pyplot as plt
 from sRCWA import UnitCell2D
 
-cell = UnitCell2D.square(1, resolution=128)
+cell = UnitCell2D(((1, 0), (0, 1)), resolution=128)
 cell.add_circle(radius=.2, epsilon=8.9)
 crystal = cell.pwem(orders=3)
 path = [(0, 0), (.5, 0), (.5, .5), (0, 0)]
@@ -51,7 +53,7 @@ from math import sqrt
 import matplotlib.pyplot as plt
 from sRCWA import UnitCell2D
 
-cell = UnitCell2D.triangular(.810, background=3.7**2, resolution=128)
+cell = UnitCell2D(((.810, 0), (.810 / 2, 3**0.5 * .810 / 2)), background=3.7**2, resolution=128)
 cell.add_triangle(side=.566, corner_radius=.100, epsilon=1,
                   center=(0, .810/sqrt(3)), angle=180)
 crystal = cell.pwem(orders=3)
@@ -75,7 +77,7 @@ one_d = PWEM(epsilon, periods=1, orders=5)
 bands_1d = one_d.bands([(0,), (.5,)], polarization="TE", num_bands=4)
 bands_1d.plot(output="bands_1d.png")
 
-cell = UnitCell3D.cubic(1, resolution=24)
+cell = UnitCell3D(((1, 0, 0), (0, 1, 0), (0, 0, 1)), resolution=24)
 cell.add_sphere(radius=.25, epsilon=12)
 bands_3d = cell.pwem(orders=1).bands(
     [(0, 0, 0), (.5, 0, 0), (.5, .5, 0), (.5, .5, .5), (0, 0, 0)],
@@ -95,13 +97,12 @@ bands_3d.plot(output="bands_3d.png")
 
 | 单胞入口 | 参数与含义 |
 | --- | --- |
-| `UnitCell2D.square(a, ...)` | 方晶格 |
-| `UnitCell2D.rectangular((Px, Py), ...)` | 矩形晶格 |
-| `UnitCell2D.triangular(a, ...)` | 基矢 `(a,0)`、`(a/2,sqrt(3)*a/2)` |
 | `UnitCell2D(lattice_vectors, *, background=1, resolution=256, sampling="center")` | 任意二维非奇异晶格 |
-| `UnitCell3D.cubic(a, ...)` | 简立方晶格 |
-| `UnitCell3D.orthorhombic((Px, Py, Pz), ...)` | 正交三维晶格 |
 | `UnitCell3D(lattice_vectors, *, background=1, resolution=64)` | 任意三维非奇异晶格 |
+
+晶格统一由构造器接收基矢矩阵：方晶格为 `((a,0),(0,a))`，
+矩形为 `((Px,0),(0,Py))`，三角晶格为 `((a,0),(a/2,sqrt(3)*a/2))`；
+三维正交晶格为对角矩阵 `diag(Px,Py,Pz)`。所有晶格使用同一校验和采样实现。
 
 `resolution` 为整数或每轴采样数元组，轴沿原胞基矢。默认在
 `(i+.5)/N-.5` 处采样，原胞以原点为中心。二维还可使用 `sampling="node"`
@@ -144,7 +145,7 @@ bands_3d.plot(output="bands_3d.png")
 返回标量或与 x 同形状的一维数组。背景仍需常数。
 
 ```python
-cell = UnitCell2D.triangular(1, resolution=128)
+cell = UnitCell2D(((1, 0), (1 / 2, 3**0.5 * 1 / 2)), resolution=128)
 cell.add_circle(radius=.4, epsilon=lambda x, y: 8+3*(x*x+y*y))
 ```
 
@@ -157,7 +158,7 @@ cell.add_circle(radius=.4, epsilon=lambda x, y: 8+3*(x*x+y*y))
 三维背景与区域可使用正实标量或实对称正定的 `3×3` 相对介电张量：
 
 ```python
-cell = UnitCell3D.cubic(1, resolution=24)
+cell = UnitCell3D(((1, 0, 0), (0, 1, 0), (0, 0, 1)), resolution=24)
 cell.add_sphere(radius=.2, epsilon=[[4, .2, 0], [.2, 5, 0], [0, 0, 6]])
 crystal = cell.pwem(orders=1)
 k0 = crystal.solve((.1, .2, .3), polarization="vector", num_bands=6)
@@ -249,7 +250,6 @@ vector/3D 尚未提供模态向量输出或实空间场重建。
 | 成员 | 形状、单位或含义 |
 | --- | --- |
 | `k0` | `(Nk,Nb)`，`omega/c`，rad/几何长度单位 |
-| `normalized_frequency` | `(Nk,Nb)`，`k0*a/(2*pi)=a/lambda` |
 | `kpoints` | `(Nk,D)`，倒格分数坐标 |
 | `cartesian_kpoints` | `(Nk,D)`，rad/几何长度单位 |
 | `normalized_kpoints` | `(Nk,D)`，笛卡尔 `q=k*a/(2*pi)` |
@@ -258,7 +258,7 @@ vector/3D 尚未提供模态向量输出或实空间场重建。
 | `polarization` / `lattice_vectors` / `periods` / `normalization_length` | 本次结果的偏振及晶格元数据 |
 
 若路径有 `Nk` 个采样点、请求 `Nb` 条带，则所有频率数组的第一维都是 `Nk`，第二维
-都是 `Nb`：`k0.shape == normalized_frequency.shape == (Nk,Nb)`。`kpoints` 和
+都是 `Nb`：`k0.shape == frequencies().shape == (Nk,Nb)`。`kpoints` 和
 `cartesian_kpoints` 的 shape 是 `(Nk,D)`，`distances.shape == (Nk,)`；它们按路径
 顺序排列，不包含额外的段编号。`bands.frequencies(unit=...)` 返回独立的
 `float64[Nk,Nb]` 数组，`unit="normalized"` 时无量纲，实际 Hz/GHz/THz 必须同时
@@ -326,7 +326,7 @@ berry.plot(ax=None, *, colorbar=True, clim=None, points=None, title=None,
 `points={"K": (2/3,1/3)}` 使用分数倒空间坐标注释；kwargs 传给 pcolormesh。
 
 采用 `A=i<u|M grad u>`，`flux=-arg(Uu Uv Uu* Uv*)`；TE 的 M=I，TM 的 M=C_epsilon。
-两侧边界各自求解，不对固定 G 索引的态做简单周期回卷。C++ 只保留相邻两行态。
+两侧边界各自求解，不对固定 G 索引的态做简单周期回卷。求解时只保留相邻两行态。
 采样点之间的交叉仍可能漏检；minimum_gap 不是连续区域无简并的保证。
 有限 Fourier 截断破坏严格的倒空间平移等价，积分需检查阶数与网格收敛。
 任意范围积分和谷积分通常不是整数，不能直接称作 Chern 数。
@@ -356,9 +356,9 @@ RCWA 入射偏振按入射面定义；板的 TE-like/TM-like 是模态分类，�
 
 ## 数值算法与收敛
 
-C++ 实现在 `include/rcwa/pwem.hpp`、`src/rcwa/pwem.cpp`，绑定在 `bindings/rcwaPwem.cpp`。
-FFT、卷积矩阵、本征求解、路径扫描与 Berry 重叠在 C++ 中完成；Python 负责几何、坐标与绘图。
-偏振名称由 C++ `parsePwemPolarization` 唯一定义，前端不另建映射。
+FFT、卷积矩阵、本征求解、路径扫描与 Berry 重叠由后端完成；Python 负责几何、坐标与绘图。
+偏振仅接受 `TE`、`TM`、`vector`，前端不另建别名映射。
+原生类型与头文件见 [C++ PWEM 接口](cpp_api.md#pwem-接口)。
 
 | 偏振 | 本征方程，q=k+G |
 | --- | --- |
@@ -425,10 +425,7 @@ ctest --test-dir build -R '^(rcwaKernelTests|rcwaArchitecture)$' --output-on-fai
 标量本征残差与度量、Berry 规范不变性和反演符号、材料与偏振拒绝、几何周期填充、
 路径坐标与单位、路径带隙及绘图。通过测试不等于任意算例都已收敛。
 
-Python 用户使用以上公开接口即可。直接 C++ 调用时使用 `rcwa::PwemCrystal`，
-`solve/solvePath/berryCurvature`，偏振类型 `rcwa::PwemPolarization::{TE,TM,Vector}`。
-C++ `bandCount=0` 表示全谱，对应 Python `num_bands=None`，Python 不接受 0。
-三维张量 C++ sampleShape 仍为 `{N1,N2,N3}`，每个采样点后接九个笛卡尔行优先分量。
+直接使用原生库时见 [C++ PWEM 接口](cpp_api.md#pwem-接口)。
 
 ## 前端调用返回值逐项表
 
@@ -437,9 +434,6 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | 调用 | 返回类型 | 完整字段 / 元素 |
 | --- | --- | --- |
 | `UnitCell2D(...)` | `UnitCell2D` | [单胞公开属性](#单胞公开属性) |
-| `UnitCell2D.square(...)` | `UnitCell2D` | 新单胞；单胞公开属性 |
-| `UnitCell2D.rectangular(...)` | `UnitCell2D` | 新单胞；单胞公开属性 |
-| `UnitCell2D.triangular(...)` | `UnitCell2D` | 新单胞；单胞公开属性 |
 | `UnitCell2D.add_circle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
 | `UnitCell2D.add_ring(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
 | `UnitCell2D.add_rectangle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
@@ -448,8 +442,6 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | `UnitCell2D.pwem(...)` | `PWEM` | 独立快照；[PWEM 对象字段](#pwem-对象字段) |
 | `UnitCell2D.plot(...)` | `matplotlib.axes.Axes` | 返回绘图坐标轴 |
 | `UnitCell3D(...)` | `UnitCell3D` | [单胞公开属性](#单胞公开属性) |
-| `UnitCell3D.cubic(...)` | `UnitCell3D` | 新单胞；单胞公开属性 |
-| `UnitCell3D.orthorhombic(...)` | `UnitCell3D` | 新单胞；单胞公开属性 |
 | `UnitCell3D.add_box(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
 | `UnitCell3D.add_sphere(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
 | `UnitCell3D.add_cylinder(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
@@ -514,7 +506,6 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | `normalization_length` | `float` | a |
 | `polarization` | `str` | TE/TM/vector |
 | `lattice_vectors` | `float64[D,D]` | 实空间基矢 |
-| `normalized_frequency` | `float64[Nk,Nb]` | k0*a/(2*pi) |
 | `cartesian_kpoints` | `float64[Nk,D]` | 笛卡尔倒空间坐标 |
 | `normalized_kpoints` | `float64[Nk,D]` | k*a/(2*pi) |
 

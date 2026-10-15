@@ -1766,58 +1766,6 @@ FieldGridResult RcwaSolver::solveExcitedFieldGrid(const FieldPlaneRequest& reque
     return sum;
 }
 
-FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request) const {
-    return solveFieldPlane(request, planeWavePolarization(mState.pol));
-}
-
-FieldPlaneResult RcwaSolver::solveFieldPlane(const FieldPlaneRequest& request,
-                                           const PlaneWaveExcitation& excitation) const {
-    const FieldGridResult grid = solveFieldGrid(request, excitation);
-    FieldPlaneResult out;
-    out.plane = grid.plane;
-    out.wavelengthUm = grid.wavelengthUm;
-    out.thetaDeg = grid.thetaDeg;
-    out.phiDeg = grid.phiDeg;
-    out.N = grid.N;
-    out.uPoints = grid.uPoints;
-    out.vPoints = grid.vPoints;
-
-    const std::size_t pointCount = checkedProduct(
-        static_cast<std::size_t>(grid.uPoints),
-        static_cast<std::size_t>(grid.vPoints),
-        "field plane output point");
-    const std::size_t componentCount = grid.components.size();
-    out.samples.resize(checkedProduct(
-        pointCount,
-        componentCount,
-        "field plane output sample"));
-    runIndexedJobs(pointCount, request.workers, [&](std::size_t linear) {
-        const int uIndex = static_cast<int>(
-            linear % static_cast<std::size_t>(grid.uPoints));
-        const int vIndex = static_cast<int>(
-            linear / static_cast<std::size_t>(grid.uPoints));
-        const Vec3 point = fieldPlanePoint(request, uIndex, vIndex);
-        const std::size_t sampleBase = linear * componentCount;
-        for (std::size_t componentIndex = 0; componentIndex < componentCount;
-             ++componentIndex) {
-            const Complex value = grid.values[componentIndex * pointCount + linear];
-            out.samples[sampleBase + componentIndex] = FieldPlaneSample{
-                uIndex,
-                vIndex,
-                grid.layerIndexByV[static_cast<std::size_t>(vIndex)],
-                point.x,
-                point.y,
-                point.z,
-                grid.zLocalUmByV[static_cast<std::size_t>(vIndex)],
-                grid.components[componentIndex],
-                value,
-                std::abs(value),
-            };
-        }
-    });
-    return out;
-}
-
 namespace {
 
 using Vector3 = std::array<Complex, 3>;
@@ -3051,7 +2999,16 @@ Matrix ModeSolution::fields(std::size_t mode,const std::vector<Vec3>& points,boo
 
 std::vector<DiffractionJonesResult> samplePreparedDiffractionJones(
     const SolverState& state, const PreparedStack& stack, const SMatrix& scattering,
-    bool fromBottom, HarmonicIndex incidentOrder) {
+    std::optional<bool> incidentSide, HarmonicIndex incidentOrder) {
+    if (!incidentSide.has_value()) {
+        auto top = samplePreparedDiffractionJones(state, stack, scattering, false, incidentOrder);
+        auto bottom = samplePreparedDiffractionJones(state, stack, scattering, true, incidentOrder);
+        top.reserve(top.size() + bottom.size());
+        top.insert(top.end(), std::make_move_iterator(bottom.begin()),
+                   std::make_move_iterator(bottom.end()));
+        return top;
+    }
+    const bool fromBottom = *incidentSide;
     rejectExactRayleighCutoff(stack);
     const auto n = stack.basis.size();
     const auto input = incidentHarmonic(stack,incidentOrder);
@@ -3137,24 +3094,11 @@ std::vector<DiffractionJonesResult> samplePreparedDiffractionJones(
 }
 
 std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJones(
-    bool fromBottom, HarmonicIndex incidentOrder) const {
+    std::optional<bool> fromBottom, HarmonicIndex incidentOrder) const {
     const ComputationScope scope(mState.computation);
     const auto stack = prepareStackFromState(mState);
     const auto scattering = computeStackSmatrix(stack.media);
     return samplePreparedDiffractionJones(mState, stack, scattering, fromBottom, incidentOrder);
-}
-
-std::vector<DiffractionJonesResult> RcwaSolver::solveDiffractionJonesBoth(
-    HarmonicIndex incidentOrder) const {
-    const ComputationScope scope(mState.computation);
-    const auto stack = prepareStackFromState(mState);
-    const auto scattering = computeStackSmatrix(stack.media);
-    auto top = samplePreparedDiffractionJones(mState, stack, scattering, false, incidentOrder);
-    auto bottom = samplePreparedDiffractionJones(mState, stack, scattering, true, incidentOrder);
-    top.reserve(top.size() + bottom.size());
-    top.insert(top.end(), std::make_move_iterator(bottom.begin()),
-               std::make_move_iterator(bottom.end()));
-    return top;
 }
 
 Complex fieldOverlap(const std::vector<Complex> &first, const std::vector<Complex> &second,

@@ -4,7 +4,7 @@
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
 
-除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。下文的原生示例使用 `rcwa` 命名空间；材料构造的完整细节见[材料 API](materials_api.md#c-材料接口)。
+除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。下文的原生示例使用 `rcwa` 命名空间；材料构造的完整细节见本文 [Materials](#materials)。
 
 ## 目录
 
@@ -13,11 +13,15 @@
 - [Solver Configuration](#solver-configuration)
 - [Materials](#materials)
 - [Layer Types](#layer-types)
+- [Fourier 收敛](#fourier-收敛)
 - [Batch Spectra](#batch-spectra)
 - [SpectrumResult](#spectrumresult)
 - [C++ S-Parameter API](#c-s-parameter-api)
 - [C++ Field API](#c-field-api)
 - [公共原生扩展](#公共原生扩展)
+- [收敛扫描](#收敛扫描)
+- [映射与 Bloch 模态](#映射与-bloch-模态)
+- [PWEM 接口](#pwem-接口)
 - [C++ 完整高层接口](#c-完整高层接口)
 - [`rcwa::RcwaSolver` 配置与结构方法](#rcwarcwasolver-配置与结构方法)
 - [`rcwa::RcwaSolver` 求解方法](#rcwarcwasolver-求解方法)
@@ -27,6 +31,9 @@
 - [C++ 头文件索引](#c-头文件索引)
 
 ## C++ API
+
+下游 CMake 项目可用 `add_subdirectory` 引入本仓库并链接 `rcwa::rcwa`。
+构建命令见[构建与验证](workflow_api.md#构建与验证)。
 
 Include the solver header:
 
@@ -101,7 +108,77 @@ power summation, so TE/TM conversion and interference terms are retained.
 
 ## Materials
 
-`rcwa::Material` 的标量、张量、色散和 NK 数据构造见[材料 API：C++ 材料接口](materials_api.md#c-材料接口)。
+Common material constructors:
+
+```cpp
+#include "rcwa/material.hpp"
+
+auto air = rcwa::Material::constant("Air", {1.0, 0.0});
+auto si = rcwa::Material::fromIndex("Si", {3.48, 0.0});
+auto tensor = rcwa::Material::anisotropic(
+    "uniaxial",
+    rcwa::Tensor3::diagonal({2.25, 0.0}, {2.25, 0.0}, {2.56, 0.0}));
+```
+
+Use `Material::dispersive()` or `Material::anisotropicDispersive()` when the
+permittivity depends on wavelength.
+
+### 构造、查询与模型工厂
+
+`Material` 的完整高层方法如下：
+
+| 方法 | 说明 |
+| --- | --- |
+| `Material()` | 构造名为 `unnamed` 的单位 epsilon/mu 材料。 |
+| `Material::constant(name, epsilon, mu={1,0})` | 常数各向同性材料。 |
+| `Material::fromIndex(name, nComplex)` | 由复折射率建立 `epsilon=n^2, mu=1` 的材料。 |
+| `Material::tabulatedIndex(name, wavelengthsUm, refractiveIndices, extrapolation=Error)` | 由严格递增的波长与复折射率样本建立线性插值材料。 |
+| `Material::fromNkFile(name, path, wavelengthScaleToUm=1, extrapolation=Error)` | 在 C++ 后端读取无表头三列 `wavelength n k` 文件并建立插值材料。 |
+| `Material::dispersive(name, DispersionFn)` | 回调按波长返回标量 `(epsilon, mu)`。 |
+| `Material::anisotropic(name, epsilon, mu=I)` | 常数 `Tensor3` 材料。 |
+| `Material::anisotropicDispersive(name, TensorDispersionFn)` | 回调按波长返回 `(epsilonTensor, muTensor)`。 |
+| `Material::vacuum()` / `Material::air()` | 单位介质便捷工厂。 |
+| `name() const` | 返回材料名。 |
+| `epsilon(wavelengthUm=1)` / `mu(wavelengthUm=1)` | 返回标量值；仅适用于标量材料。 |
+| `tensors(wavelengthUm=1)` | 返回 `(Tensor3 epsilon, Tensor3 mu)`。 |
+| `epsilonTensor(wavelengthUm=1)` / `muTensor(wavelengthUm=1)` | 分别返回完整张量。 |
+| `passivity(wavelengthUm=1)` | 返回 `MaterialPassivityResult`。 |
+| `refractiveIndex(wavelengthUm=1)` | 返回标量材料的复折射率。 |
+| `isDispersive() const` | 是否包含标量或张量色散回调。 |
+
+`material.hpp` 为每个可参数化模型提供 `...ModelParameters`、
+`default...ModelParameters(model)` 和 `builtinMaterialModel(name, model,
+parameters)` 重载。模型族为 `GrapheneKubo`、`Drude`、
+`PhononPolariton`、`YIG`、`WSM`、`BP`、`MagnetoDrude`、
+`LorentzDrude`；无参数内置材料还包括 `Air`、`Si`、
+`Ge` 和 `MoS2`。模型选择只由 `model` 决定，`name` 仅为材料标签。
+
+磁化载流子模型的 C++ 接口为 `MagnetoDrudeModelParameters`、
+`defaultMagnetoDrudeModelParameters(model)`、`isMagnetoDrudeMaterialModel(model)`
+以及 `builtinMaterialModel(name, "MagnetoDrude", parameters)`。
+参数结构的字段、默认值与单位如下：
+
+| 字段 | 默认值 | 单位与约束 |
+| --- | --- | --- |
+| `magneticFieldT` | 0.0 | T；有限实数，正号表示 +y |
+| `epsInf` | 12.37 | 无量纲；有限实数 |
+| `carrierDensityCm3` | 7.8e17 | cm^-3；正有限值 |
+| `effectiveMassRatio` | 0.033 | 相对电子质量；正有限值 |
+| `dampingRateRadS` | 1.55e11 | rad/s；正有限值 |
+旧 C++ 类型与函数名不再提供；`DrudeModelParameters` 仅用于 `Drude`，
+两种参数结构传给另一种模型时均抛出 `std::invalid_argument`。
+
+`materialPassivity(epsilon, mu)` 和 `Material::passivity(wavelengthUm)` 返回
+`MaterialPassivityResult`，包含 epsilon/mu 损耗算子的最小本征值、数值容差和
+`passive` 标志。
+
+### PML 材料
+
+`coordinateStretchMaterial(base, stretchX={1,0}, stretchY={1,0}, stretchZ={1,0}, name="")`
+和 `pmlMaterial(base, stretchX={1,0}, stretchY={1,0}, stretchZ={1,0}, name="")`
+声明于 `rcwa/material.hpp`，返回坐标拉伸后的 `Material`。
+参数 `base` 为原材料，三个 stretch 参数为复数拉伸因子，默认均为单位拉伸。
+两种接口使用相同的坐标拉伸张量规则。
 
 ## Layer Types
 
@@ -117,6 +194,10 @@ Finite layers are stacked along `z`. Periodicity is in the `x/y` plane.
 | `PatternedLayer2D` | Background plus circle, rectangle, ellipse, ring, rounded rectangle, capsule, cross, trapezoid, or polygon regions. |
 | `ConductorLayer` | Internal PEC/PMC plate, optionally perforated by non-overlapping rectangular apertures or infinite slits with isotropic filling. |
 | `PrecomputedPeriodicLayer2D` | Cached tensor Fourier matrices for repeated solves. |
+
+`PrecomputedPeriodicLayer2D` inputs must provide complete factorized epsilon
+  and mu Q blocks plus their zz-inverse blocks. Missing blocks raise an error;
+  the solver no longer substitutes ordinary material convolution implicitly.
 
 All patterned and conductor layers in one solve must use the same `x/y` lattice. Mixed
 periods are rejected. Later regions override earlier regions.
@@ -146,7 +227,7 @@ nonzero isotropic epsilon/mu; different holes may have different dispersive
 materials. Anisotropic aperture fillings and arbitrary curved/rotated holes
 are not part of this rectangular-waveguide implementation.
 Complex exterior Bloch wavevectors are supported through direct S parameters
-and `excitedFieldGrid` (`Waves.KParallel` or `SourceBloch`). The two
+and `RcwaSolver::solveExcitedFieldGrid` with `FieldExcitation`. The two
 halfspaces must have finite nonzero isotropic epsilon/mu; finite dielectric
 layers may have anisotropic tensors. For complex wavevectors the forward and
 dual aperture Fourier integrals are evaluated independently,
@@ -161,7 +242,7 @@ sine/cosine-to-Fourier overlaps, and stable two-port scattering. Exact aperture
 cutoff is evaluated with a regularized limiting expression. `modeOrderX/Y`
 specify the maximum standing-wave index; zero automatically selects
 `2 * corresponding Fourier order + 1`, matching the retained Fourier orders
-along that axis (for example, `Orders=(2,2)` selects maximum indices `(5,5)`).
+along that axis (for example, `setHarmonicOrders(2,2)` selects maximum indices `(5,5)`).
 Infinite directions use the retained
 Bloch harmonics. Increase both Fourier orders and aperture mode orders when
 checking convergence. Zero-thickness screens also allow more aperture modes
@@ -170,25 +251,29 @@ solve. If the aperture Fourier span fills all exterior channels, a screen can
 become fully transmitting at that truncation. Inspect convergence
 of both bases before interpreting a screen or a touching-layer junction.
 
-```python
-sim.addConductorLayer(Name="screen", Thickness=0.2, Boundary="PEC")
-sim.addConductorAperture(
-    Layer="screen", Material="air", Center=(0.0, 0.0),
-    Widths=(0.4, 0.3), ModeOrders=(2, 2),
-)
-# Widths=(0.4, float("inf")) instead creates an infinite y-directed slit.
-rows = sim.spectrum(Wavelengths=[1.3], Polarizations=["TE", "TM"])
+接在已配置 `solver` 后，可添加周期为 1 um 的空气矩形孔板：
+
+```cpp
+rcwa::ConductorLayer screen;
+screen.thicknessUm = 0.2;
+screen.boundary = rcwa::PerfectBoundary::PEC;
+rcwa::ConductorAperture aperture;
+aperture.material = rcwa::Material::air();
+aperture.widthsUm = {0.4, 0.3};
+aperture.modeOrderX = 2;
+aperture.modeOrderY = 2;
+screen.apertures.push_back(aperture);
+solver.addConductorLayer(screen);
 ```
 
 Spectrum, diffraction, S-parameters, passive thermal channels, and field-grid
 APIs use this internal-layer route. Fields inside apertures are reconstructed
 from analytic waveguide modes, with exactly zero fields inside the conductor.
-`layerModes` exposes `aperture_gamma` and `S11/S12/S21/S22`; its `W`, `gamma`,
-and `phase` describe auxiliary homogeneous ports (`port_basis` identifies
-these), not physical material modes. `layerFourierMatrices` rejects an ideal
-conductor because it has no finite material tensor convolution.
-The older `spectrumWithPerfectBoundary` API continues to terminate only the
-bottom port; it is separate from inserting a `ConductorLayer` inside a stack.
+`computeConductorModes` returns `LayerModes` with aperture propagation and
+auxiliary homogeneous port data. A finite material tensor convolution does
+not exist for an ideal conductor.
+`solveSpectrumWithPerfectBoundary` terminates only the bottom port;
+it is separate from inserting a `ConductorLayer` inside a stack.
 
 With `PatternedLayer2D::preferAnalytic=true` (the default), contained ellipses,
 annuli, rounded rectangles, capsules, rotated rectangles and simple polygons (including crosses and
@@ -209,8 +294,7 @@ C++ to compare with the sampled direct convolution.
 
 **Direct Fourier integration and Li factorization are separate.** The default
 ordered y-then-x Li blocks for curved/oblique interfaces still use a
-piecewise-constant grid. `metadata.analyticDirectConvolution` (Python:
-`analytic_direct_convolution`) identifies the exact direct coefficients;
+piecewise-constant grid. `metadata.analyticDirectConvolution` identifies the exact direct coefficients;
 `factorizationUsesSampledGeometry` / `requiresJointConvergence` stay true when
 the Li blocks or polarization vector field still depend on discretization.
 A closed-form direct transform alone does not eliminate the joint geometry /
@@ -237,7 +321,22 @@ x/y half-extents and the vertical-arm x / horizontal-arm y halfwidths.
 `trapezoid(..., vertices)` accepts four local vertices in boundary order with
 a parallel opposite pair; the constructor applies the centre and rotation.
 A native `ring` leaves its inner hole transparent to earlier regions/background.
-Python `setRegionRing` additionally fills that hole with `HoleMaterial`.
+若要指定孔内材料，需显式追加内圆区域。
+
+### 函数边界图案
+
+使用 `PatternRegion::functionBand(material, center, angleDeg, x, lower, upper)`，
+接受采样向量并返回已校验的 Rectangle 或 Polygon，可追加到 `PatternedLayer2D::regions`。
+
+## Fourier 收敛
+
+使用 `FourierConvergenceOptions::liOrder = LiOrder::Auto`，随后调用
+`solver.setFourierConvergenceOptions(options)`；`tensorFourierMatricesFromSamples2d`
+的两个重载也接受末尾可选的 `LiOrder` 和 `std::optional<LiOperatorOrders>` 参数。
+逐算子设置为 `FourierConvergenceOptions::liOperatorOrders`，数组元素使用 `LiOrder` 枚举。
+
+已预计算的 Fourier 块与准备栈均是冻结结果；修改 Li 顺序后须重新准备。
+曲线及斜边界的 Li 块仍需联合检查几何分辨率和谐波阶数收敛。
 
 ## Batch Spectra
 
@@ -337,7 +436,9 @@ basis and must not be interpreted as physical s/p Jones amplitudes.
 
 ## C++ Field API
 
-场分量的归一化尺度见[场 API：Field Scale](field_api.md#field-scale)。
+`E/Ex/Ey/Ez` 使用求解器的电场振幅尺度，`H/Hx/Hy/Hz` 使用模态求解器
+归一化后的磁场分量。没有显式完成磁场单位换算时，不应将 `|E|` 与 `|H|` 作为
+同单位物理量共用绘图尺度。
 
 The compact C++ entry point derives the plane, periodic bounds, finite-stack
 depth, and sampling resolution from the configured solver:
@@ -363,8 +464,7 @@ const rcwa::FieldGridResult field =
     solver.solveFieldGrid(solver.makeFieldPlaneRequest(options));
 ```
 
-`solveFieldPlane(request)` returns row-oriented `FieldPlaneResult` output.
-Both solve methods accept a `FieldPlaneRequest`; use
+`solveFieldGrid(request)` accepts a `FieldPlaneRequest`; use
 `makeFieldPlaneRequest(options)` to resolve automatic sampling first. Overloads
 with a second `PlaneWaveExcitation` argument preserve arbitrary coherent s/p
 amplitudes, incident order and incident side.
@@ -385,7 +485,7 @@ request.fixedUm = 0.0;
 request.components = {rcwa::FieldComponent::E, rcwa::FieldComponent::H};
 request.workers = 8;
 
-const rcwa::FieldPlaneResult field = solver.solveFieldPlane(request);
+const rcwa::FieldGridResult field = solver.solveFieldGrid(request);
 ```
 
 The request uses global coordinates, with `z = 0` at the top of the first
@@ -403,52 +503,73 @@ Plane coordinate mapping:
 Valid components are `Ex`, `Ey`, `Ez`, `E`, `Hx`, `Hy`, `Hz`, and `H`.
 Aggregate `E` and `H` are magnitudes of their vector components.
 
-`FieldPlaneResult.samples` is ordered by `iv`, then `iu`, then requested
-component order.
+`FieldGridResult.values` is ordered by requested component, then `iv`, then `iu`.
+Coordinates and layer metadata are stored once in `uUm`, `vUm`, `fixedUm`,
+`layerIndexByV` and `zLocalUmByV`.
+
+### 场与观测约定
+
+使用 `PlaneWaveExcitation`、`solveIncidentSpectrum` 和场/功率/吸收重载；
+均匀结构需要通过 `setPeriod({px,py})` 设置非零级次所用的周期。
+
+`solveDiffractionJones(fromBottom, incidentOrder)` 返回逐阶 Jones 结果；
+`fromBottom=std::nullopt` 共用一次模态准备与级联，先返回顶部入射，再返回底部入射。
+
+`DiffractionJonesResult` 定义于 `results.hpp`。
+
+`solveRepeatedSParameters(repetitions)`, `repeatSMatrix`, and
+`cascadeSMatrix`. Low-level cascade callers must supply identical adjacent port
+bases.
+
+`sampleMaterials(points)` returns
+`MaterialSample` values and rejects opaque precomputed Fourier layers when
+their interior is queried because they lack material geometry.
+
+相干场求解使用 `RcwaSolver::solveExcitedFieldGrid(request, excitation)`;
+激励类型声明于 `rcwa/excitation.hpp`，求解方法声明于 `rcwa/solver.hpp`。
+
+使用 `solveExcitedPowerDensity(points, excitation)` 和
+`solveExcitedLayerAbsorption(excitation, options)`。
+
+`solver.setFieldReconstruction(rcwa::FieldReconstruction::Continuous)`.
 
 ## 公共原生扩展
 
-以下算法均属于静态库 `rcwa`，可直接在 C++ 中使用。绑定只转换参数和数组，
-Python 模块不再实现这些数值算法，也不依赖 SciPy。
+以下算法均属于静态库 `rcwa`，可直接在 C++ 中使用。
 
 | C++ 入口（命名空间 `rcwa`） | 参数/结果约定 |
 | --- | --- |
-| `piecewiseConvolution(boundaries, values, order, period)` | 返回 `Matrix`，与 Python 分段卷积相同。 |
+| `piecewiseConvolution(boundaries, values, order, period)` | 返回分段 Fourier 卷积 `Matrix`。 |
 | `projectModes(samples, basis, components, weights={}, rcond=-1)` | `samples` 为 `P×C`，`basis` 为 `(P*C)×M` 的按点/分量展平矩阵；返回 `LeastSquaresResult`，系数为 `M×1`。 |
-| `projectFieldSamples(points, electric, orders, period, bloch={}, weights={}, quadrature=false)` | 返回 `LeastSquaresResult`，系数为 `N×2`；激励字典是 Python 绑定追加的结果。 |
+| `projectFieldSamples(points, electric, orders, period, bloch={}, weights={}, quadrature=false)` | 返回 `LeastSquaresResult`，系数为 `N×2`。 |
 | `fieldOverlap(first, second, weights, normal, reciprocity=false)` | 场数组按点展平为 `6P`，返回 `Complex`。 |
 | `sourceResponseMatrix(sources, planeOffset, quadrature, evaluate)` | 回调签名 `Matrix(std::size_t source, const std::vector<Vec3>& points)`，返回 `P×6` 场；函数返回源响应 `Matrix`。 |
 | `solveSourceFeedback(response, susceptibility, drive)` | 返回 `FeedbackResult`，含 amplitudes/field/relativeResidual/suppliedPower/condition。 |
-| `findComplexRoot(function, seeds, options={})` | `seeds` 为复数向量，`RootOptions` 默认值与 Python 根搜索一致；返回 `RootResult`。 |
+| `findComplexRoot(function, seeds, options={})` | `seeds` 为复数向量，默认使用 `RootOptions{}`；返回 `RootResult`。 |
 | `findZerosPoles(function, bounds, zeroAttempts=12, poleAttempts=12, seed=0, options={})` | `ZerosPolesResult`，包含零点、极点和 `RootAttempt` 列表。 |
 | `contourCount(function, contour, maxPhaseStep=pi/2)`、`qualityFactor(pole, wavelength=false)` | 返回整数计数/实数 Q。 |
 | `qualityFromThicknessPoles(wavelengths, poles, height=std::nullopt)` | 返回 `(wavelengthPole,height)`，Q 需另调 `qualityFactor(wavelengthPole,true)`。 |
 | `measurePeak(x, y, window=std::nullopt)` | 返回 `PeakMetrics`，成员名使用 camelCase。 |
-| `planarSurfacePlasmon(metalEpsilon, dielectricEpsilon, wavelengthUm, kyNormalized={})` | `physics.hpp` 中的非磁性平面 TM 表面模解析解，返回 `SurfacePlasmonResult`；Python 的 `sRCWA.surfacePlasmon` 直接绑定同一实现，详见 workflow API。 |
+| `planarSurfacePlasmon(metalEpsilon, dielectricEpsilon, wavelengthUm, kyNormalized={})` | `physics.hpp` 中的非磁性平面 TM 表面模解析解，返回 `SurfacePlasmonResult`。 |
 | `interpolateScattering(samples, table, points, matrixRows, matrixColumns, method="cubic", representation="reciprocal", reference=std::nullopt)` | `table` 按样本作行，其余轴展平作列；返回同样布局的 `Matrix`。 |
-| `mappedWavevectors(orders, period, wavelength, bloch={}, maps={})`、`mappedMaxwellOperator(tensors,kx,ky)`、`mappedModes(tensors,kx,ky)` | `maps` 为两项可选 `CoordinateMap`；数组布局和归一化见 Python 映射接口。 |
+| `mappedWavevectors(orders, period, wavelength, bloch={}, maps={})`、`mappedMaxwellOperator(tensors,kx,ky)`、`mappedModes(tensors,kx,ky)` | `maps` 为两项可选 `CoordinateMap`；映射快照见[映射与 Bloch 模态](#映射与-bloch-模态)。 |
 | `invariantOperator(const InvariantLayer&)`、`invariantScattering(layer, thickness, top={1,1}, bottom={1,1})` | `InvariantLayer` 汇集分段材料、阶数、周期、波长、角度、Bloch 和可选 mapping。 |
 | `MappedStack(tensors, orders, period, wavelength, bloch={}, maps={}, reconstruction=FieldReconstruction::Fourier, tilt={})` | 显式传入公共有序谐波基；`modes()`、`scattering(thicknesses)`、`solve(thicknesses,top={},bottom={},sheets={})`；面源为 `MappedCurrentSheet{z,currents,host}`；支持 `projectIncident/projectCurrents/pointSheet`；受激快照提供 `fields/poynting/flux/powerDensity`、上下迹及边界/源深度。磁盘预算使用当前 `ComputationScope`。 |
-| `DiskWorkspace(directory={}, memoryBudget=67108864, blockSize=128)` | 公共磁盘矩阵工作区；C++ `read/write/block` 使用起点与尺寸，Python 使用半开范围。`DiskScattering` 为按 S11/S12/S21/S22 排列的四项数组。 |
+| `DiskWorkspace(directory={}, memoryBudget=67108864, blockSize=128)` | 公共磁盘矩阵工作区；`read/write/block` 使用起点与尺寸。`DiskScattering` 为按 S11/S12/S21/S22 排列的四项数组。 |
 | `ScanStore(directory, configuration, solverId)` | 字符串键和二进制字符串载荷；`get(point)` 返回 `optional<string>`，`put(point,payload)` 首次发布后保留旧值，`close()` 关闭。 |
 | `sha256Bytes(bytes)`、`fileSha256(path)`、`solverFingerprint(files)`、`validateMaterialProvenance(path,hash,range,wavelengths,clamp=false)` | 原生校验与来源记录工具；不依赖 Python 序列化。 |
 | `combineDirectionalSpectra(spectrum,forwardChannels,reverseChannels,forwardAngle,reverseAngle)` | 输入 `DirectionalSpectrumRow` 向量，返回 `PairedSpectrumRow` 向量。 |
 | `materialTensorComponentRatio(material,wavelengths,numerator={0,2},denominator={0,0})` | 按波长返回张量分量模值比 `std::vector<Real>`。 |
-| `bismuthIronGarnetEpsilon(wavelengthUm,parameters={})` | 接受 `BismuthIronGarnetParameters`，返回 `Tensor3`；参数默认值与 Python BIG 辅助函数一致。 |
+| `bismuthIronGarnetEpsilon(wavelengthUm,parameters={})` | 接受 `BismuthIronGarnetParameters`，返回 `Tensor3`；默认使用 `BismuthIronGarnetParameters{}`。 |
 | `trackBandFrame(solution, options={}, previous=nullptr)` | 按 `BandTrackingOptions` 跟踪单个 `ModeSolution`，返回 `BandFrame`；迭代调用以串联波长或 Bloch 路径。 |
 | `cellGroupVelocity(state, period, bx, by, center, options={})` | `center` 必须使用 `blochModes(...,fieldData=false,derivatives=true)` 构造；返回 `GroupVelocityResult`，参数见 `bands.hpp`。 |
 | `ResonanceProblem::solveModes(initial, options={}, previous=nullptr)` | 复频出射极点的独立零空间模态列表；半单简并模态的 `multiplicity>1`，`previous` 可选用于连续求根的奇异向量选择。`solve` 仅返回简单极点。 |
 | `ResonanceProblem::withBloch(bloch, referenceK0={})` / `period()` | 复用有限层本构回调、厚度、传播分段和谐波基，重设面内约化 Bloch；可选 `referenceK0` 重设正实频出射锚点，省略时沿用原参考频率。period 返回 µm 周期。 |
 | `ResonanceMode::trackingVector()` | 传播段中点的归一化 Fourier 切向场向量，以段厚度平方根加权，供分支匹配复用。 |
 | `reciprocalPath(vertices, pointsPerSegment, reciprocalVectors={})` | `bands.hpp` 中的一至三维公共路径采样；返回展平坐标、累计距离和顶点下标。可选倒格矢按行排列；PWEM 前端与开放共振扫描复用此实现。 |
-| `resonanceBands(problem, vertices, pointsPerSegment, seeds, options={})` | `bands.hpp` 中的开放复频色散扫描，复用求根和 `minimumCostAssignment`；路径是约化倒空间坐标。`ResonanceBandResult` 按路径点优先、能带其次展平，含 k0、Q、残差、重叠、状态及可选场快照。配置见 [Python 能带参数](modes_api.md#开放超表面复频能带)。 |
+| `resonanceBands(problem, vertices, pointsPerSegment, seeds, options={})` | `bands.hpp` 中的开放复频色散扫描，复用求根和 `minimumCostAssignment`；路径是约化倒空间坐标。`ResonanceBandResult` 按路径点优先、能带其次展平，含 k0、Q、残差、重叠、状态及可选场快照。配置类型为 `ResonanceBandOptions`，声明于 `bands.hpp`。 |
 
-头文件位置见 [C++ 头文件索引](#c-头文件索引)。Python 推荐使用按职责组织的模块。
-`loadBackend()` 返回的扩展模块保留原生名称：`piecewiseConvolution`、`fieldOverlap`、
-`solveSourceFeedback`、`materialTensorComponentRatio` 分别对应公开短名
-`conv1D`、`overlap`、`feedback`、`epsRatio`。原生 `solverFingerprint(files, /)` 接受文件列表，
-公开 `fingerprint()` 自动收集当前求解器文件。原生 `validateMaterialProvenance`
-接收 `(path,hash,range,wavelengths,clamp)` 五个位置参数，公开应用使用 `MaterialProvenance.validate`。
+头文件位置见 [C++ 头文件索引](#c-头文件索引)。
 
 `sourceResponseMatrix` 接收 C++ 场求解回调，`findComplexRoot` 接收
 `std::function<Complex(Complex)>`；二者均可接入任意求解器或解析模型。
@@ -466,10 +587,66 @@ auto root = rcwa::findComplexRoot(
 `ScanStore` 使用目录格式：校验配置和求解器身份后，每个结果经 SHA-256 校验，
 通过同一文件系统中的目录重命名原子发布。不读取旧 SQLite 文件，也不提供格式迁移。
 原子发布防止读取进程中断留下的半条记录；不宣称系统断电后的持久性保证。
-Python `ScanCheckpoint` 只负责编解码 JSON/NPY 和调度用户回调。
 
 光谱加速根据均匀层、图案层、张量结构、镜像对称性和外端口需求分流，
 不会检查算例名、材料名或某个算例的尺寸/波长常量；不满足适用条件时使用通用求解路径。
+
+### 收敛扫描
+
+使用 `convergenceScan(evaluate, levels, absoluteTolerance, relativeTolerance, stableSteps, stopOnConvergence)`，
+回调接收级别索引并返回固定长度 `std::vector<Complex>`；`ConvergenceResult.history` 保留数值和误差。
+
+### 映射与 Bloch 模态
+
+平移接口为 `translateSMatrix/translateGMatrix(matrix, orders, shiftUm, periodUm)`。
+
+原生 `MappedStack::solve(heights, top={}, bottom={}, sheets={})` 返回 `MappedFieldSolution` 快照；
+`sheets` 为 `std::vector<MappedCurrentSheet>`，包含 z、currents 和可选 `pair<Tensor3,Tensor3> host`。
+`fields`、`poynting`、`flux`、`powerDensity` 的最后两个参数为 physicalCoordinates、upperTrace。
+原生内存策略通过 `ComputationOptions.fieldMemory` 与 `ComputationScope` 设置。
+
+非对称谐波范围使用 `HarmonicRanges`、`makeHarmonicBasisRanges` 和
+`RcwaSolver::setHarmonicRanges`；范围必须包含零级，不兼容的镜像设置会报错。
+
+`computeBlochModes` solves the generalized scattering eigenproblem by QZ:
+
+```text
+[S21   0] v = lambda [I  -S22] v,    v = [a_top; b_top].
+[-S11  I]            [0   S12]
+```
+
+For a cell of height h, `F(z+h)=lambda*F(z)` with
+`lambda=exp(i*k0*neff*h)`. The result includes
+homogeneous `alpha`/`beta` and backward `residuals`. Its legacy `transfer` member
+is left empty. `sMatrixToTransferMatrix` remains available explicitly and uses
+the corrected forward ordering `[a_bottom;b_bottom]=T*[a_top;b_top]`, requiring
+invertible transmission `S12`. Its blocks are not an internal port
+layout; callers should use the documented field/port ordering.
+
+## PWEM 接口
+
+`rcwa::PwemCrystal` 声明于 `rcwa/pwem.hpp`，实现位于 `src/rcwa/pwem.cpp`。
+它针对一至三维无限周期晶体求解，不使用 RCWA 的层、入射光或有限栈厚度。
+
+| 原生入口 | 参数与结果 |
+| --- | --- |
+| `PwemCrystal(epsilon, sampleShape, periods, orders, latticeVectors={})` | epsilon 为展平的正实数标量采样，或三维实对称正定张量采样；晶格向量按行，使用 latticeVectors 时传空 periods。 |
+| `dimension()` / `anisotropic()` / `planeWaveCount()` | 返回维度、是否张量、保留平面波数。 |
+| `sampleShape()` / `periods()` / `orders()` | 返回相应向量的 const 引用。 |
+| `solve(reducedK, polarization, bandCount=0, inverseRule=PwemInverseRule::Fourier, vectors=nullptr)` | 返回 `std::vector<Real>` 的 k0=omega/c；可选 `Matrix*` 接收标量周期场 Fourier 模态，每列一条带。 |
+| `solvePath(reducedK, pointCount, polarization, bandCount=0, inverseRule=PwemInverseRule::Fourier)` | 展平输入按路径点排列；返回 `PwemBands{pointCount,bandCount,k0}`，k0 按点优先、带其次排列。 |
+| `berryCurvature(bounds, mesh, polarization, band=0, inverseRule=PwemInverseRule::Fourier)` | 二维孤立标量单带，band 从零开始；返回 `PwemBerry{flux,minimumGap}`。 |
+
+`PwemPolarization::{TE,TM,Vector}` 分别表示 Hz 标量、Ez 标量和横向矢量 H。
+`parsePwemPolarization(name)` 只接受 `"TE"`、`"TM"`、`"vector"`。
+`PwemInverseRule::{Matrix,Fourier}` 选择卷积矩阵逆或逆介电函数 Fourier 卷积。
+`bandCount=0` 表示全谱；三维仅支持 Vector。标量模态 TE 使用欧氏归一，
+TM 使用介电卷积矩阵度量归一。
+
+`reducedK` 使用倒格基矢分数坐标。三维张量的 `sampleShape` 仍为
+`{N1,N2,N3}`，每个采样点后接九个笛卡尔行优先分量。
+Berry 的 `bounds={u_min,u_max,v_min,v_max}`，`mesh={Nu,Nv}` 计小网格而非顶点；
+边界顶点显式求解，不直接回卷固定 G 系数，计算只保留相邻两行态。
 
 ## C++ 完整高层接口
 
@@ -522,11 +699,10 @@ Python `ScanCheckpoint` 只负责编解码 JSON/NPY 和调度用户回调。
 | `solveSpectrumBatchTotalsForAnglePolarizations(requests, phiDeg, wavelengthsUm[, workers]) const` | 配对请求 totals 版本。 |
 | `solveSParameters() const` | 完整两端口 `SParameterResult`。 |
 | `solveRepeatedSParameters(std::uint64_t repetitions) const` | 相同外介质下重复有限栈的 S 参数。 |
-| `solveDiffractionJones(bool fromBottom=false, HarmonicIndex incidentOrder={}) const` | `std::vector<DiffractionJonesResult>`，见 [Physical order amplitudes](field_api.md#physical-order-amplitudes-and-local-power)。 |
+| `solveDiffractionJones(std::optional<bool> fromBottom=false, HarmonicIndex incidentOrder={}) const` | `std::vector<DiffractionJonesResult>`，见[场与观测约定](#场与观测约定)。 |
 | `solveSpectrumWithPerfectBoundary(PerfectBoundary boundary) const` | 底部 PEC/PMC 终止的 `SpectrumResult`。 |
 | `solveSParametersWithPerfectBoundary(PerfectBoundary boundary) const` | 仅 S11 非零的四块 `SParameterResult`。 |
 | `solveSParametersAnalyticContinuation(blochKxReduced, blochKyReduced, periodUm=nullopt) const` | 实数或复数直接 Bloch 波矢的模态 S 参数；可显式指定纯均匀堆栈的周期。 |
-| `solveSParametersAnalyticContinuationAtGamma() const` | Gamma 点解析延拓。 |
 | `findAbsorptivityPeak(wavelengthMinUm, wavelengthMaxUm, polarization, gridPoints=65, refinements=5, workers=1) const` | 全区间逐级加密的吸收峰搜索。 |
 | `solveZeroOrderAmplitudes() const` | 当前状态 `ZeroOrderAmplitudeResult`。 |
 | `solveZeroOrderAmplitudesBatchOnly(wavelengthsUm[, workers]) const` | 零阶 Jones 振幅批量结果。 |
@@ -536,8 +712,7 @@ Python `ScanCheckpoint` 只负责编解码 JSON/NPY 和调度用户回调。
 | `solveForwardReverseSpectrum(wavelengths, polarizations, angles, phiDeg, workersPerAngle=0) const` | 原生正反向光谱，参数约束见文末模块接口说明。 |
 | `makeFieldPlaneRequest(const FieldSamplingOptions& options={}) const` | 将自动采样选项解析为完整坐标请求，不执行求解。 |
 | `solveFieldGrid(const FieldPlaneRequest& request) const` | 返回自动推导截面的紧凑 `FieldGridResult`。 |
-| `solveFieldPlane(const FieldPlaneRequest& request) const` | 返回自动推导截面的逐点 `FieldPlaneResult`。 |
-| `solveFieldGrid(request, const PlaneWaveExcitation& excitation) const` / `solveFieldPlane(request, excitation) const` | 保留物理 s/p 振幅、入射级次与方向的场重载。 |
+| `solveFieldGrid(request, const PlaneWaveExcitation& excitation) const` | 保留物理 s/p 振幅、入射级次与方向的场重载。 |
 | `solveIncidentSpectrum(const PlaneWaveExcitation& excitation) const` | 任意配置单平面波的 `SpectrumResult`。 |
 | `solveExcitedFieldGrid(const FieldPlaneRequest& request, const FieldExcitation& excitation) const` | 波束、Fourier 场与流源的相干叠加。 |
 | `solveExcitedPowerDensity(const std::vector<Vec3>& points, const FieldExcitation& excitation) const` | 任意点相干 `std::vector<PowerDensity>`。 |
@@ -552,7 +727,7 @@ Python `ScanCheckpoint` 只负责编解码 JSON/NPY 和调度用户回调。
 | `blochModes(Vec2 period, Complex bx=0, Complex by=0, int branch=0, bool fieldData=true, bool derivatives=false) const` | 周期栈 `ModeSolution`；后两个开关控制场快照与导数数据。 |
 
 方括号中的 `[, workers]` 表示头文件同时提供无 workers 和显式 workers 两个重载。
-所有批量返回顺序与同名 Python 接口一致。
+批量返回顺序见本文 [Batch Spectra](#batch-spectra) 及各方法说明。
 
 ## C++ 厚度复用
 
@@ -582,7 +757,7 @@ Python `ScanCheckpoint` 只负责编解码 JSON/NPY 和调度用户回调。
 | `static load(const std::filesystem::path& path, std::string* metadata=nullptr)` | 返回 PreparedStackSolver；可回读应用元数据；C++ 激励仍由调用方传入。 |
 | `thicknesses() const` | 准备时有限层厚度的只读引用。 |
 | `geometry() const` | 固定 `StackGeometry` 的只读引用。 |
-| `modalBasisBuilds() const` | 准备阶段有限层模态构建数量，语义同 Python 属性。 |
+| `modalBasisBuilds() const` | 准备阶段有限层模态构建数量。 |
 | `solveSParameters(const std::vector<Real>& thicknessesUm) const` | `SParameterResult`。 |
 | `solveSpectrum(const std::vector<Real>& thicknessesUm, const std::vector<Polarization>& polarizations) const` | 包含每阶功率的 `std::vector<SpectrumResult>`。 |
 | `solveSpectrumBatch(const std::vector<std::vector<Real>>& profiles, const std::vector<Polarization>& polarizations, int workers=1) const` | profile 主序、偏振次序。 |
@@ -596,12 +771,23 @@ Python `ScanCheckpoint` 只负责编解码 JSON/NPY 和调度用户回调。
 | `solvePowerDensity(thicknessesUm, points, excitation) const` | `std::vector<PowerDensity>`，复用深度场与空间相位。 |
 | `solveLayerAbsorption(thicknessesUm, gx, gy, gz, excitation) const` | `std::vector<LayerAbsorption>`。 |
 | `solveDiffractionAmplitudes(thicknessesUm, excitation) const` | `std::vector<DiffractionAmplitude>`。 |
+| `solveDiffractionJones(thicknessesUm, std::optional<bool> fromBottom=false, HarmonicIndex incidentOrder={}) const` | `std::vector<DiffractionJonesResult>`；`std::nullopt` 返回双侧入射，厚度 profile 只级联一次。 |
 | `solveIncidentSpectrum(thicknessesUm, excitation) const` | 完整配置激励的 `SpectrumResult`。 |
 | `solveDirectionalThermalChannels(thicknessesUm) const` | 顶部零级 `DirectionalThermalChannelResult`。 |
 | `solveObservables(thicknessesUm, excitation) const` | `PreparedObservables`，含 `spectrum` 和 `thermal`，共享一次 S。 |
 | `solveObservablesBatch(profiles, excitation, int workers=1) const` | profile 顺序的 `std::vector<PreparedObservables>`。 |
 
-C++ 方法必须显式传入完整厚度向量；输入约束和适用边界同 Python。
+方法必须显式传入完整厚度向量，按有限层顺序排列，单位 um；
+长度须匹配，每项须有限且非负，允许零厚度。波长、入射、材料、纹理或谐波基改变后须重新准备。
+
+使用 `ProfileModule::shiftUm`，字段顺序为 `textures, thicknessesUm, repetitions, shiftUm`。
+
+`precomputePatternedLayer2d` 保留 `PrecomputedPeriodicLayer2D::sourceMaterials`，
+热通道接口拒绝缺少来源材料的预计算层。有源材料可计算普通散射，
+热通道及联合观测接口会拒绝有源材料。
+
+`PreparedStackSolver::load` 可读取 Python 保存的冻结归档，并通过 `metadata` 输出参数
+回读应用元数据；原生激励仍由调用方提供。
 
 ## C++ 主要输入与结果类型
 
@@ -627,12 +813,11 @@ C++ 方法必须显式传入完整厚度向量；输入约束和适用边界同 
 | `SpectrumThermalBatchResult` | `spectra` 与 `thermalChannels` 两个向量。 |
 | `FieldSamplingOptions` | 自动平面、可选边界/周期、点数、固定坐标、半空间留白、目标分辨率、分量和 workers。 |
 | `FieldPlaneRequest` | 平面、u/v 范围与点数、固定坐标、分量列表、workers。 |
-| `FieldPlaneResult` | 平面、状态、点数与按 `iv -> iu -> component` 排列的 `samples`；坐标和分量存于每个样本中。 |
 | `FieldGridResult` | `[component][v][u]` 连续复场、u/v 坐标、层索引和状态元数据。 |
 
 ## C++ 材料模型函数
 
-`Material` 的完整方法、模型参数结构、工厂函数及被动性结果见[材料 API：C++ 材料接口](materials_api.md#c-材料接口)。
+`Material` 的完整方法、模型参数结构、工厂函数及被动性结果见本文 [Materials](#materials)。
 
 ## C++ 头文件索引
 
@@ -658,7 +843,7 @@ C++ 方法必须显式传入完整厚度向量；输入约束和适用边界同 
 | 模态与能带 | `conductor.hpp` / `conductor.cpp` | 理想导体内部板、矩形孔/无限狭缝、解析孔模、导体层连接及孔内场和功率。普通栈的外端口 PEC/PMC 终止运算位于 `smatrix`。 |
 | 模态与能带 | `symmetry.hpp` / `symmetry.cpp` | 显式镜像条件验证、奇偶子空间、本征问题分块、镜像端口、`MirrorScatteringPlan` 和原端口基恢复。镜像散射与镜像模态共用本模块。 |
 | 模态与能带 | `bands.hpp` / `bands.cpp` | 模态匹配、简并子空间跟踪、相位连续性、广义本征问题导数和群速度。对连续扫描中的模态进行分析。 |
-| 模态与能带 | `pwem.hpp` / `pwem.cpp` | 1D/2D/3D 无限周期光子晶体平面波展开，标量 Ez/Hz 和横向矢量 H 本征问题；物理范围、采样与截断条件见 [PWE API](pwem_api.md)。 |
+| 模态与能带 | `pwem.hpp` / `pwem.cpp` | 1D/2D/3D 无限周期光子晶体平面波展开，标量 Ez/Hz 和横向矢量 H 本征问题；接口与采样约定见本文 [PWEM 接口](#pwem-接口)。 |
 | 散射连接 | `smatrix.hpp` / `smatrix.cpp` | 界面连接、Redheffer 级联、厚度散射计划、端口选择、S/G/传输矩阵转换、Bloch 矩阵铅笔、边界终止、衍射/热通道、S 插值，以及整栈振幅连续性方程。 |
 | 散射连接 | `scalar_stack.hpp` / `scalar_stack.cpp` | 检查均匀标量栈的适用条件，调用薄膜解并形成衍射结果。条件不满足时返回空可选值，由调用方进入通用路径。 |
 | 激励与观测 | `excitation.hpp` / `excitation.cpp` | 平面波偏振和入射振幅、波束角谱、电/磁流源、源界面跳跃、按源位置切层、源响应矩阵与自洽反馈。 |
@@ -714,10 +899,7 @@ flowchart TD
 | `solveForwardReverseSpectrum(wavelengths, polarizations, angles, phiDeg, workersPerAngle=0) const` | 返回 `vector<PairedSpectrumRow>`；校验非空、不重复波长与偏振，以及两个非零相反角。偏振为 TE/TM/LCP/RCP，两个角须能以配对容差区分。一次联合扫描后在 C++ 内配对、转换辐射功率并验证守恒；按波长、偏振名称排序。正的线程数乘以两个角后受硬件并发上限限制，0 自动。 |
 | `solveSourceResponse(sources, planeOffset, quadrature=16, bloch={}, blochPoints={}, workers=1) const` | 返回复响应矩阵；直接通过原生场求解计算各源在接收区域上下偏移面的平均响应。保留每个源的 `host`、电/磁流、空间分布和 Bloch/BZ 参数。复用通用 `sourceResponseMatrix` 积分，不经过 Python 回调。 |
 
-Python `solveFr` 只调用 `build_simulation(rcwa)` 建模并传参给原生入口；
-不再在 NumPy 中筛选正反角热通道。`srcResponse` 直接绑定原生仿真对象，
-不再接受仅仿造 `excitedFields` 方法的任意 Python 对象。需要自定义场求解器时，
-C++ 仍可使用接收回调的 `sourceResponseMatrix` 公共接口。
+需要自定义场求解器时，使用接收回调的 `sourceResponseMatrix` 公共接口。
 
 `smatrix.hpp` 的 `projectThermalChannels(channels, harmonicCount, centerIndex)`
 返回 TE/TM/LCP/RCP 顺序的四个 `ThermalChannelPower`，包括 absorption、emissivity、

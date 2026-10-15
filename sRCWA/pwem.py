@@ -56,7 +56,7 @@ class BandResult:
     For P path vertices and S intervals/segment, Nk=(P-1)*S+1.
     kpoints: float64[Nk,D], fractional reciprocal coordinates.
     k0: float64[Nk,Nb], omega/c in rad/length, ascending at each point.
-    normalized_frequency: float64[Nk,Nb], k0*a/(2*pi), dimensionless.
+    frequencies(): float64[Nk,Nb], k0*a/(2*pi), dimensionless.
     distances: float64[Nk], cumulative Cartesian reciprocal distance.
     vertex_indices: integer[P], locations of vertices in the sampled path.
     labels: tuple[str,...] of length P. lattice_vectors: float64[D,D],
@@ -72,11 +72,6 @@ class BandResult:
     normalization_length: float
     polarization: str
     lattice_vectors: np.ndarray
-
-    @property
-    def normalized_frequency(self):
-        """float64[Nk,Nb], dimensionless omega*a/(2*pi*c) = a/lambda."""
-        return self.k0 * self.normalization_length / (2 * np.pi)
 
     @property
     def cartesian_kpoints(self):
@@ -95,7 +90,7 @@ class BandResult:
         It is required when converting to dimensional frequency.
         """
         if unit == "normalized":
-            return self.normalized_frequency
+            return self.k0 * self.normalization_length / (2 * np.pi)
         lengths = {"m": 1., "mm": 1e-3, "um": 1e-6, "nm": 1e-9}
         units = {"Hz": 1., "GHz": 1e9, "THz": 1e12}
         if unit not in units or length_unit not in lengths:
@@ -378,7 +373,7 @@ class PWEM:
 
         P vertices with S=points_per_segment intervals give Nk=(P-1)*S+1
         sampled points, including endpoints once. Arrays k0 and
-        normalized_frequency have shape (Nk,Nb). num_bands=None returns
+        frequencies() have shape (Nk,Nb). num_bands=None returns
         all retained bands. See BandResult for units and plotting options.
         """
         points, distance, indices = reciprocal_path(

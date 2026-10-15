@@ -1,5 +1,7 @@
 # sRCWA 材料 API
 
+本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
 本文档集中说明材料注册、NK 数据、内置色散模型、张量查询、材料目录、PML 和材料来源记录。模型求值、数据读取和插值由 C++ 后端完成。长度和波长默认使用微米，时间约定为 `exp(-i omega t)`；模型参数中显式标出的 SI、nm、eV 等单位按参数表填写。
@@ -17,7 +19,7 @@
 | [材料目录](#材料目录) | `materialCatalog`、`catalogMaterial`、`CatalogMaterial`、`TabulatedCatalogMaterial` |
 | [PML 材料](#pml-材料) | `sim.setPMLMaterial` |
 | [材料来源记录](#材料来源记录) | `MaterialProvenance.capture/validate/install/metadata` |
-| [C++ 材料接口](#c-材料接口) | `rcwa::Material`、内置模型工厂和被动性检查 |
+| [C++ 材料接口](cpp_api.md#materials) | 原生材料构造、模型工厂和被动性检查 |
 
 下文的 `sim` 为 `sRCWA.new()` 返回的仿真对象。独立使用片段时先执行：
 
@@ -38,7 +40,7 @@ sim = sRCWA.new()
 | complex scalar plus `Mu` | Constant isotropic permittivity and permeability. |
 | `3 x 3` NumPy array | Constant anisotropic permittivity tensor. |
 | `3 x 3` epsilon plus `3 x 3` `Mu` | Constant anisotropic epsilon and mu tensors. |
-| dict | One of the material dictionaries below. |
+| dict | Sampled refractive-index arrays with explicit `kind="tabulated_index"`. |
 
 数值输入按**相对**本构参数解释，不是 SI 绝对介电率/磁导率。标量 `epsilon`/`mu`
 是复数 `complex`；张量必须是可转换为 `numpy.ndarray` 的 `(3,3)` 数组，行列顺序
@@ -48,29 +50,26 @@ sim = sRCWA.new()
 | 输入形式 | 接受的 Python 类型 | 求解时得到的数值 |
 | --- | --- | --- |
 | 常数介电率 | `complex`/`float` 标量 | `epsilon(λ)` 为同一标量，`mu(λ)=1`（除非显式给出 `Mu`）。 |
-| `kind="index"` | `n: complex` 标量 | 每个波长使用 `epsilon=n**2`，`mu=1`。 |
 | `kind="tabulated_index"` | `wavelength_um,n,k: 1-D float arrays`，长度相同且至少 2 | 先线性插值 `n+i*k`，再逐点平方为复 epsilon；输出不保存原数组引用。 |
-| `kind="tensor"` | `epsilon/mu: complex128[3,3]` | 原样作为完整张量；非对角项不会被静默清零。 |
-| `kind="builtin"` | `model: str` 与有限数值 `parameters: dict` | 后端在每个查询波长重新计算 `complex128[3,3]` 的 epsilon/mu。 |
 
-Supported material dictionaries:
+常数和张量直接传入数值，内置模型通过模型注册入口配置：
 
 ```python
-{"kind": "vacuum"}
-{"kind": "constant", "epsilon": 12.0 + 0.0j, "mu": 1.0 + 0.0j}
-{"kind": "index", "n": 3.48 + 0.0j}
-{"kind": "tabulated_index", "wavelength_um": wavelength, "n": n, "k": k, "extrapolation": "error"}
-{"kind": "tensor", "epsilon": eps_3x3, "mu": mu_3x3}
-{"kind": "builtin", "model": "Drude", "parameters": {"eps_inf": 3.4, "wp_rad_s": 1.39e16, "gamma_rad_s": 2.7e13}}
-{"kind": "builtin", "model": "PhononPolariton", "parameters": {"eps_inf": [4.0, 5.2, 2.4], "wt_cm_inv": [818.0, 545.0, 962.0], "wl_cm_inv": [974.0, 851.0, 1010.0], "gamma_cm_inv": [4.0, 4.0, 2.0]}}
-{"kind": "builtin", "model": "YIG", "parameters": {"eps_inf": 4.0, "g": 0.1, "direction": [0.0, 1.0, 0.0]}}
-{"kind": "builtin", "model": "WSM", "parameters": {"ef_ev": 0.15}}
-{"kind": "builtin", "model": "BP", "parameters": {"n_cm2": 5.0e13, "eta_ev": 0.01}}
-{"kind": "builtin", "model": "GrapheneKubo", "parameters": {"ef_ev": 0.3}}
-{"kind": "builtin", "model": "InAsMagneto", "parameters": {"B_T": 3.0}}
-{"kind": "builtin", "model": "CdTeLorentzDrude", "parameters": {"B_T": 3.0}}
-{"kind": "builtin", "model": "InSbLorentzDrude", "parameters": {"B_T": 3.0}}
+sim.setMaterial("vacuum", 1.0)
+sim.setMaterial("constant", 12.0 + 0.0j, Mu=1.0)
+sim.setMaterial("index", (3.48 + 0.0j)**2)
+sim.setMaterial("tensor", eps_3x3, Mu=mu_3x3)
+sim.setMaterialModel("Ag", "Drude", {
+    "eps_inf": 3.4, "wp_rad_s": 1.39e16, "gamma_rad_s": 2.7e13,
+})
+sim.setMaterial("measured", {
+    "kind": "tabulated_index", "wavelength_um": wavelength,
+    "n": n, "k": k, "extrapolation": "error",
+})
 ```
+
+字典输入仅接受显式的 `kind="tabulated_index"`；允许的键为 kind、wavelength_um、n、k、extrapolation。
+材料名称统一由 Name 指定，不接受字典内的名称覆盖。模型参数字典仅接受该模型的物理参数。
 
 ## NK 数据与文件格式
 
@@ -105,8 +104,10 @@ all performed by the C++ backend.
 ## 内置色散模型
 
 `setMaterialModel(Name, Model, Parameters=None)` is the built-in material
-entry point. `Parameters` must be a dictionary whenever the selected built-in
-model has variable physical parameters.
+entry point. Supply parameter overrides as a dictionary. `None` uses the
+model's defaults; it fails if required parameters have no defaults (for
+example, `Drude`). `MagnetoDrude` has defaults for all five parameters,
+so `None` and `{}` both use the values listed below.
 
 The scalar Drude model accepts `gamma_rad_s=0` for the lossless limit
 used in idealized paper comparisons. Negative damping is rejected.
@@ -126,12 +127,11 @@ different parameter sets:
 | Magneto-optical garnet | `YIG` | constant gyrotropic tensor |
 | Weyl semimetal | `WSM` | xz gyrotropy convention |
 | Black phosphorus Drude sheet | `BP` | anisotropic BP effective thin-layer tensor |
-| Magnetized InAs | `InAsMagneto` | magnetization along y |
-| Magnetized CdTe | `CdTeLorentzDrude` | Lorentz-Drude tensor |
-| Magnetized InSb | `InSbLorentzDrude` | Lorentz-Drude tensor |
+| Magnetized carrier Drude | `MagnetoDrude` | InAs parameter defaults; signed magnetic field along y |
+| Carrier Lorentz-Drude | `LorentzDrude` | shared tensor formula for InP, CdTe, InSb; supply material parameters explicitly |
 | Graphene Kubo | `GrapheneKubo` | full local Kubo conductivity model |
 
-All three carrier magneto-optical models use the same signed field convention.
+The carrier magneto-optical models use the same signed field convention.
 For positive `B_T` (`+B_y`) and positive carrier density, their
 xz Hall block is oriented as `epsilon_xz = -i*g` and
 `epsilon_zx = +i*g` (with complex dispersive `g` as defined by the selected
@@ -193,17 +193,21 @@ sim.setMaterialModel("BP", "BP", {
     "n_cm2": 5.0e13, "eta_ev": 0.01, "thickness_nm": 1.0,
     "gap_ev": 2.0, "a_nm": 0.223, "twist_deg": 0.0,
 })
-sim.setMaterialModel("InAs", "InAsMagneto", {
+sim.setMaterialModel("InAs", "MagnetoDrude", {
     "B_T": 4.0, "eps_inf": 12.37, "n_cm3": 7.8e17,
     "m_eff": 0.033, "gamma_rad_s": 1.55e11,
 })
-sim.setMaterialModel("CdTe", "CdTeLorentzDrude", {
+sim.setMaterialModel("CdTe", "LorentzDrude", {
     "B_T": 3.0, "eps_inf": 7.1, "n_cm3": 3.0e17, "m_eff": 0.09,
     "wt_rad_s": 2.652e13, "gamma_rad_s": 1.24e12,
 })
-sim.setMaterialModel("InSb", "InSbLorentzDrude", {
+sim.setMaterialModel("InSb", "LorentzDrude", {
     "B_T": 3.0, "eps_inf": 15.68, "n_cm3": 5.8e17, "m_eff": 0.014,
     "wt_rad_s": 3.376e13, "gamma_rad_s": 2.017e12,
+})
+sim.setMaterialModel("InP", "LorentzDrude", {
+    "B_T": 0.0, "eps_inf": 9.61, "n_cm3": 1.0e18, "m_eff": 0.0681,
+    "wt_rad_s": 5.7246e13, "gamma_rad_s": 2.3185e12,
 })
 sim.setMaterialModel("Graphene", "GrapheneKubo", {
     "ef_ev": 0.3, "T_K": 300.0, "gamma_ev": 0.010, "thickness_nm": 0.34,
@@ -230,17 +234,66 @@ Parameter keys:
 | `YIG` | `eps_inf`, `g`, `direction` | tensor values and normalized x/y/z direction |
 | `WSM` | `b_m_inv`, `direction`, `vf_m_s`, `xi`, `eps_b`, `T_K`, `g`, `tau_fs`, `ef_ev` | SI values as named |
 | `BP` | `n_cm2`, `eta_ev`, `thickness_nm`, `gap_ev`, `a_nm`, `twist_deg` | cm^-2, eV, nm, eV, nm, deg |
-| `InAsMagneto` | `B_T`, `eps_inf`, `n_cm3`, `m_eff`, `gamma_rad_s` | T, dimensionless, cm^-3, m*/me, rad/s |
-| `CdTeLorentzDrude`, `InSbLorentzDrude` | `B_T`, `eps_inf`, `n_cm3`, `m_eff`, `wt_rad_s`, `gamma_rad_s` | T, dimensionless, cm^-3, m*/me, rad/s, rad/s |
+| `MagnetoDrude` | `B_T`, `eps_inf`, `n_cm3`, `m_eff`, `gamma_rad_s` | T, dimensionless, cm^-3, m*/me, rad/s |
+| `LorentzDrude` | `B_T`, `eps_inf`, `n_cm3`, `m_eff`, `wt_rad_s`, `gamma_rad_s` | T, dimensionless, cm^-3, m*/me, rad/s, rad/s |
 
 `Drude` requires `wp_rad_s` and `gamma_rad_s`; `GrapheneKubo` requires `ef_ev`;
-`PhononPolariton` requires all four three-axis arrays. Other listed parameters
-have defaults in `material.hpp`. Use explicit `InAsMagneto`, `CdTeLorentzDrude`
-and `InSbLorentzDrude` model names for unambiguous tensor queries. The current
-registration code also resolves `Drude` to `InAsMagneto` when the material name
-contains `inas`, and resolves `LorentzDrude` by `insb`/`cdte` in the material
-name (CdTe otherwise). A standalone `tensors` query has no material
-name; do not assume those generic names select the same model there.
+`PhononPolariton` requires all four three-axis arrays. `LorentzDrude` requires
+`eps_inf`, `n_cm3`, `m_eff`, `wt_rad_s`, and `gamma_rad_s`; only `B_T`
+defaults to zero. It evaluates the same formula regardless of the material name,
+and standalone `tensors("LorentzDrude", ...)` uses the same parameters.
+Other listed parameters use the model defaults.
+Model selection depends only on `Model`; `Name` is a material label and never
+selects or changes the formula. Use `MagnetoDrude` for magnetized InAs and
+`Drude` for scalar metals such as Ag. There is no material-name dispatch.
+
+### Drude 与 MagnetoDrude
+
+这两个模型分别对应标量 Drude 和磁化载流子 Drude 张量。`InAs`、`Ag`
+都是用户注册的材料标签；改变标签不会改变模型。模型名不区分大小写。
+旧名 `InAsMagneto` 已删除，调用会抛出 `ValueError`，没有兼容别名。
+旧写法 `setMaterialModel("InAs", "Drude", inas_parameters)` 中的
+`B_T`、`n_cm3`、`m_eff` 不属于 `Drude` 参数，会被拒绝。
+
+```python
+inas_parameters = {
+    "B_T": 3.0, "eps_inf": 12.37, "n_cm3": 7.8e17,
+    "m_eff": 0.033, "gamma_rad_s": 1.55e11,
+}
+ag_parameters = {"eps_inf": 3.4, "wp_rad_s": 1.39e16, "gamma_rad_s": 2.7e13}
+sim.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
+sim.setMaterialModel("Ag", "Drude", ag_parameters)
+inas_tensors = sRCWA.tensors("MagnetoDrude", 10.0, inas_parameters)
+```
+
+`setMaterialModel`、`tensors`、
+`tensorsBatch` 和 `epsRatio` 使用相同的模型名及参数规则。
+
+| 参数 | `Drude` 默认值 / 约束 | `MagnetoDrude` 默认值 / 约束 |
+| --- | --- | --- |
+| `eps_inf` | 1.0；有限实数 | 12.37；有限实数 |
+| `wp_rad_s` | 必填；正有限值 | 不接受；由载流子浓度和有效质量计算 |
+| `B_T` | 不接受 | 0.0 T；有限实数，正号表示 +y |
+| `n_cm3` | 不接受 | 7.8e17 cm^-3；正有限值 |
+| `m_eff` | 不接受 | 0.033；相对电子质量，正有限值 |
+| `gamma_rad_s` | 必填；非负有限值 | 1.55e11 rad/s；正有限值 |
+
+两者均取相对磁导率 `mu=I`，时间约定为 `exp(-i omega t)`。
+令 `q=omega+i*gamma`，标量模型为
+`epsilon=eps_inf-wp^2/(omega*q)`。
+`MagnetoDrude` 使用 `wp^2=n*e^2/(epsilon_0*m)`、`wc=e*B_T/m`，
+其中 `n=n_cm3*1e6`、`m=m_eff*m_e`、`e` 为正的元电荷：
+
+```text
+D = omega * (q^2 - wc^2)
+epsilon_xx = epsilon_zz = eps_inf - wp^2*q/D
+epsilon_yy = eps_inf - wp^2/(omega*q)
+epsilon_xz = -i*wp^2*wc/D
+epsilon_zx = +i*wp^2*wc/D
+```
+
+其余非对角项为零。反转 `B_T` 会反转 Hall 项；`B_T=0` 时退化为
+相同 `eps_inf`、`wp`、`gamma` 下的标量 Drude 响应。本次模型改名不改变公式。
 
 ## 张量查询
 
@@ -353,8 +406,7 @@ This creates a constitutive material, not an automatic mesh boundary, thickness
 or spatial grading. Add its layers/regions explicitly and check truncation
 and thickness convergence. Complex stretching need not satisfy thermodynamic
 passivity checks, and anisotropic PML material is not a lossless incident port.
-C++ equivalents: `coordinateStretchMaterial(base, sx, sy, sz, name="")` and
-`pmlMaterial(base, sx, sy, sz, name="")` in `rcwa/material.hpp`.
+原生接口见 [C++ PML 材料](cpp_api.md#pml-材料)。
 
 ## 材料来源记录
 
@@ -386,57 +438,6 @@ metadata = material.metadata()
 `extrapolation='clamp'` 允许边界值延伸，但不能因此扩大文献的实验有效范围。
 
 文件散列、求解器指纹及扫描断点续算见[插值与断点恢复](workflow_api.md#插值与断点恢复)。
-
-## C++ 材料接口
-
-Common material constructors:
-
-```cpp
-#include "rcwa/material.hpp"
-
-auto air = rcwa::Material::constant("Air", {1.0, 0.0});
-auto si = rcwa::Material::fromIndex("Si", {3.48, 0.0});
-auto tensor = rcwa::Material::anisotropic(
-    "uniaxial",
-    rcwa::Tensor3::diagonal({2.25, 0.0}, {2.25, 0.0}, {2.56, 0.0}));
-```
-
-Use `Material::dispersive()` or `Material::anisotropicDispersive()` when the
-permittivity depends on wavelength.
-
-### 构造、查询与模型工厂
-
-`Material` 的完整高层方法如下：
-
-| 方法 | 说明 |
-| --- | --- |
-| `Material()` | 构造名为 `unnamed` 的单位 epsilon/mu 材料。 |
-| `Material::constant(name, epsilon, mu={1,0})` | 常数各向同性材料。 |
-| `Material::fromIndex(name, nComplex)` | 由复折射率建立 `epsilon=n^2, mu=1` 的材料。 |
-| `Material::tabulatedIndex(name, wavelengthsUm, refractiveIndices, extrapolation=Error)` | 由严格递增的波长与复折射率样本建立线性插值材料。 |
-| `Material::fromNkFile(name, path, wavelengthScaleToUm=1, extrapolation=Error)` | 在 C++ 后端读取无表头三列 `wavelength n k` 文件并建立插值材料。 |
-| `Material::dispersive(name, DispersionFn)` | 回调按波长返回标量 `(epsilon, mu)`。 |
-| `Material::anisotropic(name, epsilon, mu=I)` | 常数 `Tensor3` 材料。 |
-| `Material::anisotropicDispersive(name, TensorDispersionFn)` | 回调按波长返回 `(epsilonTensor, muTensor)`。 |
-| `Material::vacuum()` / `Material::air()` | 单位介质便捷工厂。 |
-| `name() const` | 返回材料名。 |
-| `epsilon(wavelengthUm=1)` / `mu(wavelengthUm=1)` | 返回标量值；仅适用于标量材料。 |
-| `tensors(wavelengthUm=1)` | 返回 `(Tensor3 epsilon, Tensor3 mu)`。 |
-| `epsilonTensor(wavelengthUm=1)` / `muTensor(wavelengthUm=1)` | 分别返回完整张量。 |
-| `passivity(wavelengthUm=1)` | 返回 `MaterialPassivityResult`。 |
-| `refractiveIndex(wavelengthUm=1)` | 返回标量材料的复折射率。 |
-| `isDispersive() const` | 是否包含标量或张量色散回调。 |
-
-`material.hpp` 为每个可参数化模型提供 `...ModelParameters`、
-`default...ModelParameters(model)` 和 `builtinMaterialModel(name, model,
-parameters)` 重载。模型族为 `GrapheneKubo`、`Drude`、
-`PhononPolariton`、`YIG`、`WSM`、`BP`、`InAsMagneto`、
-`CdTeLorentzDrude`、`InSbLorentzDrude`；无参数内置材料还包括 `Air`、`Si`、
-`Ge` 和 `MoS2`。Python 参数键以前文 [内置色散模型](#内置色散模型) 表为准。
-
-`materialPassivity(epsilon, mu)` 和 `Material::passivity(wavelengthUm)` 返回
-`MaterialPassivityResult`，包含 epsilon/mu 损耗算子的最小本征值、数值容差和
-`passive` 标志。
 
 ## 前端调用返回值逐项表
 

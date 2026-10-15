@@ -149,7 +149,7 @@ def build_simulation(rcwa: object, state: str, polarization: str) -> object:
         gst_amorphous_path if gst_phase == "amorphous" else gst_crystalline_path,
     )
     simulation.setMaterial("Ge", ge_refractive_index**2 + 0.0j)
-    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     simulation.setMaterialModel(
         "VO2",
         "Drude",

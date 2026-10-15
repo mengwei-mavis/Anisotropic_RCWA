@@ -148,7 +148,7 @@ class UnitCell2D(_UnitCell):
         Fractional samples are (i+0.5)/N-0.5 or i/N-0.5. Use "node" to
         reproduce the legacy Zao circle benchmark's sampling exactly.
 
-    Build with square(), rectangular() or triangular() for common lattices.
+    Supply Cartesian lattice vectors as rows to the constructor.
     add_* methods return this cell. sample() returns float64 epsilon[N1,N2];
     pwem() returns PWEM; plot() returns a matplotlib Axes. No eigensolver
     is implemented here: pwem() prepares the existing native C++ solver.
@@ -160,24 +160,6 @@ class UnitCell2D(_UnitCell):
         if sampling not in ("center", "node"):
             raise ValueError("sampling must be center or node")
         self._sampling = sampling
-
-    @classmethod
-    def square(cls, period, **kwargs):
-        """Square lattice a1=(a,0), a2=(0,a); returns UnitCell2D."""
-        a = _positive(period, "period")
-        return cls(((a, 0), (0, a)), **kwargs)
-
-    @classmethod
-    def rectangular(cls, periods, **kwargs):
-        """Orthogonal lattice with physical periods (Px,Py)."""
-        px, py = _pair(periods, "periods")
-        return cls(((_positive(px, "Px"), 0), (0, _positive(py, "Py"))), **kwargs)
-
-    @classmethod
-    def triangular(cls, period, **kwargs):
-        """Triangular lattice a1=(a,0), a2=(a/2,sqrt(3)*a/2)."""
-        a = _positive(period, "period")
-        return cls(((a, 0), (a / 2, np.sqrt(3) * a / 2)), **kwargs)
 
     def add_circle(self, *, radius, epsilon, center=(0.0, 0.0)):
         """Paint a periodic disk; radius and Cartesian center use physical units.
@@ -347,18 +329,6 @@ class UnitCell3D(_UnitCell):
 
     def __init__(self, lattice_vectors, *, background=1.0, resolution=64):
         super().__init__(lattice_vectors, resolution, _material(background, "background epsilon"), 3)
-
-    @classmethod
-    def orthorhombic(cls, periods, **kwargs):
-        """Return an orthogonal cell with Cartesian periods (Px,Py,Pz)."""
-        periods = cls._triple(periods, "periods")
-        return cls(np.diag([_positive(p, "period") for p in periods]), **kwargs)
-
-    @classmethod
-    def cubic(cls, period, **kwargs):
-        """Return a cubic cell of physical side length period."""
-        a = _positive(period, "period")
-        return cls.orthorhombic((a, a, a), **kwargs)
 
     @staticmethod
     def _triple(values, name):

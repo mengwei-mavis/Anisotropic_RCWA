@@ -1,5 +1,7 @@
 # sRCWA 光谱、散射与共振 API
 
+本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
 反射、透射、吸收、衍射、散射参数、峰值与复频共振分析。
@@ -181,7 +183,7 @@ while retaining all internal Fourier modes. A single patterned layer between
 uniform stacks uses loaded boundary elimination; general multilayers use
 rectangular exterior-port cascades. Thermal queries retain all radiative
 incident channels on both sides, including TE/TM coherence. Zero-order complex
-amplitude queries share this selection, while `sParameters` continues to
+amplitude queries share this selection, while `S` continues to
 return the complete complex S matrix. Ill-conditioned cases retain the full
 solve and continuity fallback.
 
@@ -258,21 +260,21 @@ peak position and height are stable.
 ## Python S-Parameter API
 
 ```python
-s = sim.sParameters(16.9, Theta=5.0, Phi=0.0)
+s = sim.S(16.9, Theta=5.0, Phi=0.0)
 ```
 
-`sParameters(Wavelength, Theta=None, Phi=None)` returns one structured row
+`S(Wavelength, Theta=None, Phi=None)` returns one structured row
 per complex matrix entry in `S11`, `S12`, `S21`, and `S22`. If `Theta` or `Phi`
 is omitted, the current `setExcitationPlanewave` angles are used.
 
-`sParametersAnalyticContinuationAtGamma(Wavelength)` provides the same full
+`sParametersAnalyticContinuation(Wavelength, BlochWavevector=(0,0))` provides the same full
 amplitude matrix at the Gamma point while intentionally bypassing real-power
-normalization of the exterior channels. It is restricted to zero tangential
-wavevector and is intended for complex-frequency pole maps. For a
+normalization of the exterior channels. Here the zero Bloch vector selects Gamma. Other values specify reduced
+coordinates (kx*Px/(2*pi), ky*Py/(2*pi)) for complex-frequency pole maps. For a
 nondispersive system, choose a real reference frequency and multiply every
 region's relative epsilon and mu, including both exterior half spaces, by the
 complex frequency ratio before calling this method. Ordinary spectra must keep
-using `sParameters` or `spectrum`.
+using `S` or `spectrum`.
 
 Structured-array fields:
 
@@ -375,8 +377,7 @@ Hermitian loss operators `(epsilon-epsilon^H)/(2i)` and
 `(mu-mu^H)/(2i)`, including off-diagonal tensor terms. A materially negative
 eigenvalue raises an error naming the material; ordinary spectrum and
 S-parameter APIs continue to support active media. Opaque manually constructed
-`PrecomputedPeriodicLayer2D` blocks are rejected by thermal APIs unless their
-`sourceMaterials` are retained by `precomputePatternedLayer2d`.
+原生预计算层的来源材料要求见 [C++ 厚度复用](cpp_api.md#c-厚度复用)。
 
 `I-S^H S` and `I-S S^H` describe one passive body (or a stack whose emitting
 constituents share one temperature). They are not a substitute for summing the
@@ -549,8 +550,7 @@ for step in report['history']:
 先按物理尺度归一化或分别扫描；积分残差的稳定非零值仍可能通过，须独立检查守恒。
 `levels` 可为订单数、网格/积分设置字典等；由回调显式设置几何、谐波、z 切片、角谱/BZ 采样。
 回调异常直接传播；空观测量、非有限数值或变化的名称/形状报错。
-C++ 对应 `convergenceScan(evaluate, levels, absoluteTolerance, relativeTolerance, stableSteps, stopOnConvergence)`，
-回调接收级别索引并返回固定长度 `std::vector<Complex>`；`ConvergenceResult.history` 保留数值和误差。
+原生接口见 [C++ 收敛扫描](cpp_api.md#收敛扫描)。
 
 ## 复根、零极点与 Q
 
@@ -565,7 +565,7 @@ C++ 对应 `convergenceScan(evaluate, levels, absoluteTolerance, relativeToleran
 | `qThickness(wavelengths, thickness_poles, height=None)` | 字典 `Q/wavelength_pole/height`；缺省目标高度是输入极点实部的均值。 |
 
 `RootResult.history` 是 `(z, function(z))` 对的列表；`residual` 是函数值绝对值。
-`PeakMetrics` 和 `peak` 同时在此模块导出，定义见 [sRCWA.spectrum](#srcwaspectrum)。
+`PeakMetrics` 和 `peak` 统一归属 [sRCWA.spectrum](#srcwaspectrum)。
 计数轮廓至少含 4 个点且首尾相同，逆时针为正方向；函数不能在采样点上为零或非有限值。
 `0 < max_phase_step < pi`。Q 的定义为频率极点 `Re(pole)/(-2*Im(pole))`，
 波长极点 `Re(pole)/(2*Im(pole))`。
@@ -651,8 +651,8 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 `solve` 仍要求简单极点；简并模态不能调用简单极点 residue 或 QNM normalization。
 `problem.matrix(k0)` 暴露出射矩阵；单点极点使用 `solve` / `solveModes`。
 沿面内 Bloch 路径的复频扫描使用
-[`sim.resonanceBands`](modes_api.md#开放超表面复频能带)，复用这里的出射求根并进行模式匹配；
-已有 `problem` 时调用 `sRCWA.resonanceBands(problem, Seeds, Path=...)`，走同一实现。
+[`sRCWA.resonanceBands(simulation, Seeds, Path=...)`](modes_api.md#开放超表面复频能带)，复用这里的出射求根并进行模式匹配；
+首参也可传入 `ResonanceProblem`： `sRCWA.resonanceBands(problem, Seeds, Path=...)`，走同一实现。
 初值指定的分支扫描不保证自动找齐所有极点。
 内部使用 13 阶 Padé 分段传播及驻留稠密匹配；subdivisions 必须固定，厚强衰减层需加密分段
 并检查条件性，不宣称整个复频平面无支路/溢出或已提供一般曲线 QNM 归一化。
@@ -684,10 +684,9 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 | `Simulation.diffractionOrdersForAngles(...)` | `ndarray`（结构化） | (J*W*P*N,) | [衍射功率字段](#衍射功率字段) |
 | `Simulation.diffractionOrdersForAnglePolarizationPairs(...)` | `ndarray`（结构化） | (J*W*N,) | [衍射功率字段](#衍射功率字段) |
 | `Simulation.diffractionOrdersWithPerfectBoundary(...)` | `ndarray`（结构化） | (P*N,) | [衍射功率字段](#衍射功率字段) |
-| `Simulation.sParameters(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
+| `Simulation.S(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
 | `Simulation.repeatedSParameters(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
 | `Simulation.sParametersAnalyticContinuation(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
-| `Simulation.sParametersAnalyticContinuationAtGamma(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
 | `Simulation.sParametersWithPerfectBoundary(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
 | `Simulation.zeroOrderAmplitudes(...)` | `ndarray`（结构化） | (8*W,) | [零级振幅字段](#零级振幅字段) |
 | `Simulation.directionalThermalChannels(...)` | `ndarray`（结构化） | (W*P,) | [热通道字段](#热通道字段) |

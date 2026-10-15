@@ -1,5 +1,7 @@
 # sRCWA 场、功率与源 API
 
+本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
 场采样、物理振幅、功率与损耗、相干激励、内部电流及 Continuous 场恢复。
@@ -34,31 +36,7 @@ has been intentionally converted for that post-processing workflow.
 
 ## Python Field API
 
-For plotting and numerical post-processing, use `fieldGrid`. The compact
-form inherits the excitation configured by `setExcitationPlanewave` and derives
-the sampling plane, unit-cell bounds, finite-stack depth, and point counts:
-
-```python
-sim.setExcitationPlanewave((5.0, 0.0), sAmplitude=0j, pAmplitude=1.0)
-field = sim.fieldGrid(16.9, "Hy")
-
-x_um = field["x_um"]
-z_um = field["z_um"]
-hy = field["Hy"]                 # complex array shaped (z, x)
-hy_magnitude = field["magnitude"]
-```
-
-Only the wavelength and desired component are needed in the usual case. Both
-may also be omitted: the current wavelength and `"E"` are the defaults.
-
-Omitting `Polarization` preserves the configured **complex amplitudes**, port
-and order. Scaling both amplitudes scales E/H by that complex factor and
-power/loss by its squared magnitude. An explicit polarization overrides only
-the s/p amplitudes for that call, retaining the incident port and order.
-It does not mutate the simulation. `fieldGrid` reports `polarization="Coherent"`
-and an `excitation` dictionary for inherited illumination. The compact
-`fieldPlane` rows use `pol="User"` for inherited illumination (the string
-field remains four characters wide).
+For plotting and numerical post-processing, use `fieldGrid`.
 
 Automatic behavior:
 
@@ -138,7 +116,6 @@ component, `magnitude` is its absolute value. Coordinate fields such as
 
 返回字典的每个固定键、嵌套键、条件键和类型均在[场网格完整字段](#场网格完整字段)中逐行列出。普通 `fieldGrid` 包含 `excitation`；`excitedFieldGrid` 不返回该单平面波字典，而返回 `source_representation`，且 `theta_deg/phi_deg` 为 `None`。
 
-`fieldPlane` 返回 `(C*V*U,)` 结构化数组，每个分量每个点一行，完整 dtype 见[逐点场字段](#逐点场字段)。单分量时可 reshape(V,U)。
 
 例如单层空气/有损薄膜在 `Points=(5,5)`、`Components="Ex"` 时，
 `field["values"].shape == (1,5,5)`、`field["Ex"].shape == (5,5)`，并且
@@ -148,28 +125,6 @@ component, `magnitude` is its absolute value. Coordinate fields such as
 `{"Poynting": [0,0,0.46755146], "electric_loss": 0.13160980,
 "magnetic_loss": 0.0, "loss": 0.13160980}`。这些数值采用求解器归一化场单位，
 用于说明类型和数量级。
-
-`fieldPlane` supports the same compact arguments when a structured row array
-is more convenient:
-
-```python
-rows = sim.fieldPlane(16.9, "Hy", Points=(1, 501))
-```
-
-It returns the following fields:
-
-Field structured-array fields:
-
-| Field | Meaning |
-| --- | --- |
-| `lambda_um`, `pol`, `theta_deg`, `phi_deg` | solve state. |
-| `plane`, `component` | Requested plane and component. |
-| `iu`, `iv` | Grid indices. |
-| `layer_index` | `-1` in the superstrate, `0..n-1` in finite layers, `n` in the substrate. |
-| `x_um`, `y_um`, `z_um` | Global coordinates. |
-| `z_local_um` | Local depth in the containing region. |
-| `value_re`, `value_im` | Complex component value. |
-| `magnitude` | Absolute value of the returned component. |
 
 Use the compact form and override only the defaults that are meaningful for the
 particular figure or analysis.
@@ -261,23 +216,22 @@ modal stack and one S-matrix cascade. The current s/p amplitudes are ignored.
 
 `FromBottom=True` selects substrate incidence without changing geometry or
 transverse momentum. The angles still define the **zero-order momentum in the
-superstrate**, as in `sParameters`; the bottom incidence angle consequently
+superstrate**, as in `S`; the bottom incidence angle consequently
 differs if its index differs. `IncidentOrder` selects a retained propagating
 order at that same Bloch momentum. Jones conversion requires isotropic exterior
 media, a positive lossless incident medium, and no exact exterior Rayleigh
 cutoff. Normal-incidence s is +y; p is `s x k/n` for each wave, including upward
 waves. These basis and coordinate conventions must be converted before comparing
-complex entries directly with another solver. C++: `solveDiffractionJones(fromBottom,
-incidentOrder)` and `DiffractionJonesResult` in `results.hpp`.
+complex entries directly with another solver. 原生接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
-`diffractionResult(Wavelength=None, IncidentOrder=(0,0))` is the Reticolo
-`res2`-style convenience form. It returns the rows for both top and bottom
-incidence from one prepared stack, with the same Jones matrices and direct
-TE/TM order efficiencies. It has the same isotropic, lossless-port requirements
-as `diffractionJones`.
+`FromBottom=None` requests both top and bottom incidence, in that order,
+through the same `diffractionJones` entry. It returns `4N` rows from one modal
+preparation and one S-matrix cascade; `False` (default) or `True` returns `2N`
+rows for the selected port. Both incident ports must be positive, lossless
+and isotropic when requesting both directions.
 
 `repeatedSParameters(Repetitions, Wavelength=None)` returns the same structured
-S-parameter rows as `sParameters`, for the **entire finite stack repeated**
+S-parameter rows as `S`, for the **entire finite stack repeated**
 `Repetitions` times. It constructs the cell once and uses O(log Repetitions)
 Redheffer products; it does not expand layers or form an unstable transfer
 matrix. Both exterior epsilon/mu tensors must be identical at this wavelength
@@ -285,9 +239,7 @@ so connected ports share one ordered basis. The intervening reference medium
 has zero thickness. Zero repetitions returns the through connection (S11=S22=0,
 S12=S21=I). Repetitions must fit an unsigned 64-bit integer. This is a far-field
 S-matrix operation; it does not mutate the simulation or provide repeated-cell
-near fields. C++: `solveRepeatedSParameters(repetitions)`, `repeatSMatrix`, and
-`cascadeSMatrix`. Low-level cascade callers must supply identical adjacent port
-bases. Nested profile descriptions, unequal external terminations and field
+near fields. 原生重复与级联接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。 Nested profile descriptions, unequal external terminations and field
 reconstruction of a compressed repeated stack remain separate extensions.
 
 `powerFlux(Layer=None,zOffset=0)` returns normalized `[R,T]` for the configured
@@ -360,7 +312,7 @@ piecewise-grid 2D fields, including full tensors. Coupled 2D tensors require
 a fixed overall Li sequence; circular modal bases retain the full rectangular recovery envelope.
 Refine Fourier orders and quadrature
 independently; the residual is never forcibly corrected. Opaque precomputed
-C++ Fourier blocks cannot supply spatial material loss without geometry.
+Fourier blocks cannot supply spatial material loss without geometry.
 These postprocessing methods use the configured single plane wave, with
 coherent s/p amplitudes, either incident port, and a retained propagating order;
 coherent beam/current-source and complex-Bloch power postprocessing is not
@@ -464,9 +416,7 @@ curved/rotated shapes and last-region precedence; it does not sample a Fourier
 approximation. Each material object's dispersive tensors are evaluated once
 per call. No Fourier matrices or eigenmodes are constructed, so evanescent
 incident orders, Rayleigh cutoffs and unsupported field-reconstruction options
-do not prevent geometry inspection. C++: `sampleMaterials(points)` returns
-`MaterialSample` values and rejects opaque precomputed Fourier layers when
-their interior is queried because they lack material geometry.
+do not prevent geometry inspection. 原生材料采样接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
 ## Coherent beams and impressed currents
 
@@ -475,13 +425,12 @@ Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` returns 
 field layout as `fieldGrid`. It coherently sums complex E/H **before** computing
 `E` or `H` magnitudes. The ordinary configured plane wave is not added implicitly.
 `theta_deg` and `phi_deg` are `None`, since a superposition has no single angle.
-The C++ counterpart is `RcwaSolver::solveExcitedFieldGrid(request, excitation)`;
-definitions are in `rcwa/excitation.hpp` and implementation in `src/rcwa/excitation.cpp`.
+原生相干激励接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
 `SamplePoints` optionally supplies explicit `(P,3)` coordinates. In that case
 the grid is only a storage layout, with `values` shaped `(components,P,1)`.
-Prefer `excitedFields(Excitation, Points, Wavelength=None, Workers=0)` when
-only Cartesian E/H samples are needed: it returns a `(P,6)` complex array.
+Request six Cartesian components and transpose `values[:, :, 0]`
+for a `(P,6)` E/H array, as shown in the projection example.
 
 ```python
 field = sim.excitedFieldGrid(
@@ -697,7 +646,7 @@ quadrature; arbitrary Fourier profiles use `sourceObservables` instead.
 
 ## 相干光束与源的功率
 
-以下接口使用与 `excitedFields/excitedFieldGrid` 相同的 `Excitation` 字典，
+以下接口使用与 `excitedFieldGrid` 相同的 `Excitation` 字典，
 可以混合 `Waves`、`Beams`、`FourierFields` 和 `Sources`；也支持已有的 `SourceBloch/SourceBlochPoints`。
 先相干累加全部复 E/H，再计算 Poynting 和完整 ε/μ 的电、磁耗散，保留不同角谱分量间的干涉项。
 
@@ -756,8 +705,7 @@ AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` 返回与普通层吸收相同�
 沿用已有材料和场恢复限制：二维非对角 Continuous 的固定顺序要求、孔道内部源仅限
 PEC 切向电流/PMC 切向磁流且中心须严格在开口内、
 精确外部 Rayleigh 截止等不因新增功率接口而被放宽。
-C++ 对应 `solveExcitedPowerDensity(points, excitation)` 和
-`solveExcitedLayerAbsorption(excitation, options)`。
+原生功率接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
 ## 任意采样场、Fourier 入射与源反馈
 
@@ -798,12 +746,14 @@ projection = projField(
     xy, electric, [[0, 0]], period=(1, 1), reference_z=0,
 )
 points = np.c_[xy, np.full(len(xy), .05)]
-fields = sim.excitedFields(projection["excitation"], points, Wavelength=.83)
+grid = sim.excitedFieldGrid(
+    projection["excitation"], Wavelength=.83,
+    Components=("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"), SamplePoints=points,
+)
+fields = grid["values"][:, :, 0].T
 assert fields.shape == (len(xy), 6)
 ```
 
-`excitedFields(Excitation, Points, Wavelength=None, Workers=0)` 的 Points 是 `(P,3)`
-任意坐标，结果为复场 `(P,6)`，列依次 Ex/Ey/Ez/Hx/Hy/Hz。`excitedFieldGrid` 仍可用于规则网格。
 新增激励字典形式为 `FourierFields=[dict(Orders=..., Electric=..., BlochReduced=(0,0),
 ReferenceZ=0, FromBottom=False)]`：Electric 是每个保留谐波的 `(Ex,Ey)` 复振幅。
 所有这些谐波在同一个 Bloch 求解中相干注入；参考面相位被显式传播到外部接口。
@@ -847,7 +797,7 @@ absorption = sim.layerAbsorption(Quadrature=(40, 1, 20))
 sim.setFieldReconstruction("Fourier")  # Default: direct Fourier synthesis.
 ```
 
-C++: `solver.setFieldReconstruction(rcwa::FieldReconstruction::Continuous)`.
+原生恢复设置见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
 `Continuous` reconstructs normal D/B using the solver's Li inverse-rule
 operators, then solves the local constitutive relation. Field grids/planes,
@@ -855,8 +805,8 @@ operators, then solves the local constitutive relation. Field grids/planes,
 absorption share this reconstruction. Mode snapshots retain the setting at
 creation. Scattering amplitudes and modal flux definitions are unchanged.
 
-The supported geometry includes x/y lamellar rectangles, C++ `GratingLayer`,
-2D piecewise material grids and `PeriodicLayer2D` samples. Lamellar geometry
+The supported geometry includes x/y lamellar rectangles and
+2D piecewise or sampled material grids. Lamellar geometry
 supports full complex epsilon/mu tensors, including transverse-longitudinal
 coupling. Both material tensors must vary along the same single axis. Recovery is
 `E_n = (D_n - sum(epsilon[n,t]*E_t, t != n))/epsilon[n,n]`, and likewise for H/B.
@@ -921,11 +871,8 @@ independently as well, especially for sampled or curved interfaces.
 | --- | --- | --- |
 | `Simulation.fieldGrid(...)` | `dict` | [场网格完整字段](#场网格完整字段)，含 excitation 和结构元数据 |
 | `Simulation.excitedFieldGrid(...)` | `dict` | 场网格字段，替换角度为 None；无 excitation，新增 source_representation |
-| `Simulation.fieldPlane(...)` | 结构化 `ndarray[C*V*U]` | [逐点场字段](#逐点场字段) |
-| `Simulation.excitedFields(...)` | `complex128[P,6]` | 列 Ex,Ey,Ez,Hx,Hy,Hz；无字典字段 |
 | `Simulation.diffractionAmplitudes(...)` | `list[dict]`，2N 项 | [物理振幅字段](#物理振幅字段) |
-| `Simulation.diffractionJones(...)` | `list[dict]`，2N 项 | [衍射 Jones 字段](#衍射-jones-字段) |
-| `Simulation.diffractionResult(...)` | `list[dict]`，4N 项 | 衍射 Jones 字段，两侧入射分别返回反射/透射级次 |
+| `Simulation.diffractionJones(...)` | `list[dict]`，2N 项（FromBottom=None 时为 4N） | [衍射 Jones 字段](#衍射-jones-字段) |
 | `Simulation.powerFlux(...)` | `float64[2]` | 无 Layer 为 R,T；指定层为 forward,backward |
 | `Simulation.powerFluxByOrder(...)` | `dict` | [逐阶通量字段](#逐阶通量字段) |
 | `Simulation.powerDensity(...)` | `dict` | [单点功率密度字段](#单点功率密度字段) |
@@ -979,29 +926,6 @@ independently as well, especially for sampled or curved interfaces.
 | `excitation.FromBottom` | `bool` | 底部入射 |
 | `excitation.Order` | `tuple[int,int]` | 入射阶次 |
 | `source_representation` | `str` | 仅 excitedFieldGrid：None/BlochPeriodic/BrillouinZoneQuadrature（均为字符串） |
-
-### 逐点场字段
-
-每行一个分量的一个采样点。多分量请求不能直接 reshape(V,U)。
-
-| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
-| --- | --- | --- |
-| `lambda_um` | `float64` | 波长 |
-| `pol` | `U4` | 偏振标签 |
-| `theta_deg` | `float64` | 角度 |
-| `phi_deg` | `float64` | 角度 |
-| `plane` | `U2` | xy/xz/yz |
-| `component` | `U4` | 分量 |
-| `iu` | `int32` | 网格索引 / 层索引 |
-| `iv` | `int32` | 网格索引 / 层索引 |
-| `layer_index` | `int32` | 网格索引 / 层索引 |
-| `x_um` | `float64` | 物理/层内坐标 |
-| `y_um` | `float64` | 物理/层内坐标 |
-| `z_um` | `float64` | 物理/层内坐标 |
-| `z_local_um` | `float64` | 物理/层内坐标 |
-| `value_re` | `float64` | 复场实部 / 虚部 / 模长 |
-| `value_im` | `float64` | 复场实部 / 虚部 / 模长 |
-| `magnitude` | `float64` | 复场实部 / 虚部 / 模长 |
 
 ### 物理振幅字段
 

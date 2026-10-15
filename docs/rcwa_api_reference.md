@@ -4,9 +4,9 @@
 
 ## 通用约定
 
-除参数名另有说明外，长度和波长使用微米（um），角度使用度（deg）。普通求解的 `Frequency = 1 / wavelength_um`；复频谐振的 `k0 = omega/c` 使用 rad/µm。时间约定为 `exp(-i omega t)`，有限层沿 `+z` 从上到下排列。
+除参数名另有说明外，长度和波长使用微米（um），角度使用度（deg）。普通求解使用正波长 `wavelength_um`；复频谐振的 `k0 = omega/c` 使用 rad/µm。时间约定为 `exp(-i omega t)`，有限层沿 `+z` 从上到下排列。
 
-公开 Python 函数和方法采用小驼峰命名，类名采用大驼峰；关键字参数大小写以对应绑定签名为准。稳定入口为 `sRCWA.new()` 返回的 `Simulation` 与 C++ `rcwa::RcwaSolver`。
+公开 Python 函数和方法采用小驼峰命名，类名采用大驼峰；关键字参数大小写以对应绑定签名为准。Python 稳定入口为 `sRCWA.new()` 返回的 `Simulation`；原生入口见 [C++ API](cpp_api.md)。
 
 查询和计算接口直接使用 `spectrum()`、`fieldGrid()`、`bandStructure()`、
 `resonanceBands()` 等名称，不加 `get` 前缀。模态场使用 `mode.fields(...)`，
@@ -14,7 +14,41 @@
 PWEM 和单胞建模沿用下划线参数与方法名，例如 `num_bands`、`add_circle()`；
 圆、球几何统一由 `UnitCell2D/3D` 构造。
 
+## 单一功能入口
+
+每项能力由一个业务模块或方法负责；顶层 `sRCWA` 仅重导出同一对象。
+以下重复入口及其专用实现已删除，不提供兼容别名：
+
+| 已删除入口 | 使用方式 |
+| --- | --- |
+| `Simulation.resonanceBands` | `sRCWA.resonanceBands(simulation, Seeds, ...)`，首参也可为 `ResonanceProblem`。 |
+| `analysis.peak`、`analysis.PeakMetrics` | `sRCWA.spectrum.peak`、`sRCWA.spectrum.PeakMetrics`；顶层重导出同一对象。 |
+| `Simulation.fieldPlane` | `Simulation.fieldGrid`；复场位于 `values[C,V,U]`。 |
+| `Simulation.excitedFields` | `Simulation.excitedFieldGrid(..., SamplePoints=points, Components=("Ex","Ey","Ez","Hx","Hy","Hz"))`；`values[:, :, 0].T` 为 `(P,6)`。 |
+| `Simulation.sParametersAnalyticContinuationAtGamma` | `Simulation.sParametersAnalyticContinuation(Wavelength, BlochWavevector=(0,0))`。 |
+| `Simulation.setFrequency` | `Simulation.setWavelength(1 / frequency)`；此处 frequency 为正的逆微米数值，不是 Hz。 |
+| `Simulation.setRegionTriangle` | `Simulation.setRegionRegularPolygon(..., Sides=3, Radius=radius)`。 |
+| `Simulation.setRegionStripe` | `Simulation.setRegionRectangle(..., Halfwidths=(0.5*hypot(Px,Py)+width, 0.5*width))`；显式给出正条宽和单胞周期。 |
+
+本轮进一步统一以下入口，旧名称不保留：
+
+| 已删除入口或输入形式 | 使用方式 |
+| --- | --- |
+| `Simulation.diffractionResult`、`PreparedStack.diffractionResult` | `diffractionJones(..., FromBottom=None)`；两侧入射共享一次级联，结果仍为原先顺序的 `4N` 行。 |
+| `UnitCell2D.square/rectangular/triangular` | `UnitCell2D(lattice_vectors, ...)`，显式传入二维基矢。 |
+| `UnitCell3D.cubic/orthorhombic` | `UnitCell3D(lattice_vectors, ...)`，显式传入三维基矢。 |
+| `BandResult.normalized_frequency` | `BandResult.frequencies()`，默认返回归一化频率。 |
+| `setMaterial` 的 vacuum/constant/index/tensor 字典 | 直接传标量或张量；折射率转为 `n**2`，磁导率使用 `Mu` 参数。 |
+| `setMaterial` 的 builtin 字典 | `setMaterialModel(Name, Model, Parameters)`；参数字典只接受物理参数。 |
+
+常规 S 参数统一使用 `sim.S(Wavelength, Theta=None, Phi=None)` 和
+`prepared.S(Thicknesses=None)`；仅重命名，参数要求、结构化数组格式及计算行为不变。
+旧 `sParameters` 方法已删除；`S` 是公开方法命名中的明确例外。
+
 ## 分类文档
+
+`cpp_api.md` 集中记录所有 C++ 类型、函数签名和调用示例；各主题 API 文档记录
+Python 接口及其行为。总索引仅负责导航，跨语言查阅使用链接，不在主题文档中混列签名。
 
 | 文档 | 内容 |
 | --- | --- |
@@ -23,9 +57,9 @@ PWEM 和单胞建模沿用下划线参数与方法名，例如 `num_bands`、`ad
 | [光谱、散射与共振 API](spectrum_api.md) | R/T/A、衍射、S 参数、热通道、峰值、收敛扫描、复根与 QNM。 |
 | [场、功率与源 API](field_api.md) | 近场采样、物理振幅、功率与吸收、相干光束、内部电流、源观测和 Continuous 恢复。 |
 | [模态与坐标映射 API](modes_api.md) | Bloch 模态、能带跟踪、坐标映射、倾斜传播与 S/G 约束运算。 |
-| [平面波展开 API](pwem_api.md) | 原生 C++ 1D/2D/3D 光子晶体 PWE、Bloch 周期边界、材料范围、截断与收敛条件。 |
+| [平面波展开 API](pwem_api.md) | Python 1D/2D/3D 光子晶体 PWE 建模、实频能带、Berry 与绘图。 |
 | [计算与工作流 API](workflow_api.md) | 构建、运行时、PreparedStack、厚度扫描、纹理模块、磁盘矩阵、缓存、插值与断点续算。 |
-| [C++ API](cpp_api.md) | 原生求解器配置与求解方法、结果结构、厚度复用、扩展算法和头文件索引。 |
+| [C++ API](cpp_api.md) | C++ 材料、几何、求解器、结果结构、厚度复用、PWEM、扩展算法和头文件索引。 |
 
 ## 常用入口
 
@@ -69,10 +103,10 @@ Current material and patterning support:
   periodic tensor eigenproblem when the scalar-mu fast path is not valid.
 - Scalar 1D lamellar layers use Li inverse-rule blocks only in the interface
   normal direction.
-- `PatternedLayer2D` uses exact cell partitions for direct and factorized blocks
+- Patterned layers use exact cell partitions for direct and factorized blocks
   of axis-aligned tensor rectangles and crosses;
   circles use area-normalized nested rectangles by default, while
-  `analyticCircularGeometry` retains the legacy scalar disk option.
+  the optional analytic circular-geometry setting retains the scalar disk route.
   Native ellipses, rings, rounded rectangles, capsules and polygons prefer analytic direct convolution while
   their ordered-Li blocks retain the geometry convergence requirement. Other shapes converge
   with the configured rectilinear grid. The selected ordered Li factorization is
@@ -89,6 +123,4 @@ Current material and patterning support:
 - Curved or oblique anisotropic interfaces are supported as rectilinear convergence
   paths, not as unconditional finite-order strict equivalents. Their metadata
   reports `CurvedOrOblique` and `requires_joint_convergence=true`.
-- `PrecomputedPeriodicLayer2D` inputs must provide complete factorized epsilon
-  and mu Q blocks plus their zz-inverse blocks. Missing blocks raise an error;
-  the solver no longer substitutes ordinary material convolution implicitly.
+- 原生预计算 Fourier 输入的完整性要求见 [C++ Layer Types](cpp_api.md#layer-types)。

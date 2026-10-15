@@ -1,5 +1,7 @@
 # sRCWA 模态与坐标映射 API
 
+本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
 Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约束。
@@ -22,14 +24,14 @@ Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约�
 | --- | --- |
 | `cell.pwem(...).bands(vertices, ...)` | 无损无色散周期晶体，给定实波矢求实频率 `k0=omega/c`。 |
 | `sim.bandStructure(Wavelengths, BlochVectors, ...)` | 将有限层栈沿 z 周期重复，给定频率和面内波矢求 `kz/k0`，支持复传播常数。 |
-| `sim.resonanceBands(Seeds, Path=..., ...)` | z 向开放的有限厚度结构，给定面内波矢求满足出射条件的复频率。 |
+| `sRCWA.resonanceBands(sim, Seeds, Path=..., ...)` | z 向开放的有限厚度结构，给定面内波矢求满足出射条件的复频率。 |
 
 `sim.blochModes(...)` 计算周期层栈的单点模态，`bandStructure(...)` 调用同一求解器并跟踪路径。
 `sim.groupVelocity(...)` 在该 Bloch 问题上计算导数。`UnitCell2D/3D` 只负责几何采样，
 `PWEM.solve(...)` 和 `PWEM.bands(...)` 共享同一个 C++ 本征求解器。
-PWEM 与开放共振路径共用 C++ `reciprocalPath`；各自的边界条件、未知量和模态匹配规则不同。
+PWEM 与开放共振路径共用路径采样实现；各自的边界条件、未知量和模态匹配规则不同。
 
-`sim.resonanceBands(Seeds, **options)` 求有限厚度、x/y 周期、z 向开放结构的
+`sRCWA.resonanceBands(sim, Seeds, **options)` 求有限厚度、x/y 周期、z 向开放结构的
 复频色散 `omega(kx,ky)`。它复用现有复频出射匹配、Li Fourier 本构块和全局一对一
 模态匹配，不需要重新描述 `Simulation` 中的层、图案和谐波基。
 沿 z 周期重复单胞的 `blochModes/bandStructure` 仍见下文；两者使用不同的边界条件。
@@ -47,16 +49,16 @@ sim.setRegionRectangle('slab', 'hole', Center=(.04, -.03),
                        Angle=0, Halfwidths=(.04, .06))
 
 # Seeds 是 k0=omega/c 的复初值，单位 rad/um；每个初值对应一条候选能带。
-bands = sim.resonanceBands([6.3-1.1j, 6.-1.j],
-                              PointsPerSegment=20, StoreModes=True,
-                              Subdivisions=2)
+bands = sRCWA.resonanceBands(sim, [6.3-1.1j, 6.-1.j],
+                            PointsPerSegment=20, StoreModes=True,
+                            Subdivisions=2)
 bands.plot(quantity='frequency_thz')
 plt.show()
 mode = bands.mode(Point=1, Band=0)
 fields = mode.fields([(0., 0., .1), (0., 0., .3)])  # (2,6): Ex,Ey,Ez,Hx,Hy,Hz
 ```
 
-入口也可使用 `sRCWA.resonanceBands(sim, Seeds, **options)`，两种调用走同一实现。
+统一使用 `sRCWA.resonanceBands(sim, Seeds, **options)`；首参接受 `Simulation` 或已准备的 `ResonanceProblem`。
 前端无需选择入射角或偏振，共振满足无入射的出射边界条件。
 
 | 参数 | 默认值与含义 |
@@ -224,7 +226,7 @@ shifted = translateS(base, orders, shift=(.13, -.17), period=(1., 1.2))
 combined = cascade(upper_s, shifted)
 ```
 
-C++ 对应 `translateSMatrix/translateGMatrix(matrix, orders, shiftUm, periodUm)`。
+原生平移接口见 [C++ 映射与 Bloch 模态](cpp_api.md#映射与-bloch-模态)。
 平移不改变单个入射衍射通道的 R/T 总效率，但会改变衍射相位及多个错位模块的级联响应。
 
 `tensors` 使用 `layerFourierMatrices` 的 `li_eps_q/li_mu_q` 与两个 zz 逆块；
@@ -245,7 +247,7 @@ mapping = CoordinateMap(period=1, center=.5, width=.2, strength=.6)
 bloch=0, angle_deg=0, coordinate_map=None)` 及 `invS` 的 TE 物理参数依次为
 εy、μx、μz；状态为 `[F,q]`，`F=Ey`，`q=(1/(k0 μx))*dF/dz`。
 TM 通过 ε/μ 对偶，F=Hy。`top/bottom=(epsilon,mu)` 为外部标量介质参数。
-无映射时外部 F 归一化为 1；与 C++ S 比较需按其 W 归一化转换。
+无映射时外部 F 归一化为 1；跨接口比较散射矩阵前须按各自的模态归一化转换。
 
 倾斜使用旋转后的各向异性算子和底面 Fourier 平移，没有将层离散成 staircase。
 倾斜与坐标映射联用会拒绝；截止或增益导致方向无法可靠划分时也会报错。
@@ -419,10 +421,7 @@ face_flux（x-/x+/y-/y+/z-/z+）、intervals 与 sources。
 Directory="", BlockSize=128)` 配置同一求解器，computationInfo 增加 disk_field_solves/
 disk_field_bypasses。秩亏理想导体约束仍使用驻留秩揭示求解并计入 bypass。
 Prepared 归档含场预算时写 v3，否则保留 v2；读取兼容 v1/v2/v3，临时目录不跨进程保存。
-原生 `MappedStack::solve(heights, top={}, bottom={}, sheets={})` 返回同名快照类型；
-`sheets` 为 `std::vector<MappedCurrentSheet>`，包含 z、currents 和可选 `pair<Tensor3,Tensor3> host`。
-`fields`、`poynting`、`flux`、`powerDensity` 的最后两个参数为 physicalCoordinates、upperTrace。
-原生内存策略通过 `ComputationOptions.fieldMemory` 与 `ComputationScope` 设置。
+原生映射栈、面源和内存策略见 [C++ 映射与 Bloch 模态](cpp_api.md#映射与-bloch-模态)。
 
 ## Asymmetric Fourier ranges and Bloch eigenmodes
 
@@ -447,8 +446,8 @@ All convolution matrices, wavevectors,
 source/field reconstruction and zero-order indexing use the actual basis.
 Ordered Li factorization uses the actual rectangular extent before inversion;
 it does not invert a larger symmetric matrix and crop the result. Explicit
-mirrors incompatible with this basis raise an error. The C++ equivalents are
-`HarmonicRanges`, `makeHarmonicBasisRanges`, and `RcwaSolver::setHarmonicRanges`.
+mirrors incompatible with this basis raise an error. 原生谐波基接口见
+[C++ 映射与 Bloch 模态](cpp_api.md#映射与-bloch-模态)。
 
 `BlochVector` is the real or complex pair `(kx*period_x/(2*pi),
 ky*period_y/(2*pi))`, independent of the incident planewave angles. The current
@@ -472,12 +471,7 @@ exponentially ill-conditioned transfer matrix. With this library's ports,
 [-S11  I]            [0   S12]
 ```
 
-The low-level C++ `computeBlochModes` now returns this QZ solution, including
-homogeneous `alpha`/`beta` and backward `residuals`. Its legacy `transfer` member
-is left empty. `sMatrixToTransferMatrix` remains available explicitly and uses
-the corrected forward ordering `[a_bottom;b_bottom]=T*[a_top;b_top]`, requiring
-invertible transmission `S12`. Its blocks are not an internal port
-layout; callers should use the documented field/port ordering.
+原生 QZ 结果与传输矩阵接口见 [C++ 映射与 Bloch 模态](cpp_api.md#映射与-bloch-模态)。
 
 The convention is `exp(-i*omega*t)` and positive z downwards:
 `F(z+h)=lambda*F(z)`, `lambda=exp(i*k0*neff*h)`.
@@ -643,7 +637,6 @@ N 为二维谐波数，M 为模态数（通常 4N），L=2*order+1 为一维基�
 | `Simulation.bandStructure(...)` | `dict` | [能带跟踪完整字段](#能带跟踪完整字段) |
 | `Simulation.groupVelocity(...)` | `dict` | [群速度完整字段](#群速度完整字段) |
 | `resonanceBands(...)` | `ResonanceBands` | [共振能带完整字段](#共振能带完整字段) |
-| `Simulation.resonanceBands(...)` | `ResonanceBands` | 共振能带完整字段 |
 | `ResonanceBands(...)` | `ResonanceBands` | 从 data/labels 包装；算法输出字段见下表 |
 | `ResonanceBands.mode(...)` | `ResonanceMode` | [共振模态对象字段](spectrum_api.md#共振模态对象字段) |
 | `ResonanceBands.plot(...)` | `matplotlib.axes.Axes` | 绘图坐标轴；第三方对象无本库数值字段 |

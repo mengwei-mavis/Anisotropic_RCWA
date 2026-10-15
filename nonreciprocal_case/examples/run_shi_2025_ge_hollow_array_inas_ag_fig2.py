@@ -100,7 +100,7 @@ def build_simulation(rcwa: object) -> object:
     )
     sim.setMaterialModel("Air", "Air")
     sim.setMaterialModel("Ge", "Ge")
-    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     sim.setMaterialModel("Ag", "Drude", ag_parameters)
     sim.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     sim.setSuperstrate("Air")

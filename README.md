@@ -27,7 +27,7 @@ Python 入口为 `sRCWA.PWEM`；物理边界、偏振命名和截断条件见
 PWEM 保持独立建模体系，不使用 RCWA 层厚或“厚度为 0”的隐式识别。
 所有 PWEM 求解均显式指定 `polarization="TE"/"TM"/"vector"`：TE 求 Hz、TM 求 Ez、
 vector 求横向全矢量 H 场；不支持场分量别名或旧定义。逆介电规则使用 `inverse_rule`。
-二维介电区域可用 `UnitCell2D.square/triangular` 定义晶格，再用
+二维介电区域可用 `UnitCell2D(lattice_vectors)` 定义晶格，再用
 `add_circle/add_ring/add_rectangle/add_triangle` 添加图案；`cell.plot()` 预览单胞，
 `cell.pwem().bands(path, polarization="TE", num_bands=4)` 返回 `BandResult`，
 `bands.plot(output="bands.png")` 直接保存能带图。

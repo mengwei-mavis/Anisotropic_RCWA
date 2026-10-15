@@ -24,55 +24,29 @@ namespace {
 using rcwa::Complex;
 using rcwa::Real;
 using rcwa::BlackPhosphorusModelParameters;
-using rcwa::CdTeLorentzDrudeModelParameters;
 using rcwa::DrudeModelParameters;
 using rcwa::GrapheneModelParameters;
-using rcwa::InAsMagnetoModelParameters;
-using rcwa::InSbLorentzDrudeModelParameters;
+using rcwa::MagnetoDrudeModelParameters;
 using rcwa::PhononPolaritonModelParameters;
 using rcwa::WsmModelParameters;
 using rcwa::YigModelParameters;
 using rcwa::LorentzDrudeModelParameters;
 using rcwa::builtinMaterialModel;
 using rcwa::defaultBlackPhosphorusModelParameters;
-using rcwa::defaultCdteLorentzDrudeModelParameters;
 using rcwa::defaultDrudeModelParameters;
 using rcwa::defaultGrapheneModelParameters;
-using rcwa::defaultInasMagnetoModelParameters;
-using rcwa::defaultInsbLorentzDrudeModelParameters;
+using rcwa::defaultMagnetoDrudeModelParameters;
 using rcwa::defaultPhononPolaritonModelParameters;
 using rcwa::defaultWsmModelParameters;
 using rcwa::defaultYigModelParameters;
 using rcwa::isBlackPhosphorusMaterialModel;
-using rcwa::isCdteLorentzDrudeMaterialModel;
 using rcwa::isDrudeMaterialModel;
 using rcwa::isGrapheneMaterialModel;
-using rcwa::isInasMagnetoMaterialModel;
-using rcwa::isInsbLorentzDrudeMaterialModel;
+using rcwa::isMagnetoDrudeMaterialModel;
+using rcwa::isLorentzDrudeMaterialModel;
 using rcwa::isPhononPolaritonMaterialModel;
 using rcwa::isWsmMaterialModel;
 using rcwa::isYigMaterialModel;
-
-std::string resolveBuiltinModel(const std::string& materialName,
-                                const std::string& model) {
-    const std::string modelKey = lowercase(model);
-    const std::string nameKey = lowercase(materialName);
-    if (modelKey == "drude" && nameKey.find("inas") != std::string::npos) {
-        return "InAsMagneto";
-    }
-    if (modelKey == "lorentzdrude") {
-        if (nameKey.find("insb") != std::string::npos) {
-            return "InSbLorentzDrude";
-        }
-        if (nameKey.find("cdte") != std::string::npos) {
-            return "CdTeLorentzDrude";
-        }
-        // The generic model is retained for standalone tensor queries. CdTe
-        // is the historical default when no material name disambiguates it.
-        return "CdTeLorentzDrude";
-    }
-    return model;
-}
 
 template <typename T>
 T getOr(const py::dict& dict, const char* key, T defaultValue) {
@@ -133,10 +107,6 @@ std::array<Real, 3> getVec(const py::dict& dict,
     return result;
 }
 
-bool isCommonMaterialDefinitionKey(const std::string& key) {
-    return key == "kind" || key == "name" || key == "model";
-}
-
 void validateParameterKeys(const py::dict& dict,
                            const char* model,
                            std::initializer_list<const char*> allowedKeys) {
@@ -146,9 +116,6 @@ void validateParameterKeys(const py::dict& dict,
             key = py::cast<std::string>(item.first);
         } catch (const py::cast_error&) {
             throw std::invalid_argument(std::string(model) + " parameter keys must be strings");
-        }
-        if (isCommonMaterialDefinitionKey(key)) {
-            continue;
         }
         const bool known = std::any_of(
             allowedKeys.begin(), allowedKeys.end(),
@@ -263,36 +230,31 @@ Parameters carrierMagnetoParametersFromDict(
     return parameters;
 }
 
-InAsMagnetoModelParameters inasMagnetoParametersFromDict(
+MagnetoDrudeModelParameters magnetoDrudeParametersFromDict(
     const std::string& model,
     const py::dict& dict) {
-    validateParameterKeys(dict, "InAsMagneto", {"B_T", "eps_inf", "n_cm3", "m_eff", "gamma_rad_s"});
-    return carrierMagnetoParametersFromDict(defaultInasMagnetoModelParameters(model), dict);
+    validateParameterKeys(dict, "MagnetoDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "gamma_rad_s"});
+    return carrierMagnetoParametersFromDict(defaultMagnetoDrudeModelParameters(model), dict);
 }
 
-template <typename Parameters>
-Parameters lorentzDrudeParametersFromDict(Parameters parameters, const py::dict& dict) {
-    parameters = carrierMagnetoParametersFromDict(std::move(parameters), dict);
-    parameters.transverseResonanceRadS = getReal(dict, "wt_rad_s", parameters.transverseResonanceRadS);
+LorentzDrudeModelParameters lorentzDrudeParametersFromDict(
+    const std::string& model,
+    const py::dict& dict) {
+    validateParameterKeys(dict, "LorentzDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "wt_rad_s", "gamma_rad_s"});
+    LorentzDrudeModelParameters parameters = rcwa::defaultLorentzDrudeModelParameters(model);
+    parameters.B_T = getReal(dict, "B_T", parameters.B_T);
+    parameters.eps_inf = getReal(dict, "eps_inf", parameters.eps_inf);
+    parameters.n_cm3 = getReal(dict, "n_cm3", parameters.n_cm3);
+    parameters.m_eff = getReal(dict, "m_eff", parameters.m_eff);
+    parameters.wt_rad_s = getReal(dict, "wt_rad_s", parameters.wt_rad_s);
+    parameters.gamma_rad_s = getReal(dict, "gamma_rad_s", parameters.gamma_rad_s);
     return parameters;
-}
-
-CdTeLorentzDrudeModelParameters cdteLorentzDrudeParametersFromDict(
-    const std::string& model,
-    const py::dict& dict) {
-    validateParameterKeys(dict, "CdTeLorentzDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "wt_rad_s", "gamma_rad_s"});
-    return lorentzDrudeParametersFromDict(defaultCdteLorentzDrudeModelParameters(model), dict);
-}
-
-InSbLorentzDrudeModelParameters insbLorentzDrudeParametersFromDict(
-    const std::string& model,
-    const py::dict& dict) {
-    validateParameterKeys(dict, "InSbLorentzDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "wt_rad_s", "gamma_rad_s"});
-    return lorentzDrudeParametersFromDict(defaultInsbLorentzDrudeModelParameters(model), dict);
 }
 
 rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
                                               const py::dict& dict) {
+    validateParameterKeys(dict, "tabulated_index",
+                          {"kind", "wavelength_um", "n", "k", "extrapolation"});
     if (!dict.contains(py::str("wavelength_um")) ||
         !dict.contains(py::str("n")) ||
         !dict.contains(py::str("k"))) {
@@ -391,60 +353,13 @@ rcwa::Tensor3 tensorFromArray(py::handle obj) {
 rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
     if (py::isinstance<py::dict>(obj)) {
         const py::dict dict = py::reinterpret_borrow<py::dict>(obj);
-        const std::string kind = lowercase(getOr(dict, "kind", std::string{"constant"}));
-        const std::string name = getOr(dict, "name", defaultName);
-        if (kind == "vacuum") {
-            return rcwa::Material::vacuum();
+        const std::string kind = getOr(dict, "kind", std::string{});
+        if (kind != "tabulated_index") {
+            throw std::invalid_argument(
+                "material dictionaries require kind='tabulated_index'; "
+                "use scalar/tensor values for constants or setMaterialModel for built-in models");
         }
-        if (kind == "constant") {
-            return rcwa::Material::constant(
-                name,
-                dict[py::str("epsilon")].cast<Complex>(),
-                getOr(dict, "mu", Complex{1.0, 0.0}));
-        }
-        if (kind == "index") {
-            return rcwa::Material::fromIndex(name, dict[py::str("n")].cast<Complex>());
-        }
-        if (kind == "tabulated_index") {
-            return tabulatedIndexMaterialFromDict(name, dict);
-        }
-        if (kind == "tensor") {
-            const rcwa::Tensor3 eps = tensorFromArray(dict[py::str("epsilon")]);
-            const rcwa::Tensor3 mu = dict.contains("mu")
-                ? tensorFromArray(dict[py::str("mu")])
-                : rcwa::Tensor3::isotropic({1.0, 0.0});
-            return rcwa::Material::anisotropic(name, eps, mu);
-        }
-        if (kind == "builtin") {
-            const std::string model = getOr(dict, "model", std::string{});
-            const std::string resolvedModel = resolveBuiltinModel(name, model);
-            if (dict.contains("parameters")) {
-                return builtinMaterialModelFromObject(
-                    name, resolvedModel, dict[py::str("parameters")]);
-            }
-            if (isGrapheneMaterialModel(model) || isDrudeMaterialModel(model) ||
-                isPhononPolaritonMaterialModel(model) ||
-                isYigMaterialModel(model) ||
-                isWsmMaterialModel(model) || isBlackPhosphorusMaterialModel(model) ||
-                isInasMagnetoMaterialModel(model) ||
-                isCdteLorentzDrudeMaterialModel(model) ||
-                isInsbLorentzDrudeMaterialModel(model) ||
-                isGrapheneMaterialModel(resolvedModel) ||
-                isDrudeMaterialModel(resolvedModel) ||
-                isPhononPolaritonMaterialModel(resolvedModel) ||
-                isYigMaterialModel(resolvedModel) ||
-                isWsmMaterialModel(resolvedModel) ||
-                isBlackPhosphorusMaterialModel(resolvedModel) ||
-                isInasMagnetoMaterialModel(resolvedModel) ||
-                isCdteLorentzDrudeMaterialModel(resolvedModel) ||
-                isInsbLorentzDrudeMaterialModel(resolvedModel)) {
-                return builtinMaterialModelFromObject(name, model, dict);
-            }
-            return builtinMaterialModel(name, resolvedModel);
-        }
-        throw std::invalid_argument(
-            "material kind must be vacuum, constant, index, tabulated_index, "
-            "tensor, or builtin");
+        return tabulatedIndexMaterialFromDict(defaultName, dict);
     }
 
     if (py::isinstance<py::array>(obj)) {
@@ -456,63 +371,50 @@ rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
 rcwa::Material builtinMaterialModelFromObject(const std::string& name,
                                                   const std::string& model,
                                                   py::handle parameters) {
-    const std::string resolvedModel = resolveBuiltinModel(name, model);
     if (parameters.is_none()) {
-        return builtinMaterialModel(name, resolvedModel);
+        return builtinMaterialModel(name, model);
     }
     if (py::isinstance<py::dict>(parameters)) {
         const py::dict dict = py::reinterpret_borrow<py::dict>(parameters);
-        if (isGrapheneMaterialModel(resolvedModel)) {
+        if (isGrapheneMaterialModel(model)) {
             return builtinMaterialModel(
-                name, resolvedModel, grapheneParametersFromDict(resolvedModel, dict));
+                name, model, grapheneParametersFromDict(model, dict));
         }
-        if (isDrudeMaterialModel(resolvedModel)) {
-            if (isInasMagnetoMaterialModel(resolvedModel)) {
-                return builtinMaterialModel(
-                    name,
-                    resolvedModel,
-                    inasMagnetoParametersFromDict(resolvedModel, dict));
-            }
+        if (isDrudeMaterialModel(model)) {
             return builtinMaterialModel(
-                name, resolvedModel, drudeParametersFromDict(resolvedModel, dict));
+                name, model, drudeParametersFromDict(model, dict));
         }
-        if (isInasMagnetoMaterialModel(resolvedModel)) {
+        if (isMagnetoDrudeMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
-                resolvedModel,
-                inasMagnetoParametersFromDict(resolvedModel, dict));
+                model,
+                magnetoDrudeParametersFromDict(model, dict));
         }
-        if (isPhononPolaritonMaterialModel(resolvedModel)) {
+        if (isPhononPolaritonMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
-                resolvedModel,
-                phononPolaritonParametersFromDict(resolvedModel, dict));
+                model,
+                phononPolaritonParametersFromDict(model, dict));
         }
-        if (isYigMaterialModel(resolvedModel)) {
+        if (isYigMaterialModel(model)) {
             return builtinMaterialModel(
-                name, resolvedModel, yigParametersFromDict(resolvedModel, dict));
+                name, model, yigParametersFromDict(model, dict));
         }
-        if (isWsmMaterialModel(resolvedModel)) {
+        if (isWsmMaterialModel(model)) {
             return builtinMaterialModel(
-                name, resolvedModel, wsmParametersFromDict(resolvedModel, dict));
+                name, model, wsmParametersFromDict(model, dict));
         }
-        if (isBlackPhosphorusMaterialModel(resolvedModel)) {
-            return builtinMaterialModel(
-                name,
-                resolvedModel,
-                blackPhosphorusParametersFromDict(resolvedModel, dict));
-        }
-        if (isCdteLorentzDrudeMaterialModel(resolvedModel)) {
+        if (isBlackPhosphorusMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
-                resolvedModel,
-                cdteLorentzDrudeParametersFromDict(resolvedModel, dict));
+                model,
+                blackPhosphorusParametersFromDict(model, dict));
         }
-        if (isInsbLorentzDrudeMaterialModel(resolvedModel)) {
+        if (isLorentzDrudeMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
-                resolvedModel,
-                insbLorentzDrudeParametersFromDict(resolvedModel, dict));
+                model,
+                lorentzDrudeParametersFromDict(model, dict));
         }
         throw std::invalid_argument(
             "this built-in material model does not accept parameter dictionaries");

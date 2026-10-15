@@ -43,7 +43,7 @@ legends = {
 
 
 # 单胞：node 采样保持与 Zao 基准一致，半径与中心均使用实际长度。
-cell = UnitCell2D.square(period, background=background, resolution=grid_size,
+cell = UnitCell2D(((period, 0), (0, period)), background=background, resolution=grid_size,
                          sampling="node")
 cell.add_circle(radius=radius, epsilon=epsilon)
 cell.plot()
@@ -61,7 +61,7 @@ results = {
 # 只保存图
 axis = None
 for polarization, bands in results.items():
-    # 每个值为 BandResult；normalized_frequency 形状 (1498, num_bands)。
+    # 每个值为 BandResult；frequencies() 形状 (1498, num_bands)。
     axis = bands.plot(
         ax=axis, ylim=ylim, figsize=figsize, label=legends[polarization],
         marker=".", linestyle="none", color=colors[polarization], markersize=1.6,

@@ -93,7 +93,7 @@ def build_simulation(rcwa: object, case: dict[str, object]) -> object:
     sim.setMaterial("Air", 1.0 + 0.0j)
     sim.setMaterial("Si", si_refractive_index**2 + 0.0j)
     sim.setMaterialModel("Graphene", "GrapheneKubo", graphene)
-    sim.setMaterialModel("InAs", "Drude", inas)
+    sim.setMaterialModel("InAs", "MagnetoDrude", inas)
     sim.setMaterialModel("Al", "Drude", al_parameters)
     sim.setSuperstrate("Air")
     sim.setSubstrate("Air")

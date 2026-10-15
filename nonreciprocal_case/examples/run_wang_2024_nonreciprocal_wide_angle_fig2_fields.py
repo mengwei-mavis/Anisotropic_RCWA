@@ -95,7 +95,7 @@ def build_simulation(rcwa: object = sRCWA) -> object:
     simulation = rcwa.new(Lattice=period_um, Orders=orders)
     simulation.setMaterialModel("Air", "Air")
     simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
-    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     simulation.setMaterialModel("Ag", "Drude", ag_drude_parameters)
     simulation.setSuperstrate("Air")
     simulation.setSubstrate("Air")

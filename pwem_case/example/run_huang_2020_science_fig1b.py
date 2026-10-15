@@ -45,7 +45,8 @@ q = np.linspace(0, qmax, points+1)
 colors = ["#6faadc", "#f5801f", "#ed1d22", "#694aa2"]
 for ax, (polarization, initial) in zip(axes, seeds.items()):
     for direction, endpoint in [("M", (qmax/(2*np.sqrt(2)),)*2), ("X", (qmax/2, 0))]:
-        bands = sim.resonanceBands(
+        bands = sRCWA.resonanceBands(
+            sim,
             initial, Path=[(0, 0), endpoint], PointsPerSegment=points,
             ReferenceWavelength=.55, Subdivisions=subdivisions,
             MinimumOverlap=.25, AdaptiveReference=True,

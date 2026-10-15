@@ -92,7 +92,7 @@ def build_simulation(rcwa: object) -> object:
         Orders=orders,
     )
     sim.setMaterialModel("Air", "Air")
-    sim.setMaterialModel("InAs", "Drude", inas_parameters)
+    sim.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     sim.setMaterialModel("Al", "Drude", al_parameters)
     sim.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     sim.setSuperstrate("Air")

@@ -140,14 +140,14 @@ def solve_spectrum() -> np.ndarray:
     )
 
 
-def solve_field_profile(angle_deg: float) -> np.ndarray:
+def solve_field_profile(angle_deg: float) -> dict:
     simulation = build_simulation(sRCWA)
     simulation.setExcitationPlanewave(
         (angle_deg, phi_deg),
         sAmplitude=0j,
         pAmplitude=1.0,
     )
-    return simulation.fieldPlane(
+    return simulation.fieldGrid(
         field_wavelength_um,
         "Hy",
         Points=(1, field_z_point_count),
@@ -162,7 +162,7 @@ def peak_row(rows: np.ndarray, field: str) -> np.void:
 
 def print_summary(
     spectrum: np.ndarray,
-    field_profiles: dict[float, np.ndarray],
+    field_profiles: dict[float, dict],
 ) -> None:
     absorption_peak = peak_row(spectrum, "A")
     emission_peak = peak_row(spectrum, "emissivity_same_channel")
@@ -247,14 +247,14 @@ def draw_spectrum(axis: object, spectrum: np.ndarray) -> None:
 
 def draw_field_profiles(
     axis: object,
-    field_profiles: dict[float, np.ndarray],
+    field_profiles: dict[float, dict],
 ) -> None:
     colors = {+theta_deg: "#ef5350", -theta_deg: "#2455d6"}
     for angle in angles_deg:
-        rows = np.sort(field_profiles[angle], order="z_um")
+        rows = field_profiles[angle]
         axis.plot(
             rows["z_um"],
-            rows["magnitude"],
+            rows["magnitude"][:, 0],
             color=colors[angle],
             linewidth=1.8,
             label=rf"$\theta={angle:+g}^\circ$",
@@ -296,10 +296,10 @@ def draw_field_profiles(
 
     zoom = inset_axes(axis, width="30%", height="48%", loc="upper right")
     for angle in angles_deg:
-        rows = np.sort(field_profiles[angle], order="z_um")
+        rows = field_profiles[angle]
         zoom.plot(
             rows["z_um"],
-            rows["magnitude"],
+            rows["magnitude"][:, 0],
             color=colors[angle],
             linewidth=1.35,
         )
@@ -338,7 +338,7 @@ def draw_field_profiles(
 
 def plot_combined_figure(
     spectrum: np.ndarray,
-    field_profiles: dict[float, np.ndarray],
+    field_profiles: dict[float, dict],
 ) -> None:
     figure, axes = plt.subplots(
         2,
@@ -359,7 +359,7 @@ def plot_combined_figure(
     plt.show() if show_plot else plt.close(figure)
 
 
-def main() -> tuple[np.ndarray, dict[float, np.ndarray]]:
+def main() -> tuple[np.ndarray, dict[float, dict]]:
     print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"Air/[WSM({wsm_thickness_um:g} um)/SiO2({sio2_thickness_um:g} um)]^"

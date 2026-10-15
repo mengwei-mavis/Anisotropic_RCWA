@@ -103,7 +103,7 @@ def build_simulation() -> object:
         "GrapheneKubo",
         graphene_parameters,
     )
-    simulation.setMaterialModel("InAs", "Drude", inas_parameters)
+    simulation.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
     simulation.setMaterialModel("Ag", "Drude", ag_drude_parameters)
 
     simulation.setSuperstrate("Air")

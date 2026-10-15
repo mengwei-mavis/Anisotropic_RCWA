@@ -790,24 +790,11 @@ std::vector<DiffractionAmplitude> PreparedStackSolver::solveDiffractionAmplitude
 }
 
 std::vector<DiffractionJonesResult> PreparedStackSolver::solveDiffractionJones(
-    const std::vector<Real>& heights, bool fromBottom, HarmonicIndex incidentOrder) const {
+    const std::vector<Real>& heights, std::optional<bool> fromBottom, HarmonicIndex incidentOrder) const {
     const auto& data = *mData;
     const ComputationScope scope(data.computation);
     return samplePreparedDiffractionJones(data.state, data.ports, data.plan.evaluate(heights),
                                           fromBottom, incidentOrder);
-}
-
-std::vector<DiffractionJonesResult> PreparedStackSolver::solveDiffractionJonesBoth(
-    const std::vector<Real>& heights, HarmonicIndex incidentOrder) const {
-    const auto& data = *mData;
-    const ComputationScope scope(data.computation);
-    const auto scattering = data.plan.evaluate(heights);
-    auto top = samplePreparedDiffractionJones(data.state, data.ports, scattering, false, incidentOrder);
-    auto bottom = samplePreparedDiffractionJones(data.state, data.ports, scattering, true, incidentOrder);
-    top.reserve(top.size() + bottom.size());
-    top.insert(top.end(), std::make_move_iterator(bottom.begin()),
-               std::make_move_iterator(bottom.end()));
-    return top;
 }
 
 SpectrumResult PreparedStackSolver::solveIncidentSpectrum(const std::vector<Real>& heights,

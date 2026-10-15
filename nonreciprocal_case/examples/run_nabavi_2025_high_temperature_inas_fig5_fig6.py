@@ -8,7 +8,7 @@ because their underlying measured data are not supplied with the PDF.
 
 The paper's coordinates have the layer normal along ``y`` and the magnetic
 field along ``z``.  The project convention uses layers along ``z`` and the
-Drude model uses a Hall tensor in the ``x-z`` plane for a signed field
+MagnetoDrude model uses a Hall tensor in the ``x-z`` plane for a signed field
 along ``+y``.  The in-plane rotation therefore maps the paper directly to
 the project convention: ``theta`` is the x-z incidence angle and
 ``magnetic_field_t=+1`` represents the paper's +1 T case.  Reversing the sign
@@ -130,7 +130,7 @@ def build_simulation(doping_cm3: float, temperature_k: float) -> object:
     simulation.setMaterialModel("Air", "Air")
     simulation.setMaterialModel(
         "InAs",
-        "Drude",
+        "MagnetoDrude",
         temperature_parameters(doping_cm3, temperature_k),
     )
     simulation.setSuperstrate("Air")

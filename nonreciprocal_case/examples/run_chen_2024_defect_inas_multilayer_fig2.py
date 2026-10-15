@@ -74,7 +74,7 @@ def build_simulation(with_defect: bool, magnetic_field_t: float) -> object:
     simulation.setMaterial("SiO2", sio2_refractive_index**2 + 0.0j)
     simulation.setMaterialModel(
         "InAs",
-        "Drude",
+        "MagnetoDrude",
         {**inas_base_parameters, "B_T": magnetic_field_t},
     )
     simulation.setMaterialModel("Al", "Drude", al_parameters)

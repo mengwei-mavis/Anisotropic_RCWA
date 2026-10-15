@@ -69,7 +69,6 @@ _DLL_DIRECTORY_PATHS: set[str] = set()
 _EXTENSION_GLOBS = ("rcwa_cpp*.pyd", "rcwa_cpp*.so", "rcwa_cpp*.dylib")
 _REQUIRED_SIMULATION_METHODS = (
     "bandStructure",
-    "resonanceBands",
     "addLayer",
     "setRegionRectangle",
     "setRegionSegments",
@@ -81,15 +80,15 @@ _REQUIRED_SIMULATION_METHODS = (
     "diffractionOrdersForAngles",
     "spectrumForAnglePolarizationPairs",
     "diffractionOrdersForAnglePolarizationPairs",
-    "sParameters",
+    "S",
     "sParametersAnalyticContinuation",
-    "sParametersAnalyticContinuationAtGamma",
     "findAbsorptivityPeak",
     "zeroOrderAmplitudes",
     "directionalThermalChannels",
     "fieldGrid",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
+    "resonanceBands",
     "reciprocalPath",
     "materialModelTensors",
     "materialModelTensorsBatch",

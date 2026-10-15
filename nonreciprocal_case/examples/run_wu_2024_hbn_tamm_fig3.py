@@ -174,28 +174,27 @@ def solve_reflection_conditions() -> dict[str, np.ndarray]:
     }
 
 
-def solve_field_profile() -> np.ndarray:
+def solve_field_profile() -> dict:
     simulation = build_complete_structure()
     simulation.setExcitationPlanewave(
         (theta_deg, phi_deg),
         sAmplitude=0j,
         pAmplitude=1.0,
     )
-    rows = simulation.fieldPlane(
+    return simulation.fieldGrid(
         resonance_wavelength_um,
         "E",
         Points=(1, field_z_point_count),
         Padding=(0.8, 4.0),
         Workers=workers,
     )
-    return np.sort(rows, order="z_um")
 
 
 def nearest_index(wavelength_um: float) -> int:
     return int(np.argmin(np.abs(wavelengths_um - wavelength_um)))
 
 
-def print_comparison(conditions: dict[str, np.ndarray], field: np.ndarray) -> None:
+def print_comparison(conditions: dict[str, np.ndarray], field: dict) -> None:
     index = nearest_index(resonance_wavelength_um)
     r_pc = conditions["r_pc"][index]
     r_hbn = conditions["r_hbn"][index]
@@ -231,7 +230,7 @@ def print_comparison(conditions: dict[str, np.ndarray], field: np.ndarray) -> No
     )
 
 
-def plot_figure(conditions: dict[str, np.ndarray], field: np.ndarray) -> None:
+def plot_figure(conditions: dict[str, np.ndarray], field: dict) -> None:
     figure = plt.figure(figsize=figure_size, constrained_layout=True)
     grid = figure.add_gridspec(2, 2, height_ratios=(1.0, 1.15))
     axis_a = figure.add_subplot(grid[0, 0])
@@ -289,7 +288,7 @@ def plot_figure(conditions: dict[str, np.ndarray], field: np.ndarray) -> None:
     axis_b.legend(frameon=False, fontsize=8, loc="lower center")
 
     z_um = np.asarray(field["z_um"], dtype=float)
-    field_magnitude = np.asarray(field["magnitude"], dtype=float)
+    field_magnitude = np.asarray(field["magnitude"][:, 0], dtype=float)
     axis_c.plot(z_um, field_magnitude, color="#d7191c", linewidth=1.8)
     pc_boundaries = [0.0]
     position = 0.0
@@ -339,7 +338,7 @@ def plot_figure(conditions: dict[str, np.ndarray], field: np.ndarray) -> None:
     plt.show() if show_plot else plt.close(figure)
 
 
-def main() -> tuple[dict[str, np.ndarray], np.ndarray]:
+def main() -> tuple[dict[str, np.ndarray], dict]:
     print(f"Using sRCWA backend from {sRCWA.extDir()}.")
     print(
         f"(TiO2/SiO2)^{pc_pair_count}, dA={tio2_thickness_um:g} um, "

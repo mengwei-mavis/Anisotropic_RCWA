@@ -681,9 +681,8 @@ enum class MaterialModelKind {
     Yig,
     Wsm,
     BlackPhosphorusDrude,
-    InAsMagneto,
-    CdTeLorentzDrude,
-    InSbLorentzDrude,
+    MagnetoDrude,
+    LorentzDrude,
     MoS2,
     Unknown,
 };
@@ -723,14 +722,11 @@ MaterialModelKind materialModelKindFromKey(const std::string& key) {
     if (key == "bp") {
         return MaterialModelKind::BlackPhosphorusDrude;
     }
-    if (key == "inasmagneto") {
-        return MaterialModelKind::InAsMagneto;
+    if (key == "magnetodrude") {
+        return MaterialModelKind::MagnetoDrude;
     }
-    if (key == "cdtelorentzdrude") {
-        return MaterialModelKind::CdTeLorentzDrude;
-    }
-    if (key == "insblorentzdrude") {
-        return MaterialModelKind::InSbLorentzDrude;
+    if (key == "lorentzdrude") {
+        return MaterialModelKind::LorentzDrude;
     }
     if (key == "mos2") {
         return MaterialModelKind::MoS2;
@@ -740,20 +736,6 @@ MaterialModelKind materialModelKindFromKey(const std::string& key) {
 
 MaterialModelKind materialModelKind(const std::string& model) {
     return materialModelKindFromKey(lowercase(model));
-}
-
-MaterialModelKind materialModelKindForMaterial(const std::string& name,
-                                               const std::string& model) {
-    const std::string modelKey = lowercase(model);
-    if (modelKey == "drude" && lowercase(name).find("inas") != std::string::npos) {
-        return MaterialModelKind::InAsMagneto;
-    }
-    if (modelKey == "lorentzdrude") {
-        return lowercase(name).find("insb") != std::string::npos
-            ? MaterialModelKind::InSbLorentzDrude
-            : MaterialModelKind::CdTeLorentzDrude;
-    }
-    return materialModelKindFromKey(modelKey);
 }
 
 Real dawsonFunction(Real x) {
@@ -1263,27 +1245,17 @@ void validateCarrierMagnetoParameters(const Parameters& parameters, const char* 
         "damping_rate_rad_s");
 }
 
-void validateInasParameters(const InAsMagnetoModelParameters& parameters) {
-    validateCarrierMagnetoParameters(parameters, "InAsMagneto");
+void validateMagnetoDrudeParameters(const MagnetoDrudeModelParameters& parameters) {
+    validateCarrierMagnetoParameters(parameters, "MagnetoDrude");
 }
 
-template <typename Parameters>
-void validateLorentzDrudeParameters(const Parameters& parameters, const char* model) {
-    validateCarrierMagnetoParameters(parameters, model);
-    requirePositiveFiniteParameter(
-        parameters.transverseResonanceRadS,
-        model,
-        "transverse_resonance_rad_s");
-}
-
-void validateCdteLorentzDrudeParameters(
-    const CdTeLorentzDrudeModelParameters& parameters) {
-    validateLorentzDrudeParameters(parameters, "CdTeLorentzDrude");
-}
-
-void validateInsbLorentzDrudeParameters(
-    const InSbLorentzDrudeModelParameters& parameters) {
-    validateLorentzDrudeParameters(parameters, "InSbLorentzDrude");
+void validateLorentzDrudeParameters(const LorentzDrudeModelParameters& parameters) {
+    requireFiniteParameter(parameters.B_T, "LorentzDrude", "B_T");
+    requireFiniteParameter(parameters.eps_inf, "LorentzDrude", "eps_inf");
+    requirePositiveFiniteParameter(parameters.n_cm3, "LorentzDrude", "n_cm3");
+    requirePositiveFiniteParameter(parameters.m_eff, "LorentzDrude", "m_eff");
+    requirePositiveFiniteParameter(parameters.wt_rad_s, "LorentzDrude", "wt_rad_s");
+    requirePositiveFiniteParameter(parameters.gamma_rad_s, "LorentzDrude", "gamma_rad_s");
 }
 
 void validateGrapheneParameters(const GrapheneModelParameters& parameters) {
@@ -1343,8 +1315,8 @@ Complex grapheneKuboEpsilon(Real wavelengthUm, GrapheneModelParameters parameter
         Complex{0.0, 1.0} * sigma / (eps0 * omega * parameters.thicknessM);
 }
 
-rcwa::Tensor3 inasEpsilonTensor(Real wavelengthUm,
-                                  InAsMagnetoModelParameters parameters) {
+rcwa::Tensor3 magnetoDrudeEpsilonTensor(Real wavelengthUm,
+                                  MagnetoDrudeModelParameters parameters) {
     const Real electronCharge = Real{1.602176634e-19};
     const Real electronMass = Real{9.1093837015e-31};
     const Real effectiveMass = parameters.effectiveMassRatio * electronMass;
@@ -1371,30 +1343,30 @@ rcwa::Tensor3 inasEpsilonTensor(Real wavelengthUm,
     return eps;
 }
 
-template <typename Parameters>
-rcwa::Tensor3 lorentzDrudeEpsilonTensor(Real wavelengthUm, Parameters parameters) {
+rcwa::Tensor3 lorentzDrudeEpsilonTensor(
+    Real wavelengthUm, const LorentzDrudeModelParameters& parameters) {
     const Real electronCharge = Real{1.602176634e-19};
     const Real electronMass = Real{9.1093837015e-31};
-    const Real effectiveMass = parameters.effectiveMassRatio * electronMass;
+    const Real effectiveMass = parameters.m_eff * electronMass;
     const Real eps0 = Real{8.8541878128e-12};
-    const Real densityM3 = parameters.carrierDensityCm3 * Real{1.0e6};
+    const Real densityM3 = parameters.n_cm3 * Real{1.0e6};
     const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
-    const Real gamma = parameters.dampingRateRadS;
-    const Real omegaT = parameters.transverseResonanceRadS;
+    const Real gamma = parameters.gamma_rad_s;
+    const Real omegaT = parameters.wt_rad_s;
     const Real omegaP = std::sqrt(densityM3 * electronCharge * electronCharge /
                                    (eps0 * effectiveMass));
-    const Real omegaC = electronCharge * parameters.magneticFieldT / effectiveMass;
+    const Real omegaC = electronCharge * parameters.B_T / effectiveMass;
     const Complex omegaTilde = Complex{omega, gamma};
     const Complex tensorDenominator =
         omega * (omegaTilde * omegaTilde - omegaC * omegaC) -
         omegaT * omegaT * omegaTilde;
     const Complex epsXx =
-        parameters.epsInf *
+        parameters.eps_inf *
         (Complex{1.0, 0.0} - omegaP * omegaP * omegaTilde / tensorDenominator);
     const Complex offdiag =
         Complex{0.0, 1.0} * omegaP * omegaP * omegaC / tensorDenominator;
     const Complex epsZz =
-        parameters.epsInf *
+        parameters.eps_inf *
         (Complex{1.0, 0.0} +
          omegaP * omegaP /
              Complex{omegaT * omegaT - omega * omega, -gamma * omega});
@@ -1402,23 +1374,11 @@ rcwa::Tensor3 lorentzDrudeEpsilonTensor(Real wavelengthUm, Parameters parameters
     auto eps = rcwa::Tensor3::isotropic(epsXx);
     eps(1, 1) = epsZz;
     // Project convention: exp(-i*omega*t), layers along +z, and positive
-    // magneticFieldT means +B_y.  This is the same xz Hall-tensor orientation
-    // used by InAsMagneto.
+    // B_T means +B_y.  This is the same xz Hall-tensor orientation
+    // used by MagnetoDrude.
     eps(0, 2) = -offdiag;
     eps(2, 0) = offdiag;
     return eps;
-}
-
-rcwa::Tensor3 cdteLorentzDrudeEpsilonTensor(
-    Real wavelengthUm,
-    CdTeLorentzDrudeModelParameters parameters) {
-    return lorentzDrudeEpsilonTensor(wavelengthUm, parameters);
-}
-
-rcwa::Tensor3 insbLorentzDrudeEpsilonTensor(
-    Real wavelengthUm,
-    InSbLorentzDrudeModelParameters parameters) {
-    return lorentzDrudeEpsilonTensor(wavelengthUm, parameters);
 }
 
 } // namespace
@@ -1447,22 +1407,12 @@ bool isBlackPhosphorusMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::BlackPhosphorusDrude;
 }
 
-bool isInasMagnetoMaterialModel(const std::string& model) {
-    return materialModelKind(model) == MaterialModelKind::InAsMagneto;
-}
-
-bool isCdteLorentzDrudeMaterialModel(const std::string& model) {
-    return materialModelKind(model) == MaterialModelKind::CdTeLorentzDrude;
-}
-
-bool isInsbLorentzDrudeMaterialModel(const std::string& model) {
-    return materialModelKind(model) == MaterialModelKind::InSbLorentzDrude;
+bool isMagnetoDrudeMaterialModel(const std::string& model) {
+    return materialModelKind(model) == MaterialModelKind::MagnetoDrude;
 }
 
 bool isLorentzDrudeMaterialModel(const std::string& model) {
-    return lowercase(model) == "lorentzdrude" ||
-           isCdteLorentzDrudeMaterialModel(model) ||
-           isInsbLorentzDrudeMaterialModel(model);
+    return materialModelKind(model) == MaterialModelKind::LorentzDrude;
 }
 
 GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model) {
@@ -1493,17 +1443,7 @@ BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
     return {};
 }
 
-InAsMagnetoModelParameters defaultInasMagnetoModelParameters(const std::string&) {
-    return {};
-}
-
-CdTeLorentzDrudeModelParameters defaultCdteLorentzDrudeModelParameters(
-    const std::string&) {
-    return {};
-}
-
-InSbLorentzDrudeModelParameters defaultInsbLorentzDrudeModelParameters(
-    const std::string&) {
+MagnetoDrudeModelParameters defaultMagnetoDrudeModelParameters(const std::string&) {
     return {};
 }
 
@@ -1513,7 +1453,7 @@ LorentzDrudeModelParameters defaultLorentzDrudeModelParameters(
 }
 
 rcwa::Material builtinMaterialModel(const std::string& name, const std::string& model) {
-    switch (materialModelKindForMaterial(name, model)) {
+    switch (materialModelKind(model)) {
     case MaterialModelKind::Air:
         return rcwa::Material::constant(name, Complex{1.0, 0.0});
     case MaterialModelKind::Silicon:
@@ -1538,18 +1478,10 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
             name,
             model,
             defaultBlackPhosphorusModelParameters(model));
-    case MaterialModelKind::InAsMagneto:
-        return builtinMaterialModel(name, model, defaultInasMagnetoModelParameters(model));
-    case MaterialModelKind::CdTeLorentzDrude:
-        return builtinMaterialModel(
-            name,
-            model,
-            defaultCdteLorentzDrudeModelParameters(model));
-    case MaterialModelKind::InSbLorentzDrude:
-        return builtinMaterialModel(
-            name,
-            model,
-            defaultInsbLorentzDrudeModelParameters(model));
+    case MaterialModelKind::MagnetoDrude:
+        return builtinMaterialModel(name, model, defaultMagnetoDrudeModelParameters(model));
+    case MaterialModelKind::LorentzDrude:
+        return builtinMaterialModel(name, model, defaultLorentzDrudeModelParameters(model));
     case MaterialModelKind::MoS2:
         return rcwa::Material::dispersive(
             name,
@@ -1561,8 +1493,7 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
     }
     throw std::invalid_argument(
         "built-in material model must be Air, Si, Ge, YIG, WSM, BP, Drude, "
-        "GrapheneKubo, PhononPolariton, InAsMagneto, CdTeLorentzDrude, "
-        "InSbLorentzDrude, or MoS2");
+        "GrapheneKubo, PhononPolariton, MagnetoDrude, LorentzDrude, or MoS2");
 }
 
 rcwa::Material builtinMaterialModel(const std::string& name,
@@ -1677,55 +1608,17 @@ rcwa::Material builtinMaterialModel(
 
 rcwa::Material builtinMaterialModel(const std::string& name,
                                       const std::string& model,
-                                      const InAsMagnetoModelParameters& parameters) {
-    if (materialModelKindForMaterial(name, model) != MaterialModelKind::InAsMagneto) {
+                                      const MagnetoDrudeModelParameters& parameters) {
+    if (materialModelKind(model) != MaterialModelKind::MagnetoDrude) {
         throw std::invalid_argument(
-            "InAsMagneto parameters can only be used with InAsMagneto models");
+            "MagnetoDrude parameters can only be used with MagnetoDrude models");
     }
-    validateInasParameters(parameters);
+    validateMagnetoDrudeParameters(parameters);
     return rcwa::Material::anisotropicDispersive(
         name,
         [parameters](Real wavelengthUm) {
             return std::make_pair(
-                inasEpsilonTensor(wavelengthUm, parameters),
-                rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
-        });
-}
-
-rcwa::Material builtinMaterialModel(
-    const std::string& name,
-    const std::string& model,
-    const CdTeLorentzDrudeModelParameters& parameters) {
-    if (materialModelKindForMaterial(name, model) !=
-        MaterialModelKind::CdTeLorentzDrude) {
-        throw std::invalid_argument(
-            "CdTeLorentzDrude parameters can only be used with CdTeLorentzDrude models");
-    }
-    validateCdteLorentzDrudeParameters(parameters);
-    return rcwa::Material::anisotropicDispersive(
-        name,
-        [parameters](Real wavelengthUm) {
-            return std::make_pair(
-                cdteLorentzDrudeEpsilonTensor(wavelengthUm, parameters),
-                rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
-        });
-}
-
-rcwa::Material builtinMaterialModel(
-    const std::string& name,
-    const std::string& model,
-    const InSbLorentzDrudeModelParameters& parameters) {
-    if (materialModelKindForMaterial(name, model) !=
-        MaterialModelKind::InSbLorentzDrude) {
-        throw std::invalid_argument(
-            "InSbLorentzDrude parameters can only be used with InSbLorentzDrude models");
-    }
-    validateInsbLorentzDrudeParameters(parameters);
-    return rcwa::Material::anisotropicDispersive(
-        name,
-        [parameters](Real wavelengthUm) {
-            return std::make_pair(
-                insbLorentzDrudeEpsilonTensor(wavelengthUm, parameters),
+                magnetoDrudeEpsilonTensor(wavelengthUm, parameters),
                 rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
         });
 }
@@ -1734,31 +1627,18 @@ rcwa::Material builtinMaterialModel(
     const std::string& name,
     const std::string& model,
     const LorentzDrudeModelParameters& parameters) {
-    const MaterialModelKind kind = materialModelKindForMaterial(name, model);
-    if (kind == MaterialModelKind::InSbLorentzDrude) {
-        const InSbLorentzDrudeModelParameters specific{
-            parameters.B_T,
-            parameters.eps_inf,
-            parameters.n_cm3,
-            parameters.m_eff,
-            parameters.wt_rad_s,
-            parameters.gamma_rad_s,
-        };
-        return builtinMaterialModel(name, model, specific);
+    if (!isLorentzDrudeMaterialModel(model)) {
+        throw std::invalid_argument(
+            "LorentzDrude parameters can only be used with LorentzDrude models");
     }
-    if (kind == MaterialModelKind::CdTeLorentzDrude) {
-        const CdTeLorentzDrudeModelParameters specific{
-            parameters.B_T,
-            parameters.eps_inf,
-            parameters.n_cm3,
-            parameters.m_eff,
-            parameters.wt_rad_s,
-            parameters.gamma_rad_s,
-        };
-        return builtinMaterialModel(name, model, specific);
-    }
-    throw std::invalid_argument(
-        "LorentzDrude parameters can only be used with CdTe or InSb materials");
+    validateLorentzDrudeParameters(parameters);
+    return rcwa::Material::anisotropicDispersive(
+        name,
+        [parameters](Real wavelengthUm) {
+            return std::make_pair(
+                lorentzDrudeEpsilonTensor(wavelengthUm, parameters),
+                rcwa::Tensor3::isotropic(Complex{1.0, 0.0}));
+        });
 }
 
 Tensor3 bismuthIronGarnetEpsilon(Real wavelength, const BismuthIronGarnetParameters &p) {

@@ -4,7 +4,7 @@ from . import _backend
 __all__ = [
     "projModes", "projField", "overlap", "srcResponse", "feedback",
     "RootResult", "root", "zerosPoles", "winding", "qFactor", "qThickness",
-    "PeakMetrics", "peak", "surfacePlasmon",
+    "surfacePlasmon",
 ]
 
 projModes = _backend.projectModes
@@ -18,6 +18,4 @@ zerosPoles = _backend.findZerosPoles
 winding = _backend.contourCount
 qFactor = _backend.qualityFactor
 qThickness = _backend.qualityFromThicknessPoles
-PeakMetrics = _backend.PeakMetrics
-peak = _backend.measurePeak
 surfacePlasmon = _backend.planarSurfacePlasmon
