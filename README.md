@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.svg" alt="sRCWA 图标：方孔与单条波形" width="96" height="96">
+  <img src="icon.jpg" alt="sRCWA 图标：方孔与单条波形" width="96" height="96">
 </p>
 
 # sRCWA
