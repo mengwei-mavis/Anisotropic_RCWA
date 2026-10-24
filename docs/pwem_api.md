@@ -231,13 +231,45 @@ crystal.solve_modes(kpoint, *, polarization, num_bands=None,
 
 `crystal.bands(...)` 返回 `BandResult` 对象而不是元组；`crystal.solve(...)` 返回
 `float64[Nb]` 的单点 `k0` 数组；`solve_modes(...)` 返回二元组
-`(k0, vectors)`，其中 `k0.shape==(Nb,)`、`vectors.shape==(Ng,Nb)`，`Ng` 是
+`(k0, vectors)`，其中 `k0.shape==(Nb,)`，标量 `vectors.shape==(Ng,Nb)`，
+矢量 `vectors.shape==(3*Ng,Nb)`，`Ng` 是
 保留 Fourier 基大小。`k0` 固定为 `float64`，`vectors` 固定为 `complex128`。
 
-`solve_modes` 仅支持 1D/2D 的 TE/TM；返回 `k0[Nb]` 和复数 `vectors[Ng,Nb]`。
+`solve_modes` 支持 1D/2D 的 TE/TM 和 1D/2D/3D 的 vector。
 列是周期场的 Fourier 系数，谐波按每轴 -orders 到 +orders 的字典序排列，末轴最快。
 TE 为 Hz，欧氏归一；TM 为 Ez，按介电卷积矩阵度量归一，不能直接用普通内积算其 Berry。
-vector/3D 尚未提供模态向量输出或实空间场重建。
+vector 返回固定笛卡尔坐标下的磁场 H，行 `3*g + 0/1/2` 对应第 g 个谐波的
+Hx/Hy/Hz，列满足欧氏正交归一（单位胞平均磁场平方范数为 1，mu=1）。
+每个非零 `q=k+G` 满足 `q·H_G=0`；这也适用于斜晶格和三维实对称正定介电张量。
+精确 `q=0` 时，两条声学零频模使用任意的 x/y 正交基，不代表从指定方向趋近 Γ 的极限。
+简并子空间内的向量可随求解器旋转，不能按某个固定分量逐项比较不同运行的本征矢量。
+返回值为周期部分的 Fourier 系数，可用 `sample_modes` 重建实空间场；
+vector 模式尚不提供由 H 转换得到的 E 场。
+
+```python
+k0, h = crystal.solve_modes((.1, .2, .3), polarization="vector", num_bands=6)
+h_xyz = h.reshape(crystal.plane_wave_count, 3, len(k0))
+# points 为相对介电数组第一个采样点的实空间分数坐标。
+points = np.array([[0., 0., 0.], [.2, .3, .4]])
+field = crystal.sample_modes((.1, .2, .3), h, points, polarization="vector")
+# field.shape == (2, 3, 6)，最后两轴为 Hx/Hy/Hz、能带。
+```
+
+`sample_modes(kpoint, vectors, points, *, polarization, periodic_part=False)`
+复用现有系数，不再求解本征问题。`points.shape==(P,D)`；标量输出为
+`complex128[P,Nb]`（TE 为 Hz、TM 为 Ez），vector 输出为 `complex128[P,3,Nb]`。
+空点集 `(0,D)` 返回相应空数组。系数列也可为线性叠加；不会重新归一化，
+调用者负责使用对应晶体、波矢和偏振的系数。采样精度受原有 Fourier 截断限制。
+
+坐标约定：令 `u=points`，实空间位移为 `r=u @ lattice_vectors`。
+原点是输入 epsilon 数组的全零索引位置，样点索引 i 对应 `u=i/N`。
+默认求和 `sum_G F_G exp(2*pi*i*(G+k)·u)`，允许胞外坐标，满足 Bloch 平移关系。
+`periodic_part=True` 则省略 k，只返回周期部分。
+由 `UnitCell2D/3D.pwem()` 创建的晶体也遵循这一原点约定：
+若位置 s 相对几何中心表示为分数坐标，传入 `u=s-s0`，中心采样的
+`s0=0.5/resolution-0.5`；2D 节点采样为 `s0=-0.5`。
+笛卡尔几何位置 x 则先转换 `s=x @ inv(lattice_vectors)`。
+这与居中几何原点下的模态仅相差整体相位，不影响强度。
 
 路径辅助函数 `reciprocal_path(vertices, points_per_segment=20, *, reciprocal_vectors=None)`
 返回 `(kpoints, distances, vertex_indices)`。提供倒格基矢时 distances 为真实笛卡尔距离，
@@ -342,7 +374,7 @@ berry.plot(ax=None, *, colorbar=True, clim=None, points=None, title=None,
 | 磁性、损耗、负 epsilon、频率色散 | 不支持；mu 固定为 1，输入必须为正实无色散材料 |
 | 2D 孤立单带 Berry | 支持 TE/TM 的规范不变小网格相位及正确度量 |
 | 简并带子空间、非阿贝尔 Berry、Wilson loop、3D/vector Berry | 未实现 |
-| 本征场 | 标量 Fourier 系数可取；全矢量系数、实空间场、群速度未封装 |
+| 本征场 | 标量和全矢量 H 的 Fourier 系数、任意分数坐标场采样；vector E 场与群速度未封装 |
 | 大规模部分谱、目标频率、对称性分块、跨点模式跟踪 | 未实现；当前稠密全谱求解 |
 | 任意多边形、CAD、3D 材料函数 | 无高层入口；可自行生成 epsilon 数组 |
 | 有限厚度开放板的泄漏模、复频、Q 因子 | 不属于当前 PWEM；参见 [模态 API](modes_api.md) 的 resonanceBands |
@@ -403,7 +435,7 @@ Ng=1331，vector 矩阵为 2662×2662。实对称张量准备还涉及更大的�
 | 项目与源代码 | 可借鉴点 | 本地对应及差距 |
 | --- | --- | --- |
 | [MPB / Meep 示例](https://github.com/NanoComp/meep/blob/master/python/examples/mpb_hole_slab.py) | geometry、k_points、num_bands 交给 ModeSolver；板超胞使用 z-even/z-odd 分类 | 本地使用 cell → crystal.bands；目前没有对称性奇偶分块，3D 统一 vector |
-| [Legume PlaneWaveExp](https://github.com/fancompute/legume/blob/master/legume/pwe/pwe.py) | run(kpoints, pol, numeig)，循环在库内；另提供 Fourier/实空间场接口 | 本地 bands(path, polarization, num_bands) 返回独立结果；尚缺通用场重建。所查看的 PWE run 同样全矩阵 eigh 后选带 |
+| [Legume PlaneWaveExp](https://github.com/fancompute/legume/blob/master/legume/pwe/pwe.py) | run(kpoints, pol, numeig)，循环在库内；另提供 Fourier/实空间场接口 | 本地 bands 返回独立结果，sample_modes 重建标量场或矢量 H。所查看的 PWE run 同样全矩阵 eigh 后选带 |
 | [PythTB WFArray](https://github.com/pythtb/pythtb/blob/main/pythtb/wfarray.py) | berry_flux 封装网格链接，支持多态子空间组织 | 仅借鉴 Berry 组织；PythTB 是紧束缚工具，不是 Maxwell PWE。本地目前只支持孤立单带 |
 
 所查看文件的 Git blob：MPB 示例 `e95faa480d145ccbf3d57145c587c0108462d07b`；
@@ -416,14 +448,11 @@ PythTB WFArray `2183d48dd6bd8b7829c275832329848fdaf4c3b2`。
 ## 验证
 
 ```powershell
-.venv/Scripts/python.exe -m unittest discover -s tests -p 'test_pwem*.py'
-.venv/Scripts/python.exe -m unittest discover -s tests -p test_frontend_api.py
-ctest --test-dir build -R '^(rcwaKernelTests|rcwaArchitecture)$' --output-on-failure
+ctest --test-dir build -R '^rcwaKernelTests$' --output-on-failure
 ```
 
-测试覆盖均匀介质解析谱、斜晶格/旋转、标量与矢量一致性、张量 Maxwell 独立矩阵对照、
-标量本征残差与度量、Berry 规范不变性和反演符号、材料与偏振拒绝、几何周期填充、
-路径坐标与单位、路径带隙及绘图。通过测试不等于任意算例都已收敛。
+Python 测试脚本已移除；当前保留 `tests/pwemTests.cpp` 和
+`tests/numericalKernelTests.cpp` 中的原生回归。通过测试不等于任意算例都已收敛。
 
 直接使用原生库时见 [C++ PWEM 接口](cpp_api.md#pwem-接口)。
 
@@ -450,7 +479,8 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | `UnitCell3D.plot(...)` | `mpl_toolkits.mplot3d.axes3d.Axes3D` | 返回绘图坐标轴 |
 | `PWEM(...)` | `PWEM` | PWEM 对象字段 |
 | `PWEM.solve(...)` | `float64[Nb]` | 按本征频率排序的 k0；不会返回 complex128 |
-| `PWEM.solve_modes(...)` | `tuple[ndarray,ndarray]` | [0]:float64[Nb]；[1]:complex128[Ng,Nb] 模态列 |
+| `PWEM.solve_modes(...)` | `tuple[ndarray,ndarray]` | [0]:float64[Nb]；[1]:complex128[Ng,Nb]（标量）或 complex128[3*Ng,Nb]（矢量 H） |
+| `PWEM.sample_modes(...)` | `ndarray` | complex128[P,Nb]（标量 Ez/Hz）或 complex128[P,3,Nb]（矢量 H） |
 | `PWEM.bands(...)` | `BandResult` | [能带结果完整字段](#能带结果完整字段) |
 | `PWEM.berry(...)` | `BerryResult` | [Berry 结果完整字段](#berry-结果完整字段) |
 | `reciprocal_path(...)` | `tuple[ndarray,ndarray,ndarray]` | [路径采样元素](#路径采样元素) |

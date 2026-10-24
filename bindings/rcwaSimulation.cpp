@@ -5,19 +5,14 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
-#include <iomanip>
-#include <sstream>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -30,6 +25,9 @@
 
 #include "rcwaBindingUtils.hpp"
 #include "rcwaSimulation.hpp"
+#include "rcwaSimulationModel.hpp"
+#include "rcwaPreparedSimulation.hpp"
+#include "rcwaSimulationResults.hpp"
 #include "rcwaAnalysis.hpp"
 #include "rcwaSparse.hpp"
 #include "rcwaModes.hpp"
@@ -66,38 +64,6 @@ using rcwa::ZeroOrderAmplitudeResult;
 
 using namespace rcwaPy;
 
-py::list diffractionJonesList(const std::vector<rcwa::DiffractionJonesResult>& values) {
-    const auto array = [](const auto& values, int rows) {
-        py::array_t<Complex> out({rows, 2});
-        std::copy(values.begin(), values.end(), out.mutable_data());
-        return out;
-    };
-    py::list out;
-    for (const auto& r : values) {
-        py::dict row;
-        row["order"] = py::make_tuple(r.order.m, r.order.n);
-        row["from_bottom"] = r.fromBottom;
-        row["port"] = (r.reflected == r.fromBottom) ? "bottom" : "top";
-        row["side"] = r.reflected ? "reflection" : "transmission";
-        row["k"] = py::cast(r.kNormalized);
-        row["Jones"] = array(r.jones, 2);
-        row["power_Jones"] = array(r.powerJones, 2);
-        row["E"] = array(r.electric, 3);
-        row["H"] = array(r.magnetic, 3);
-        row["efficiency"] = py::cast(r.efficiency);
-        py::array_t<Real> power({2, 2});
-        std::copy(r.polarizationEfficiency.begin(), r.polarizationEfficiency.end(), power.mutable_data());
-        row["polarization_efficiency"] = std::move(power);
-        row["efficiency_TE"] = py::make_tuple(r.polarizationEfficiency[0], r.polarizationEfficiency[1]);
-        row["efficiency_TM"] = py::make_tuple(r.polarizationEfficiency[2], r.polarizationEfficiency[3]);
-        row["propagating"] = r.propagating;
-        row["theta_deg"] = r.thetaDeg;
-        row["phi_deg"] = r.phiDeg;
-        out.append(std::move(row));
-    }
-    return out;
-}
-
 py::array_t<std::complex<double>> tensorToArray(const rcwa::Tensor3& tensor);
 
 // One coordinate layout for material and power-density grids.
@@ -125,224 +91,8 @@ struct SamplingPlane {
     }
 };
 
-template <typename T>
-void writeUnaligned(char* row, std::size_t offset, const T& value) {
-    std::memcpy(row + offset, &value, sizeof(T));
-}
-
-void writeNumpyText(char* row, std::size_t offset, std::string_view text, std::size_t width) {
-    for (std::size_t i = 0; i < width; ++i) {
-        const std::uint32_t codepoint =
-            i < text.size() ? static_cast<std::uint8_t>(text[i]) : 0;
-        writeUnaligned(row, offset + i * sizeof(std::uint32_t), codepoint);
-    }
-}
-
-std::vector<Real> realVectorFromObject(
-    py::handle values,
-    const char* label,
-    bool requirePositiveValues = false) {
-    py::array_t<Real, py::array::c_style | py::array::forcecast> arr(
-        py::reinterpret_borrow<py::object>(values));
-    const py::buffer_info buffer = arr.request();
-    if (buffer.ndim != 1) {
-        throw std::invalid_argument(
-            std::string(label) + " must be a one-dimensional real array");
-    }
-    std::vector<Real> out(static_cast<std::size_t>(buffer.shape[0]));
-    const auto view = arr.unchecked<1>();
-    for (py::ssize_t index = 0; index < arr.size(); ++index) {
-        const Real value = view(index);
-        if (!std::isfinite(value) ||
-            (requirePositiveValues && !(value > Real{0.0}))) {
-            throw std::invalid_argument(
-                std::string(label) + " must contain only finite" +
-                (requirePositiveValues ? " positive" : "") + " values");
-        }
-        out[static_cast<std::size_t>(index)] = value;
-    }
-    return out;
-}
-
-const char* fourierFormulationName(rcwa::FourierFormulation formulation) {
-    switch (formulation) {
-    case rcwa::FourierFormulation::Default:
-        return "Default";
-    case rcwa::FourierFormulation::PolBasisVL:
-        return "PolBasisVL";
-    case rcwa::FourierFormulation::PolBasisNV:
-        return "PolBasisNV";
-    case rcwa::FourierFormulation::PolBasisJones:
-        return "PolBasisJones";
-    case rcwa::FourierFormulation::Kottke:
-        return "Kottke";
-    }
-    return "Default";
-}
-
-const char* tensorFactorizationApplicabilityName(
-    rcwa::TensorFactorizationApplicability applicability) {
-    switch (applicability) {
-    case rcwa::TensorFactorizationApplicability::Unknown:
-        return "Unknown";
-    case rcwa::TensorFactorizationApplicability::NotApplicable:
-        return "NotApplicable";
-    case rcwa::TensorFactorizationApplicability::CoordinateAligned:
-        return "CoordinateAligned";
-    case rcwa::TensorFactorizationApplicability::CurvedOrOblique:
-        return "CurvedOrOblique";
-    }
-    return "Unknown";
-}
-
-struct Region {
-    enum class Shape {
-        Circle,
-        Rectangle,
-        Polygon,
-        Native,
-    };
-
-    Shape shape{Shape::Circle};
-    std::string material;
-    Real x{};
-    Real y{};
-    Real angleDeg{};
-    Real radius{};
-    Real halfwidthX{};
-    Real halfwidthY{};
-    int reticoloRectangleCount{10};
-    std::vector<rcwa::Vec2> vertices;
-    std::optional<rcwa::PatternRegion> native;
-};
-
-struct Layer {
-    struct Aperture {
-        std::string material;
-        rcwa::ConductorAperture geometry;
-    };
-    std::optional<rcwa::PerfectBoundary> conductorBoundary;
-    std::vector<Aperture> apertures;
-    std::string name;
-    Real thicknessUm{};
-    std::string background;
-    std::vector<Region> regions;
-    mutable std::shared_ptr<const rcwa::PrecomputedPeriodicLayer2D> cachedPrecomputed;
-    mutable std::shared_ptr<const rcwa::PatternedLayer2DGeometryCache> cachedGeometry;
-    mutable std::set<std::string> cachedMaterialDependencies;
-    mutable std::mutex cacheMutex;
-
-    Layer() = default;
-
-    Layer(std::string layerName, Real thickness, std::string material)
-        : name(std::move(layerName)), thicknessUm(thickness), background(std::move(material)) {}
-
-    Layer(const Layer& other)
-        : conductorBoundary(other.conductorBoundary), apertures(other.apertures), name(other.name),
-          thicknessUm(other.thicknessUm),
-          background(other.background),
-          regions(other.regions) {
-        std::lock_guard<std::mutex> lock(other.cacheMutex);
-        cachedPrecomputed = other.cachedPrecomputed;
-        cachedGeometry = other.cachedGeometry;
-        cachedMaterialDependencies = other.cachedMaterialDependencies;
-    }
-
-    Layer& operator=(const Layer& other) {
-        if (this == &other) {
-            return *this;
-        }
-        std::scoped_lock lock(cacheMutex, other.cacheMutex);
-        name = other.name;
-        conductorBoundary = other.conductorBoundary;
-        apertures = other.apertures;
-        thicknessUm = other.thicknessUm;
-        background = other.background;
-        regions = other.regions;
-        cachedPrecomputed = other.cachedPrecomputed;
-        cachedGeometry = other.cachedGeometry;
-        cachedMaterialDependencies = other.cachedMaterialDependencies;
-        return *this;
-    }
-
-    Layer(Layer&& other) noexcept
-        : conductorBoundary(other.conductorBoundary), apertures(std::move(other.apertures)), name(std::move(other.name)),
-          thicknessUm(other.thicknessUm),
-          background(std::move(other.background)),
-          regions(std::move(other.regions)) {
-        std::lock_guard<std::mutex> lock(other.cacheMutex);
-        cachedPrecomputed = std::move(other.cachedPrecomputed);
-        cachedGeometry = std::move(other.cachedGeometry);
-        cachedMaterialDependencies = std::move(other.cachedMaterialDependencies);
-    }
-
-    Layer& operator=(Layer&& other) noexcept {
-        if (this == &other) {
-            return *this;
-        }
-        std::scoped_lock lock(cacheMutex, other.cacheMutex);
-        name = std::move(other.name);
-        conductorBoundary = other.conductorBoundary;
-        apertures = std::move(other.apertures);
-        thicknessUm = other.thicknessUm;
-        background = std::move(other.background);
-        regions = std::move(other.regions);
-        cachedPrecomputed = std::move(other.cachedPrecomputed);
-        cachedGeometry = std::move(other.cachedGeometry);
-        cachedMaterialDependencies = std::move(other.cachedMaterialDependencies);
-        return *this;
-    }
-};
-
-struct PreparedSimulation {
-    rcwa::PreparedStackSolver solver;
-    std::vector<std::string> layerNames;
-    Polarization polarization;
-    rcwa::PlaneWaveExcitation excitation;
-
-    void save(const std::filesystem::path& path) const {
-        std::ostringstream metadata;
-        metadata.imbue(std::locale::classic());
-        metadata << std::setprecision(std::numeric_limits<Real>::max_digits10)
-                 << "rcwa-python-prepared-1 " << int(polarization) << ' '
-                 << excitation.sAmplitude.real() << ' ' << excitation.sAmplitude.imag() << ' '
-                 << excitation.pAmplitude.real() << ' ' << excitation.pAmplitude.imag() << ' '
-                 << excitation.fromBottom << ' ' << excitation.order.m << ' ' << excitation.order.n << ' '
-                 << layerNames.size();
-        for (const auto& name:layerNames) metadata << ' ' << std::quoted(name);
-        solver.save(path,metadata.str());
-    }
-    static PreparedSimulation load(const std::filesystem::path& path) {
-        std::string metadata;
-        auto solver=rcwa::PreparedStackSolver::load(path,&metadata);
-        std::istringstream input(metadata);
-        input.imbue(std::locale::classic());
-        std::string version;
-        int pol{},side{};
-        Real sr{},si{},pr{},pi{};
-        rcwa::PlaneWaveExcitation excitation;
-        std::size_t count{};
-        input >> version >> pol >> sr >> si >> pr >> pi >> side
-              >> excitation.order.m >> excitation.order.n >> count;
-        if (!input || version!="rcwa-python-prepared-1" || pol<0 || pol>int(Polarization::RCP) ||
-            (side!=0 && side!=1) || count!=solver.thicknesses().size())
-            throw std::runtime_error("invalid Python prepared archive metadata");
-        excitation.sAmplitude={sr,si}; excitation.pAmplitude={pr,pi}; excitation.fromBottom=side!=0;
-        rcwa::requireFinite(excitation.sAmplitude,"prepared s amplitude");
-        rcwa::requireFinite(excitation.pAmplitude,"prepared p amplitude");
-        std::vector<std::string> names(count);
-        for (auto& name:names) input >> std::quoted(name);
-        if (!input) throw std::runtime_error("truncated prepared layer names");
-        input >> std::ws;
-        if (!input.eof()) throw std::runtime_error("trailing prepared metadata");
-        return {std::move(solver),std::move(names),static_cast<Polarization>(pol),excitation};
-    }
-};
-
 class Simulation {
 public:
-    static void bindPreparedStack(py::module_& m);
-
     PreparedSimulation prepareStack(py::object wavelength, py::object theta, py::object phi) const {
         auto solver = makeAnalysisSolver(wavelength.is_none() ? mWavelengthUm : wavelength.cast<Real>());
         solver.setIncidence(theta.is_none() ? mThetaDeg : theta.cast<Real>(),
@@ -385,14 +135,14 @@ public:
         account->limit = budget;
     }
     void setScatteringMemory(std::size_t budget, const std::filesystem::path& directory, std::size_t block) {
-        if ((budget && budget<4096) || !block)
-            throw std::invalid_argument("BudgetBytes must be zero or >=4096; BlockSize must be positive");
-        mComputation.scatteringMemory={budget,block,directory};
+        rcwa::ScatteringMemoryOptions options{budget,block,directory};
+        rcwa::validateWorkspaceMemoryOptions(options, "scattering");
+        mComputation.scatteringMemory=std::move(options);
     }
     void setFieldMemory(std::size_t budget, const std::filesystem::path& directory, std::size_t block) {
-        if ((budget && budget<4096) || !block)
-            throw std::invalid_argument("BudgetBytes must be zero or >=4096; BlockSize must be positive");
-        mComputation.fieldMemory={budget,block,directory};
+        rcwa::ScatteringMemoryOptions options{budget,block,directory};
+        rcwa::validateWorkspaceMemoryOptions(options, "field");
+        mComputation.fieldMemory=std::move(options);
     }
     py::dict getComputationInfo() const {
         py::dict out;
@@ -414,6 +164,8 @@ public:
         out["disk_cascades"]=s.diskCascades.load();
         out["disk_cascade_bypasses"]=s.diskCascadeBypasses.load();
         out["field_workspace_budget_bytes"]=mComputation.fieldMemory.budgetBytes;
+        out["field_workspace_directory"]=mComputation.fieldMemory.directory.string();
+        out["field_workspace_block_size"]=mComputation.fieldMemory.blockSize;
         out["disk_field_solves"]=s.diskFieldSolves.load();
         out["disk_field_bypasses"]=s.diskFieldBypasses.load();
         out["peak_workspace_bytes"]=s.peakWorkspaceBytes.load();
@@ -466,7 +218,7 @@ public:
                         Complex stretchZ) {
         assignMaterial(
             name,
-            rcwa::pmlMaterial(
+            rcwa::coordinateStretchMaterial(
                 requireMaterial(baseMaterial), stretchX, stretchY, stretchZ, name));
     }
 
@@ -567,7 +319,7 @@ public:
         region.radius = radius;
         region.reticoloRectangleCount = rectangles;
         target.regions.push_back(std::move(region));
-        invalidateLayerCache(target);
+        target.cache.clear();
     }
 
     void setRegionRectangle(const std::string& layer,
@@ -588,7 +340,7 @@ public:
         region.halfwidthX = hw.first;
         region.halfwidthY = hw.second;
         target.regions.push_back(std::move(region));
-        invalidateLayerCache(target);
+        target.cache.clear();
     }
 
     void setRegionSegments(const std::string& layer,
@@ -664,7 +416,7 @@ public:
             region.halfwidthY = alongX ? Real{0.5} * mPeriodYUm : halfwidth;
             target.regions.push_back(std::move(region));
         }
-        invalidateLayerCache(target);
+        target.cache.clear();
     }
 
     void setRegionPolygon(const std::string& layer,
@@ -682,6 +434,66 @@ public:
             transformed.push_back({c.first + xr, c.second + yr});
         }
         addPolygonRegion(layer, material, transformed);
+    }
+
+    void setRegionPolygons(py::iterable entries, bool replace) {
+        // Stage every affected region vector before committing anything. The
+        // final swaps cannot allocate; invalid late entries leave all layers
+        // and their Fourier/material caches untouched.
+        std::map<std::size_t,std::vector<Region>> staged;
+        for (const py::handle item:entries) {
+            const auto entry=py::cast<py::dict>(item);
+            if (entry.size()!=3 || !entry.contains("Layer") ||
+                !entry.contains("Material") || !entry.contains("Vertices"))
+                throw std::invalid_argument("polygon entries require Layer, Material and Vertices");
+            const auto name=entry["Layer"].cast<std::string>();
+            const auto material=entry["Material"].cast<std::string>();
+            const auto& value=requireMaterial(material);
+            std::optional<std::size_t> index;
+            for (std::size_t i=0;i<mLayers.size();++i) if (mLayers[i].name==name) {
+                if (index) throw std::invalid_argument("ambiguous layer name: "+name);
+                index=i;
+            }
+            if (!index) throw std::invalid_argument("unknown layer: "+name);
+            if (mLayers[*index].conductorBoundary)
+                throw std::invalid_argument("GDS polygons require a material layer, not an ideal conductor");
+            std::vector<rcwa::Vec2> vertices;
+            for (py::handle vertex:entry["Vertices"].cast<py::iterable>()) {
+                const auto point=pairFromObject(py::reinterpret_borrow<py::object>(vertex),"Vertex");
+                vertices.push_back({point.first,point.second});
+            }
+            if (vertices.size()>1 && vertices.front().x==vertices.back().x && vertices.front().y==vertices.back().y)
+                vertices.pop_back();
+            auto pattern=rcwa::PatternRegion::polygon(value,{},0,vertices);
+            // Preserve the exact rectangle/Li route for GDS Manhattan boxes.
+            if (vertices.size()==4) {
+                Real xmin=vertices[0].x,xmax=xmin,ymin=vertices[0].y,ymax=ymin;
+                for (const auto& p:vertices) {
+                    xmin=std::min(xmin,p.x);xmax=std::max(xmax,p.x);
+                    ymin=std::min(ymin,p.y);ymax=std::max(ymax,p.y);
+                }
+                bool rectangle=xmax>xmin && ymax>ymin;
+                std::set<std::pair<Real,Real>> corners;
+                for (std::size_t i=0;i<4;++i) {
+                    const auto p=vertices[i],q=vertices[(i+1)%4];
+                    rectangle=rectangle && (p.x==xmin || p.x==xmax) &&
+                        (p.y==ymin || p.y==ymax) && ((p.x==q.x)!=(p.y==q.y));
+                    corners.emplace(p.x,p.y);
+                }
+                if (rectangle && corners.size()==4) pattern=rcwa::PatternRegion::rectangle(value,
+                    {xmin/2+xmax/2,ymin/2+ymax/2},0,{(xmax-xmin)/2,(ymax-ymin)/2});
+            }
+            auto [it,inserted]=staged.try_emplace(*index);
+            if (inserted && !replace) it->second=mLayers[*index].regions;
+            Region region;region.shape=Region::Shape::Native;
+            region.material=material;region.native=std::move(pattern);
+            it->second.push_back(std::move(region));
+        }
+        if (staged.empty()) throw std::invalid_argument("polygon batch must not be empty");
+        for (auto& [index,regions]:staged) {
+            mLayers[index].regions.swap(regions);
+            mLayers[index].cache.clear();
+        }
     }
 
     py::dict setRegionFunction(const std::string& layer, const std::string& material,
@@ -748,7 +560,7 @@ public:
         region.material = material;
         region.vertices = vertices;
         target.regions.push_back(std::move(region));
-        invalidateLayerCache(target);
+        target.cache.clear();
     }
 
     void rotateLastRegionAbout(const std::string& layer,
@@ -770,7 +582,7 @@ public:
             vertex.x = centerX + xr;
             vertex.y = centerY + yr;
         }
-        invalidateLayerCache(target);
+        target.cache.clear();
     }
 
     void addNativeRegion(const std::string& layer, const std::string& material,
@@ -781,7 +593,7 @@ public:
         region.material = material;
         region.native = std::move(pattern);
         target.regions.push_back(std::move(region));
-        invalidateLayerCache(target);
+        target.cache.clear();
     }
 
     void setRegionEllipse(const std::string& layer, const std::string& material,
@@ -1102,12 +914,11 @@ public:
         std::optional<std::vector<int>> liOrders) {
         rcwa::FourierConvergenceOptions options;
         options.polarizationDecomposition = polarizationDecomposition;
-        polarizationBasis = lowercase(std::move(polarizationBasis));
-        if (polarizationBasis == "vectorfield" || polarizationBasis == "vl") {
+        if (polarizationBasis == "VectorField") {
             options.polarizationBasis = rcwa::PolarizationBasis::VectorField;
-        } else if (polarizationBasis == "normal" || polarizationBasis == "nv") {
+        } else if (polarizationBasis == "Normal") {
             options.polarizationBasis = rcwa::PolarizationBasis::Normal;
-        } else if (polarizationBasis == "jones") {
+        } else if (polarizationBasis == "Jones") {
             options.polarizationBasis = rcwa::PolarizationBasis::Jones;
         } else {
             throw std::invalid_argument(
@@ -1119,10 +930,9 @@ public:
         options.lanczosWidth = lanczosWidth;
         options.resolution = resolution;
         options.analyticCircularGeometry = analyticCircularGeometry;
-        liOrder = lowercase(std::move(liOrder));
-        if (liOrder == "ythenx") options.liOrder = rcwa::LiOrder::YThenX;
-        else if (liOrder == "xtheny") options.liOrder = rcwa::LiOrder::XThenY;
-        else if (liOrder == "auto") options.liOrder = rcwa::LiOrder::Auto;
+        if (liOrder == "YThenX") options.liOrder = rcwa::LiOrder::YThenX;
+        else if (liOrder == "XThenY") options.liOrder = rcwa::LiOrder::XThenY;
+        else if (liOrder == "Auto") options.liOrder = rcwa::LiOrder::Auto;
         else throw std::invalid_argument("LiOrder must be 'YThenX', 'XThenY' or 'Auto'");
         if (liOrders) {
             if (liOrders->size() != 12)
@@ -1296,15 +1106,6 @@ public:
         return layerCacheInfoList(layerName);
     }
 
-    static py::dict excitationDict(const rcwa::PlaneWaveExcitation& excitation) {
-        py::dict out;
-        out["sAmplitude"]=excitation.sAmplitude;
-        out["pAmplitude"]=excitation.pAmplitude;
-        out["FromBottom"]=excitation.fromBottom;
-        out["Order"]=py::make_tuple(excitation.order.m,excitation.order.n);
-        return out;
-    }
-
     py::dict getIncidentSpectrum(py::object wavelengths, int workers) const {
         const auto values=vectorFromArray(wavelengths);
         const int workerCount=normalizedWorkerCount(workers,values.size());
@@ -1321,29 +1122,11 @@ public:
         return incidentSpectrumDict(results,mExcitation);
     }
 
-    static py::dict incidentSpectrumDict(const std::vector<SpectrumResult>& results,
-        const rcwa::PlaneWaveExcitation& excitation) {
-        py::dict out;
-        const auto column=[&](const char* name,auto value) {
-            py::array_t<Real> data(results.size());
-            for (std::size_t i=0;i<results.size();++i) data.mutable_data()[i]=value(results[i]);
-            out[name]=std::move(data);
-        };
-        column("lambda_um",[](const auto& r) {return r.wavelengthUm;});
-        column("R0",[](const auto& r) {return r.R0;});
-        column("T0",[](const auto& r) {return r.T0;});
-        column("R",[](const auto& r) {return r.rTotal;});
-        column("T",[](const auto& r) {return r.tTotal;});
-        column("A",[](const auto& r) {return 1-r.conservation;});
-        out["excitation"]=excitationDict(excitation);
-        return out;
-    }
-
     py::array getSpectrum(py::object wavelengths, py::object polarizations, int workers) const {
         const auto wavelengthValues = vectorFromArray(wavelengths);
         const auto pols = polarizationsFromObject(polarizations, mPolarization);
         if (wavelengthValues.empty() || pols.empty()) {
-            return spectrumTotalsArray({}, pols);
+            return spectrumArray(std::vector<rcwa::SpectrumTotalsResult>{}, pols);
         }
         const int workerCount = normalizedWorkerCount(workers, wavelengthValues.size());
         std::vector<rcwa::SpectrumTotalsResult> results;
@@ -1357,7 +1140,7 @@ public:
                 workerCount);
         }
 
-        return spectrumTotalsArray(results, pols);
+        return spectrumArray(results, pols);
     }
 
     py::array getSpectrumWithPerfectBoundary(
@@ -1374,7 +1157,7 @@ public:
             py::gil_scoped_release release;
             result = solver.solveSpectrumWithPerfectBoundary(boundary);
         }
-        return spectrumArrayImpl(
+        return spectrumArray(
             std::vector<SpectrumResult>{std::move(result)},
             std::vector<Polarization>{mPolarization});
     }
@@ -1431,7 +1214,7 @@ public:
         const auto thetaValues = vectorFromArray(angles);
         const auto pols = polarizationsFromObject(polarizations, mPolarization);
         if (wavelengthValues.empty() || thetaValues.empty() || pols.empty()) {
-            return spectrumTotalsArray({}, pols);
+            return spectrumArray(std::vector<rcwa::SpectrumTotalsResult>{}, pols);
         }
         const std::size_t jobCount = checkedProduct(
             wavelengthValues.size(),
@@ -1452,7 +1235,7 @@ public:
                 workerCount);
         }
 
-        return spectrumTotalsArray(results, pols);
+        return spectrumArray(results, pols);
     }
 
     py::tuple getSpectrumAndDirectionalThermalChannelsForAngles(
@@ -1467,7 +1250,7 @@ public:
         const auto channels = thermalChannelPolarizations(polarizations);
         if (wavelengthValues.empty() || thetaValues.empty() || pols.empty()) {
             return py::make_tuple(
-                spectrumTotalsArray({}, pols),
+                spectrumArray(std::vector<rcwa::SpectrumTotalsResult>{}, pols),
                 directionalThermalChannelArray({}, channels));
         }
         const std::size_t jobCount = checkedProduct(
@@ -1487,7 +1270,7 @@ public:
                 workerCount);
         }
         return py::make_tuple(
-            spectrumTotalsArray(results.spectra, pols),
+            spectrumArray(results.spectra, pols),
             directionalThermalChannelArray(results.thermalChannels, channels));
     }
 
@@ -1532,7 +1315,7 @@ public:
         const auto thetaValues = vectorFromArray(angles);
         const auto pols = polarizationsFromObject(polarizations, mPolarization);
         if (wavelengthValues.empty() || thetaValues.empty() || pols.empty()) {
-            return spectrumTotalsArray({}, pols);
+            return spectrumArray(std::vector<rcwa::SpectrumTotalsResult>{}, pols);
         }
         auto [requests, requestPolarizations] =
             anglePolarizationRequests(thetaValues, pols, "GetSpectrumForAnglePolarizationPairs");
@@ -1760,27 +1543,16 @@ public:
     }
 
     py::array getPowerFlux(py::object layer, Real zOffset) const {
-        if (!layer.is_none()) {
-            auto solver=makeAnalysisSolver(mWavelengthUm);
-            rcwa::PowerFluxResult flux;
-            const int index=analysisLayerIndex(layer);
-            { py::gil_scoped_release release;
-              flux=solver.solvePowerFlux(index,zOffset,mExcitation); }
-            if (!std::isfinite(flux.forward) || !std::isfinite(flux.backward)) {
-                throw std::domain_error("directional conductor flux is undefined at exact aperture cutoff; net absorption remains available");
-            }
-            py::array_t<Real> out(2);
-            out.mutable_data()[0]=flux.forward;out.mutable_data()[1]=flux.backward;
-            return out;
-        }
-        if(zOffset!=0) throw std::invalid_argument("zOffset requires an explicit Layer");
-        auto solver=makeSolver(mWavelengthUm,mPolarization);
-        rcwa::SpectrumResult result;
-        { py::gil_scoped_release release; result=solver.solveIncidentSpectrum(mExcitation); }
+        if (layer.is_none()) throw std::invalid_argument("powerFlux requires an explicit Layer");
+        auto solver=makeAnalysisSolver(mWavelengthUm);
+        rcwa::PowerFluxResult flux;
+        const int index=analysisLayerIndex(layer);
+        { py::gil_scoped_release release;
+          flux=solver.solvePowerFlux(index,zOffset,mExcitation); }
+        if (!std::isfinite(flux.forward) || !std::isfinite(flux.backward))
+            throw std::domain_error("directional conductor flux is undefined at exact aperture cutoff; net absorption remains available");
         py::array_t<Real> out(2);
-        auto view = out.mutable_unchecked<1>();
-        view(0) = result.rTotal;
-        view(1) = result.tTotal;
+        out.mutable_data()[0]=flux.forward;out.mutable_data()[1]=flux.backward;
         return out;
     }
 
@@ -1791,19 +1563,6 @@ public:
         return diffractionAmplitudeList(values);
     }
 
-    static py::list diffractionAmplitudeList(const std::vector<rcwa::DiffractionAmplitude>& values) {
-        py::list out;
-        for(const auto& r:values) {
-            py::dict row;
-            row["order"]=py::make_tuple(r.m,r.n);row["side"]=r.reflected?"reflection":"transmission";
-            row["k"]=py::cast(r.kNormalized);row["E"]=py::cast(r.electric);row["H"]=py::cast(r.magnetic);
-            row["Jones"]=py::cast(r.jones);row["propagating"]=r.propagating;
-            row["theta_deg"]=r.thetaDeg;row["phi_deg"]=r.phiDeg;row["efficiency"]=r.efficiency;
-            out.append(row);
-        }
-        return out;
-    }
-
     py::array getRepeatedSParameters(std::uint64_t repetitions, py::object wavelength) const {
         auto solver = makeAnalysisSolver(optionalReal(wavelength, mWavelengthUm));
         SParameterResult result;
@@ -1812,6 +1571,15 @@ public:
             result = solver.solveRepeatedSParameters(repetitions);
         }
         return sparameterArray(result);
+    }
+
+    py::list getDiffractionMueller(py::object wavelength, std::optional<bool> fromBottom,
+                                 std::array<int,2> incidentOrder) const {
+        auto solver=makeAnalysisSolver(optionalReal(wavelength,mWavelengthUm));
+        std::vector<rcwa::DiffractionMuellerResult> rows;
+        { py::gil_scoped_release release;
+          rows=solver.solveDiffractionMueller(fromBottom,{incidentOrder[0],incidentOrder[1]}); }
+        return diffractionMuellerList(rows);
     }
 
     py::list getDiffractionJones(py::object wavelength, std::optional<bool> fromBottom,
@@ -1959,31 +1727,6 @@ public:
         return out;
     }
 
-    static rcwa::AbsorptionOptions absorptionOptions(std::array<int,3> quadrature,
-        py::object layers, std::array<int,3> subdivisions, bool density,
-        int maxRefinements = 0, Real absoluteTolerance = 1e-8,
-        Real relativeTolerance = 1e-4) {
-        rcwa::AbsorptionOptions options;
-        options.quadrature={quadrature,subdivisions};options.storeDensity=density;
-        options.maxRefinements=maxRefinements;
-        options.absoluteTolerance=absoluteTolerance;
-        options.relativeTolerance=relativeTolerance;
-        if (!layers.is_none()) for (py::handle item:layers) {
-            auto q=options.quadrature;
-            if (py::isinstance<py::dict>(item)) {
-                const auto d=py::cast<py::dict>(item);
-                for (const auto& entry:d) {
-                    const auto key=py::cast<std::string>(entry.first);
-                    if (key!="Orders" && key!="Subdivisions") throw std::invalid_argument("unknown layer quadrature key: "+key);
-                }
-                if (d.contains("Orders")) q.orders=d["Orders"].cast<std::array<int,3>>();
-                if (d.contains("Subdivisions")) q.subdivisions=d["Subdivisions"].cast<std::array<int,3>>();
-            } else q.orders=py::cast<std::array<int,3>>(item);
-            options.layers.push_back(q);
-        }
-        return options;
-    }
-
     py::list getLayerAbsorption(py::object wavelength,std::array<int,3> quadrature,
         py::object layers, std::array<int,3> subdivisions, bool density,
         int maxRefinements, Real absoluteTolerance, Real relativeTolerance) const {
@@ -1998,45 +1741,6 @@ public:
         return layerAbsorptionList(values, names);
     }
 
-    static py::list layerAbsorptionList(const std::vector<rcwa::LayerAbsorption>& values,
-        const std::vector<std::string>& names) {
-        py::list out;
-        for(std::size_t i=0;i<values.size();++i) {
-            const auto& v=values[i];py::dict row;
-            row["Layer"]=names.at(i);row["top_flux"]=v.topFlux;row["bottom_flux"]=v.bottomFlux;
-            row["absorbed"]=v.absorbed;row["fraction"]=v.fraction;row["volume_integral"]=v.volumeIntegral;
-            row["source_work"]=v.sourceWork;
-            row["integration_residual"]=v.integrationResidual;row["z_um"]=py::cast(v.zUm);
-            row["quadrature_error"]=v.quadratureError;
-            row["quadrature_refinements"]=v.quadratureRefinements;
-            row["quadrature_converged"]=v.quadratureConverged;
-            row["lateral_outgoing"]=v.lateralOutgoing;
-            py::dict materials;
-            for (const auto& material:v.byMaterial) {
-                py::dict loss;
-                loss["electric"]=material.electric;loss["magnetic"]=material.magnetic;
-                loss["volume_integral"]=material.volumeIntegral;loss["fraction"]=material.fraction;
-                materials[py::str(material.material)]=std::move(loss);
-            }
-            row["by_material"]=std::move(materials);
-            row["z_weights_um"]=py::cast(v.zWeightsUm);row["loss_by_z"]=py::cast(v.lossByZ);
-            row["x_um"]=py::cast(v.xUm);row["y_um"]=py::cast(v.yUm);
-            row["x_weights_um"]=py::cast(v.xWeightsUm);row["y_weights_um"]=py::cast(v.yWeightsUm);
-            py::array_t<Real> zx({static_cast<py::ssize_t>(v.zUm.size()),static_cast<py::ssize_t>(v.xUm.size())});
-            py::array_t<Real> zy({static_cast<py::ssize_t>(v.zUm.size()),static_cast<py::ssize_t>(v.yUm.size())});
-            std::copy(v.lossByZX.begin(),v.lossByZX.end(),zx.mutable_data());
-            std::copy(v.lossByZY.begin(),v.lossByZY.end(),zy.mutable_data());
-            row["loss_by_zx"]=zx;row["loss_by_zy"]=zy;
-            if (v.densityStored) {
-                py::array_t<Real> volume({static_cast<py::ssize_t>(v.zUm.size()),
-                    static_cast<py::ssize_t>(v.yUm.size()),static_cast<py::ssize_t>(v.xUm.size())});
-                std::copy(v.lossDensity.begin(),v.lossDensity.end(),volume.mutable_data());
-                row["loss_density"]=std::move(volume);
-            } else row["loss_density"]=py::none();
-            out.append(row);
-        }
-        return out;
-    }
 
     py::array forwardReverseSpectrum(const std::vector<Real>& wavelengths,
         const std::vector<std::string>& polarizations, const std::vector<Real>& angles,
@@ -2434,148 +2138,6 @@ private:
         return realVectorFromObject(values, "real input array");
     }
 
-    static std::vector<Polarization> polarizationsFromObject(py::handle obj,
-                                                              Polarization defaultPolarization) {
-        if (obj.is_none()) {
-            return {defaultPolarization};
-        }
-        if (py::isinstance<py::str>(obj)) {
-            return {parsePolarization(obj.cast<std::string>())};
-        }
-        std::vector<Polarization> out;
-        for (py::handle item : obj) {
-            out.push_back(parsePolarization(item.cast<std::string>()));
-        }
-        return out;
-    }
-
-    static std::vector<Polarization> thermalChannelPolarizations(py::handle obj) {
-        const std::vector<Polarization> requested = obj.is_none()
-            ? std::vector<Polarization>{Polarization::TE, Polarization::TM}
-            : polarizationsFromObject(obj, Polarization::TE);
-        std::vector<Polarization> channels;
-        channels.reserve(requested.size() + 1);
-        for (const Polarization polarization : requested) {
-            if (polarization == Polarization::Both) {
-                channels.push_back(Polarization::TE);
-                channels.push_back(Polarization::TM);
-            } else {
-                channels.push_back(polarization);
-            }
-        }
-        return channels;
-    }
-
-    static py::array_t<std::complex<double>> matrixToArray(const rcwa::Matrix& matrix) {
-        py::array_t<std::complex<double>> out({
-            static_cast<py::ssize_t>(matrix.rows()),
-            static_cast<py::ssize_t>(matrix.cols())});
-        auto view = out.mutable_unchecked<2>();
-        for (std::size_t r = 0; r < matrix.rows(); ++r) {
-            for (std::size_t c = 0; c < matrix.cols(); ++c) {
-                const Complex value = matrix(r, c);
-                view(static_cast<py::ssize_t>(r), static_cast<py::ssize_t>(c)) =
-                    std::complex<double>{
-                        static_cast<double>(std::real(value)),
-                        static_cast<double>(std::imag(value))};
-            }
-        }
-        return out;
-    }
-
-    static py::array_t<std::complex<double>> complexVectorToArray(
-        const std::vector<Complex>& values) {
-        py::array_t<std::complex<double>> out(static_cast<py::ssize_t>(values.size()));
-        auto view = out.mutable_unchecked<1>();
-        for (std::size_t i = 0; i < values.size(); ++i) {
-            view(static_cast<py::ssize_t>(i)) =
-                std::complex<double>{
-                    static_cast<double>(std::real(values[i])),
-                    static_cast<double>(std::imag(values[i]))};
-        }
-        return out;
-    }
-
-    static py::array harmonicBasisArray(const rcwa::HarmonicBasis& basis) {
-        py::dtype dtype = makeDtype({
-            {"order_index", "i4"},
-            {"m", "i4"},
-            {"n", "i4"},
-        });
-        py::array out = makeStructuredArray(dtype, basis.orders.size());
-        py::buffer_info buffer = out.request();
-        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
-        char* data = static_cast<char*>(buffer.ptr);
-        for (std::size_t i = 0; i < basis.orders.size(); ++i) {
-            char* row = data + i * stride;
-            writeUnaligned(row, 0, static_cast<std::int32_t>(i));
-            writeUnaligned(row, 4, static_cast<std::int32_t>(basis.orders[i].m));
-            writeUnaligned(row, 8, static_cast<std::int32_t>(basis.orders[i].n));
-        }
-        return out;
-    }
-
-    static py::dict tensorMatrixBlocksToDict(
-        const std::array<std::array<rcwa::Matrix, 3>, 3>& blocks) {
-        py::dict out;
-        static constexpr std::array<const char*, 3> names{"x", "y", "z"};
-        for (std::size_t r = 0; r < 3; ++r) {
-            for (std::size_t c = 0; c < 3; ++c) {
-                out[py::str(std::string{names[r]} + names[c])] = matrixToArray(blocks[r][c]);
-            }
-        }
-        return out;
-    }
-
-    static py::dict tensorMetadataDict(const rcwa::TensorFourierMatrices::Metadata& metadata) {
-        py::dict out;
-        out[py::str("valid")] = metadata.valid;
-        out[py::str("harmonic_count")] = static_cast<int>(metadata.harmonicCount);
-        out[py::str("factorization_complete")] = metadata.factorizationComplete;
-        out[py::str("scalar_epsilon_blocks")] = metadata.scalarEpsilonBlocks;
-        out[py::str("common_scalar_mu_identity")] = metadata.commonScalarMuIdentity;
-        out[py::str("common_scalar_mu")] =
-            std::complex<double>{
-                static_cast<double>(std::real(metadata.commonScalarMu)),
-                static_cast<double>(std::imag(metadata.commonScalarMu))};
-        out[py::str("diagonal_epsilon_blocks")] = metadata.diagonalEpsilonBlocks;
-        out[py::str("tensor_factorization_applicability")] =
-            tensorFactorizationApplicabilityName(
-                metadata.tensorFactorizationApplicability);
-        out[py::str("analytic_direct_convolution")] = metadata.analyticDirectConvolution;
-        out[py::str("factorization_uses_sampled_geometry")] =
-            metadata.factorizationUsesSampledGeometry;
-        out[py::str("requires_joint_convergence")] =
-            metadata.requiresJointConvergence;
-        out[py::str("fourier_formulation")] =
-            fourierFormulationName(metadata.formulation);
-        out[py::str("lanczos_smoothing_applied")] =
-            metadata.lanczosSmoothingApplied;
-        out[py::str("formulation_resolution")] = metadata.formulationResolution;
-        out[py::str("li_order")] = metadata.liOrder == rcwa::LiOrder::Auto ? "Auto" :
-            metadata.liOrder == rcwa::LiOrder::YThenX ? "YThenX" : "XThenY";
-        out[py::str("li_orders")] = py::none();
-        if (metadata.liOperatorOrders) {
-            py::list orders;
-            for (auto order : *metadata.liOperatorOrders)
-                orders.append(order == rcwa::LiOrder::Auto ? 0 : order == rcwa::LiOrder::YThenX ? 1 : -1);
-            out[py::str("li_orders")] = std::move(orders);
-        }
-        return out;
-    }
-
-    static const char* layerModeKindName(rcwa::LayerComputationKind kind) {
-        switch (kind) {
-        case rcwa::LayerComputationKind::UniformTmm:
-            return "UniformTMM";
-        case rcwa::LayerComputationKind::PatternedRcwa:
-            return "PatternedRcwa";
-        case rcwa::LayerComputationKind::Conductor:
-            return "Conductor";
-        }
-        return "Unknown";
-    }
-
     static std::pair<std::vector<SpectrumAnglePolarization>, std::vector<Polarization>>
     anglePolarizationRequests(const std::vector<Real>& thetaValues,
                                 const std::vector<Polarization>& polarizations,
@@ -2620,509 +2182,6 @@ private:
         return complexClose(pAmplitude / sAmplitude, handedPhase);
     }
 
-    template <typename SpectrumRow, typename PolarizationAt>
-    static py::array spectrumArrayImplWith(const std::vector<SpectrumRow>& results,
-                                              PolarizationAt polarizationAt) {
-        py::dtype dtype = makeDtype({
-            {"lambda_um", "f8"},
-            {"pol", "U4"},
-            {"theta_deg", "f8"},
-            {"phi_deg", "f8"},
-            {"harmonics", "i4"},
-            {"R0", "f8"},
-            {"T0", "f8"},
-            {"R", "f8"},
-            {"T", "f8"},
-            {"A", "f8"},
-            {"conservation", "f8"},
-        });
-        py::array out = makeStructuredArray(dtype, results.size());
-        py::buffer_info buffer = out.request();
-        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
-        char* data = static_cast<char*>(buffer.ptr);
-        for (std::size_t i = 0; i < results.size(); ++i) {
-            const auto& result = results[i];
-            const Polarization pol = polarizationAt(i);
-            char* row = data + i * stride;
-            writeUnaligned(row, 0, static_cast<double>(result.wavelengthUm));
-            writeNumpyText(row, 8, rcwa::toString(pol), 4);
-            writeUnaligned(row, 24, static_cast<double>(result.thetaDeg));
-            writeUnaligned(row, 32, static_cast<double>(result.phiDeg));
-            writeUnaligned(row, 40, static_cast<std::int32_t>(result.N));
-            writeUnaligned(row, 44, static_cast<double>(result.R0));
-            writeUnaligned(row, 52, static_cast<double>(result.T0));
-            writeUnaligned(row, 60, static_cast<double>(result.rTotal));
-            writeUnaligned(row, 68, static_cast<double>(result.tTotal));
-            writeUnaligned(row, 76, static_cast<double>(
-                1.0 - result.rTotal - result.tTotal));
-            writeUnaligned(row, 84, static_cast<double>(result.conservation));
-        }
-        return out;
-    }
-
-    template <typename SpectrumRow>
-    static py::array spectrumArrayImpl(const std::vector<SpectrumRow>& results,
-                                         const std::vector<Polarization>& polarizations) {
-        const std::size_t polCount = polarizations.empty() ? std::size_t{1} : polarizations.size();
-        return spectrumArrayImplWith(results, [&](std::size_t i) {
-            return polarizations.empty() ? Polarization::TE : polarizations[i % polCount];
-        });
-    }
-
-    static py::array spectrumTotalsArray(
-        const std::vector<rcwa::SpectrumTotalsResult>& results,
-        const std::vector<Polarization>& polarizations) {
-        return spectrumArrayImpl(results, polarizations);
-    }
-
-    static py::array spectrumTotalsArrayForAnglePolarizations(
-        const std::vector<rcwa::SpectrumTotalsResult>& results,
-        const std::vector<Polarization>& requestPolarizations,
-        std::size_t wavelengthCount) {
-        if (results.empty()) {
-            return spectrumArrayImplWith(results, [](std::size_t) {
-                return Polarization::TE;
-            });
-        }
-        if (wavelengthCount == 0 ||
-            results.size() != requestPolarizations.size() * wavelengthCount) {
-            throw std::invalid_argument("angle/polarization spectrum result shape is inconsistent");
-        }
-        return spectrumArrayImplWith(results, [&](std::size_t i) {
-            return requestPolarizations[i / wavelengthCount];
-        });
-    }
-
-    template <typename PolarizationAt>
-    static py::array diffractionOrdersArrayWith(
-        const std::vector<SpectrumResult>& results,
-        const std::vector<rcwa::HarmonicIndex>& orders,
-        PolarizationAt polarizationAt) {
-        std::size_t rowCount = 0;
-        for (const auto& result : results) {
-            if (result.rOrders.size() != result.tOrders.size()) {
-                throw std::invalid_argument(
-                    "diffraction-order R/T result sizes are inconsistent");
-            }
-            if (result.rOrders.size() != orders.size()) {
-                throw std::invalid_argument(
-                    "diffraction-order result size does not match harmonic basis");
-            }
-            rowCount += result.rOrders.size();
-        }
-
-        py::dtype dtype = makeDtype({
-            {"lambda_um", "f8"},
-            {"pol", "U4"},
-            {"theta_deg", "f8"},
-            {"phi_deg", "f8"},
-            {"harmonics", "i4"},
-            {"order_index", "i4"},
-            {"m", "i4"},
-            {"n", "i4"},
-            {"R", "f8"},
-            {"T", "f8"},
-        });
-        py::array out = makeStructuredArray(dtype, rowCount);
-        py::buffer_info buffer = out.request();
-        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
-        char* data = static_cast<char*>(buffer.ptr);
-
-        std::size_t row = 0;
-        for (std::size_t resultIndex = 0; resultIndex < results.size(); ++resultIndex) {
-            const auto& result = results[resultIndex];
-            const Polarization pol = polarizationAt(resultIndex);
-            for (std::size_t orderIndex = 0; orderIndex < result.rOrders.size();
-                 ++orderIndex) {
-                const rcwa::HarmonicIndex order = orders[orderIndex];
-                char* dst = data + row++ * stride;
-                writeUnaligned(dst, 0, static_cast<double>(result.wavelengthUm));
-                writeNumpyText(dst, 8, rcwa::toString(pol), 4);
-                writeUnaligned(dst, 24, static_cast<double>(result.thetaDeg));
-                writeUnaligned(dst, 32, static_cast<double>(result.phiDeg));
-                writeUnaligned(dst, 40, static_cast<std::int32_t>(result.N));
-                writeUnaligned(dst, 44, static_cast<std::int32_t>(orderIndex));
-                writeUnaligned(dst, 48, static_cast<std::int32_t>(order.m));
-                writeUnaligned(dst, 52, static_cast<std::int32_t>(order.n));
-                writeUnaligned(dst, 56, static_cast<double>(result.rOrders[orderIndex]));
-                writeUnaligned(dst, 64, static_cast<double>(result.tOrders[orderIndex]));
-            }
-        }
-        return out;
-    }
-
-    static py::array diffractionOrdersArray(
-        const std::vector<SpectrumResult>& results,
-        const std::vector<Polarization>& polarizations,
-        const std::vector<rcwa::HarmonicIndex>& orders) {
-        const std::size_t polCount = polarizations.empty() ? std::size_t{1} : polarizations.size();
-        return diffractionOrdersArrayWith(results, orders, [&](std::size_t i) {
-            return polarizations.empty() ? Polarization::TE : polarizations[i % polCount];
-        });
-    }
-
-    static py::array diffractionOrdersArrayForAnglePolarizations(
-        const std::vector<SpectrumResult>& results,
-        const std::vector<Polarization>& requestPolarizations,
-        std::size_t wavelengthCount,
-        const std::vector<rcwa::HarmonicIndex>& orders) {
-        if (results.empty()) {
-            return diffractionOrdersArrayWith(results, orders, [](std::size_t) {
-                return Polarization::TE;
-            });
-        }
-        if (wavelengthCount == 0 ||
-            results.size() != requestPolarizations.size() * wavelengthCount) {
-            throw std::invalid_argument(
-                "angle/polarization diffraction-order result shape is inconsistent");
-        }
-        return diffractionOrdersArrayWith(results, orders, [&](std::size_t i) {
-            return requestPolarizations[i / wavelengthCount];
-        });
-    }
-
-    static const rcwa::Matrix& zeroOrderBlock(const ZeroOrderAmplitudeResult& result,
-                                                int block) {
-        switch (block) {
-        case 0:
-            return result.R;
-        case 1:
-            return result.T;
-        }
-        throw std::invalid_argument("unsupported zero-order amplitude block");
-    }
-
-    static const char* zeroOrderBlockName(int block) {
-        switch (block) {
-        case 0:
-            return "R";
-        case 1:
-            return "T";
-        }
-        throw std::invalid_argument("unsupported zero-order amplitude block");
-    }
-
-    static py::array zeroOrderAmplitudeArray(
-        const std::vector<ZeroOrderAmplitudeResult>& results) {
-        py::dtype dtype = makeDtype({
-            {"lambda_um", "f8"},
-            {"theta_deg", "f8"},
-            {"phi_deg", "f8"},
-            {"harmonics", "i4"},
-            {"block", "U1"},
-            {"out_pol", "U2"},
-            {"in_pol", "U2"},
-            {"value_re", "f8"},
-            {"value_im", "f8"},
-            {"magnitude", "f8"},
-            {"phase_rad", "f8"},
-        });
-        py::array out = makeStructuredArray(
-            dtype,
-            checkedProduct(results.size(), std::size_t{8}, "zero-order amplitude row"));
-        py::buffer_info buffer = out.request();
-        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
-        char* data = static_cast<char*>(buffer.ptr);
-        const std::array<Polarization, 2> pols{Polarization::TE, Polarization::TM};
-
-        std::size_t row = 0;
-        for (const auto& result : results) {
-            for (int block = 0; block < 2; ++block) {
-                const rcwa::Matrix& matrix = zeroOrderBlock(result, block);
-                if (matrix.rows() != 2 || matrix.cols() != 2) {
-                    throw std::invalid_argument("zero-order amplitude blocks must be 2x2");
-                }
-                for (std::size_t outPol = 0; outPol < pols.size(); ++outPol) {
-                    for (std::size_t inPol = 0; inPol < pols.size(); ++inPol) {
-                        const Complex value = matrix(outPol, inPol);
-                        char* dst = data + row++ * stride;
-                        writeUnaligned(dst, 0, static_cast<double>(result.wavelengthUm));
-                        writeUnaligned(dst, 8, static_cast<double>(result.thetaDeg));
-                        writeUnaligned(dst, 16, static_cast<double>(result.phiDeg));
-                        writeUnaligned(dst, 24, static_cast<std::int32_t>(result.N));
-                        writeNumpyText(dst, 28, zeroOrderBlockName(block), 1);
-                        writeNumpyText(dst, 32, polarizationName(pols[outPol]), 2);
-                        writeNumpyText(dst, 40, polarizationName(pols[inPol]), 2);
-                        writeUnaligned(dst, 48, static_cast<double>(std::real(value)));
-                        writeUnaligned(dst, 56, static_cast<double>(std::imag(value)));
-                        writeUnaligned(dst, 64, static_cast<double>(std::abs(value)));
-                        writeUnaligned(dst, 72, static_cast<double>(std::arg(value)));
-                    }
-                }
-            }
-        }
-        return out;
-    }
-
-    static py::array directionalThermalChannelArray(
-        const std::vector<DirectionalThermalChannelResult>& results,
-        const std::vector<Polarization>& polarizations) {
-        py::dtype dtype = makeDtype({
-            {"lambda_um", "f8"},
-            {"pol", "U4"},
-            {"theta_deg", "f8"},
-            {"phi_deg", "f8"},
-            {"harmonics", "i4"},
-            {"absorptivity", "f8"},
-            {"emissivity", "f8"},
-            {"incident_scattering", "f8"},
-            {"outgoing_scattering", "f8"},
-        });
-        py::array out = makeStructuredArray(
-            dtype,
-            checkedProduct(results.size(), polarizations.size(),
-                           "directional thermal-channel row"));
-        py::buffer_info buffer = out.request();
-        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
-        char* data = static_cast<char*>(buffer.ptr);
-
-        std::size_t row = 0;
-        for (const auto& result : results) {
-            for (const Polarization polarization : polarizations) {
-                Real absorptivity{};
-                Real emissivity{};
-                Real incidentScattering{};
-                Real outgoingScattering{};
-                switch (polarization) {
-                case Polarization::TE:
-                    absorptivity = result.teAbsorptivity;
-                    emissivity = result.teEmissivity;
-                    incidentScattering = result.teIncidentScattering;
-                    outgoingScattering = result.teOutgoingScattering;
-                    break;
-                case Polarization::TM:
-                    absorptivity = result.tmAbsorptivity;
-                    emissivity = result.tmEmissivity;
-                    incidentScattering = result.tmIncidentScattering;
-                    outgoingScattering = result.tmOutgoingScattering;
-                    break;
-                case Polarization::LCP:
-                    absorptivity = result.lcpAbsorptivity;
-                    emissivity = result.lcpEmissivity;
-                    incidentScattering = result.lcpIncidentScattering;
-                    outgoingScattering = result.lcpOutgoingScattering;
-                    break;
-                case Polarization::RCP:
-                    absorptivity = result.rcpAbsorptivity;
-                    emissivity = result.rcpEmissivity;
-                    incidentScattering = result.rcpIncidentScattering;
-                    outgoingScattering = result.rcpOutgoingScattering;
-                    break;
-                case Polarization::Both:
-                    throw std::logic_error("Both must be expanded before thermal shaping");
-                }
-                char* dst = data + row++ * stride;
-                writeUnaligned(dst, 0, static_cast<double>(result.wavelengthUm));
-                writeNumpyText(dst, 8, rcwa::toString(polarization), 4);
-                writeUnaligned(dst, 24, static_cast<double>(result.thetaDeg));
-                writeUnaligned(dst, 32, static_cast<double>(result.phiDeg));
-                writeUnaligned(dst, 40, static_cast<std::int32_t>(result.N));
-                writeUnaligned(dst, 44, static_cast<double>(absorptivity));
-                writeUnaligned(dst, 52, static_cast<double>(emissivity));
-                writeUnaligned(dst, 60, static_cast<double>(incidentScattering));
-                writeUnaligned(dst, 68, static_cast<double>(outgoingScattering));
-            }
-        }
-        return out;
-    }
-
-    static const rcwa::Matrix& sparameterBlock(const SParameterResult& result, int block) {
-        switch (block) {
-        case 0:
-            return result.S11;
-        case 1:
-            return result.S12;
-        case 2:
-            return result.S21;
-        case 3:
-            return result.S22;
-        }
-        throw std::invalid_argument("unsupported S-parameter block");
-    }
-
-    static const char* sparameterBlockName(int block) {
-        switch (block) {
-        case 0:
-            return "S11";
-        case 1:
-            return "S12";
-        case 2:
-            return "S21";
-        case 3:
-            return "S22";
-        }
-        throw std::invalid_argument("unsupported S-parameter block");
-    }
-
-    static int sparameterOutPort(int block) {
-        return (block == 0 || block == 1) ? 1 : 2;
-    }
-
-    static int sparameterInPort(int block) {
-        return (block == 0 || block == 2) ? 1 : 2;
-    }
-
-    static py::array sparameterArray(const SParameterResult& result) {
-        const std::size_t harmonicCount = result.orders.size();
-        const std::size_t channelCount =
-            checkedProduct(std::size_t{2}, harmonicCount, "S-parameter channel");
-        for (int block = 0; block < 4; ++block) {
-            const rcwa::Matrix& matrix = sparameterBlock(result, block);
-            if (matrix.rows() != channelCount || matrix.cols() != channelCount) {
-                throw std::invalid_argument("S-parameter matrix dimensions do not match basis");
-            }
-        }
-
-        py::dtype dtype = makeDtype({
-            {"lambda_um", "f8"},
-            {"theta_deg", "f8"},
-            {"phi_deg", "f8"},
-            {"harmonics", "i4"},
-            {"block", "U3"},
-            {"out_port", "i4"},
-            {"in_port", "i4"},
-            {"out_m", "i4"},
-            {"out_n", "i4"},
-            {"out_pol", "U2"},
-            {"in_m", "i4"},
-            {"in_n", "i4"},
-            {"in_pol", "U2"},
-            {"value_re", "f8"},
-            {"value_im", "f8"},
-            {"magnitude", "f8"},
-            {"phase_rad", "f8"},
-        });
-        const std::size_t blockRows =
-            checkedProduct(channelCount, channelCount, "S-parameter block row");
-        py::array out = makeStructuredArray(
-            dtype,
-            checkedProduct(std::size_t{4}, blockRows, "S-parameter row"));
-        py::buffer_info buffer = out.request();
-        const auto stride = static_cast<std::size_t>(buffer.strides[0]);
-        char* data = static_cast<char*>(buffer.ptr);
-
-        std::size_t row = 0;
-        for (int block = 0; block < 4; ++block) {
-            const rcwa::Matrix& matrix = sparameterBlock(result, block);
-            for (std::size_t outChannel = 0; outChannel < channelCount; ++outChannel) {
-                const bool outIsTe = outChannel < harmonicCount;
-                const std::size_t outOrderIndex =
-                    outIsTe ? outChannel : outChannel - harmonicCount;
-                const rcwa::HarmonicIndex outOrder = result.orders[outOrderIndex];
-                const Polarization outPol = outIsTe ? Polarization::TE : Polarization::TM;
-
-                for (std::size_t inChannel = 0; inChannel < channelCount; ++inChannel) {
-                    const bool inIsTe = inChannel < harmonicCount;
-                    const std::size_t inOrderIndex =
-                        inIsTe ? inChannel : inChannel - harmonicCount;
-                    const rcwa::HarmonicIndex inOrder = result.orders[inOrderIndex];
-                    const Polarization inPol = inIsTe ? Polarization::TE : Polarization::TM;
-                    const Complex value = matrix(outChannel, inChannel);
-                    char* dst = data + row++ * stride;
-                    writeUnaligned(dst, 0, static_cast<double>(result.wavelengthUm));
-                    writeUnaligned(dst, 8, static_cast<double>(result.thetaDeg));
-                    writeUnaligned(dst, 16, static_cast<double>(result.phiDeg));
-                    writeUnaligned(dst, 24, static_cast<std::int32_t>(result.N));
-                    writeNumpyText(dst, 28, sparameterBlockName(block), 3);
-                    writeUnaligned(dst, 40, static_cast<std::int32_t>(sparameterOutPort(block)));
-                    writeUnaligned(dst, 44, static_cast<std::int32_t>(sparameterInPort(block)));
-                    writeUnaligned(dst, 48, static_cast<std::int32_t>(outOrder.m));
-                    writeUnaligned(dst, 52, static_cast<std::int32_t>(outOrder.n));
-                    writeNumpyText(dst, 56, polarizationName(outPol), 2);
-                    writeUnaligned(dst, 64, static_cast<std::int32_t>(inOrder.m));
-                    writeUnaligned(dst, 68, static_cast<std::int32_t>(inOrder.n));
-                    writeNumpyText(dst, 72, polarizationName(inPol), 2);
-                    writeUnaligned(dst, 80, static_cast<double>(std::real(value)));
-                    writeUnaligned(dst, 88, static_cast<double>(std::imag(value)));
-                    writeUnaligned(dst, 96, static_cast<double>(std::abs(value)));
-                    writeUnaligned(dst, 104, static_cast<double>(std::arg(value)));
-                }
-            }
-        }
-        return out;
-    }
-
-    static py::dict fieldGridDict(const std::string& pol, FieldGridResult result) {
-        const auto componentCount = static_cast<py::ssize_t>(result.components.size());
-        const auto vPoints = static_cast<py::ssize_t>(result.vPoints);
-        const auto uPoints = static_cast<py::ssize_t>(result.uPoints);
-        auto values = std::make_unique<std::vector<Complex>>(std::move(result.values));
-        Complex* valueData = values->data();
-        py::capsule valueOwner(values.release(), [](void* pointer) {
-            delete static_cast<std::vector<Complex>*>(pointer);
-        });
-        py::array valueArray(
-            py::dtype::of<Complex>(),
-            std::vector<py::ssize_t>{componentCount, vPoints, uPoints},
-            std::vector<py::ssize_t>{
-                vPoints * uPoints * static_cast<py::ssize_t>(sizeof(Complex)),
-                uPoints * static_cast<py::ssize_t>(sizeof(Complex)),
-                static_cast<py::ssize_t>(sizeof(Complex))},
-            valueData,
-            valueOwner);
-
-        const auto realArray = [](const std::vector<Real>& values) {
-            py::array_t<Real> out(values.size());
-            std::copy(values.begin(), values.end(), out.mutable_data());
-            return out;
-        };
-        py::array_t<std::int32_t> layerIndex(result.layerIndexByV.size());
-        auto* layerIndexData = layerIndex.mutable_data();
-        for (std::size_t i = 0; i < result.layerIndexByV.size(); ++i) {
-            layerIndexData[i] = static_cast<std::int32_t>(result.layerIndexByV[i]);
-        }
-        py::tuple components(result.components.size());
-        for (std::size_t i = 0; i < result.components.size(); ++i) {
-            components[i] = py::str(rcwa::fieldComponentName(result.components[i]));
-        }
-
-        const char* uAxis = "x";
-        const char* vAxis = "y";
-        const char* fixedAxis = "z";
-        if (result.plane == FieldPlane::XZ) {
-            vAxis = "z";
-            fixedAxis = "y";
-        } else if (result.plane == FieldPlane::YZ) {
-            uAxis = "y";
-            vAxis = "z";
-            fixedAxis = "x";
-        }
-
-        py::dict out;
-        out[py::str("values")] = std::move(valueArray);
-        out[py::str("u_um")] = realArray(result.uUm);
-        out[py::str("v_um")] = realArray(result.vUm);
-        out[py::str("layer_index")] = std::move(layerIndex);
-        out[py::str("z_local_um")] = realArray(result.zLocalUmByV);
-        out[py::str("components")] = std::move(components);
-        out[py::str("u_axis")] = uAxis;
-        out[py::str("v_axis")] = vAxis;
-        out[py::str("fixed_axis")] = fixedAxis;
-        out[py::str("fixed_um")] = result.fixedUm;
-        out[py::str("plane")] = rcwa::fieldPlaneName(result.plane);
-        out[py::str("wavelength_um")] = result.wavelengthUm;
-        out[py::str("polarization")] = pol;
-        out[py::str("theta_deg")] = result.thetaDeg;
-        out[py::str("phi_deg")] = result.phiDeg;
-        out[py::str("harmonics")] = result.N;
-
-        // Named axis/component views make the common one-component plotting
-        // path independent of the compact storage dimension order.
-        out[py::str(std::string(uAxis) + "_um")] = out[py::str("u_um")];
-        out[py::str(std::string(vAxis) + "_um")] = out[py::str("v_um")];
-        out[py::str(std::string(fixedAxis) + "_um")] = result.fixedUm;
-        py::object allValues = out[py::str("values")];
-        for (std::size_t i = 0; i < result.components.size(); ++i) {
-            const char* name = rcwa::fieldComponentName(result.components[i]);
-            out[py::str(name)] = allValues.attr("__getitem__")(py::int_(i));
-        }
-        if (result.components.size() == 1) {
-            const char* name = rcwa::fieldComponentName(result.components.front());
-            out[py::str("magnitude")] = py::module_::import("numpy").attr("abs")(
-                out[py::str(name)]);
-        }
-        return out;
-    }
 
     void addFieldStructureMetadata(py::dict& out) const {
         py::tuple layerNames(mLayers.size());
@@ -3170,19 +2229,8 @@ private:
 
     void clearCachedLayers() {
         for (auto& layer : mLayers) {
-            invalidateLayerCache(layer);
+            layer.cache.clear();
         }
-    }
-
-    static void invalidateLayerCache(Layer& layer) {
-        std::lock_guard<std::mutex> lock(layer.cacheMutex);
-        invalidateLayerCacheUnlocked(layer);
-    }
-
-    static void invalidateLayerCacheUnlocked(Layer& layer) noexcept {
-        layer.cachedPrecomputed.reset();
-        layer.cachedGeometry.reset();
-        layer.cachedMaterialDependencies.clear();
     }
 
     bool materialIsDispersive(const std::string& name) const {
@@ -3219,19 +2267,16 @@ private:
 
     void invalidateLayersUsingMaterial(const std::string& material) {
         for (auto& layer : mLayers) {
-            std::lock_guard<std::mutex> lock(layer.cacheMutex);
-            if (layer.cachedPrecomputed &&
-                layer.cachedMaterialDependencies.find(material) ==
-                    layer.cachedMaterialDependencies.end()) {
+            if (layer.cache.precomputedExcludes(material)) {
                 continue;
             }
             if (layer.background == material) {
-                invalidateLayerCacheUnlocked(layer);
+                layer.cache.clear();
                 continue;
             }
             for (const auto& region : layer.regions) {
                 if (region.material == material) {
-                    invalidateLayerCacheUnlocked(layer);
+                    layer.cache.clear();
                     break;
                 }
             }
@@ -3311,28 +2356,28 @@ private:
     }
 
     py::dict layerCacheInfo(const Layer& layer) const {
-        std::lock_guard<std::mutex> lock(layer.cacheMutex);
+        const auto cache = layer.cache.snapshot();
         py::dict out;
         out[py::str("layer")] = layer.name;
         out[py::str("kind")] = layer.conductorBoundary ? "Conductor" : (layer.regions.empty() ? "Uniform" : "Patterned");
         out[py::str("aperture_count")] = layer.apertures.size();
         out[py::str("region_count")] = static_cast<int>(layer.regions.size());
         out[py::str("has_precomputed_tensor_cache")] =
-            static_cast<bool>(layer.cachedPrecomputed);
-        out[py::str("has_geometry_cache")] = static_cast<bool>(layer.cachedGeometry);
-        out[py::str("sample_count_x")] = layer.cachedGeometry
-            ? layer.cachedGeometry->sampleCountX
+            static_cast<bool>(cache.precomputed);
+        out[py::str("has_geometry_cache")] = static_cast<bool>(cache.geometry);
+        out[py::str("sample_count_x")] = cache.geometry
+            ? cache.geometry->sampleCountX
             : 0;
-        out[py::str("sample_count_y")] = layer.cachedGeometry
-            ? layer.cachedGeometry->sampleCountY
+        out[py::str("sample_count_y")] = cache.geometry
+            ? cache.geometry->sampleCountY
             : 0;
-        out[py::str("material_slot_count")] = layer.cachedGeometry
-            ? static_cast<int>(layer.cachedGeometry->materialSlotCount)
+        out[py::str("material_slot_count")] = cache.geometry
+            ? static_cast<int>(cache.geometry->materialSlotCount)
             : 0;
         out[py::str("cached_material_dependencies")] =
             py::cast(std::vector<std::string>(
-                layer.cachedMaterialDependencies.begin(),
-                layer.cachedMaterialDependencies.end()));
+                cache.materialDependencies.begin(),
+                cache.materialDependencies.end()));
         return out;
     }
 
@@ -3383,15 +2428,10 @@ private:
     std::shared_ptr<const rcwa::PatternedLayer2DGeometryCache> patternedGeometryCache(
         const Layer& layer,
         const rcwa::PatternedLayer2D& patterned) const {
-        std::lock_guard<std::mutex> lock(layer.cacheMutex);
-        if (!layer.cachedGeometry) {
-            layer.cachedGeometry =
-                std::make_shared<const rcwa::PatternedLayer2DGeometryCache>(
-                    rcwa::precomputePatternedLayer2dGeometry(
-                        patterned,
-                        harmonicBasis()));
-        }
-        return layer.cachedGeometry;
+        return layer.cache.geometry([&] {
+            return std::make_shared<const rcwa::PatternedLayer2DGeometryCache>(
+                rcwa::precomputePatternedLayer2dGeometry(patterned, harmonicBasis()));
+        });
     }
 
     rcwa::PatternedLayer2D patternedLayer(
@@ -3425,20 +2465,20 @@ private:
         Real wavelengthUm) const {
         const bool wavelengthIndependent = !layerDependsOnDispersiveMaterial(layer);
         if (wavelengthIndependent) {
-            std::lock_guard<std::mutex> lock(layer.cacheMutex);
-            if (!layer.cachedPrecomputed) {
-                layer.cachedPrecomputed = std::make_shared<const rcwa::PrecomputedPeriodicLayer2D>(
+            return layer.cache.precomputed(
+                [&] {
+                    return std::make_shared<const rcwa::PrecomputedPeriodicLayer2D>(
                     rcwa::precomputePatternedLayer2d(
                         patternedLayer(layer, false, wavelengthUm),
                         harmonicBasis(),
                         wavelengthUm));
-                layer.cachedMaterialDependencies.clear();
-                layer.cachedMaterialDependencies.insert(layer.background);
-                for (const auto& region : layer.regions) {
-                    layer.cachedMaterialDependencies.insert(region.material);
-                }
-            }
-            return layer.cachedPrecomputed;
+                },
+                [&] {
+                    LayerCache::MaterialDependencies dependencies{layer.background};
+                    for (const auto& region : layer.regions)
+                        dependencies.insert(region.material);
+                    return dependencies;
+                });
         }
 
         return std::make_shared<const rcwa::PrecomputedPeriodicLayer2D>(
@@ -3637,304 +2677,6 @@ py::array_t<Real> materialTensorComponentRatio(const std::string& model,
     return result;
 }
 
-void Simulation::bindPreparedStack(py::module_& m) {
-    const auto heights = [](const PreparedSimulation& self, py::object values) {
-        return values.is_none() ? self.solver.thicknesses()
-            : realVectorFromObject(values, "Thicknesses");
-    };
-    const auto textureIndex=[](const PreparedSimulation& self,py::handle value) {
-        if (!py::isinstance<py::str>(value)) {
-            const auto index=py::cast<std::size_t>(value);
-            if (index>=self.layerNames.size()+2) throw std::out_of_range("texture index out of range");
-            return index;
-        }
-        const auto name=py::cast<std::string>(value);
-        std::optional<std::size_t> found;
-        for (std::size_t i=0;i<self.layerNames.size()+2;++i) {
-            const auto candidate=i<self.layerNames.size()?self.layerNames[i]:
-                i==self.layerNames.size()?"Superstrate":"Substrate";
-            if (candidate!=name) continue;
-            if (found) throw std::invalid_argument("ambiguous texture name; use its integer index: "+name);
-            found=i;
-        }
-        if (!found) throw std::invalid_argument("unknown texture name: "+name);
-        return *found;
-    };
-    const auto textureIndices=[textureIndex](const PreparedSimulation& self,py::iterable values) {
-        std::vector<std::size_t> indices;
-        for (auto value:values) indices.push_back(textureIndex(self,value));
-        return indices;
-    };
-    const auto modulesFromObject = [textureIndices](const PreparedSimulation& self,py::iterable values) {
-        std::vector<rcwa::ProfileModule> modules;
-        for (py::handle item : values) {
-            const auto d = py::cast<py::dict>(item);
-            for (auto entry : d) {
-                const auto key = py::cast<std::string>(entry.first);
-                if (key != "Textures" && key != "Thicknesses" && key != "Repetitions" && key != "Shift")
-                    throw std::invalid_argument("unknown profile module key: " + key);
-            }
-            modules.push_back({textureIndices(self,d["Textures"].cast<py::iterable>()),
-                realVectorFromObject(d["Thicknesses"], "Thicknesses"),
-                d.contains("Repetitions") ? d["Repetitions"].cast<std::uint64_t>() : 1});
-            if (d.contains("Shift")) {
-                const auto shift = d["Shift"].cast<std::array<Real, 2>>();
-                modules.back().shiftUm = {shift[0], shift[1]};
-            }
-        }
-        return modules;
-    };
-    py::class_<PreparedSimulation>(m, "PreparedStack")
-        .def("save", &PreparedSimulation::save, py::arg("Path"), py::call_guard<py::gil_scoped_release>())
-        .def_static("load", &PreparedSimulation::load, py::arg("Path"), py::call_guard<py::gil_scoped_release>())
-        .def_property_readonly("layer_names", [](const PreparedSimulation& self) { return self.layerNames; })
-        .def_property_readonly("thicknesses_um", [](const PreparedSimulation& self) { return self.solver.thicknesses(); })
-        .def_property_readonly("modal_basis_builds", [](const PreparedSimulation& self) { return self.solver.modalBasisBuilds(); })
-        .def_property_readonly("texture_names", [](const PreparedSimulation& self) {
-            auto names=self.layerNames;names.push_back("Superstrate");names.push_back("Substrate");return names;
-        })
-        .def("withProfile", [textureIndices,textureIndex](const PreparedSimulation& self, py::iterable values,
-                               const std::vector<Real>& thicknesses, py::object topValue,
-                               py::object bottomValue,py::object shiftValues) {
-            const auto textures=textureIndices(self,values);
-            const auto top=topValue.is_none()?std::optional<std::size_t>{}:textureIndex(self,topValue);
-            const auto bottom=bottomValue.is_none()?std::optional<std::size_t>{}:textureIndex(self,bottomValue);
-            std::vector<rcwa::Vec2> shifts;
-            if (!shiftValues.is_none()) for (const auto shift:shiftValues.cast<std::vector<std::array<Real,2>>>())
-                shifts.push_back({shift[0],shift[1]});
-            std::vector<std::string> names;
-            for (const auto i : textures) {
-                if (i<self.layerNames.size()) names.push_back(self.layerNames[i]);
-                else if (i==self.layerNames.size()) names.push_back("Superstrate");
-                else if (i==self.layerNames.size()+1) names.push_back("Substrate");
-                else throw std::out_of_range("profile texture index out of range");
-            }
-            py::gil_scoped_release release;
-            return PreparedSimulation{self.solver.withProfile(textures, thicknesses,top,bottom,shifts), std::move(names), self.polarization, self.excitation};
-        }, py::arg("Textures"), py::arg("Thicknesses"),py::kw_only(),
-           py::arg("SuperstrateTexture")=py::none(),py::arg("SubstrateTexture")=py::none(),
-           py::arg("Shifts")=py::none())
-        .def("withModules", [modulesFromObject](const PreparedSimulation& self, py::iterable values) {
-            const auto modules = modulesFromObject(self,values);
-            py::gil_scoped_release release;
-            auto solver = self.solver.withModules(modules);
-            std::vector<std::string> names;
-            for (const auto& module : modules) {
-                if (module.textures.empty()) continue;
-                const auto count=rcwa::checkedProduct(module.textures.size(),module.repetitions,"expanded profile names");
-                if (count>names.max_size()-names.size()) throw std::length_error("expanded profile names too large");
-                for (std::uint64_t r=0;r<module.repetitions;++r)
-                    for (const auto i : module.textures) names.push_back(self.layerNames.at(i));
-            }
-            return PreparedSimulation{std::move(solver), std::move(names), self.polarization, self.excitation};
-        }, py::arg("Modules"))
-        .def("moduleSParameters", [modulesFromObject](const PreparedSimulation& self, py::iterable values) {
-            const auto modules = modulesFromObject(self,values);
-            SParameterResult result;
-            { py::gil_scoped_release release; result = self.solver.solveModules(modules); }
-            return sparameterArray(result);
-        }, py::arg("Modules"))
-        .def("fieldGrid", [heights](const PreparedSimulation& self, py::object values,
-                const std::string& plane, const std::array<std::array<Real,2>,2>& bounds,
-                const std::array<int,2>& points, Real fixed, py::object components,
-                py::object polarization, int workers) {
-            const auto thicknesses = heights(self, values);
-            const auto pols = polarizationsFromObject(polarization, self.polarization);
-            if (pols.size() != 1) throw std::invalid_argument("prepared field requires one polarization");
-            auto excitation = self.excitation;
-            if (!polarization.is_none()) {
-                const auto amplitudes = rcwa::planeWavePolarization(pols[0]);
-                excitation.sAmplitude = amplitudes.sAmplitude;
-                excitation.pAmplitude = amplitudes.pAmplitude;
-            }
-            rcwa::FieldPlaneRequest request;
-            request.plane = parseFieldPlane(plane);
-            request.uMinUm = bounds[0][0]; request.uMaxUm = bounds[0][1];
-            request.vMinUm = bounds[1][0]; request.vMaxUm = bounds[1][1];
-            request.uPoints = points[0]; request.vPoints = points[1];
-            request.fixedUm = fixed; request.workers = workers; request.components.clear();
-            if (py::isinstance<py::str>(components)) request.components.push_back(parseFieldComponent(components.cast<std::string>()));
-            else for (py::handle c : components) request.components.push_back(parseFieldComponent(py::cast<std::string>(c)));
-            FieldGridResult result;
-            { py::gil_scoped_release release;
-              result = self.solver.solveFieldGrid(thicknesses, request, excitation); }
-            auto out = fieldGridDict(polarization.is_none() ? "Coherent" : polarizationName(pols[0]), std::move(result));
-            out["excitation"] = excitationDict(excitation);
-            out["layer_names"] = self.layerNames; out["layer_thickness_um"] = thicknesses;
-            return out;
-        }, py::arg("Thicknesses") = py::none(), py::kw_only(), py::arg("Plane"), py::arg("Bounds"),
-           py::arg("Points"), py::arg("fixed_um"), py::arg("Components") = py::str("E"),
-           py::arg("Polarization") = py::none(), py::arg("Workers") = 1)
-        .def("incidentSpectrum", [heights](const PreparedSimulation& self, py::object values) {
-            const auto thicknesses=heights(self,values);
-            SpectrumResult result;
-            { py::gil_scoped_release release;
-              result=self.solver.solveIncidentSpectrum(thicknesses,self.excitation); }
-            return incidentSpectrumDict({result},self.excitation);
-        }, py::arg("Thicknesses")=py::none())
-        .def("diffractionAmplitudes", [heights](const PreparedSimulation& self, py::object values) {
-            const auto thicknesses=heights(self,values);
-            std::vector<rcwa::DiffractionAmplitude> result;
-            { py::gil_scoped_release release;
-              result=self.solver.solveDiffractionAmplitudes(thicknesses,self.excitation); }
-            return diffractionAmplitudeList(result);
-        }, py::arg("Thicknesses")=py::none())
-        .def("directionalThermalChannels", [heights](const PreparedSimulation& self,
-                py::object values, py::object polarizations) {
-            const auto thicknesses=heights(self,values);
-            const auto channels=thermalChannelPolarizations(polarizations);
-            DirectionalThermalChannelResult result;
-            { py::gil_scoped_release release;
-              result=self.solver.solveDirectionalThermalChannels(thicknesses); }
-            return directionalThermalChannelArray({result},channels);
-        }, py::arg("Thicknesses")=py::none(), py::arg("Polarizations")=py::none())
-        .def("observables", [heights](const PreparedSimulation& self,
-                py::object values, py::object polarizations) {
-            const auto thicknesses=heights(self,values);
-            const auto channels=thermalChannelPolarizations(polarizations);
-            rcwa::PreparedObservables result;
-            { py::gil_scoped_release release;
-              result=self.solver.solveObservables(thicknesses,self.excitation); }
-            return py::make_tuple(incidentSpectrumDict({result.spectrum},self.excitation),
-                                 directionalThermalChannelArray({result.thermal},channels));
-        }, py::arg("Thicknesses")=py::none(), py::arg("Polarizations")=py::none())
-        .def("observablesBatch", [](const PreparedSimulation& self, py::iterable profiles,
-                py::object polarizations, int workers) {
-            std::vector<std::vector<Real>> thicknesses;
-            for (py::handle values:profiles) thicknesses.push_back(realVectorFromObject(values,"Thicknesses"));
-            const auto channels=thermalChannelPolarizations(polarizations);
-            std::vector<rcwa::PreparedObservables> results;
-            { py::gil_scoped_release release;
-              results=self.solver.solveObservablesBatch(thicknesses,self.excitation,workers); }
-            std::vector<SpectrumResult> spectra;
-            std::vector<DirectionalThermalChannelResult> thermal;
-            spectra.reserve(results.size());thermal.reserve(results.size());
-            for (auto& result:results) {
-                spectra.push_back(std::move(result.spectrum));thermal.push_back(std::move(result.thermal));
-            }
-            return py::make_tuple(incidentSpectrumDict(spectra,self.excitation),
-                                 directionalThermalChannelArray(thermal,channels));
-        }, py::arg("ThicknessProfiles"), py::arg("Polarizations")=py::none(), py::arg("Workers")=1)
-        .def("layerAbsorption", [heights](const PreparedSimulation& self, py::object values,
-                std::array<int,3> quadrature, py::object layers, std::array<int,3> subdivisions, bool density,
-                int maxRefinements, Real absoluteTolerance, Real relativeTolerance) {
-            const auto thicknesses = heights(self, values);
-            const auto options=absorptionOptions(quadrature,layers,subdivisions,density,
-                maxRefinements,absoluteTolerance,relativeTolerance);
-            std::vector<rcwa::LayerAbsorption> result;
-            { py::gil_scoped_release release;
-              result = self.solver.solveLayerAbsorption(thicknesses,
-                  options, self.excitation); }
-            return layerAbsorptionList(result, self.layerNames);
-        }, py::arg("Thicknesses") = py::none(), py::kw_only(),
-           py::arg("Quadrature") = std::array<int,3>{8,8,8}, py::arg("LayerQuadrature")=py::none(),
-           py::arg("Subdivisions")=std::array<int,3>{1,1,1}, py::arg("ReturnDensity")=false,
-           py::arg("MaxRefinements")=0, py::arg("AbsoluteTolerance")=1e-8,
-           py::arg("RelativeTolerance")=1e-4)
-        .def("powerDensity", [heights](const PreparedSimulation& self, std::array<Real,3> point,
-                py::object values) {
-            const auto thicknesses = heights(self, values);
-            std::vector<rcwa::PowerDensity> result;
-            { py::gil_scoped_release release;
-              result = self.solver.solvePowerDensity(thicknesses, {{point[0],point[1],point[2]}}, self.excitation); }
-            const auto& value = result.front();
-            py::dict out;
-            out["Poynting"] = py::cast(value.poynting);
-            out["electric_loss"] = value.electricLoss; out["magnetic_loss"] = value.magneticLoss;
-            out["loss"] = value.electricLoss + value.magneticLoss;
-            return out;
-        }, py::arg("Position"), py::arg("Thicknesses") = py::none())
-        .def("powerFlux", [heights](const PreparedSimulation& self, py::object layer,
-                Real z, py::object values) {
-            const auto thicknesses = heights(self, values);
-            int index;
-            if (py::isinstance<py::int_>(layer)) index = layer.cast<int>();
-            else {
-                const auto name = layer.cast<std::string>();
-                const auto found = std::find(self.layerNames.begin(), self.layerNames.end(), name);
-                if (found != self.layerNames.end()) index = static_cast<int>(found - self.layerNames.begin());
-                else if (name == "Superstrate") index = -1;
-                else if (name == "Substrate") index = static_cast<int>(self.layerNames.size());
-                else throw std::invalid_argument("unknown prepared layer name");
-            }
-            rcwa::PowerFluxResult result;
-            { py::gil_scoped_release release;
-              result = self.solver.solvePowerFlux(thicknesses, index, z, self.excitation); }
-            if (!std::isfinite(result.forward) || !std::isfinite(result.backward))
-                throw std::domain_error("directional conductor flux is undefined at exact aperture cutoff; net absorption remains available");
-            py::array_t<Real> out(2);
-            out.mutable_data()[0] = result.forward; out.mutable_data()[1] = result.backward;
-            return out;
-        }, py::arg("Layer"), py::arg("zOffset") = 0., py::arg("Thicknesses") = py::none())
-        .def("spectrum", [heights](const PreparedSimulation& self, py::object values, py::object polarizations) {
-            const auto thicknesses = heights(self, values);
-            const auto pols = polarizationsFromObject(polarizations, self.polarization);
-            std::vector<SpectrumResult> results;
-            { py::gil_scoped_release release; results = self.solver.solveSpectrum(thicknesses, pols); }
-            return spectrumArrayImpl(results, pols);
-        }, py::arg("Thicknesses") = py::none(), py::arg("Polarizations") = py::none())
-        .def("diffractionOrders", [heights](const PreparedSimulation& self, py::object values, py::object polarizations) {
-            const auto thicknesses = heights(self, values);
-            const auto pols = polarizationsFromObject(polarizations, self.polarization);
-            std::vector<SpectrumResult> results;
-            { py::gil_scoped_release release; results = self.solver.solveSpectrum(thicknesses, pols); }
-            return diffractionOrdersArrayWith(results, self.solver.geometry().basis.orders,
-                [&](std::size_t i) { return pols.at(i); });
-        }, py::arg("Thicknesses") = py::none(), py::arg("Polarizations") = py::none())
-        .def("diffractionJones", [heights](const PreparedSimulation& self, py::object values,
-                std::optional<bool> fromBottom, std::array<int,2> incidentOrder) {
-            const auto thicknesses = heights(self, values);
-            std::vector<rcwa::DiffractionJonesResult> rows;
-            { py::gil_scoped_release release;
-              rows = self.solver.solveDiffractionJones(
-                  thicknesses, fromBottom, {incidentOrder[0], incidentOrder[1]}); }
-            return diffractionJonesList(rows);
-        }, py::arg("Thicknesses") = py::none(), py::arg("FromBottom") = false,
-           py::arg("IncidentOrder") = std::array<int,2>{0,0})
-        .def("S", [heights](const PreparedSimulation& self, py::object values) {
-            const auto thicknesses = heights(self, values);
-            SParameterResult result;
-            { py::gil_scoped_release release; result = self.solver.solveSParameters(thicknesses); }
-            return sparameterArray(result);
-        }, py::arg("Thicknesses") = py::none())
-        .def("sParametersComplexThickness", [](const PreparedSimulation& self, const std::vector<Complex>& values) {
-            SParameterResult result;
-            { py::gil_scoped_release release; result = self.solver.solveComplexThickness(values); }
-            return sparameterArray(result);
-        }, py::arg("Thicknesses"))
-        .def("scattering", [heights](const PreparedSimulation& self, py::object values, Real cutoff,
-                py::object topIn, py::object bottomIn, py::object topOut, py::object bottomOut) {
-            const auto thicknesses=heights(self,values);
-            const auto indices=[&](py::object ids) {
-                if(!ids.is_none()) return ids.cast<std::vector<std::size_t>>();
-                std::vector<std::size_t> all(2*self.solver.geometry().totalHarmonics);
-                std::iota(all.begin(),all.end(),0);return all;
-            };
-            const auto ti=indices(topIn),bi=indices(bottomIn),to=indices(topOut),bo=indices(bottomOut);
-            rcwa::TruncatedScattering result;
-            { py::gil_scoped_release release;
-              result=self.solver.solveTruncated(thicknesses,cutoff);
-              result.scattering=rcwa::selectScatteringPorts(result.scattering,ti,bi,to,bo); }
-            py::dict out;
-            out["S11"]=matrixToArray(result.scattering.S11);out["S12"]=matrixToArray(result.scattering.S12);
-            out["S21"]=matrixToArray(result.scattering.S21);out["S22"]=matrixToArray(result.scattering.S22);
-            out["top_in"]=ti;out["bottom_in"]=bi;out["top_out"]=to;out["bottom_out"]=bo;
-            out["retained_down"]=result.retainedDown;out["retained_up"]=result.retainedUp;out["cutoff"]=cutoff;
-            return out;
-        },py::arg("Thicknesses")=py::none(),py::kw_only(),py::arg("Cutoff")=0,
-          py::arg("TopIn")=py::none(),py::arg("BottomIn")=py::none(),
-          py::arg("TopOut")=py::none(),py::arg("BottomOut")=py::none())
-        .def("spectrumBatch", [](const PreparedSimulation& self, py::iterable profiles,
-                                     py::object polarizations, int workers) {
-            std::vector<std::vector<Real>> thicknesses;
-            for (py::handle values : profiles) thicknesses.push_back(realVectorFromObject(values, "Thicknesses"));
-            const auto pols = polarizationsFromObject(polarizations, self.polarization);
-            std::vector<SpectrumResult> results;
-            { py::gil_scoped_release release; results = self.solver.solveSpectrumBatch(thicknesses, pols, workers); }
-            return spectrumArrayImpl(results, pols);
-        }, py::arg("ThicknessProfiles"), py::arg("Polarizations") = py::none(), py::arg("Workers") = 1);
-}
-
 Simulation newSimulation(py::object lattice, py::object orders) {
     return Simulation(std::move(lattice), std::move(orders));
 }
@@ -3945,7 +2687,7 @@ void bindRcwaCpp(py::module_& m) {
     bindRcwaSparse(m);
     bindRcwaModes(m);
     bindRcwaAnalysis(m);
-    Simulation::bindPreparedStack(m);
+    rcwaPy::bindPreparedStack(m);
     py::class_<Simulation>(m, "Simulation")
         .def("prepareStack", &Simulation::prepareStack,
              py::arg("Wavelength") = py::none(), py::arg("Theta") = py::none(), py::arg("Phi") = py::none())
@@ -4015,6 +2757,28 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Center"),
              py::arg("Angle"),
              py::arg("Vertices"))
+        .def("setRegionPolygons",&Simulation::setRegionPolygons,py::arg("Regions"),
+             py::kw_only(),py::arg("Replace")=false,
+             "Atomically apply polygon dictionaries {Layer,Material,Vertices}; coordinates in um. "
+             "Replace clears prior regions only in touched layers. Later entries win overlaps.")
+        .def("GDS",[](Simulation& self,py::object filename,py::dict mapping,
+                            py::object cell,py::object window,py::object center,
+                            std::array<Real,2> offset,Real angle,Real scale,Real tolerance,
+                            bool replace,std::size_t maxPolygons,std::size_t maxInstances) {
+            const auto reader=py::module_::import("sRCWA.gds").attr("readGDS");
+            const auto layout=reader(filename,py::arg("Cell")=cell,py::arg("Layers")=mapping.attr("keys")(),
+                py::arg("Window")=window,py::arg("Center")=center,py::arg("Offset")=offset,
+                py::arg("Angle")=angle,py::arg("Scale")=scale,py::arg("Tolerance")=tolerance,
+                py::arg("MaxPolygons")=maxPolygons,py::arg("MaxInstances")=maxInstances);
+            return layout.attr("applyTo")(py::cast(&self,py::return_value_policy::reference),mapping,
+                                          py::arg("Replace")=replace);
+        },py::arg("Filename"),py::arg("Mapping"),py::kw_only(),py::arg("Cell")=py::none(),
+          py::arg("Window")=py::none(),py::arg("Center")=py::none(),
+          py::arg("Offset")=std::array<Real,2>{0,0},py::arg("Angle")=0.,py::arg("Scale")=1.,
+          py::arg("Tolerance")=1e-3,py::arg("Replace")=false,
+          py::arg("MaxPolygons")=100000,py::arg("MaxInstances")=100000,
+          "Read GDSII and atomically map (GDS layer,datatype) to (RCWA layer,material). "
+          "Units are converted to um. Periods, materials and z layers must already exist.")
         .def("setRegionFunction", &Simulation::setRegionFunction,
              py::arg("Layer"), py::arg("Material"), py::arg("X"), py::arg("Lower"), py::arg("Upper"),
              py::kw_only(), py::arg("Samples") = 129,
@@ -4173,11 +2937,18 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Phi") = py::none())
         .def("powerFlux",
              &Simulation::getPowerFlux,
-             py::arg("Layer") = py::none(),
+             py::arg("Layer"),
              py::arg("zOffset") = 0.0,
-             "With Layer: signed forward/backward cell-averaged flux at zOffset. Without Layer: legacy [R,T].")
+             "Signed forward/backward cell-averaged flux in Layer at zOffset.")
         .def("powerFluxByOrder",&Simulation::getPowerFluxByOrder,py::arg("Layer"),py::arg("zOffset")=0.0)
         .def("diffractionAmplitudes",&Simulation::getDiffractionAmplitudes,py::arg("Wavelength")=py::none())
+        .def("diffractionMueller",&Simulation::getDiffractionMueller,
+             py::arg("Wavelength")=py::none(),py::arg("FromBottom")=false,
+             py::arg("IncidentOrder")=std::array<int,2>{0,0},
+             "Per-order power Mueller matrices for Stokes [I,Q,U,V] in local [s,p] coordinates. "
+             "Q=|s|^2-|p|^2, U=2Re(conj(s)*p), V=2Im(conj(s)*p). "
+             "Unpolarized unit input is [1,0,0,0]. Lossless evanescent orders return zero; "
+             "absorbing output ports return NaN. FromBottom=None evaluates both incidence sides.")
         .def("diffractionJones",&Simulation::getDiffractionJones,
              py::arg("Wavelength")=py::none(), py::arg("FromBottom")=false,
              py::arg("IncidentOrder")=std::array<int,2>{0,0},

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <initializer_list>
 #include <string>
@@ -20,6 +21,16 @@ namespace rcwaPy {
 std::string lowercase(std::string text);
 int normalizedWorkerCount(int requested, std::size_t jobCount);
 
+std::vector<rcwa::Real> realVectorFromObject(
+    pybind11::handle values, const char* label, bool requirePositiveValues = false);
+std::vector<rcwa::Polarization> polarizationsFromObject(
+    pybind11::handle value, rcwa::Polarization defaultPolarization);
+std::vector<rcwa::Polarization> thermalChannelPolarizations(pybind11::handle value);
+rcwa::AbsorptionOptions absorptionOptions(std::array<int, 3> quadrature,
+    pybind11::object layers, std::array<int, 3> subdivisions, bool density,
+    int maxRefinements = 0, rcwa::Real absoluteTolerance = 1e-8,
+    rcwa::Real relativeTolerance = 1e-4);
+
 pybind11::dtype makeDtype(std::initializer_list<std::pair<const char*, const char*>> fields);
 pybind11::array makeStructuredArray(const pybind11::dtype& dtype, std::size_t rows);
 
@@ -39,4 +50,4 @@ const char* polarizationName(rcwa::Polarization pol);
 rcwa::FieldComponent parseFieldComponent(std::string_view text);
 rcwa::FieldPlane parseFieldPlane(std::string_view text);
 
-} // namespace rcwa_py
+} // namespace rcwaPy

@@ -18,6 +18,7 @@ rcwa::PwemInverseRule inverseRule(const std::string& name) {
 }
 
 using RealArray = py::array_t<rcwa::Real, py::array::c_style | py::array::forcecast>;
+using ComplexArray = py::array_t<rcwa::Complex, py::array::c_style | py::array::forcecast>;
 
 } // namespace
 
@@ -78,6 +79,34 @@ void bindRcwaPwem(py::module_& module) {
             return py::make_tuple(frequencies, states);
         }, py::arg("kpoint"), py::arg("polarization"), py::arg("num_bands") = 0,
            py::arg("inverse_rule") = "fourier")
+        .def("sample_modes", [](const rcwa::PwemCrystal& crystal,
+                                 const std::vector<rcwa::Real>& k,
+                                 const ComplexArray& coefficients,
+                                 const py::array& points,
+                                 const std::string& pol, bool periodicPart) {
+            if (points.dtype().kind() == 'c')
+                throw std::invalid_argument("PWE sample coordinates must be real");
+            const RealArray coordinates(points);
+            if (coordinates.ndim() != 2 || coordinates.shape(1) != crystal.dimension())
+                throw std::invalid_argument("PWE sample points must have shape (points, dimension)");
+            if (coefficients.ndim() != 2)
+                throw std::invalid_argument("PWE coefficients must be a two-dimensional array");
+            const auto p = rcwa::parsePwemPolarization(pol);
+            const rcwa::Matrix states(static_cast<std::size_t>(coefficients.shape(0)),
+                static_cast<std::size_t>(coefficients.shape(1)),
+                std::vector<rcwa::Complex>(coefficients.data(), coefficients.data() + coefficients.size()));
+            const std::vector<rcwa::Real> positions(coordinates.data(), coordinates.data() + coordinates.size());
+            rcwa::Matrix fields;
+            { py::gil_scoped_release release;
+              fields = crystal.sampleModes(k, states, positions, p, periodicPart); }
+            std::vector<py::ssize_t> shape{coordinates.shape(0)};
+            if (p == rcwa::PwemPolarization::Vector) shape.push_back(3);
+            shape.push_back(coefficients.shape(1));
+            py::array_t<rcwa::Complex> result(shape);
+            std::copy(fields.data().begin(), fields.data().end(), result.mutable_data());
+            return result;
+        }, py::arg("kpoint"), py::arg("vectors"), py::arg("points"),
+           py::arg("polarization"), py::arg("periodic_part") = false)
         .def("berry_curvature", [](const rcwa::PwemCrystal& crystal,
                                     const std::array<rcwa::Real, 4>& bounds,
                                     const std::array<std::size_t, 2>& mesh,

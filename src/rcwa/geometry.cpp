@@ -608,7 +608,8 @@ bool scalarIdentityValueWithinTolerance(const Matrix& matrix, Complex& value) {
         for (std::size_t column = 0; column < matrix.cols(); ++column) {
             const Complex expected = row == column ? value : Complex{};
             const Real scale = std::max({
-                Real{1.0}, std::abs(matrix(row, column)), std::abs(expected)});
+                std::abs(matrix(row, column)), std::abs(expected),
+                std::numeric_limits<Real>::min()});
             if (std::abs(matrix(row, column) - expected) >
                 toleranceScale * scale) {
                 return false;
@@ -639,12 +640,12 @@ std::optional<UniformTensorPair> exactUniformTensors(
                     layer.tensors.liMuQ[row][column], factorizedMuValue) ||
                 std::abs(factorizedEpsValue - epsValue) >
                     Real{256} * std::numeric_limits<Real>::epsilon() *
-                        std::max({Real{1.0}, std::abs(factorizedEpsValue),
-                                  std::abs(epsValue)}) ||
+                        std::max({std::abs(factorizedEpsValue),
+                                  std::abs(epsValue), std::numeric_limits<Real>::min()}) ||
                 std::abs(factorizedMuValue - muValue) >
                     Real{256} * std::numeric_limits<Real>::epsilon() *
-                        std::max({Real{1.0}, std::abs(factorizedMuValue),
-                                  std::abs(muValue)})) {
+                        std::max({std::abs(factorizedMuValue),
+                                  std::abs(muValue), std::numeric_limits<Real>::min()})) {
                 return std::nullopt;
             }
             eps(row, column) = epsValue;
@@ -662,12 +663,12 @@ std::optional<UniformTensorPair> exactUniformTensors(
             layer.tensors.liMuQZzInverse, muZzInverse) ||
         std::abs(epsZzInverse - Complex{1.0, 0.0} / eps(2, 2)) >
             Real{256} * std::numeric_limits<Real>::epsilon() *
-                std::max({Real{1.0}, std::abs(epsZzInverse),
-                          std::abs(Complex{1.0, 0.0} / eps(2, 2))}) ||
+                std::max({std::abs(epsZzInverse),
+                          std::abs(Complex{1.0, 0.0} / eps(2, 2)), std::numeric_limits<Real>::min()}) ||
         std::abs(muZzInverse - Complex{1.0, 0.0} / mu(2, 2)) >
             Real{256} * std::numeric_limits<Real>::epsilon() *
-                std::max({Real{1.0}, std::abs(muZzInverse),
-                          std::abs(Complex{1.0, 0.0} / mu(2, 2))})) {
+                std::max({std::abs(muZzInverse),
+                          std::abs(Complex{1.0, 0.0} / mu(2, 2)), std::numeric_limits<Real>::min()})) {
         return std::nullopt;
     }
     return UniformTensorPair{eps, mu};

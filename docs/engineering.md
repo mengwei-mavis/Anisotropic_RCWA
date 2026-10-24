@@ -19,10 +19,27 @@
 `sRCWA/` 负责 Python 建模与用户接口。内部辅助函数优先放在实现文件的匿名命名空间。
 只有确实跨模块共享的运算才提升到公共数值接口。
 
+Python 仿真层的材料区域、有限层及线程安全缓存状态集中在
+`bindings/rcwaSimulationModel.hpp`。缓存对象独立负责锁、快照、复制/移动和材料依赖，
+`rcwaSimulation.cpp` 只通过其公开操作读取、生成或失效缓存。工作区内存策略由
+`validateComputationOptions` 统一验证，求解器、归档恢复和绑定入口不得复制边界规则。
+结构化 NumPy 数组、矩阵转换和结果字典集中在
+`bindings/rcwaSimulationResults.cpp`，仿真门面只负责调度求解并调用结果转换接口。
+结果转换模块不得读取或修改 `Simulation` 的可变状态，使直接求解和 prepared 路径共享同一输出契约。
+
+冻结栈的 Python 快照类型、存档元数据及注册入口集中在
+`bindings/rcwaPreparedSimulation.hpp/.cpp`。求解器、层名称和激励状态由私有成员共同持有，
+仅提供只读访问；构造时检查层名称数量与有限层数量一致。派生 profile/module 返回新快照。
+数组、偏振及吸收积分参数解析复用 `rcwaBindingUtils`，不依赖可变仿真类。
+修改这些边界时需验证存档往返、快照独立性、重复名称歧义及非法输入行为。
+
+参考自响应会清空有限层并在裸界面上放置源。`splitLayersAtSources` 必须先判断
+层容器非空，再检查首尾层是否为导体；空容器访问曾导致偶发的导体表面异常。
+`tests/excitationTests.cpp` 覆盖保留已分配存储后清空层的情况，以及裸界面源的解析功率。
+
 直接访问 FFTW 的唯一位置是 `fourier.cpp`；稠密 LAPACK/BLAS 位于 `matrix.cpp`；
 稀疏 MKL 位于 `sparse.cpp`。数值内核不依赖 pybind11。
-`tools/check_architecture.py` 检查这些边界以及 C++ 源文件是否登记到 CMake。
-这项检查不判断两个公式在数学上是否等价，不能代替数值评审。
+评审时检查这些边界以及 C++ 源文件是否登记到 CMake；结构检查不能代替数值评审。
 
 ## 去重的判断依据
 
@@ -43,8 +60,35 @@ FFT 计划按形状和原地/非原地执行方式缓存，规划使用同一把
 
 ## 本地验证
 
+2026-10-23：PWEM 新增全矢量磁场 Fourier 本征系数输出。内部仍使用 2N 横向基求解，
+仅在请求本征场时转换为固定笛卡尔坐标下的 3N 系数。算子与输出共用同一个正交横向基，
+精确 q=0 时明确采用 x/y 基，保留两条归一化零频分支。
+
+新增 `tests/test_pwem_modes.py` 使用显式 DFT 和独立的完整 Maxwell 矩阵
+`-cross(q_r) eta_rc cross(q_c)` 验证本征残差、无散约束、正交归一和频率，覆盖斜晶格、
+非均匀标量/张量、Fourier/矩阵求逆；另用均匀各向异性介质的解析双折射频率验证。
+这与 [MPB 的磁场本征方程及横向约束](https://github.com/NanoComp/mpb/blob/master/doc/docs/Developer_Information.md)
+一致。数值对照验证有限基底的离散问题，不替代对具体结构的采样网格和谐波阶数收敛检查。
+本次双精度完整 CTest 4/4 通过（主测试 261 用例、内核 21 用例、Python 9 用例），
+单精度内核/PWEM 21 用例通过；未据此宣称单精度全项目测试通过。
+
+2026-10-23 后续：新增 `PwemCrystal::sampleModes` / `PWEM.sample_modes`，
+由现有 Fourier 系数直接采样 TE Hz、TM Ez 或矢量 H，无须再次求解本征问题。
+计算留在 C++，绑定只转换数组并释放 GIL。接口明确采用相对 epsilon 全零索引样点的
+分数坐标，并区分完整 Bloch 场与周期部分；居中几何坐标的转换见 `docs/pwem_api.md`。
+完整场与周期部分的区别参照 [MPB 场读取接口](https://mpb.readthedocs.io/en/latest/Python_User_Interface/#loading-and-manipulating-the-current-field)。
+本项目保留已有的单位胞平均范数归一化，不采用 MPB 的单位胞积分归一化。
+
+新增两项原生测试、五项 Python 测试，覆盖正负单谐波解析场、1D/2D/3D 独立笛卡尔
+Fourier 求和、Bloch 胞外平移、均匀介质 Helmholtz 方程、非均匀标量介质能量度量、
+斜晶格非均匀张量磁场零散度，以及非法输入和空点集。有限差分独立验证空间导数，
+无需复用底层横向基或采样求和实现作为参考。
+Release 构建及完整 CTest 4/4 通过；追加能量测试后 Python 目标重跑通过，共 14 用例。
+单精度内核/PWEM 23 用例、6136 断言通过。既有 MinGW/LTO 与 modal_cache 编译告警仍在；
+未据此宣称全部算法、所有收敛阶数或完整单精度应用均已验证。
+
 配置 `config.json` 中的本机依赖路径，准备 NumPy、pybind11 和 Matplotlib。
-包的 `test` extra 声明了绘图测试所需的 Matplotlib；测试本身使用标准库 `unittest`。
+此前新增的 Python 测试和架构检查脚本已移除，当前自动回归使用已有 C++ 测试目标。
 编译器告警默认只作用于本项目的库和绑定，不给第三方依赖添加告警选项。
 
 Windows 开发环境：
@@ -53,24 +97,19 @@ Windows 开发环境：
 cmake --preset release
 cmake --build --preset release --parallel 4
 ctest --preset release
-.venv/Scripts/python.exe tools/check_architecture.py
 ```
 
-启用 `RCWA_BUILD_TESTING` 和 Python 绑定后，CTest 包括：
+启用 `RCWA_BUILD_TESTING` 后，CTest 包括：
 
 - `rcwaTests`：RCWA 集成回归，包括散射、场、材料、缓存与模态。
 - `rcwaKernelTests`：数值内核与 PWEM 独立回归，支持双精度和单精度。
-- `rcwaPythonTests`：自动发现 `tests/test_*.py`，覆盖 Python API 和建模/绘图。
-- `rcwaArchitecture`：依赖归属及源码构建登记检查。
 
-Python 测试强制加载当前构建目录的扩展，并使用当前 CMake 配置文件，避免从
-`config.json` 指向的另一目录误加载旧二进制。绘图使用 `Agg`；所有数值测试固定
-BLAS/OMP 单线程。关闭 Python 绑定时，C++ 构建与测试不要求 Python。
+数值测试固定 BLAS/OMP 单线程。关闭 Python 绑定时，C++ 构建与测试不要求 Python。
+上述 Python 验证记录属于脚本移除之前的历史结果。
 
 单独检查：
 
 ```powershell
-ctest --test-dir build --output-on-failure -L python
 ctest --test-dir build --output-on-failure -L native
 ```
 

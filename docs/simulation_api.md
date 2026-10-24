@@ -29,6 +29,125 @@
 
 ## Python 导入约定
 
+### GDSII 导入
+
+安装可选组件：`python -m pip install 'sRCWA[gds]'`。源码开发环境可直接安装
+`python -m pip install 'gdstk>=1.0.2,<2'`。没有该依赖时，其他 sRCWA 功能照常导入和使用。
+GDS 读取使用 gdstk 的 C++ 几何引擎；本项目负责选择、层级绝对变换、单位和材料映射，
+最终几何进入原有 C++ Fourier/Li/Maxwell 求解流程。
+
+```python
+import sRCWA
+
+sim = sRCWA.new(Lattice=(1.0, 1.0), Orders=(3, 3))
+sim.setMaterial("Si", 12.0)
+sim.addLayer("pattern", 0.22, "Air")
+
+report = sim.GDS(
+    "device.gds",
+    {(1, 0): ("pattern", "Si")},   # (GDS layer, datatype) -> (RCWA layer, material)
+    Cell="TOP",
+    Window=(0.0, 0.0, 1.0, 1.0),  # 源版图微米坐标，不是数据库整数坐标
+    Center="window",              # 把裁剪窗口中心移动到 RCWA 单胞中心
+    Replace=True,
+)
+result = sim.spectrum([1.55], ("TE", "TM"), Workers=1)
+```
+
+GDSII 不定义 z 厚度、介电常数、磁导率或 RCWA 单胞周期；`Lattice`、材料和目标层必须
+预先建立。厚度单位为微米。导入后图形按当前 RCWA 周期重复；`Window` 只是裁剪区域，
+不会自动改变周期。材料映射字典的顺序决定不同 GDS 层重叠的优先级，后项覆盖前项。
+同一 GDS 层/datatype 内先做集合并，保留回折边界形成的孔洞，不根据顺逆时针猜测孔洞。
+孔洞保留背景或之前已画的区域；它不等同于主动填入空气。
+
+也可先检查、预览，再复用同一几何快照导入多个模型：
+
+```python
+layout = sRCWA.readGDS("device.gds", Cell="TOP", Layers=[(1, 0)],
+                       Window=(0, 0, 1, 1), Center="window")
+print(layout.cells, layout.top_cells, layout.specs, layout.bounds_um)
+layout.plot(facecolors="steelblue", edgecolors="black")
+layout.applyTo(sim, {(1, 0): ("pattern", "Si")}, Replace=True)
+```
+
+`readGDS(Filename, *, Cell=None, Layers=None, Window=None, Center=None, Offset=(0,0),
+Angle=0, Scale=1, Tolerance=1e-3, MaxPolygons=100000, MaxInstances=100000,
+MaxVertices=10000000, MaxFileBytes=536870912)` 返回只读 `GDSLayout`：
+
+| 参数/字段 | 约定 |
+| --- | --- |
+| `Cell` | 任意库内 cell；省略时要求唯一顶层 cell，多顶层文件必须显式选择 |
+| `Layers` | 精确 `(layer,datatype)` 列表；省略时读取选定 cell 的全部面积图形 |
+| `Window` | 源微米坐标 `(xmin,ymin,xmax,ymax)`，先裁剪再进行全局变换 |
+| `Center` | `None` 保留文件原点；二元组指定减去的源坐标；`"window"` 使用窗口中心 |
+| `Scale/Angle/Offset` | 输出坐标为 `Scale*R(Angle)*(xy-Center)+Offset`；角度为逆时针度，Offset 为微米 |
+| `Tolerance` | 路径圆端多边形近似的输出微米误差控制；仍需进行几何和 RCWA 阶数收敛验证 |
+| `unit_m/precision_m` | 原始 GDS 用户单位和数据库单位，单位为米 |
+| `precision_um` | 变换后布尔运算的舍入精度，保留缩小引用产生的亚数据库网格 |
+| `polygons` | `GDSPolygon` 元组，每项有 `layer/datatype/vertices`；`points` 返回独立的 N×2 微米数组 |
+| `labels` | `(text,layer,texttype,(x_um,y_um))` 元组；保留选中层级内的标签位置，不将标签变成材料，也不按几何 Window/Layers 过滤标签 |
+| `ignored_records` | 不影响面积几何的库/元素元数据记录编号 |
+
+`sim.GDS(Filename, Mapping, *, Cell=None, Window=None, Center=None, Offset=(0,0),
+Angle=0, Scale=1, Tolerance=1e-3, Replace=False, MaxPolygons=100000, MaxInstances=100000)`
+只读取 Mapping 中的 GDS 规格。`layout.applyTo(sim, Mapping, Replace=False)` 要求映射恰好
+覆盖快照中全部规格。多个 GDS 规格可以映射到同一 RCWA 层或材料；同一版图可重复应用到
+不同 z 层。返回报告包含 `cell/polygons/by_spec/bounds_um/labels/ignored_records`。
+
+`Replace=False` 追加区域；`True` 仅清空此次涉及层的已有区域，背景、厚度和其他层不变。
+所有区域通过 `setRegionPolygons(Regions, Replace=False)` 一次原子提交；任何目标层、材料或
+顶点错误都不会留下部分导入或失效的缓存。成功导入会使相关几何/Fourier 缓存失效；此前
+prepared 快照保持独立，新快照可正常保存、恢复和扫描厚度。Manhattan 矩形自动使用原生
+矩形精确分解路径，其他多边形沿用现有的几何采样/解析 Fourier 配置。
+
+覆盖 `BOUNDARY`、`BOX`、`PATH`（端点类型 0/1/2/4，正宽度及不随引用缩放的负宽度）、
+`SREF/AREF`、嵌套旋转/反射/放大，以及 STRANS 绝对放大/旋转标志。文件单位统一换算为微米。
+闭合回折多边形可表示孔洞。TEXT 只保留文本和位置元数据。未知记录、NODE/TEXTNODE、
+未闭合边界、循环或未解析引用、零宽无面积路径、空筛选和超限展开明确报错；不会静默跳过
+不理解的几何。理想 PEC/PMC 孔道接口仍限定矩形孔，任意 GDS 多边形应映射到有限材料层。
+
+实现参考 GitHub [varRCWA 的 GDSIISampler](https://github.com/Columbia-Computational-X-Lab/varRCWA/blob/91c58f62aaee2cf872540e745672d3b210141f8d/src/core/GDSIISampler.cpp)
+中以 gdstk 读取并转为微米几何的方式。没有使用 S4 或本机其他项目作为参考。
+回归生成真实二进制 GDS，标准层级与路径另与独立 KLayout 读取结果做几何异或比较。
+KLayout 不支持的绝对变换使用解析坐标校验。运行 `ctest --test-dir build -L gds --output-on-failure`；
+安装 `klayout` 可启用独立读取器对照，CI 安装并运行该检查。
+
+### 衍射 Mueller 矩阵与部分偏振
+
+`sim.diffractionMueller(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))`
+返回各衍射级的功率 Mueller 矩阵。`FromBottom=None` 在同一次散射求解中计算两侧入射。
+`prepared.diffractionMueller(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))`
+使用冻结模态，支持厚度变化和存档恢复。
+
+每行包含 `order`、`from_bottom`、`port`、`side`、`k`、`propagating`、`theta_deg`、
+`phi_deg` 和实数 `Mueller`（4×4）。`port` 为出射端 `top/bottom`，`side` 为
+`reflection/transmission`。矩阵保持绝对衍射效率，不除以 `M[0,0]`。
+
+Stokes 顺序为 `[I,Q,U,V]`，在各通道局部 `[s,p]` 基中定义：
+`Q=|s|²-|p|²`、`U=2 Re(conj(s)*p)`、`V=2 Im(conj(s)*p)`。
+因此单位非偏振入射为 `[1,0,0,0]`，本项目 LCP/RCP 为 `[1,0,0,±1]`。
+`Both` 仍为相干等幅 TE/TM，不能当作非偏振光。
+
+```python
+rows = sim.diffractionMueller(Wavelength=0.73)
+incident = np.array([1., 0.4, 0., 0.])  # 70% s / 30% p 非相干混合
+output = rows[0]["Mueller"] @ incident
+unpolarized_efficiency = rows[0]["Mueller"][0, 0]
+```
+
+`sRCWA.jonesToMueller(Jones)` 接受有限复数 2×2 矩阵，返回实数 4×4 矩阵。
+若输入为功率归一化 Jones，输出就是功率 Mueller；普通电场 Jones 不自动补功率因子。
+衍射接口已使用功率 Jones。无损倏逝级返回零矩阵；有损或其他不支持功率归一化的
+出射介质返回 NaN，与 `diffractionJones` 一致。精确外部 Rayleigh 截止仍遵循已有场接口限制。
+不同方向的完整 Stokes 向量不可直接相加，应先转换到统一的探测器偏振基；各级强度可求和。
+
+参考 GitHub [SCATMECH RCW_Model](https://github.com/usnistgov/SCATMECH/blob/6c4975888d439948cea359f695b73f904ce08b60/code/rcw.cpp)
+的逐级强度 Mueller 输出，以及其
+[Jones/Stokes 约定](https://github.com/usnistgov/SCATMECH/blob/6c4975888d439948cea359f695b73f904ce08b60/code/mueller.h)。
+本项目使用行主序 `[ss,sp,ps,pp]`，转换直接由 `C_out=J C_in J†` 推导，未照搬其内部存储顺序。
+MATLAB 对照采用 [MatRCWA Source](https://github.com/insaliujia/MatRCWA/blob/21657c5c1e9a9cf9ceaae82e5b1cfe212fd27253/RCWA/Source.m)
+的相干 TE/TM 合成；该实现本身不提供部分偏振接口。本轮参考来自 GitHub，不读取本机参考项目。
+
 公开函数和对象方法统一使用小驼峰命名，类名使用大驼峰。支持顶层导入和按职责导入，
 两者指向同一个函数对象：
 

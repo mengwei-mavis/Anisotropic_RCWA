@@ -562,12 +562,12 @@ thread and separate simulations have separate counters.
 | `cache_hits`, `cache_misses`, `cache_writes`, `cache_rejected` | `int` | 模态缓存命中、未命中、写入和被拒绝次数。 |
 | `sparse_products` | `int` | 实际使用稀疏乘法的累计次数。 |
 | `symmetry_blocks`, `symmetry_interfaces`, `symmetry_cascades`, `symmetry_max_port` | `int` | 对称分块、接口分解、级联和最大端口统计。 |
-| `cache_directory`, `scattering_workspace_directory` | `str` | 持久模态缓存目录、散射临时工作目录；未设置时为空字符串。 |
+| `cache_directory`, `scattering_workspace_directory`, `field_workspace_directory` | `str` | 持久模态缓存目录、散射临时工作目录和场求解临时工作目录；未设置时为空字符串。 |
 | `cache_read_only`, `sparse_products_enabled`, `automatic_symmetry` | `bool` | 缓存只读、稀疏乘法和自动对称选项。 |
 | `mirror_x_um`, `mirror_y_um` | `float \| None` | 显式镜像平面坐标（µm），未启用对应方向时为 `None`。 |
 | `scattering_workspace_budget_bytes`, `scattering_workspace_block_size` | `int` | 散射工作区预算（字节）和分块大小。 |
 | `disk_cascades`, `disk_cascade_bypasses` | `int` | 使用磁盘级联及因不适用而绕过磁盘级联的次数。 |
-| `field_workspace_budget_bytes` | `int` | 场求解工作区预算（字节）。 |
+| `field_workspace_budget_bytes`, `field_workspace_block_size` | `int` | 场求解工作区预算（字节）和分块大小。 |
 | `disk_field_solves`, `disk_field_bypasses` | `int` | 使用磁盘场工作区及绕过次数。 |
 | `peak_workspace_bytes` | `int` | 工作区累计峰值字节数。 |
 | `matrix_budget_bytes`, `matrix_live_bytes`, `matrix_peak_bytes`, `matrix_rejected_allocations` | `int` | 矩阵内存预算、当前占用、峰值占用和被预算拒绝的分配次数。 |
@@ -831,7 +831,7 @@ PreparedStack.fieldGrid 没有 interfaces_z_um、stack_bounds_z_um、source_repr
 
 ### 计算诊断完整字段
 
-Simulation.computationInfo() 固定返回下表全部 28 个键。
+Simulation.computationInfo() 固定返回下表全部 30 个键。
 
 | 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
 | --- | --- | --- |
@@ -849,6 +849,7 @@ Simulation.computationInfo() 固定返回下表全部 28 个键。
 | `disk_cascades` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
 | `disk_cascade_bypasses` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
 | `field_workspace_budget_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
+| `field_workspace_block_size` | `int` | 场求解磁盘工作区分块大小 |
 | `disk_field_solves` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
 | `disk_field_bypasses` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
 | `peak_workspace_bytes` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
@@ -858,6 +859,7 @@ Simulation.computationInfo() 固定返回下表全部 28 个键。
 | `matrix_rejected_allocations` | `int` | 累计计数 / 字节预算或占用 / 分块大小，详细含义见计算策略 |
 | `cache_directory` | `str` | 配置路径字符串 |
 | `scattering_workspace_directory` | `str` | 配置路径字符串 |
+| `field_workspace_directory` | `str` | 场求解临时工作目录；未设置时为空字符串 |
 | `cache_read_only` | `bool` | 当前开关 |
 | `sparse_products_enabled` | `bool` | 当前开关 |
 | `automatic_symmetry` | `bool` | 当前开关 |

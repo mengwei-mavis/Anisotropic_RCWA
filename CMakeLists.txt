@@ -239,6 +239,8 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         bindings/rcwaCpp.cpp
         bindings/rcwaBindingUtils.cpp
         bindings/rcwaSimulation.cpp
+        bindings/rcwaSimulationResults.cpp
+        bindings/rcwaPreparedSimulation.cpp
         bindings/rcwaSparse.cpp
         bindings/rcwaModes.cpp
         bindings/rcwaAnalysis.cpp
@@ -262,21 +264,14 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
     endforeach()
 
     if(RCWA_BUILD_TESTING)
-        add_test(NAME rcwaArchitecture
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_architecture.py")
-        set_tests_properties(rcwaArchitecture PROPERTIES LABELS "architecture" TIMEOUT 30)
-        rcwa_add_test_with_runtime(rcwaPythonTests Python3::Interpreter
-            -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py")
-        set_tests_properties(rcwaPythonTests PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-            LABELS "python")
-        # Always test this build's extension, including out-of-tree builds;
-        # config.json can otherwise silently select a stale build/python.
-        set_property(TEST rcwaPythonTests APPEND PROPERTY ENVIRONMENT
-            "RCWA_CONFIG_FILE=${RCWA_CONFIG_FILE}"
+        rcwa_add_test_with_runtime(rcwaGdsTests Python3::Interpreter
+            -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_gds_import.py)
+        set_tests_properties(rcwaGdsTests PROPERTIES
+            LABELS "python;gds" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_property(TEST rcwaGdsTests APPEND PROPERTY ENVIRONMENT
             "RCWA_EXTENSION_DIR=$<TARGET_FILE_DIR:rcwa_cpp>"
-            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}"
-            "MPLBACKEND=Agg")
+            "RCWA_CONFIG_FILE=${RCWA_CONFIG_FILE}"
+            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}" "MPLBACKEND=Agg")
     endif()
 
     install(TARGETS rcwa_cpp

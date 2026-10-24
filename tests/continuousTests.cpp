@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <fstream>
 #include "rcwa/fourier.hpp"
 #include "rcwa/field.hpp"
 #include "rcwa/excitation.hpp"
@@ -1712,6 +1713,14 @@ TEST_CASE("native checkpoints validate identity and detect corrupt records", "[n
     ScanStore reopened(workspace.directory() / "scan", "configuration", "solver");
     REQUIRE(reopened.get("key") == payload);
     REQUIRE_THROWS(ScanStore(workspace.directory() / "scan", "other", "solver"));
+    const auto oldDirectory = workspace.directory() / "old-scan";
+    std::filesystem::create_directory(oldDirectory);
+    {
+        std::ofstream identity(oldDirectory / "identity", std::ios::binary);
+        identity << sha256Bytes("ASYRCWA checkpoint v2\n" + sha256Bytes("configuration") +
+                                "\n" + sha256Bytes("solver"));
+    }
+    REQUIRE_THROWS_AS(ScanStore(oldDirectory, "configuration", "solver"), std::invalid_argument);
     std::filesystem::remove(workspace.directory() / "scan" / sha256Bytes("key") / "digest");
     REQUIRE_THROWS(store.get("key"));
     store.close();

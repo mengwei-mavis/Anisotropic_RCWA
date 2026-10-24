@@ -31,6 +31,25 @@ TEST_CASE("PWE canonical polarizations have one strict parser", "[pwem]") {
         REQUIRE_THROWS_AS(parsePwemPolarization(name), std::invalid_argument);
 }
 
+TEST_CASE("PWE Berry isolation and flux are independent of the length unit", "[pwem]") {
+    const std::array<Real,4> bounds{Real{.1},Real{.2},Real{.12},Real{.22}};
+    const std::array<std::size_t,2> mesh{2,2};
+    for (const auto pol : {PwemPolarization::TE,PwemPolarization::TM}) {
+        const PwemCrystal reference(std::vector<Real>(25,4),{5,5},{1,1},{1,1});
+        const auto expected = reference.berryCurvature(bounds,mesh,pol);
+        for (const Real length : {Real{1e-8},Real{1e8},Real{1e16}}) {
+            const PwemCrystal scaled(std::vector<Real>(25,4),{5,5},{length,length},{1,1});
+            const auto actual = scaled.berryCurvature(bounds,mesh,pol);
+            REQUIRE(std::abs(actual.minimumGap*length-expected.minimumGap) < accuracy()*10);
+            for (std::size_t p=0;p<actual.flux.size();++p)
+                REQUIRE(std::abs(actual.flux[p]) < accuracy());
+            // A real degeneracy at the zone boundary must still be rejected.
+            REQUIRE_THROWS_AS(scaled.berryCurvature(
+                {Real{.5},Real{.6},Real{.1},Real{.2}},mesh,pol),std::runtime_error);
+        }
+    }
+}
+
 TEST_CASE("PWE homogeneous dispersion in 1D 2D 3D", "[pwem]") {
     using namespace rcwa;
     for (int dimension = 1; dimension <= 3; ++dimension) {
@@ -345,9 +364,93 @@ TEST_CASE("Nonuniform 3D PWE removes exactly the longitudinal nullspace", "[pwem
                         ((i == j ? dot : Real{0}) - q[c][i] * q[r][j]);
         }
     const auto reference = hermitianEigenvalues(full);
-    const auto reduced = crystal.solve(k, PwemPolarization::Vector, 0, PwemInverseRule::Fourier);
+    Matrix modes;
+    const auto reduced = crystal.solve(k, PwemPolarization::Vector, 0, PwemInverseRule::Fourier, &modes);
     REQUIRE(reduced.size() == 54);
+    REQUIRE(modes.rows() == 81);
+    REQUIRE(modes.cols() == reduced.size());
     for (std::size_t i = 0; i < 27; ++i) REQUIRE(std::abs(reference[i]) < accuracy() * 100);
     for (std::size_t i = 0; i < reduced.size(); ++i)
         REQUIRE(std::abs(reduced[i] - std::sqrt(reference[i + 27])) < accuracy());
+
+    const Matrix applied = full * modes;
+    for (std::size_t band = 0; band < reduced.size(); ++band) {
+        Real normSquared = 0, residualSquared = 0;
+        for (std::size_t g = 0; g < q.size(); ++g) {
+            Complex divergence{};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const auto h = modes(3*g + axis, band);
+                divergence += q[g][axis] * h;
+                normSquared += std::norm(h);
+                residualSquared += std::norm(applied(3*g + axis, band) -
+                    reduced[band]*reduced[band]*h);
+            }
+            REQUIRE(std::abs(divergence) < accuracy()*10);
+        }
+        REQUIRE(std::abs(normSquared - 1) < accuracy());
+        REQUIRE(std::sqrt(residualSquared) / std::max(Real{1}, reduced[band]*reduced[band]) < accuracy()*10);
+    }
+}
+
+TEST_CASE("PWE vector fields retain normalized acoustic modes at Gamma", "[pwem]") {
+    PwemCrystal crystal({4}, {1, 1, 1}, {1, 1, 1}, {0, 0, 0});
+    for (std::size_t bands : {std::size_t{0}, std::size_t{1}}) {
+        Matrix modes;
+        const auto frequencies = crystal.solve({0, 0, 0}, PwemPolarization::Vector,
+            bands, PwemInverseRule::Fourier, &modes);
+        REQUIRE(modes.rows() == 3);
+        REQUIRE(modes.cols() == (bands == 0 ? 2 : bands));
+        for (std::size_t b = 0; b < modes.cols(); ++b) {
+            REQUIRE(frequencies[b] == 0);
+            Real normSquared = 0;
+            for (std::size_t axis = 0; axis < 3; ++axis) normSquared += std::norm(modes(axis, b));
+            REQUIRE(std::abs(normSquared - 1) < accuracy());
+            REQUIRE(std::abs(modes(2, b)) < accuracy());
+        }
+    }
+}
+
+TEST_CASE("PWE sampled fields reproduce analytic traveling harmonics", "[pwem]") {
+    PwemCrystal crystal(std::vector<Real>(5, 4), {5}, {Real{1.3}}, {1});
+    const std::vector<Real> k{Real{.17}}, points{Real{-.3}, 0, Real{.2}, Real{1.2}};
+    for (auto pol : {PwemPolarization::TE, PwemPolarization::TM, PwemPolarization::Vector}) {
+        const std::size_t components = pol == PwemPolarization::Vector ? 3 : 1;
+        Matrix coefficients(3*components, 2);
+        coefficients(0, 0) = Complex{1, Real{.3}}; // G=-1, first component.
+        coefficients(3*components - 1, 1) = Complex{Real{-.2}, 1}; // G=+1, last component.
+        for (bool periodic : {false, true}) {
+            const Matrix fields = crystal.sampleModes(k, coefficients, points, pol, periodic);
+            REQUIRE(fields.rows() == points.size()*components);
+            REQUIRE(fields.cols() == 2);
+            for (std::size_t p = 0; p < points.size(); ++p)
+                for (std::size_t c = 0; c < components; ++c) {
+                    const auto left = c == 0 ? coefficients(0, 0) *
+                        std::exp(Complex{0, twoPi*((periodic ? 0 : k[0]) - 1)*points[p]}) : Complex{};
+                    const auto right = c == components - 1 ? coefficients(3*components - 1, 1) *
+                        std::exp(Complex{0, twoPi*((periodic ? 0 : k[0]) + 1)*points[p]}) : Complex{};
+                    REQUIRE(std::abs(fields(components*p+c, 0) - left) < accuracy());
+                    REQUIRE(std::abs(fields(components*p+c, 1) - right) < accuracy());
+                }
+        }
+        const auto empty = crystal.sampleModes(k, coefficients, {}, pol);
+        REQUIRE(empty.rows() == 0);
+        REQUIRE(empty.cols() == 2);
+    }
+}
+
+TEST_CASE("PWE sampling rejects malformed native inputs", "[pwem]") {
+    PwemCrystal crystal({4}, {1, 1}, {1, 1}, {0, 0});
+    Matrix coefficients(1, 1);
+    const auto pol = PwemPolarization::TE;
+    REQUIRE_THROWS_AS(crystal.sampleModes({0}, coefficients, {0, 0}, pol), std::invalid_argument);
+    REQUIRE_THROWS_AS(crystal.sampleModes({0, 0}, coefficients, {0}, pol), std::invalid_argument);
+    REQUIRE_THROWS_AS(crystal.sampleModes({0, 0}, Matrix(2, 1), {0, 0}, pol), std::invalid_argument);
+    REQUIRE_THROWS_AS(crystal.sampleModes({0, 0}, Matrix(1, 0), {0, 0}, pol), std::invalid_argument);
+    REQUIRE_THROWS_AS(crystal.sampleModes({0, 0}, coefficients, {0, 0},
+        static_cast<PwemPolarization>(-1)), std::invalid_argument);
+    const Real infinity = std::numeric_limits<Real>::infinity();
+    REQUIRE_THROWS_AS(crystal.sampleModes({infinity, 0}, coefficients, {0, 0}, pol), std::invalid_argument);
+    REQUIRE_THROWS_AS(crystal.sampleModes({0, 0}, coefficients, {infinity, 0}, pol), std::invalid_argument);
+    coefficients(0, 0) = Complex{0, infinity};
+    REQUIRE_THROWS_AS(crystal.sampleModes({0, 0}, coefficients, {0, 0}, pol), std::invalid_argument);
 }

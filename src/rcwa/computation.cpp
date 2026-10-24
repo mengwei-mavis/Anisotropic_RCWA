@@ -1,12 +1,33 @@
 #include "rcwa/computation.hpp"
-#include <fstream>
+
 #include <chrono>
-#include <set>
 #include <cstring>
-#include <sstream>
+#include <fstream>
 #include <iomanip>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 
 namespace rcwa {
+
+void validateWorkspaceMemoryOptions(
+    const ScatteringMemoryOptions& options,
+    std::string_view context) {
+    if ((options.budgetBytes && options.budgetBytes < minimumWorkspaceBudgetBytes) ||
+        !options.blockSize) {
+        throw std::invalid_argument(
+            std::string(context) +
+            " workspace budget must be zero or >=4096; block size must be positive");
+    }
+}
+
+void validateComputationOptions(const ComputationOptions& options) {
+    if (options.symmetry.xUm) requireFinite(*options.symmetry.xUm, "x mirror");
+    if (options.symmetry.yUm) requireFinite(*options.symmetry.yUm, "y mirror");
+    validateWorkspaceMemoryOptions(options.scatteringMemory, "scattering");
+    validateWorkspaceMemoryOptions(options.fieldMemory, "field");
+}
 namespace {
 const ComputationOptions defaults;
 thread_local const ComputationOptions *current = &defaults;
@@ -89,8 +110,9 @@ void DiskMatrix::write(std::size_t r, std::size_t c, const Matrix &a) const {
 }
 DiskWorkspace::DiskWorkspace(const std::filesystem::path &parent, std::size_t budget, std::size_t block)
     : mState(std::make_shared<DiskState>()), mBudget(budget), mBlock(block) {
-    if (budget < 4096 || block < 1)
-        throw std::invalid_argument("memory budget >=4096 and block size >=1 required");
+    validateWorkspaceMemoryOptions({budget, block, parent}, "disk");
+    if (!budget)
+        throw std::invalid_argument("disk workspace budget must be positive");
     const auto base = parent.empty() ? std::filesystem::temp_directory_path() : parent;
     static std::atomic<unsigned long long> serial{};
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -494,7 +516,6 @@ ScanStore::ScanStore(std::filesystem::path directory, std::string configuration,
     : mDirectory(std::filesystem::absolute(directory)) {
     const auto content = sha256Bytes(configuration) + "\n" + sha256Bytes(solverId);
     const auto identity = sha256Bytes("sRCWA checkpoint v2\n" + content);
-    const auto legacyIdentity = sha256Bytes("ASYRCWA checkpoint v2\n" + content);
     if (!std::filesystem::exists(mDirectory)) {
         const auto stage = stagingDirectory(mDirectory.parent_path());
         try {
@@ -514,7 +535,7 @@ ScanStore::ScanStore(std::filesystem::path directory, std::string configuration,
     if (!std::filesystem::is_directory(mDirectory))
         throw std::invalid_argument("checkpoint format, configuration or solver identity differs");
     const auto storedIdentity = readBytes(mDirectory / "identity");
-    if (storedIdentity != identity && storedIdentity != legacyIdentity)
+    if (storedIdentity != identity)
         throw std::invalid_argument("checkpoint format, configuration or solver identity differs");
 }
 std::optional<std::string> ScanStore::get(const std::string &point) const {

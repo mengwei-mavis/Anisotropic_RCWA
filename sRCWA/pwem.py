@@ -332,16 +332,37 @@ class PWEM:
 
     def solve_modes(self, kpoint, *, polarization, num_bands=None,
                     inverse_rule="fourier"):
-        """Return (k0, vectors) for scalar Ez/Hz; vectors has shape (Ng, Nb).
+        """Return (k0, vectors) for scalar Ez/Hz or Cartesian vector H.
 
         Columns contain periodic-field Fourier coefficients in lexicographic
         order of integer harmonics, from -orders to +orders on each axis.
         TE (Hz) is Euclidean-normalized; TM (Ez) is epsilon-normalized, so
-        overlaps of Ez require the epsilon convolution metric. Vector/3-D
-        modes are unsupported. kpoint is in fractional reciprocal coordinates.
+        overlaps of Ez require the epsilon convolution metric. Scalar output
+        has shape (Ng, Nb). Vector output has shape (3*Ng, Nb), with rows
+        3*g + {0,1,2} storing Hx, Hy, Hz and Euclidean-normalized columns.
+        At q=k+G=0 the two acoustic modes use an arbitrary x/y gauge; this
+        does not specify a direction-dependent limit approaching Gamma.
+        kpoint is in fractional reciprocal coordinates.
         """
         return self._native.solve_modes(
             kpoint, polarization, self._bands(num_bands), inverse_rule)
+
+    def sample_modes(self, kpoint, vectors, points, *, polarization,
+                     periodic_part=False):
+        """Evaluate solved Fourier coefficients at real-space sample points.
+
+        points is a real (P,D) array of fractional coordinates relative to
+        epsilon's index-zero sample, including for UnitCell.pwem snapshots.
+        Cartesian displacements are points @ lattice_vectors. For centered
+        UnitCell coordinates subtract the first grid point before calling.
+        vectors must use the solve_modes basis for this crystal and kpoint.
+        Output is complex (P,Nb) for TE Hz / TM Ez, or (P,3,Nb) for vector H.
+        The full Bloch phase is included unless periodic_part=True. Points
+        may lie outside the cell. No eigensolve or renormalization is done;
+        coefficient columns can also represent linear superpositions.
+        """
+        return self._native.sample_modes(
+            kpoint, vectors, np.asarray(points), polarization, periodic_part)
 
     def berry(self, *, band=0, mesh=40, k_bounds=((0., 1.), (0., 1.)),
               polarization, inverse_rule="fourier"):

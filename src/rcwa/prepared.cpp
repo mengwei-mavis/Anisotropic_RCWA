@@ -26,6 +26,11 @@
 
 namespace rcwa {
 
+std::vector<DiffractionMuellerResult> PreparedStackSolver::solveDiffractionMueller(
+    const std::vector<Real>& heights, std::optional<bool> fromBottom, HarmonicIndex incidentOrder) const {
+    return diffractionMuellerFromJones(solveDiffractionJones(heights,fromBottom,incidentOrder));
+}
+
 namespace {
 // Archive fields are explicit: no native struct padding, pointers, callbacks,
 // mutexes or process-local cache paths enter the persistent representation.
@@ -33,7 +38,6 @@ template<class A, class T> void archive(A& a, T& value);
 struct ArchiveWriter {
     static constexpr bool reading = false;
     std::ostream& stream;
-    std::uint32_t version{3};
     template<class... T> void operator()(const T&... value) { (archive(*this, value), ...); }
     void bytes(const void* data, std::size_t size) {
         stream.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
@@ -44,7 +48,6 @@ struct ArchiveReader {
     static constexpr bool reading = true;
     std::istream& stream;
     std::uint64_t remaining;
-    std::uint32_t version{3};
     template<class... T> void operator()(T&... value) { (archive(*this, value), ...); }
     void bytes(void* data, std::size_t size) {
         if (size > remaining) throw std::runtime_error("truncated prepared archive");
@@ -187,8 +190,7 @@ template<class A, class T> void archive(A& a, T& v) {
         if constexpr (A::reading) validateFourierConvergenceOptions(v);
     } else if constexpr (std::is_same_v<U,PiecewiseMaterialGrid>) {
         a(v.x,v.y,v.epsilon,v.mu,v.midpointQuadrature);
-        if constexpr (A::reading) { if (a.version>=2) a(v.originFraction); }
-        else a(v.originFraction);
+        a(v.originFraction);
         if constexpr (A::reading) {
             if (v.x.size()<2 || v.y.size()<2 ||
                 v.epsilon.size()!=checkedProduct(v.x.size()-1,v.y.size()-1,"archive material grid") ||
@@ -216,8 +218,7 @@ template<class A, class T> void archive(A& a, T& v) {
           v.ridgeOffsetUm,v.thicknessUm,v.fourierOptions);
     } else if constexpr (std::is_same_v<U,PeriodicLayer2D>) {
         a(v.cells,v.sampleCountX,v.sampleCountY,v.periodXUm,v.periodYUm,v.thicknessUm,v.fourierOptions);
-        if constexpr (A::reading) { if (a.version>=2) a(v.originUm); }
-        else a(v.originUm);
+        a(v.originUm);
     } else if constexpr (std::is_same_v<U,PatternedLayer2D>) {
         // geometryCache is an optional sampling accelerator, not physical state.
         a(v.background,v.regions,v.periodXUm,v.periodYUm,v.thicknessUm,
@@ -247,7 +248,7 @@ template<class A, class T> void archive(A& a, T& v) {
         // Process-local cache locations and counters intentionally start fresh.
         a(v.symmetry.automatic,v.symmetry.xUm,v.symmetry.yUm,v.sparseProducts);
         a(v.scatteringMemory.budgetBytes,v.scatteringMemory.blockSize);
-        if (a.version>=3) a(v.fieldMemory.budgetBytes,v.fieldMemory.blockSize);
+        a(v.fieldMemory.budgetBytes,v.fieldMemory.blockSize);
     } else if constexpr (std::is_same_v<U,SolverState>) {
         a(v.wavelengthUm,v.thetaDeg,v.phiDeg,v.harmonicCount,v.orderX,v.orderY,
           v.harmonicCountMode,v.truncation,v.pol,v.fourierOptions,v.fieldReconstruction,
@@ -447,10 +448,6 @@ void PreparedStackSolver::save(const std::filesystem::path& path, const std::str
         if (!stream) throw std::runtime_error("cannot create prepared archive");
         ArchiveWriter writer{stream};
         ArchiveHeader h;
-        // Preserve the existing format when no field workspace policy is set.
-        if (!data.state.computation.fieldMemory.budgetBytes && data.state.computation.fieldMemory.blockSize==128)
-            h.version=2;
-        writer.version=h.version;
         header(writer,h);
         writer(metadata,data.state,data.kx,data.ky,data.media,data.geometry.basis,
                data.geometry.totalHarmonics,data.geometry.centerIdx,data.geometry.lattice,
@@ -484,11 +481,10 @@ PreparedStackSolver PreparedStackSolver::load(const std::filesystem::path& path,
     stream.seekg(0);
     ArchiveReader reader{stream,static_cast<std::uint64_t>(size)};
     ArchiveHeader h; header(reader,h);
-    if (h.magic!=preparedMagic || (h.version<1 || h.version>3) || h.precision!=sizeof(Real) ||
+    if (h.magic!=preparedMagic || h.version!=3 || h.precision!=sizeof(Real) ||
         h.endian!=0x01020304 || h.sizeType!=sizeof(std::size_t))
         throw std::runtime_error("incompatible prepared archive version, precision or platform");
     if (h.size!=reader.remaining) throw std::runtime_error("prepared archive length mismatch");
-    reader.version=h.version;
     if (archiveHash(stream,h.size)!=h.hash) throw std::runtime_error("prepared archive checksum mismatch");
     stream.seekg(archiveHeaderSize);
     SolverState state;
@@ -499,13 +495,11 @@ PreparedStackSolver PreparedStackSolver::load(const std::filesystem::path& path,
     if (reader.remaining) throw std::runtime_error("trailing prepared archive data");
     requirePositive(state.wavelengthUm,"prepared wavelength");
     requireFinite(state.thetaDeg,"prepared theta"); requireFinite(state.phiDeg,"prepared phi");
-    if ((state.computation.scatteringMemory.budgetBytes &&
-         state.computation.scatteringMemory.budgetBytes<4096) ||
-        !state.computation.scatteringMemory.blockSize)
-        throw std::runtime_error("invalid prepared scattering memory policy");
-    if ((state.computation.fieldMemory.budgetBytes && state.computation.fieldMemory.budgetBytes<4096) ||
-        !state.computation.fieldMemory.blockSize)
-        throw std::runtime_error("invalid prepared field memory policy");
+    try {
+        validateComputationOptions(state.computation);
+    } catch (const std::invalid_argument& error) {
+        throw std::runtime_error(std::string("invalid prepared computation policy: ") + error.what());
+    }
     const auto count=stack.basis.size();
     if (!count || count>static_cast<std::size_t>(std::numeric_limits<int>::max()/4) ||
         stack.totalHarmonics!=static_cast<int>(count) || stack.centerIdx!=stack.basis.centerIndex() ||

@@ -7,12 +7,20 @@
 
 namespace rcwa {
 
+// Jones [s,p] -> real Mueller [I,Q,U,V], both row-major. Convention:
+// Q=|s|^2-|p|^2, U=2 Re(conj(s)*p), V=2 Im(conj(s)*p).
+// M maps input Stokes to output Stokes, retaining absolute intensity.
+// A power-normalized Jones matrix produces power-normalized Stokes output.
+[[nodiscard]] std::array<Real,16> jonesToMueller(const std::array<Complex,4>& jones);
+
 // V10's default Maystre sheet for complex transverse continuation:
 // arg(q) in (-pi/4, 3*pi/4], with the cut at arg(q^2) = -pi/2.
 [[nodiscard]] Complex modalContinuationSqrt(Complex squaredWaveNumber);
 
 // Normalized longitudinal wave number q = kz/k0 for an isotropic medium:
 // q^2 = epsilon*mu - kx^2 - ky^2.
+// Decaying root, or forward energy flow for lossless propagation (q<0 in
+// a double-negative medium). Complex Bloch continuation uses its own sheet.
 [[nodiscard]] Complex isotropicLongitudinalWaveNumber(
     Complex epsilon,
     Complex mu,
@@ -26,8 +34,8 @@ namespace rcwa {
 
 struct IsotropicWaveProperties {
     Complex q{};
-    Complex teAdmittance{}; // H_y / E_x
-    Complex tmAdmittance{}; // H_x / (-E_y)
+    Complex teAdmittance{}; // q/mu; at ky=0, -H_x/E_y
+    Complex tmAdmittance{}; // epsilon/q; at ky=0, H_y/E_x
 };
 
 // TE/TM modal admittances follow directly from Maxwell's curl equations.
@@ -48,6 +56,8 @@ struct FresnelAmplitudes {
 // Interface amplitudes for a single TE or TM incident diffraction order.  The
 // admittance convention is Y_TE=q/mu and Y_TM=epsilon/q, so
 // r=(Y1-Y2)/(Y1+Y2), t=2Y1/(Y1+Y2).
+// Transmission is the tangential electric amplitude. A nonzero-material
+// exit port at q=0 uses its finite E/H boundary limit (zero normal power).
 [[nodiscard]] FresnelAmplitudes isotropicInterface(
     Complex epsilon1,
     Complex mu1,
@@ -67,6 +77,7 @@ struct IsotropicFilm {
 // TE/TM incident channel.  It cascades interfaces from substrate to incidence
 // using exp(i*kz*d), avoiding the exponentially large intermediate entries of
 // a characteristic matrix in thick absorbing films.
+// Supports an exactly grazing exit port with nonzero epsilon and mu.
 [[nodiscard]] FresnelAmplitudes isotropicFilmStack(
     Complex superstrateEpsilon,
     Complex superstrateMu,

@@ -9,6 +9,11 @@
 #include "rcwa/engine.hpp"
 
 namespace rcwa {
+std::vector<DiffractionMuellerResult> RcwaSolver::solveDiffractionMueller(
+    std::optional<bool> fromBottom, HarmonicIndex incidentOrder) const {
+    return diffractionMuellerFromJones(solveDiffractionJones(fromBottom,incidentOrder));
+}
+
 void RcwaSolver::setPeriod(Vec2 periodUm) {
     requirePositive(periodUm.x,"period_x");
     requirePositive(periodUm.y,"period_y");
@@ -21,13 +26,7 @@ void RcwaSolver::setHarmonicRanges(HarmonicRanges ranges) {
 }
 
 void RcwaSolver::setComputationOptions(ComputationOptions options) {
-    if(options.symmetry.xUm) requireFinite(*options.symmetry.xUm,"x mirror");
-    if(options.symmetry.yUm) requireFinite(*options.symmetry.yUm,"y mirror");
-    if ((options.scatteringMemory.budgetBytes && options.scatteringMemory.budgetBytes<4096) ||
-        !options.scatteringMemory.blockSize)
-        throw std::invalid_argument("scattering workspace budget must be zero or >=4096; block size must be positive");
-    if ((options.fieldMemory.budgetBytes && options.fieldMemory.budgetBytes<4096) || !options.fieldMemory.blockSize)
-        throw std::invalid_argument("field workspace budget must be zero or >=4096; block size must be positive");
+    validateComputationOptions(options);
     mState.computation=std::move(options);
 }
 

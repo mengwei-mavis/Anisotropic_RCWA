@@ -26,9 +26,11 @@ Real norm(const Vector& a) {
     return std::hypot(std::hypot(a[0], a[1]), a[2]);
 }
 
-std::array<Vector, 2> transverseCurl(const Vector& q) {
+std::array<Vector, 2> transverseBasis(const Vector& q) {
     const Real length = norm(q);
-    if (length == 0) return {};
+    // At q=0 the two retained acoustic modes have no preferred direction.
+    // Use an orthonormal Cartesian gauge, rather than zero field vectors.
+    if (length == 0) return {Vector{1, 0, 0}, Vector{0, 1, 0}};
     Vector direction = q;
     for (auto& value : direction) value /= length;
     // Choose the least parallel axis for a well-conditioned cross product.
@@ -42,7 +44,26 @@ std::array<Vector, 2> transverseCurl(const Vector& q) {
     const Real firstLength = norm(first);
     for (auto& value : first) value /= firstLength;
     const Vector second = cross(direction, first);
-    return {cross(q, first), cross(q, second)};
+    return {first, second};
+}
+
+std::array<Vector, 2> transverseCurl(const Vector& q) {
+    const auto basis = transverseBasis(q);
+    return {cross(q, basis[0]), cross(q, basis[1])};
+}
+
+Matrix cartesianMagneticModes(const std::vector<Vector>& q,
+                              const Matrix& transverse, std::size_t bands) {
+    Matrix result(checkedProduct(q.size(), std::size_t{3}, "PWE magnetic modes"), bands);
+    for (std::size_t g = 0; g < q.size(); ++g) {
+        const auto basis = transverseBasis(q[g]);
+        for (std::size_t component = 0; component < 3; ++component)
+            for (std::size_t band = 0; band < bands; ++band)
+                result(3*g + component, band) =
+                    basis[0][component] * transverse(2*g, band) +
+                    basis[1][component] * transverse(2*g + 1, band);
+    }
+    return result;
 }
 
 Matrix convolution(const std::vector<Complex>& coefficients,
@@ -331,8 +352,6 @@ std::vector<Real> PwemCrystal::solve(const std::vector<Real>& reducedK,
                                      std::size_t bandCount,
                                      PwemInverseRule inverseRule,
                                      Matrix* vectors) const {
-    if (vectors && polarization == PwemPolarization::Vector)
-        throw std::invalid_argument("PWE eigenvectors currently support scalar Ez/Hz only");
     const auto q = wavevectors(reducedK);
     Matrix op = polarization == PwemPolarization::Vector
                     ? vectorOperator(q, inverseRule)
@@ -341,7 +360,8 @@ std::vector<Real> PwemCrystal::solve(const std::vector<Real>& reducedK,
         throw std::invalid_argument("requested PWE bands exceed the retained basis size");
     auto values = hermitianEigenvalues(op,
         polarization == PwemPolarization::TM ? &mEpsilon : nullptr, vectors);
-    const Real scale = std::max(Real{1}, std::abs(values.back()));
+    const Real scale = std::max(std::abs(values.back()),
+                                std::numeric_limits<Real>::min());
     const Real tolerance = Real{128} * std::numeric_limits<Real>::epsilon() *
                            Real(op.rows()) * scale;
     for (Real& value : values) {
@@ -356,8 +376,52 @@ std::vector<Real> PwemCrystal::solve(const std::vector<Real>& reducedK,
         if (polarization == PwemPolarization::Vector) values[1] = 0;
     }
     if (bandCount != 0) values.resize(bandCount);
-    if (vectors && bandCount != 0) *vectors = vectors->block(0, 0, op.rows(), bandCount);
+    if (vectors) {
+        if (polarization == PwemPolarization::Vector)
+            *vectors = cartesianMagneticModes(q, *vectors, values.size());
+        else if (bandCount != 0)
+            *vectors = vectors->block(0, 0, op.rows(), bandCount);
+    }
     return values;
+}
+
+Matrix PwemCrystal::sampleModes(const std::vector<Real>& reducedK,
+                                const Matrix& coefficients,
+                                const std::vector<Real>& fractionalPoints,
+                                PwemPolarization polarization,
+                                bool periodicPart) const {
+    if (reducedK.size() != mShape.size())
+        throw std::invalid_argument("PWE reduced k dimension must match the crystal");
+    for (Real value : reducedK) requireFinite(value, "PWE reduced k");
+    const bool vector = polarization == PwemPolarization::Vector;
+    if (!vector && (mDimension > 2 || (polarization != PwemPolarization::TE &&
+                                      polarization != PwemPolarization::TM)))
+        throw std::invalid_argument("PWE sampling requires TE/TM in 1-D/2-D or vector polarization");
+    const std::size_t components = vector ? 3 : 1;
+    if (coefficients.rows() != checkedProduct(mBasis.size(), components, "PWE coefficients") ||
+        coefficients.cols() == 0)
+        throw std::invalid_argument("PWE coefficients must match the harmonic/component basis and contain columns");
+    for (Complex value : coefficients.data()) requireFinite(value, "PWE field coefficient");
+    if (fractionalPoints.size() % mShape.size() != 0)
+        throw std::invalid_argument("PWE sample points must have shape (points, dimension)");
+    for (Real value : fractionalPoints) requireFinite(value, "PWE sample coordinate");
+    const std::size_t points = fractionalPoints.size() / mShape.size();
+    Matrix result(checkedProduct(points, components, "PWE sampled fields"), coefficients.cols());
+    for (std::size_t point = 0; point < points; ++point)
+        for (std::size_t g = 0; g < mBasis.size(); ++g) {
+            Real phase = 0;
+            for (int axis = 0; axis < mDimension; ++axis)
+                phase += (Real(mBasis[g][axis]) + (periodicPart ? Real{0} : reducedK[axis])) *
+                         fractionalPoints[point*mShape.size() + axis];
+            phase *= twoPi;
+            requireFinite(phase, "PWE field phase");
+            const Complex weight = std::exp(Complex{0, phase});
+            for (std::size_t component = 0; component < components; ++component)
+                for (std::size_t band = 0; band < coefficients.cols(); ++band)
+                    result(components*point + component, band) +=
+                        weight * coefficients(components*g + component, band);
+        }
+    return result;
 }
 
 PwemBerry PwemCrystal::berryCurvature(const std::array<Real, 4>& bounds,
@@ -406,7 +470,8 @@ PwemBerry PwemCrystal::berryCurvature(const std::array<Real, 4>& bounds,
             if (band > 0) gap = values[band] - values[band - 1];
             if (band + 1 < count) gap = std::min(gap, values[band + 1] - values[band]);
             const Real tolerance = Real{128} * std::numeric_limits<Real>::epsilon() *
-                                   Real(count) * std::max(Real{1}, values[band]);
+                                   Real(count) * std::max(std::abs(values[band]),
+                                                          std::numeric_limits<Real>::min());
             if (gap <= tolerance)
                 throw std::runtime_error("Berry band is not isolated at a sampled k point");
             result.minimumGap = std::min(result.minimumGap, gap);

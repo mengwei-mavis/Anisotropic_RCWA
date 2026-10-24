@@ -429,6 +429,29 @@ TEST_CASE("arbitrary internal Fourier currents preserve analytic profiles and Ma
     excitation.sources={source};REQUIRE_THROWS(solver.solveExcitedFieldGrid(request,excitation));
 }
 
+TEST_CASE("source splitting supports a bare interface after finite layers are cleared", "[excitation]") {
+    // Preserve allocated storage containing a conductor: reading front/back after
+    // clear used to mistake this stale variant for a live exterior layer.
+    std::vector<LayerSpec> layers{ConductorLayer{}};
+    layers.clear();
+    CurrentSource source;
+    source.electric[0] = 1;
+    REQUIRE(splitLayersAtSources(layers, {source}).empty());
+    for (Real depth : {Real{-0.1}, Real{0.1}}) {
+        source.positionUm.z = depth;
+        REQUIRE_THROWS_AS(splitLayersAtSources(layers, {source}), std::invalid_argument);
+    }
+
+    auto solver = vacuum();
+    solver.clearLayers();
+    source.positionUm.z = 0;
+    const auto result = solver.solveSourceObservables({source});
+    REQUIRE(result.response(0, 0).real() == Catch::Approx(-0.5));
+    REQUIRE(result.suppliedPower == Catch::Approx(0.25));
+    REQUIRE(std::abs(result.balanceResidual) < 1e-12);
+    REQUIRE(result.layers.empty());
+}
+
 TEST_CASE("spectral source work and self response obey independent vacuum sheet formulas", "[excitation]") {
     auto solver=vacuum();solver.setPeriod({2,3});
     CurrentSource a,b;a.positionUm={0,0,.3};a.electric[0]=6;

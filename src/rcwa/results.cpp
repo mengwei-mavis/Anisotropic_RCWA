@@ -6,8 +6,29 @@
 #include <utility>
 
 #include "rcwa/geometry.hpp"
+#include "rcwa/physics.hpp"
 
 namespace rcwa {
+
+std::vector<DiffractionMuellerResult> diffractionMuellerFromJones(
+    const std::vector<DiffractionJonesResult>& rows) {
+    std::vector<DiffractionMuellerResult> result;
+    result.reserve(rows.size());
+    for (const auto& row:rows) {
+        DiffractionMuellerResult out;
+        out.order=row.order; out.reflected=row.reflected;
+        out.propagating=row.propagating; out.fromBottom=row.fromBottom;
+        out.kNormalized=row.kNormalized; out.thetaDeg=row.thetaDeg; out.phiDeg=row.phiDeg;
+        if (std::all_of(row.powerJones.begin(),row.powerJones.end(),isFinite)) {
+            out.mueller=jonesToMueller(row.powerJones);
+        } else if (row.propagating || !std::isfinite(row.efficiency[0]) ||
+                   !std::isfinite(row.efficiency[1])) {
+            out.mueller.fill(std::numeric_limits<Real>::quiet_NaN());
+        }
+        result.push_back(std::move(out));
+    }
+    return result;
+}
 
 namespace {
 

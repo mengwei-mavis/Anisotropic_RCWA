@@ -57,7 +57,20 @@ public:
         PwemInverseRule inverseRule = PwemInverseRule::Fourier,
         // Scalar periodic-field Fourier coefficients, one band per column.
         // TM uses epsilon normalization; TE uses Euclidean normalization.
+        // Vector: Euclidean-normalized Cartesian H, rows 3*g + {x,y,z}.
+        // At q=0, the two acoustic modes use an arbitrary x/y gauge.
         Matrix* vectors = nullptr) const;
+
+    // Evaluate existing coefficients; no eigensolve. Points are flattened
+    // fractional coordinates measured from epsilon's index-zero sample.
+    // Full fields use exp(i*2*pi*(G+k).u); periodicPart omits k.
+    // Output rows: point for scalar Ez/Hz, 3*point+{x,y,z} for vector H.
+    [[nodiscard]] Matrix sampleModes(
+        const std::vector<Real>& reducedK,
+        const Matrix& coefficients,
+        const std::vector<Real>& fractionalPoints,
+        PwemPolarization polarization,
+        bool periodicPart = false) const;
 
     [[nodiscard]] PwemBands solvePath(
         const std::vector<Real>& reducedK,

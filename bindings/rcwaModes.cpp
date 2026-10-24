@@ -3,6 +3,7 @@
 #include "rcwa/modes.hpp"
 #include "rcwa/bands.hpp"
 #include "rcwa/computation.hpp"
+#include "rcwa/physics.hpp"
 #include <pybind11/stl/filesystem.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
@@ -176,6 +177,17 @@ void bindRcwaModes(py::module_ &m) {
         return py::make_tuple(points,distance,indices);
     },py::arg("vertices"),py::arg("points_per_segment"),
        py::arg("reciprocal_vectors")=std::vector<std::vector<rcwa::Real>>{});
+    m.def("jonesToMueller",[](const Array& input) {
+        if (input.ndim()!=2 || input.shape(0)!=2 || input.shape(1)!=2)
+            throw std::invalid_argument("Jones matrix must have shape (2,2)");
+        std::array<rcwa::Complex,4> jones;
+        std::copy_n(input.data(),4,jones.begin());
+        const auto values=rcwa::jonesToMueller(jones);
+        py::array_t<rcwa::Real> out({4,4});
+        std::copy(values.begin(),values.end(),out.mutable_data());
+        return out;
+    },py::arg("Jones"),
+      "Convert a finite [s,p] Jones matrix to Mueller [I,Q,U,V], V=2Im(conj(s)*p). No intensity renormalization.");
     m.def("matrixExponential",[](const Array& input) {
         auto a=matrix(input);
         rcwa::Matrix result;
@@ -345,6 +357,9 @@ void bindRcwaModes(py::module_ &m) {
            py::arg("bloch")=std::array<rcwa::Complex,2>{},py::arg("subdivisions")=1)
         .def("matrix",[](const rcwa::ResonanceProblem& p,rcwa::Complex k) {return array(p.matrix(k));},
              py::arg("k0"))
+        .def("withBloch", &rcwa::ResonanceProblem::withBloch,
+             py::arg("Bloch"), py::arg("ReferenceK0") = py::none(),
+             "Return the same resonance problem at a different reduced Bloch vector.")
         .def("solve",[](const rcwa::ResonanceProblem& p,rcwa::Complex initial,
              rcwa::Real tolerance,rcwa::Real residual,int iterations,py::object bounds) {
             rcwa::RootOptions options;options.tolerance=tolerance;
@@ -708,7 +723,7 @@ void bindRcwaModes(py::module_ &m) {
         .def("solve", [](const rcwa::MappedStack& s, const std::vector<rcwa::Real>& heights,
             const std::vector<rcwa::Complex>& top, const std::vector<rcwa::Complex>& bottom,
             py::sequence sheets,std::size_t memory,const std::filesystem::path& directory,std::size_t block) {
-            if ((memory && memory<4096) || !block) throw std::invalid_argument("memory_budget must be zero or >=4096 and block_size positive");
+            rcwa::validateWorkspaceMemoryOptions({memory,block,directory}, "field");
             std::vector<rcwa::MappedCurrentSheet> sources;
             sources.reserve(sheets.size());
             for (auto item : sheets) {

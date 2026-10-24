@@ -15,6 +15,36 @@
 
 using namespace rcwa;
 
+TEST_CASE("prepared Mueller preserves thickness profiles archive and two-port metadata", "[prepared][polarization]") {
+    RcwaSolver solver;
+    solver.setHarmonicOrders(0,0,LatticeTruncation::Parallelogramic);
+    solver.setWavelength(Real{.83}); solver.setIncidence(19,31);
+    Tensor3 eps=Tensor3::diagonal(Real{2.2},Real{3.1},Real{2.6});
+    eps(0,1)=eps(1,0)=Real{.3};
+    solver.addUniformLayer(Material::anisotropic("film",eps),Real{.2});
+    const auto prepared=solver.prepareStackSolver();
+    DiskWorkspace temporary;
+    const auto archive=temporary.directory()/"mueller.rcwa";
+    prepared.save(archive);
+    const auto restored=PreparedStackSolver::load(archive);
+    for (const Real thickness:{Real{0},Real{.2},Real{.47}}) {
+        auto changed=solver; changed.clearLayers();
+        changed.addUniformLayer(Material::anisotropic("film",eps),thickness);
+        const auto expected=changed.solveDiffractionMueller(std::nullopt);
+        const auto actual=prepared.solveDiffractionMueller({thickness},std::nullopt);
+        const auto reloaded=restored.solveDiffractionMueller({thickness},std::nullopt);
+        REQUIRE(actual.size()==expected.size());
+        for (std::size_t j=0;j<actual.size();++j) {
+            REQUIRE(actual[j].reflected==expected[j].reflected);
+            REQUIRE(actual[j].fromBottom==expected[j].fromBottom);
+            for (std::size_t k=0;k<16;++k) {
+                REQUIRE(std::abs(actual[j].mueller[k]-expected[j].mueller[k])<2e-12);
+                REQUIRE(std::abs(reloaded[j].mueller[k]-expected[j].mueller[k])<2e-12);
+            }
+        }
+    }
+}
+
 TEST_CASE("convergence scans require a stable window and fixed finite observables", "[convergence]") {
     auto stable=convergenceScan([](std::size_t i) {
         return std::vector<Complex>{{1+std::pow(.1,Real(i)),.2},Complex{2}};
@@ -464,16 +494,14 @@ TEST_CASE("prepared archives reject truncation corruption and incompatible forma
     std::ifstream input(path,std::ios::binary);
     const std::string valid((std::istreambuf_iterator<char>(input)),{});
     input.close();
-    // A homogeneous profile has identical v1/v2 payloads: legacy reads must
-    // continue to work when the newly added grid origins are absent.
-    {
+    // Only the current schema is accepted, even for a homogeneous profile.
+    for (std::uint32_t version : {0u, 1u, 2u, 4u}) {
         auto legacy = valid;
-        const std::uint32_t version = 1;
         std::memcpy(legacy.data() + 8, &version, sizeof(version));
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         output.write(legacy.data(), legacy.size());
         output.close();
-        requireScatteringClose(PreparedStackSolver::load(path).solveSParameters({}), prepared.solveSParameters({}));
+        REQUIRE_THROWS_AS(PreparedStackSolver::load(path), std::runtime_error);
     }
     for (int damage=0;damage<8;++damage) {
         auto bytes=valid;

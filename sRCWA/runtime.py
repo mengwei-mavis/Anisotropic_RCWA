@@ -16,8 +16,9 @@ __all__ = [
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 _SOURCE_CONFIG = PACKAGE_DIR.parent / "config.json"
+_PACKAGE_CONFIG = PACKAGE_DIR / "config.json"
 CONFIG_FILE = Path(os.environ.get("RCWA_CONFIG_FILE") or (
-    _SOURCE_CONFIG if _SOURCE_CONFIG.is_file() else PACKAGE_DIR / "config.json"
+    _PACKAGE_CONFIG if _PACKAGE_CONFIG.is_file() else _SOURCE_CONFIG
 )).expanduser().resolve()
 
 try:
@@ -31,8 +32,9 @@ def configValue(section: str, name: str):
     """Read a required setting, reporting its configuration file on errors."""
     try:
         settings = _CONFIG[section]
-        key = name.lower()
-        return settings[key] if key in settings else settings[name.upper()]
+        if name != name.lower():
+            raise ValueError("RCWA configuration keys must use lowercase names")
+        return settings[name]
     except (KeyError, TypeError) as exc:
         raise ValueError(f"Missing RCWA setting {section}.{name} in {CONFIG_FILE}") from exc
 
@@ -44,6 +46,8 @@ def _resolve_path(value: str, base: Path) -> Path:
 
 def configPath(name: str) -> Path | None:
     """Resolve JSON paths relative to the file; environment overrides to cwd."""
+    if name != name.lower():
+        raise ValueError("RCWA configuration keys must use lowercase names")
     override = os.environ.get(name.upper())
     value = override or configValue("paths", name)
     if value is None or value == "":

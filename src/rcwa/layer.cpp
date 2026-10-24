@@ -1274,6 +1274,15 @@ LayerModes makeModesFromReducedEigensystem(Matrix electricModes,
                 magnetic[(N + h) * modeCount + mode] * invG;
             flux += ex * std::conj(hy) - ey * std::conj(hx);
         }
+        // Decay selects evanescent roots; for a real propagating root the
+        // forward direction is energy flow, including negative-index media.
+        const Complex g = gamma[mode];
+        if (std::abs(g.imag()) <= Real{64} * std::numeric_limits<Real>::epsilon() *
+                std::abs(g) && flux.real() < 0) {
+            gamma[mode] = -g;
+            gamma[modeCount + mode] = g;
+            inverseGamma[mode] = -invG;
+        }
         const Real magnitude = std::abs(std::real(flux));
         if (magnitude > Real{1e-300}) {
             inverseFluxScale[mode] = Real{1} / std::sqrt(magnitude);
@@ -1674,10 +1683,6 @@ Matrix electricMagneticStateMatrix(const Matrix& delta) {
     return state;
 }
 
-Real uniformBlockFlux(const UniformModeBlock& block, std::size_t column) {
-    return stateFluxZUnchecked(block.values, column);
-}
-
 void prepareUniformBlockInverse(UniformModeBlock& block) {
     std::array<Complex, 32> augmented{};
     Real matrixNorm = 0.0;
@@ -1826,8 +1831,10 @@ bool reduced2x2Eigenvector(const std::array<Complex, 4>& matrix,
                            std::size_t repeatedSlot,
                            std::array<Complex, 2>& vector) {
     const Real matrixScale = std::max({
-        Real{1}, std::abs(matrix[0]), std::abs(matrix[1]),
+        std::abs(matrix[0]), std::abs(matrix[1]),
         std::abs(matrix[2]), std::abs(matrix[3]), std::abs(eigenvalue)});
+    // AC scales quadratically with the constitutive coefficients. A unit
+    // floor would erase anisotropy in a small but well-conditioned operator.
     const Real roundoff = Real{64} * std::numeric_limits<Real>::epsilon() *
         matrixScale;
     const bool numericallyScalar =
@@ -1919,7 +1926,7 @@ bool tryReducedBerremanEigensystem(const Tensor3& eps,
         (trace - root) * Real{0.5},
     };
     const Real operatorScale = std::max({
-        Real{1}, std::abs(squaredOperator[0]), std::abs(squaredOperator[1]),
+        std::abs(squaredOperator[0]), std::abs(squaredOperator[1]),
         std::abs(squaredOperator[2]), std::abs(squaredOperator[3])});
     if (std::abs(squaredEigenvalues[0]) >
         Real{64} * std::numeric_limits<Real>::epsilon() * operatorScale) {
@@ -1927,7 +1934,6 @@ bool tryReducedBerremanEigensystem(const Tensor3& eps,
     }
 
     const Real coefficientScale = std::max({
-        Real{1},
         std::abs(electricFromMagnetic[0]),
         std::abs(electricFromMagnetic[1]),
         std::abs(electricFromMagnetic[2]),
@@ -1946,7 +1952,7 @@ bool tryReducedBerremanEigensystem(const Tensor3& eps,
         const Complex principalGamma = std::sqrt(squaredEigenvalues[mode]);
         const Real gammaFloor = Real{256} *
             std::numeric_limits<Real>::epsilon() *
-            std::max(Real{1}, std::sqrt(operatorScale));
+            std::sqrt(operatorScale);
         if (!isFinite(principalGamma) ||
             std::abs(principalGamma) <= gammaFloor) {
             return false;
@@ -2794,16 +2800,28 @@ Real propagatingFluxWeight(const LayerModes& modes, std::size_t column) {
     if (column >= 4 * N) {
         throw std::invalid_argument("flux calculation column is outside layer mode storage");
     }
-    Real rawFlux{};
+    Complex flux{};
+    Real scale{};
+    const auto accumulate = [&](Complex ex, Complex ey, Complex hx, Complex hy) {
+        const Complex x = ex * std::conj(hy);
+        const Complex y = ey * std::conj(hx);
+        flux += x-y;
+        scale += std::abs(x)+std::abs(y);
+    };
     if (hasCompactUniformModes(modes)) {
-        rawFlux = uniformBlockFlux(
-            modes.uniformBlocks[column % N],
-            column / N);
+        const auto& block = modes.uniformBlocks[column % N].values;
+        const auto c = column / N;
+        accumulate(block[c], block[4+c], block[8+c], block[12+c]);
     } else {
-        rawFlux = stateFluxZ(modes.W, column);
+        for (std::size_t h=0; h<N; ++h)
+            accumulate(modes.W(h,column), modes.W(N+h,column),
+                       modes.W(2*N+h,column), modes.W(3*N+h,column));
     }
-    const Real flux = std::abs(rawFlux);
-    return flux > Real{1e-10} ? flux : Real{0.0};
+    // Eigenvectors may be scaled arbitrarily. Only cancellation relative to
+    // their own Poynting terms can identify numerically zero flux.
+    const Real magnitude = std::abs(flux.real());
+    return magnitude > Real{64}*std::numeric_limits<Real>::epsilon()*scale
+        ? magnitude : Real{0};
 }
 
 Matrix propagationMatrixBlock(const LayerModes& modes, std::size_t offset, std::size_t count) {

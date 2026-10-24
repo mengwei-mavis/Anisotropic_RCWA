@@ -20,15 +20,19 @@ namespace rcwa {
 namespace {
 
 Real minimumHermitianEigenvalue(const Tensor3& tensor) {
-    const Real a00 = std::real(tensor(0, 0));
-    const Real a11 = std::real(tensor(1, 1));
-    const Real a22 = std::real(tensor(2, 2));
+    Real scale{};
+    for (const Complex value : tensor.v) scale = std::max(scale, std::abs(value));
+    requireFinite(scale, "material loss scale");
+    if (scale == 0) return 0;
+    const Real a00 = std::real(tensor(0, 0)) / scale;
+    const Real a11 = std::real(tensor(1, 1)) / scale;
+    const Real a22 = std::real(tensor(2, 2)) / scale;
     const Real offDiagonalNormSquared =
-        std::norm(tensor(0, 1)) +
-        std::norm(tensor(0, 2)) +
-        std::norm(tensor(1, 2));
+        std::norm(tensor(0, 1) / scale) +
+        std::norm(tensor(0, 2) / scale) +
+        std::norm(tensor(1, 2) / scale);
     if (offDiagonalNormSquared == Real{0}) {
-        return std::min({a00, a11, a22});
+        return scale * std::min({a00, a11, a22});
     }
 
     // Stable closed form for the eigenvalues of a 3x3 Hermitian matrix.
@@ -40,14 +44,14 @@ Real minimumHermitianEigenvalue(const Tensor3& tensor) {
         (a22 - q) * (a22 - q) +
         Real{2} * offDiagonalNormSquared) / Real{6};
     if (!(pSquared > Real{0})) {
-        return q;
+        return scale * q;
     }
     const Real p = std::sqrt(pSquared);
 
     Tensor3 normalized = tensor;
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
-            normalized(row, column) /= p;
+            normalized(row, column) = (normalized(row, column) / scale) / p;
         }
         normalized(row, row) -= q / p;
     }
@@ -63,8 +67,8 @@ Real minimumHermitianEigenvalue(const Tensor3& tensor) {
             normalized(1, 1) * normalized(2, 0));
     const Real r = std::clamp(std::real(determinant) / Real{2}, Real{-1}, Real{1});
     const Real phi = std::acos(r) / Real{3};
-    return q + Real{2} * p *
-        std::cos(phi + Real{2} * std::numbers::pi_v<Real> / Real{3});
+    return scale * (q + Real{2} * p *
+        std::cos(phi + Real{2} * std::numbers::pi_v<Real> / Real{3}));
 }
 
 Tensor3 hermitianLossOperator(const Tensor3& tensor) {
@@ -72,8 +76,10 @@ Tensor3 hermitianLossOperator(const Tensor3& tensor) {
     const Complex inverseTwoI{0.0, -0.5};
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
-            loss(row, column) = inverseTwoI * (
-                tensor(row, column) - std::conj(tensor(column, row)));
+            // Scale before subtracting: two finite components of opposite
+            // sign may overflow although their half-difference is finite.
+            loss(row, column) = inverseTwoI * tensor(row, column) -
+                                inverseTwoI * std::conj(tensor(column, row));
         }
     }
     return loss;
@@ -414,15 +420,6 @@ Material coordinateStretchMaterial(const Material& base,
             return transformCoordinateTensors(
                 base.tensors(wavelengthUm), determinant, stretches);
         });
-}
-
-Material pmlMaterial(const Material& base,
-                     Complex stretchX,
-                     Complex stretchY,
-                     Complex stretchZ,
-                     std::string name) {
-    return coordinateStretchMaterial(
-        base, stretchX, stretchY, stretchZ, std::move(name));
 }
 
 Complex Material::epsilon(Real wavelengthUm) const {

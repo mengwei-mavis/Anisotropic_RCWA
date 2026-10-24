@@ -200,8 +200,9 @@ std::vector<LayerSpec> splitLayersAtSources(const std::vector<LayerSpec>& layers
         if (!std::isfinite(source.positionUm.z) || source.positionUm.z<0 || source.positionUm.z>z) {
             throw std::invalid_argument("source depth must lie in the finite stack or on its exterior interfaces; add a finite host layer for an exterior source");
         }
-        if ((source.positionUm.z==0 && std::holds_alternative<ConductorLayer>(layers.front())) ||
-            (source.positionUm.z==z && std::holds_alternative<ConductorLayer>(layers.back())))
+        if (!layers.empty() &&
+            ((source.positionUm.z==0 && std::holds_alternative<ConductorLayer>(layers.front())) ||
+             (source.positionUm.z==z && std::holds_alternative<ConductorLayer>(layers.back()))))
             throw std::invalid_argument("sources on exterior conductor faces are unsupported; place the source inside the aperture");
         Real interface=0;
         for (std::size_t i=0;i+1<layers.size();++i) {

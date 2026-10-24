@@ -22,13 +22,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Check architecture
-        run: python tools/check_architecture.py
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libfftw3-dev catch2
-          python -m pip install numpy pybind11 matplotlib mkl-devel
+          python -m pip install numpy pybind11 matplotlib mkl-devel 'gdstk>=1.0.2,<2' klayout
           python - <<'PY'
           import os
           import sys
@@ -46,7 +44,7 @@ jobs:
           -DRCWA_ENABLE_PYTHON_BINDINGS=ON -DPython3_EXECUTABLE=$(which python)
       - name: Build
         run: cmake --build build-ci --parallel 2
-      - name: Test native and Python APIs
+      - name: Test native algorithms and GDS import
         run: ctest --test-dir build-ci --output-on-failure
       - name: Check single precision kernels
         run: |

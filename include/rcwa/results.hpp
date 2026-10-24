@@ -79,6 +79,19 @@ struct DiffractionJonesResult {
     std::array<Real, 4> polarizationEfficiency{};
 };
 
+struct DiffractionMuellerResult {
+    HarmonicIndex order;
+    bool reflected{}, propagating{}, fromBottom{};
+    std::array<Complex,3> kNormalized{};
+    Real thetaDeg{}, phiDeg{};
+    // Row-major power Mueller matrix in local [I,Q,U,V] s/p coordinates.
+    // Zero for lossless evanescent orders; NaN for unsupported power ports
+    // (including absorbing output media), as in DiffractionJonesResult.
+    std::array<Real,16> mueller{};
+};
+[[nodiscard]] std::vector<DiffractionMuellerResult> diffractionMuellerFromJones(
+    const std::vector<DiffractionJonesResult>& rows);
+
 // Coherent zero-order reflection/transmission amplitude matrices.
 struct ZeroOrderAmplitudeResult {
     Matrix R;

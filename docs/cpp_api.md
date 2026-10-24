@@ -8,6 +8,15 @@
 
 ## 目录
 
+逐级偏振强度新增 `RcwaSolver::solveDiffractionMueller(fromBottom=false, incidentOrder={})`
+和 `PreparedStackSolver::solveDiffractionMueller(thicknesses, fromBottom=false, incidentOrder={})`。
+返回 `std::vector<DiffractionMuellerResult>`；`mueller` 为行主序 4×4 实数功率矩阵，
+保留 `order/reflected/propagating/fromBottom/kNormalized/thetaDeg/phiDeg`。
+`std::nullopt` 计算两侧入射。`jonesToMueller(std::array<Complex,4>)` 位于 `physics.hpp`，
+Stokes 约定为 `[I, |s|²-|p|², 2 Re(conj(s)*p), 2 Im(conj(s)*p)]`。
+无损倏逝级为零矩阵；不支持功率归一化的出射介质为 NaN。详见
+[Mueller 与部分偏振](simulation_api.md#衍射-mueller-矩阵与部分偏振)。
+
 - [C++ API](#c-api)
 - [Basic Spectrum solve](#basic-spectrum-solve)
 - [Solver Configuration](#solver-configuration)

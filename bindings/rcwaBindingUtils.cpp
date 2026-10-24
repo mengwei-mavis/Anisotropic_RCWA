@@ -12,10 +12,13 @@
 #include <vector>
 
 #include <pybind11/complex.h>
+#include <pybind11/stl.h>
 
 namespace py = pybind11;
 
 namespace rcwaPy {
+
+using rcwa::Polarization;
 
 std::string lowercase(std::string text);
 
@@ -486,7 +489,91 @@ rcwa::FieldPlane parseFieldPlane(std::string_view text) {
     throw std::invalid_argument("field plane must be xy, xz, or yz");
 }
 
-} // namespace rcwa_py
+std::vector<Real> realVectorFromObject(
+    py::handle values,
+    const char* label,
+    bool requirePositiveValues) {
+    py::array_t<Real, py::array::c_style | py::array::forcecast> arr(
+        py::reinterpret_borrow<py::object>(values));
+    const py::buffer_info buffer = arr.request();
+    if (buffer.ndim != 1) {
+        throw std::invalid_argument(
+            std::string(label) + " must be a one-dimensional real array");
+    }
+    std::vector<Real> out(static_cast<std::size_t>(buffer.shape[0]));
+    const auto view = arr.unchecked<1>();
+    for (py::ssize_t index = 0; index < arr.size(); ++index) {
+        const Real value = view(index);
+        if (!std::isfinite(value) ||
+            (requirePositiveValues && !(value > Real{0.0}))) {
+            throw std::invalid_argument(
+                std::string(label) + " must contain only finite" +
+                (requirePositiveValues ? " positive" : "") + " values");
+        }
+        out[static_cast<std::size_t>(index)] = value;
+    }
+    return out;
+}
+
+std::vector<Polarization> polarizationsFromObject(py::handle obj,
+                                                          Polarization defaultPolarization) {
+    if (obj.is_none()) {
+        return {defaultPolarization};
+    }
+    if (py::isinstance<py::str>(obj)) {
+        return {parsePolarization(obj.cast<std::string>())};
+    }
+    std::vector<Polarization> out;
+    for (py::handle item : obj) {
+        out.push_back(parsePolarization(item.cast<std::string>()));
+    }
+    return out;
+}
+
+std::vector<Polarization> thermalChannelPolarizations(py::handle obj) {
+    const std::vector<Polarization> requested = obj.is_none()
+        ? std::vector<Polarization>{Polarization::TE, Polarization::TM}
+        : polarizationsFromObject(obj, Polarization::TE);
+    std::vector<Polarization> channels;
+    channels.reserve(requested.size() + 1);
+    for (const Polarization polarization : requested) {
+        if (polarization == Polarization::Both) {
+            channels.push_back(Polarization::TE);
+            channels.push_back(Polarization::TM);
+        } else {
+            channels.push_back(polarization);
+        }
+    }
+    return channels;
+}
+
+
+rcwa::AbsorptionOptions absorptionOptions(std::array<int,3> quadrature,
+    py::object layers, std::array<int,3> subdivisions, bool density,
+    int maxRefinements, Real absoluteTolerance,
+    Real relativeTolerance) {
+    rcwa::AbsorptionOptions options;
+    options.quadrature={quadrature,subdivisions};options.storeDensity=density;
+    options.maxRefinements=maxRefinements;
+    options.absoluteTolerance=absoluteTolerance;
+    options.relativeTolerance=relativeTolerance;
+    if (!layers.is_none()) for (py::handle item:layers) {
+        auto q=options.quadrature;
+        if (py::isinstance<py::dict>(item)) {
+            const auto d=py::cast<py::dict>(item);
+            for (const auto& entry:d) {
+                const auto key=py::cast<std::string>(entry.first);
+                if (key!="Orders" && key!="Subdivisions") throw std::invalid_argument("unknown layer quadrature key: "+key);
+            }
+            if (d.contains("Orders")) q.orders=d["Orders"].cast<std::array<int,3>>();
+            if (d.contains("Subdivisions")) q.subdivisions=d["Subdivisions"].cast<std::array<int,3>>();
+        } else q.orders=py::cast<std::array<int,3>>(item);
+        options.layers.push_back(q);
+    }
+    return options;
+}
+
+} // namespace rcwaPy
 
 pybind11::array rcwaPy::pairedSpectrumArray(const std::vector<rcwa::PairedSpectrumRow>& result) {
             auto dtype = rcwaPy::makeDtype({{"lambda_um", "f8"},

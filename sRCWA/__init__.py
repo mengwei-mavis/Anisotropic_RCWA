@@ -27,6 +27,7 @@ mappedBalance = _backend.mappedBalance
 ResonanceProblem = _backend.ResonanceProblem
 ResonanceMode = _backend.ResonanceMode
 uniformFourier = _backend.uniformFourier
+jonesToMueller = _backend.jonesToMueller
 from .catalog import CatalogMaterial, TabulatedCatalogMaterial, materialCatalog, catalogMaterial
 from .modes import ResonanceBands, resonanceBands, CoordinateMap, conv1D, invOp, invS, cascade, sToG, gToS, cascadeG, translateS, translateG, mapK, maxwell, MappedModes, mapModes, MappedStack, MappedFieldSolution
 from .spectrum import solveFr, combineFr, summarizeFr, plotFr, converge, PeakMetrics, peak
@@ -35,6 +36,7 @@ from .pwem import (
     BandResult, BerryResult, PathGap, PWEM, reciprocal_path, sample_1d_layers,
 )
 from .unit_cell import UnitCell2D, UnitCell3D
+from .gds import GDSPolygon, GDSLayout, readGDS
 
 __all__ = [
     "__version__", "new", "Simulation", "PreparedStack", "ModeSolution",
@@ -47,9 +49,10 @@ __all__ = [
     "RootResult", "root", "zerosPoles", "winding", "qFactor", "qThickness",
     "CoordinateMap", "conv1D", "invOp", "invS", "cascade", "sToG", "gToS", "cascadeG", "translateS", "translateG", "mapK", "maxwell",
     "MappedModes", "mapModes", "MappedStack", "MappedFieldSolution", "fileHash", "fingerprint", "interpS",
-    "mappedBalance",
+    "mappedBalance", "jonesToMueller",
     "ResonanceBands", "resonanceBands", "ResonanceProblem", "ResonanceMode", "uniformFourier", "CatalogMaterial", "materialCatalog", "catalogMaterial",
     "TabulatedCatalogMaterial",
     "MaterialProvenance", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace",
     "BandResult", "BerryResult", "PathGap", "PWEM", "UnitCell2D", "UnitCell3D", "reciprocal_path", "sample_1d_layers",
+    "GDSPolygon", "GDSLayout", "readGDS",
 ]

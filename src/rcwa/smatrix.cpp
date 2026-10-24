@@ -1476,8 +1476,8 @@ template <bool IncludeOrders>
             incidentFlux += std::norm(incident.amplitudes[i]) *
                 weights.incident[incident.channels[i]];
         }
-        if (!(incidentFlux > Real{1e-14})) {
-            incidentFlux = Real{1.0};
+        if (!(incidentFlux > Real{0}) || !std::isfinite(incidentFlux)) {
+            throw std::domain_error("diffraction efficiency requires positive finite incident power");
         }
         DiffractionOutput<IncludeOrders> result;
         if constexpr (IncludeOrders) {
@@ -1553,8 +1553,8 @@ template <bool IncludeOrders>
             Real incidentFlux =
                 std::norm(input.te) * weights.incident[static_cast<std::size_t>(centerIdx)] +
                 std::norm(input.tm) * weights.incident[N + static_cast<std::size_t>(centerIdx)];
-            if (!(incidentFlux > Real{1e-14})) {
-                incidentFlux = Real{1};
+            if (!(incidentFlux > Real{0}) || !std::isfinite(incidentFlux)) {
+                throw std::domain_error("diffraction efficiency requires positive finite incident power");
             }
             for (std::size_t order = 0; order < N; ++order) {
                 const Real R =

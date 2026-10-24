@@ -86,6 +86,9 @@ public:
     [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJones(
         const std::vector<Real>& thicknessesUm, std::optional<bool> fromBottom = false,
         HarmonicIndex incidentOrder = {}) const;
+    [[nodiscard]] std::vector<DiffractionMuellerResult> solveDiffractionMueller(
+        const std::vector<Real>& thicknessesUm, std::optional<bool> fromBottom = false,
+        HarmonicIndex incidentOrder = {}) const;
     [[nodiscard]] SpectrumResult solveIncidentSpectrum(const std::vector<Real>& thicknessesUm,
         const PlaneWaveExcitation& excitation) const;
     [[nodiscard]] DirectionalThermalChannelResult solveDirectionalThermalChannels(

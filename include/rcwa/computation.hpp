@@ -1,16 +1,21 @@
 #pragma once
 
-#include <atomic>
 #include <algorithm>
-#include <exception>
-#include <mutex>
-#include <thread>
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include "rcwa/types.hpp"
-#include "rcwa/matrix.hpp"
 #include <array>
+#include <atomic>
+#include <exception>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include "rcwa/matrix.hpp"
+#include "rcwa/types.hpp"
 
 namespace rcwa {
 
@@ -45,6 +50,13 @@ struct ScatteringMemoryOptions {
     std::size_t blockSize{128};
     std::filesystem::path directory;
 };
+inline constexpr std::size_t minimumWorkspaceBudgetBytes = 4096;
+
+// Keep workspace policy validation at the resource boundary so solvers,
+// archives and language bindings cannot drift to different acceptance rules.
+void validateWorkspaceMemoryOptions(
+    const ScatteringMemoryOptions& options,
+    std::string_view context);
 struct ComputationOptions {
     SymmetryOptions symmetry{};
     std::filesystem::path cacheDirectory{};
@@ -57,6 +69,7 @@ struct ComputationOptions {
     ScatteringMemoryOptions fieldMemory{};
     std::shared_ptr<MatrixMemoryAccount> matrixMemory{};
 };
+void validateComputationOptions(const ComputationOptions& options);
 // A per-thread, nestable execution context. Copies of solver options share
 // statistics only; one simulation never changes another one's numerical policy.
 [[nodiscard]] const ComputationOptions &computationOptions();

@@ -144,6 +144,8 @@ public:
     [[nodiscard]] SParameterResult solveRepeatedSParameters(std::uint64_t repetitions) const;
     [[nodiscard]] std::vector<DiffractionJonesResult> solveDiffractionJones(
         std::optional<bool> fromBottom = false, HarmonicIndex incidentOrder = {}) const;
+    [[nodiscard]] std::vector<DiffractionMuellerResult> solveDiffractionMueller(
+        std::optional<bool> fromBottom = false, HarmonicIndex incidentOrder = {}) const;
     [[nodiscard]] SParameterResult solveSParametersWithPerfectBoundary(
         PerfectBoundary boundary) const;
     [[nodiscard]] SParameterResult solveSParametersAnalyticContinuation(

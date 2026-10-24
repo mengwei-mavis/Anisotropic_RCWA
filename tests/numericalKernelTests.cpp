@@ -3,6 +3,8 @@
 #include "rcwa/geometry.hpp"
 #include "rcwa/matrix.hpp"
 #include "rcwa/material.hpp"
+#include "rcwa/physics.hpp"
+#include "rcwa/li_factorization.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -15,6 +17,149 @@ namespace {
 using namespace rcwa;
 
 constexpr Real tolerance = Real{256} * std::numeric_limits<Real>::epsilon();
+
+TEST_CASE("Mueller conversion preserves coherent and incoherent polarization statistics", "[kernels][polarization]") {
+    const auto stokes=[](const std::array<Complex,2>& e) {
+        return std::array<Real,4>{std::norm(e[0])+std::norm(e[1]),
+            std::norm(e[0])-std::norm(e[1]),Real{2}*std::real(std::conj(e[0])*e[1]),
+            Real{2}*std::imag(std::conj(e[0])*e[1])};
+    };
+    const std::array<std::array<Complex,4>,5> systems{{
+        {1,0,0,1}, {1,0,0,0}, {1,0,0,iu}, {0,1,1,0},
+        {Complex{.3,.4},Complex{-.2,.1},Complex{.7,-.3},Complex{.6,.2}}}};
+    const std::array<std::array<Complex,2>,6> inputs{{
+        {1,0},{0,1},{1,1},{1,-1},{1,iu},{Complex{.3,.7},Complex{-.8,.2}}}};
+    for (const auto& j:systems) {
+        const auto m=jonesToMueller(j);
+        const auto phase=std::exp(iu*Real{.73});
+        auto shifted=j;
+        for (auto& entry:shifted) entry*=phase;
+        const auto same=jonesToMueller(shifted);
+        for (std::size_t k=0;k<16;++k) REQUIRE(std::abs(m[k]-same[k])<tolerance);
+        for (std::size_t mixture=0;mixture<inputs.size();++mixture) {
+            std::array<Real,4> incident{},expected{};
+            // Weighted incoherent ensembles, including partially polarized
+            // light; independent Jones-vector propagation builds the oracle.
+            for (std::size_t k=0;k<=mixture;++k) {
+                const Real weight=Real(k+1)/Real(21);
+                const auto& e=inputs[k];
+                const auto before=stokes(e);
+                const auto after=stokes({j[0]*e[0]+j[1]*e[1],j[2]*e[0]+j[3]*e[1]});
+                for (std::size_t r=0;r<4;++r) {incident[r]+=weight*before[r];expected[r]+=weight*after[r];}
+            }
+            for (std::size_t r=0;r<4;++r) {
+                Real actual{};
+                for (std::size_t c=0;c<4;++c) actual+=m[4*r+c]*incident[c];
+                REQUIRE(std::abs(actual-expected[r])<tolerance*4);
+            }
+        }
+    }
+    const auto identity=jonesToMueller({1,0,0,1});
+    for (std::size_t r=0;r<4;++r) for (std::size_t c=0;c<4;++c)
+        REQUIRE(identity[4*r+c]==Real(r==c));
+    const auto plate=jonesToMueller({1,0,0,iu});
+    REQUIRE(plate[14]==1); // +45-degree input -> positive V (local LCP).
+    REQUIRE(plate[11]==-1);
+    REQUIRE_THROWS_AS(jonesToMueller({std::numeric_limits<Real>::quiet_NaN(),0,0,1}),std::invalid_argument);
+}
+
+TEST_CASE("Material loss eigenvalues retain scale without overflow or underflow", "[kernels][material]") {
+    const Real large = sizeof(Real)==sizeof(float) ? Real{1e20f} : Real(1e200);
+    const Real small = sizeof(Real)==sizeof(float) ? Real{1e-25f} : Real(1e-200);
+    for (const Real scale : {small,Real{1},large}) {
+        Tensor3 epsilon = Tensor3::diagonal(iu*(2*scale),iu*(2*scale),iu*(3*scale));
+        epsilon(0,1) = epsilon(1,0) = iu*(3*scale);
+        // The loss matrix has eigenvalues {-scale,3*scale,5*scale}.
+        auto result = materialPassivity(epsilon,Tensor3::isotropic(1));
+        REQUIRE(std::isfinite(result.epsilonMinimumLossEigenvalue));
+        REQUIRE(std::abs(result.epsilonMinimumLossEigenvalue/scale+1) < tolerance);
+        if (scale>=1) REQUIRE_FALSE(result.passive);
+        epsilon(0,1) = epsilon(1,0) = iu*scale;
+        result = materialPassivity(epsilon,Tensor3::isotropic(1));
+        REQUIRE(std::isfinite(result.epsilonMinimumLossEigenvalue));
+        REQUIRE(std::abs(result.epsilonMinimumLossEigenvalue/scale-1) < tolerance);
+        REQUIRE(result.passive);
+    }
+    const Real nearLimit = std::numeric_limits<Real>::max()*Real{.75};
+    for (const Real sign : {Real{-1},Real{1}}) {
+        const auto result = materialPassivity(
+            Tensor3::isotropic(iu*(sign*nearLimit)),Tensor3::isotropic(1));
+        REQUIRE(std::isfinite(result.epsilonMinimumLossEigenvalue));
+        REQUIRE(std::abs(result.epsilonMinimumLossEigenvalue/nearLimit-sign) < tolerance);
+        REQUIRE(result.passive == (sign>0));
+    }
+}
+
+TEST_CASE("Scalar dispatch preserves small anisotropy and rejects nonfinite tensors", "[kernels][material]") {
+    Tensor3 tensor = Tensor3::isotropic(Real{1e-13});
+    REQUIRE(tensorIsScalar(tensor));
+    tensor(2, 2) = Real{1e-14};
+    REQUIRE_FALSE(tensorIsScalar(tensor));
+    tensor = Tensor3::isotropic(1);
+    tensor(0, 1) = Real{1e-15};
+    REQUIRE_FALSE(tensorIsScalar(tensor));
+    REQUIRE(tensorIsScalar(tensor, nullptr, Real{1e-12}));
+    tensor(0, 1) = std::numeric_limits<Real>::quiet_NaN();
+    REQUIRE_FALSE(tensorIsScalar(tensor));
+    REQUIRE_FALSE(tensorIsScalar(tensor, nullptr, Real{1e-12}));
+}
+
+TEST_CASE("Lamellar tensor Li rule preserves continuous normal flux and tangential fields", "[kernels][fourier]") {
+    // Independent interface construction: specify constant D_n and E_t,
+    // recover E_n and D_t pointwise from D=epsilon E, then integrate each
+    // piecewise field analytically. This checks the operator against physical
+    // continuity, including nonreciprocal off-diagonal entries and both axes.
+    const std::array<Complex, 3> continuous{Complex{.7, .2}, Complex{-.3, .4}, Complex{.6, -.1}};
+    Tensor3 ridge = Tensor3::diagonal(4, 3, 2);
+    ridge(0, 1) = Complex{.2, .3}; ridge(1, 0) = Complex{.1, -.2};
+    ridge(0, 2) = .15; ridge(2, 0) = -.12;
+    ridge(1, 2) = Complex{.1, -.1}; ridge(2, 1) = .2;
+    Tensor3 groove = Tensor3::diagonal(2, Real{1.5}, Real{1.2});
+    groove(0, 1) = -.1; groove(1, 0) = .12;
+    groove(1, 2) = .08; groove(2, 1) = -.04;
+    constexpr int half = 2, count = 2*half+1;
+    const Real fill = Real{.37};
+    const auto integral = [fill](int order) -> Complex {
+        return order == 0 ? fill : std::sin(pi*order*fill)/(pi*order);
+    };
+    for (const auto axis : {detail::LiInterfaceAxis::X, detail::LiInterfaceAxis::Y}) {
+        const auto normal = static_cast<std::size_t>(axis);
+        const auto convolution = [&](const detail::LiTensorFunction& function) {
+            Matrix matrix(count, count);
+            for (int r=0; r<count; ++r) for (int c=0; c<count; ++c)
+                matrix(r,c) = (function(ridge)-function(groove))*integral(r-c) +
+                              (r == c ? function(groove) : Complex{});
+            return matrix;
+        };
+        const auto factorized = detail::liFactorizeTensorLamellar(axis, convolution, "test epsilon");
+        const auto fields = [&](const Tensor3& epsilon) {
+            auto electric = continuous;
+            electric[normal] = continuous[normal];
+            for (std::size_t t=0; t<3; ++t) if (t != normal)
+                electric[normal] -= epsilon(normal,t)*electric[t];
+            electric[normal] /= epsilon(normal,normal);
+            std::array<Complex,3> displacement{};
+            for (std::size_t r=0; r<3; ++r) for (std::size_t c=0; c<3; ++c)
+                displacement[r] += epsilon(r,c)*electric[c];
+            return std::pair{electric, displacement};
+        };
+        const auto [ridgeE, ridgeD] = fields(ridge);
+        const auto [grooveE, grooveD] = fields(groove);
+        std::array<Matrix,3> electric{Matrix(count,1),Matrix(count,1),Matrix(count,1)};
+        std::array<Matrix,3> expected{Matrix(count,1),Matrix(count,1),Matrix(count,1)};
+        for (std::size_t component=0; component<3; ++component) for (int i=0; i<count; ++i) {
+            electric[component](i,0) = (ridgeE[component]-grooveE[component])*integral(i-half) +
+                                      (i == half ? grooveE[component] : Complex{});
+            expected[component](i,0) = (ridgeD[component]-grooveD[component])*integral(i-half) +
+                                      (i == half ? grooveD[component] : Complex{});
+        }
+        for (std::size_t r=0; r<3; ++r) {
+            Matrix actual(count,1);
+            for (std::size_t c=0; c<3; ++c) actual = actual + factorized.q[r][c]*electric[c];
+            REQUIRE(maxAbs(actual-expected[r]) < tolerance);
+        }
+    }
+}
 
 // Slow, independent DFT reference for small asymmetric grids. No FFT or
 // convolution helpers are shared with the implementation under test.

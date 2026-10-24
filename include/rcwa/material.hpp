@@ -57,20 +57,17 @@ struct MaterialPassivityResult {
     const Tensor3& epsilon,
     const Tensor3& mu);
 
+// Scalar dispatch is a structural decision, not a small-perturbation
+// approximation: near zero index even tiny anisotropy changes Maxwell's
+// longitudinal elimination. Approximate comparisons must opt in explicitly.
 inline bool tensorIsScalar(const Tensor3& tensor,
                              Complex* value = nullptr,
-                             Real tol =
-#ifdef RCWA_SINGLE_PRECISION
-                                 Real{1e-5}
-#else
-                                 Real{1e-12}
-#endif
-) {
+                             Real tol = Real{0}) {
     const Complex first = tensor(0, 0);
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
             const Complex expected = (r == c) ? first : Complex{};
-            if (std::abs(tensor(r, c) - expected) > tol) {
+            if (!isFinite(tensor(r, c)) || std::abs(tensor(r, c) - expected) > tol) {
                 return false;
             }
         }
@@ -159,15 +156,6 @@ private:
 // is transformed as det(S)/(S_r*S_c), so a z-only stretch gives
 // eps' = diag(sz,sz,1/sz) eps for an isotropic material, exactly as V10.
 [[nodiscard]] Material coordinateStretchMaterial(
-    const Material& base,
-    Complex stretchX = {1.0, 0.0},
-    Complex stretchY = {1.0, 0.0},
-    Complex stretchZ = {1.0, 0.0},
-    std::string name = {});
-
-// Explicit alias for PML construction; retained separately so callers can
-// state intent while sharing the same coordinate-transform implementation.
-[[nodiscard]] Material pmlMaterial(
     const Material& base,
     Complex stretchX = {1.0, 0.0},
     Complex stretchY = {1.0, 0.0},

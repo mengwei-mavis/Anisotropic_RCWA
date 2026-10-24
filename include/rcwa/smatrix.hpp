@@ -111,8 +111,6 @@ enum class PerfectBoundary {
 [[nodiscard]] SMatrix transferMatrixToSMatrix(const Matrix& transfer);
 
 struct BlochModeResult {
-    // Kept for source compatibility; no unstable transfer matrix is formed.
-    Matrix transfer;
     std::vector<Complex> multipliers;
     Matrix vectors;
     std::vector<Complex> alpha, beta;

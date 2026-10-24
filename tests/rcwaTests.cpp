@@ -47,6 +47,32 @@ TEST_CASE("indexed scheduler caps concurrency and executes every job once") {
     }
 }
 
+TEST_CASE("workspace policies share one validation contract", "[computation]") {
+    using namespace rcwa;
+
+    ComputationOptions options;
+    REQUIRE_NOTHROW(validateComputationOptions(options));
+
+    options.scatteringMemory.budgetBytes = minimumWorkspaceBudgetBytes - 1;
+    REQUIRE_THROWS_WITH(
+        validateComputationOptions(options),
+        Catch::Matchers::ContainsSubstring("scattering workspace"));
+
+    options.scatteringMemory.budgetBytes = minimumWorkspaceBudgetBytes;
+    options.fieldMemory.blockSize = 0;
+    REQUIRE_THROWS_WITH(
+        validateComputationOptions(options),
+        Catch::Matchers::ContainsSubstring("field workspace"));
+
+    options.fieldMemory.blockSize = 1;
+    REQUIRE_NOTHROW(validateComputationOptions(options));
+
+    RcwaSolver solver;
+    REQUIRE_NOTHROW(solver.setComputationOptions(options));
+    options.symmetry.xUm = std::numeric_limits<Real>::quiet_NaN();
+    REQUIRE_THROWS_AS(solver.setComputationOptions(options), std::invalid_argument);
+}
+
 
 TEST_CASE("shared Matrix budget covers workers, copies and exception cleanup", "[computation]") {
     using namespace rcwa;
@@ -263,7 +289,6 @@ TEST_CASE("RETICOLO S G and transfer conversions round trip") {
     requireClose(source.S21, transferRoundTrip.S21);
     requireClose(source.S22, transferRoundTrip.S22);
     const BlochModeResult modes = computeBlochModes(source);
-    REQUIRE(modes.transfer.empty());
     for(auto residual:modes.residuals) REQUIRE(residual < 1e-12);
     REQUIRE(modes.multipliers.size() == 2 * n);
     REQUIRE(modes.vectors.rows() == 2 * n);
@@ -312,7 +337,7 @@ TEST_CASE("RETICOLO coordinate stretch produces the ret2ep PML tensor") {
     pmlSolver.setWavelength(1.0);
     pmlSolver.setHarmonicCount(1, LatticeTruncation::Parallelogramic);
     pmlSolver.setSuperstrate(Material::air());
-    pmlSolver.setSubstrate(pmlMaterial(Material::air(), {1.0, 0.0}, {1.0, 0.0}, sz));
+    pmlSolver.setSubstrate(coordinateStretchMaterial(Material::air(), {1.0, 0.0}, {1.0, 0.0}, sz));
     pmlSolver.setPolarization(Polarization::TE);
     const SpectrumResult pmlInterface = pmlSolver.solveSpectrumOnly();
     REQUIRE(pmlInterface.rTotal < 1e-10);
@@ -3417,6 +3442,278 @@ TEST_CASE("uniform TMM selects forward modes by decay or energy flow") {
     }
 }
 
+TEST_CASE("diffraction Mueller gives unpolarized Fresnel power and partial polarization") {
+    using namespace rcwa;
+    RcwaSolver solver;
+    solver.setWavelength(Real{.73});
+    solver.setHarmonicOrders(0,0,LatticeTruncation::Parallelogramic);
+    solver.setIncidence(37,0);
+    solver.setSubstrate(Material::constant("glass",Real{2.25}));
+    const Real sint=std::sin(degToRad(37)),cost=std::cos(degToRad(37));
+    const Real q=std::sqrt(Real{2.25}-sint*sint);
+    const Real rs=(cost-q)/(cost+q);
+    const Real rp=(q-Real{2.25}*cost)/(q+Real{2.25}*cost);
+    const auto rows=solver.solveDiffractionMueller();
+    REQUIRE(rows.size()==2);
+    const auto& r=rows[0].mueller;
+    REQUIRE(rows[0].reflected);
+    REQUIRE(r[0]==Catch::Approx((rs*rs+rp*rp)/2).margin(2e-12));
+    REQUIRE(r[1]==Catch::Approx((rs*rs-rp*rp)/2).margin(2e-12));
+    REQUIRE(rows[0].mueller[0]+rows[1].mueller[0]==Catch::Approx(1).margin(2e-12));
+    // Mixture 70% s, 30% p: Stokes=[1,.4,0,0].
+    REQUIRE(r[0]+Real{.4}*r[1]==Catch::Approx(Real{.7}*rs*rs+Real{.3}*rp*rp).margin(2e-12));
+
+    solver.setSubstrate(Material::constant("absorber",Complex{2.25,.2}));
+    const auto absorbing=solver.solveDiffractionMueller();
+    for (const auto value:absorbing[0].mueller) REQUIRE(std::isfinite(value));
+    for (const auto value:absorbing[1].mueller) REQUIRE(std::isnan(value));
+    solver.setSubstrate(Material::vacuum());
+    solver.setPeriod({Real{.8},Real{.8}});
+    solver.setHarmonicOrders(1,0,LatticeTruncation::Parallelogramic);
+    solver.setWavelength(Real{1.7});
+    const auto evanescent=solver.solveDiffractionMueller();
+    std::size_t zeros{};
+    for (const auto& row:evanescent) if (!row.propagating) {
+        ++zeros;
+        for (const auto value:row.mueller) REQUIRE(value==0);
+    }
+    REQUIRE(zeros==4);
+}
+
+TEST_CASE("patterned Mueller channels agree with coherent circular diffraction from both ports") {
+    using namespace rcwa;
+    RcwaSolver solver;
+    solver.setWavelength(Real{.73}); solver.setIncidence(21,17);
+    solver.setHarmonicOrders(2,0,LatticeTruncation::Parallelogramic);
+    GratingLayer grating;
+    grating.materialRidge=Material::constant("ridge",Complex{4,.15});
+    grating.materialGroove=Material::vacuum(); grating.fillFactor=Real{.37};
+    grating.periodUm=grating.periodYUm=Real{.8}; grating.thicknessUm=Real{.23};
+    solver.addGratingLayer(grating);
+    const auto both=solver.solveDiffractionMueller(std::nullopt);
+    REQUIRE(both.size()==20);
+    for (const bool bottom:{false,true}) {
+        for (const auto pol:{Polarization::TE,Polarization::TM,Polarization::LCP,Polarization::RCP}) {
+            auto excitation=planeWavePolarization(pol); excitation.fromBottom=bottom;
+            const auto physical=solver.solveDiffractionAmplitudes(excitation);
+            const Real q=pol==Polarization::TE?1:pol==Polarization::TM?-1:0;
+            const Real v=pol==Polarization::LCP?1:pol==Polarization::RCP?-1:0;
+            for (std::size_t h=0;h<physical.size();++h) {
+                const auto& row=both[(bottom?10:0)+h];
+                REQUIRE(row.fromBottom==bottom);
+                REQUIRE(row.order.m==physical[h].m);
+                const auto& m=row.mueller;
+                REQUIRE(m[0]+q*m[1]+v*m[3]==Catch::Approx(physical[h].efficiency).margin(3e-11));
+            }
+        }
+    }
+}
+
+TEST_CASE("anisotropic uniform modes preserve Maxwell scaling and rotated eigenpolarizations") {
+    using namespace rcwa;
+    const DiagonalOperator zero(std::vector<Complex>{Complex{0}});
+    Real expectedR{}, expectedT{};
+    // Normal incidence on a 45-degree rotated dielectric: the two principal
+    // electric polarizations have epsilon/mu=1.25 and .75. Each incident
+    // Cartesian polarization splits equally between them.
+    for (const Real ratio : {Real{1.25}, Real{.75}}) {
+        const Real y = std::sqrt(ratio);
+        const Real phase = twoPi*Real{.1}*y;
+        const Complex denominator = Real{2}*std::cos(phase)-iu*(Real{1}/y+y)*std::sin(phase);
+        const Complex r = -iu*(Real{1}/y-y)*std::sin(phase)/denominator;
+        const Complex t = Real{2}/denominator;
+        expectedR += Real{.5}*std::norm(r);
+        expectedT += Real{.5}*std::norm(t);
+    }
+    for (const Real scale : {Real{1}, Real{1e-8}, Real{1e-10}, Real{1e-12}}) {
+        Tensor3 epsilon = Tensor3::isotropic(scale);
+        epsilon(0,1) = epsilon(1,0) = Real{.25}*scale;
+        const auto mu = Tensor3::isotropic(scale);
+        const auto modes = computeUniformModes(epsilon,mu,zero,zero,Real{.1}/scale,1);
+        const auto fields = materializeModeMatrix(modes);
+        std::vector<Real> forward;
+        for (std::size_t column=0; column<4; ++column) {
+            const Complex gamma = modes.gamma[column];
+            const Complex ex=fields(0,column), ey=fields(1,column);
+            const Complex hx=fields(2,column), hy=fields(3,column);
+            // Direct curl equations at kx=ky=0, independent of the reduced
+            // eigensolver and the assembled Berreman operator.
+            const Real residual = std::max({std::abs(-gamma*ey-scale*hx),
+                std::abs(gamma*ex-scale*hy),
+                std::abs(gamma*hy-scale*(ex+Real{.25}*ey)),
+                std::abs(-gamma*hx-scale*(Real{.25}*ex+ey))});
+            const Real norm = std::max({std::abs(ex),std::abs(ey),std::abs(hx),std::abs(hy)});
+            REQUIRE(residual/(scale*norm) < 2e-12);
+            if (column<2) forward.push_back(gamma.real()/scale);
+        }
+        std::sort(forward.begin(),forward.end());
+        REQUIRE(forward[0] == Catch::Approx(std::sqrt(.75)).margin(2e-12));
+        REQUIRE(forward[1] == Catch::Approx(std::sqrt(1.25)).margin(2e-12));
+        RcwaSolver solver;
+        solver.setHarmonicOrders(0,0,LatticeTruncation::Parallelogramic);
+        solver.setWavelength(1);
+        const auto port = Material::constant("scaled port",scale,scale);
+        solver.setSuperstrate(port);
+        solver.setSubstrate(port);
+        solver.addUniformLayer(Material::anisotropic("rotated",epsilon,mu),Real{.1}/scale);
+        for (const auto pol : {Polarization::TE,Polarization::TM}) {
+            solver.setPolarization(pol);
+            const auto result = solver.solveSpectrumOnly();
+            REQUIRE(result.rTotal == Catch::Approx(expectedR).margin(2e-12));
+            REQUIRE(result.tTotal == Catch::Approx(expectedT).margin(2e-12));
+            REQUIRE(result.conservation == Catch::Approx(1).margin(2e-12));
+        }
+    }
+}
+
+TEST_CASE("scalar exit ports retain the exact critical angle limit") {
+    using namespace rcwa;
+    const Real kx = Real{.5};
+    const Real qi = std::sqrt(Real{1}-kx*kx);
+    for (const auto polarization : {Polarization::TE, Polarization::TM}) {
+        const Complex yi = polarization == Polarization::TE ? Complex{qi} : Complex{1}/qi;
+        for (const Real offset : {Real{-1e-6}, Real{0}, Real{1e-6}}) {
+            const Complex epsilonOut = Real{.25}+offset;
+            const Complex qo = std::sqrt(Complex{offset});
+            // Independent characteristic boundary system, with unnormalized
+            // exterior E/H data. At cutoff: TE has H=0; TM has E=0.
+            const Complex exitE = polarization == Polarization::TE ? Complex{1} : qo;
+            const Complex exitH = polarization == Polarization::TE ? qo : epsilonOut;
+            for (const Complex epsilonFilm : {Complex{1}, Complex{2.3}, Complex{2.3,.2}}) {
+                const Real thickness = epsilonFilm == Complex{1} ? Real{0} : Real{.17};
+                const Complex qf = std::sqrt(epsilonFilm-kx*kx);
+                const Complex yf = polarization == Polarization::TE ? qf : epsilonFilm/qf;
+                const Complex delta = twoPi*thickness*qf;
+                const Complex electric = std::cos(delta)*exitE-iu*std::sin(delta)/yf*exitH;
+                const Complex magnetic = -iu*std::sin(delta)*yf*exitE+std::cos(delta)*exitH;
+                const Complex denominator = yi*electric+magnetic;
+                const Complex expectedR = (yi*electric-magnetic)/denominator;
+                const Complex expectedT = Real{2}*yi*exitE/denominator;
+                const Real expectedPower = std::real(exitH*std::conj(exitE))/yi.real()*
+                    std::norm(Real{2}*yi/denominator);
+                const auto result = isotropicFilmStack(1,1,epsilonOut,1,
+                    {{epsilonFilm,1,thickness}},kx,0,1,polarization);
+                REQUIRE(std::abs(result.reflection-expectedR) < 2e-12);
+                REQUIRE(std::abs(result.transmission-expectedT) < 2e-12);
+                REQUIRE(result.transmittance == Catch::Approx(expectedPower).margin(2e-12));
+                if (offset <= 0) REQUIRE(result.transmittance == 0);
+                if (epsilonFilm.imag() == 0)
+                    REQUIRE(result.reflectance+result.transmittance == Catch::Approx(1).margin(2e-12));
+                if (thickness == 0) {
+                    const auto interface = isotropicInterface(1,1,epsilonOut,1,kx,0,polarization);
+                    REQUIRE(std::abs(interface.reflection-expectedR) < 2e-12);
+                    REQUIRE(std::abs(interface.transmission-expectedT) < 2e-12);
+                    REQUIRE(interface.transmittance == Catch::Approx(expectedPower).margin(2e-12));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("modal power is invariant under eigenvector scaling") {
+    using namespace rcwa;
+    const DiagonalOperator k(std::vector<Complex>{Complex{0}});
+    const auto vacuum = computeUniformModes(
+        Tensor3::isotropic(1), Tensor3::isotropic(1), k, k, 0, 1);
+    const SMatrix transparent{Matrix::zeros(2,2), Matrix::identity(2),
+                              Matrix::identity(2), Matrix::zeros(2,2)};
+    for (const bool compact : {false, true}) {
+        for (const Real scale : {Real{1e-10}, Real{1e-8}, Real{1}, Real{1e8}}) {
+            auto modes = vacuum;
+            if (compact) {
+                for (auto& block : modes.uniformBlocks)
+                    for (auto& value : block.values) value *= scale;
+            } else {
+                modes.W = materializeModeMatrix(modes);
+                modes.uniformBlocks.clear();
+                for (auto& value : modes.W.data()) value *= scale;
+            }
+            for (std::size_t channel=0; channel<4; ++channel)
+                REQUIRE(propagatingFluxWeight(modes,channel)/(scale*scale) ==
+                        Catch::Approx(1).margin(2e-14));
+            const auto results = computeStackEfficienciesForPolarizations(
+                {modes,modes},1,0,{Polarization::TE,Polarization::TM},transparent);
+            for (const auto& result : results) {
+                REQUIRE(result.rTotal == 0);
+                REQUIRE(result.tTotal == Catch::Approx(1).margin(2e-14));
+            }
+        }
+    }
+    const DiagonalOperator evanescentK(std::vector<Complex>{Complex{2}});
+    const auto evanescent = computeUniformModes(
+        Tensor3::isotropic(1), Tensor3::isotropic(1), evanescentK, k, 0, 1);
+    REQUIRE(propagatingFluxWeight(evanescent,0) == 0);
+    // No positive incident power means efficiency is undefined, not zero.
+    REQUIRE_THROWS_AS(computeStackEfficienciesForPolarizations(
+        {evanescent,evanescent},1,0,{Polarization::TE},transparent), std::domain_error);
+}
+
+TEST_CASE("scalar negative index ports follow forward energy and passive limits") {
+    using namespace rcwa;
+    for (const Real transverse : {Real{0}, Real{.4}}) {
+        const auto wave = isotropicWaveProperties(-1, -1, transverse, 0);
+        REQUIRE(wave.q.real() < 0);
+        REQUIRE(wave.teAdmittance.real() > 0);
+        REQUIRE(wave.tmAdmittance.real() > 0);
+        const auto passive = isotropicWaveProperties(
+            Complex{-1, Real{1e-8}}, Complex{-1, Real{1e-8}}, transverse, 0);
+        REQUIRE(std::abs(wave.q - passive.q) < Real{2e-8});
+        for (const auto polarization : {Polarization::TE, Polarization::TM}) {
+            for (const bool negativeIncident : {false, true}) {
+                const Real incident = negativeIncident ? -1 : 1;
+                const Real substrate = -incident;
+                const auto interface = isotropicInterface(
+                    incident, incident, substrate, substrate, transverse, 0, polarization);
+                REQUIRE(interface.reflectance == Catch::Approx(0).margin(1e-12));
+                REQUIRE(interface.transmittance == Catch::Approx(1).margin(1e-12));
+                const auto stack = isotropicFilmStack(
+                    incident, incident, substrate, substrate, {}, transverse, 0, 1, polarization);
+                REQUIRE(stack.reflectance == Catch::Approx(0).margin(1e-12));
+                REQUIRE(stack.transmittance == Catch::Approx(1).margin(1e-12));
+            }
+        }
+    }
+    const auto evanescent = isotropicLongitudinalWaveNumber(-1, -1, 2, 0);
+    REQUIRE(evanescent.real() == 0);
+    REQUIRE(evanescent.imag() > 0);
+}
+
+TEST_CASE("reduced periodic ports select forward energy in lossless negative index media") {
+    using namespace rcwa;
+    const auto basis = makeHarmonicBasisOrders(1,0,LatticeTruncation::Parallelogramic);
+    const DiagonalOperator kx(std::vector<Complex>{Real{-1.8},Real{.2},Real{2.2}});
+    const DiagonalOperator ky(std::vector<Complex>(3));
+    for (const Real loss : {Real{0},Real{1e-8}}) {
+        const Complex epsilon{-2,loss}, mu{-1,loss};
+        const auto tensors = tensorFourierMatricesUniform(
+            Tensor3::isotropic(epsilon),Tensor3::isotropic(mu),basis);
+        const auto modes = computePeriodicModes(tensors,kx,ky,Real{.3},1,false);
+        const auto fields = materializeModeMatrix(modes);
+        const std::size_t ports = 2*basis.size();
+        std::size_t propagating{};
+        for (std::size_t column=0; column<ports; ++column) {
+            const auto q = modes.gamma[column];
+            if (std::abs(q.imag()) < Real{1e-6}) {
+                ++propagating;
+                REQUIRE(q.real() < 0);
+                REQUIRE(stateFluxZ(fields,column) > 0);
+                REQUIRE(stateFluxZ(fields,ports+column) < 0);
+            } else {
+                REQUIRE(q.imag() > 0);
+            }
+            REQUIRE(std::abs(modes.phase[column]) <= Real{1}+Real{1e-12});
+            REQUIRE(modes.gamma[ports+column] == -q);
+        }
+        REQUIRE(propagating == 2);
+        const auto vacuum = computeUniformModes(Tensor3::isotropic(1),Tensor3::isotropic(1),kx,ky,0,1);
+        const auto uniform = computeUniformModes(Tensor3::isotropic(epsilon),Tensor3::isotropic(mu),kx,ky,Real{.3},1);
+        const auto scattering = computeStackSmatrix({vacuum,modes,vacuum});
+        const auto reference = computeStackSmatrix({vacuum,uniform,vacuum});
+        REQUIRE(maxAbs(scattering.S11-reference.S11) < 2e-11);
+        REQUIRE(maxAbs(scattering.S21-reference.S21) < 2e-11);
+    }
+}
+
 TEST_CASE("uniform anisotropic modes match periodic tensor route") {
     using namespace rcwa;
 
@@ -5447,6 +5744,45 @@ TEST_CASE("precomputed uniform patterned layers keep the scalar spectral path") 
     REQUIRE(result.rTotal == Catch::Approx(expected.rTotal).margin(1e-12));
     REQUIRE(result.tTotal == Catch::Approx(expected.tTotal).margin(1e-12));
     REQUIRE(result.conservation == Catch::Approx(expected.conservation).margin(1e-12));
+}
+
+TEST_CASE("precomputed lamellar tensors retain small Li anisotropy") {
+    using namespace rcwa;
+    const auto basis = makeHarmonicBasisOrders(0,0,LatticeTruncation::Parallelogramic);
+    // At zero retained order, TE sees arithmetic epsilon=2.5*s and TM
+    // sees harmonic epsilon=1.6*s. Reciprocal mu scaling keeps optical
+    // thickness fixed while testing small absolute Fourier entries.
+    for (const Real scale : {Real{1},Real{1e-14},Real{1e-20}}) {
+        const Real mu = Real{1}/scale;
+        GratingLayer grating;
+        grating.materialRidge = Material::constant("ridge",4*scale,mu);
+        grating.materialGroove = Material::constant("groove",scale,mu);
+        grating.fillFactor = Real{.5};
+        grating.periodUm = grating.periodYUm = 1;
+        grating.thicknessUm = Real{.23};
+        auto precomputed = std::make_shared<PrecomputedPeriodicLayer2D>();
+        precomputed->tensors = tensorMatricesForLayer(grating,basis,1);
+        precomputed->periodXUm = precomputed->periodYUm = 1;
+        precomputed->thicknessUm = grating.thicknessUm;
+        SolverState state;
+        state.orderX = state.orderY = 0;
+        state.harmonicCountMode = false;
+        state.wavelengthUm = 1;
+        state.superstrate = state.substrate = Material::constant("port",scale,mu);
+        state.layers.emplace_back(PrecomputedPeriodicLayer2DPtr(precomputed));
+        const auto stack = prepareStackFromState(state);
+        REQUIRE(stack.media[1].kind == LayerComputationKind::PatternedRcwa);
+        const auto result = computeStackEfficienciesForPolarizations(
+            stack.media,1,0,{Polarization::TE,Polarization::TM});
+        for (std::size_t p=0;p<2;++p) {
+            const Real n=std::sqrt(p==0?Real{2.5}:Real{1.6});
+            const Real phase=twoPi*n*grating.thicknessUm;
+            const Complex denominator=Real{2}*std::cos(phase)-iu*(n+Real{1}/n)*std::sin(phase);
+            const Complex r=-iu*(Real{1}/n-n)*std::sin(phase)/denominator;
+            REQUIRE(result[p].rTotal == Catch::Approx(std::norm(r)).margin(2e-12));
+            REQUIRE(result[p].tTotal == Catch::Approx(std::norm(Real{2}/denominator)).margin(2e-12));
+        }
+    }
 }
 
 TEST_CASE("S-matrix cascade handles normal-incidence modal degeneracy") {
