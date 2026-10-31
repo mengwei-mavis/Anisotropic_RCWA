@@ -61,4 +61,4 @@ SMatrix StackEngine::scattering(const PreparedStack& stack) const {
     return computeStackSmatrix(stack.media);
 }
 
-} // namespace rcwa
+}

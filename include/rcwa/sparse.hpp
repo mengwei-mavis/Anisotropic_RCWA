@@ -23,4 +23,4 @@ public:
 // Exact sparse dispatch for structurally sparse left operands; dense fallback
 // is signaled by nullopt. Never zeroes small nonzero coefficients.
 [[nodiscard]] std::optional<Matrix> trySparseMultiply(const Matrix& a,const Matrix& b);
-} // namespace rcwa
+}

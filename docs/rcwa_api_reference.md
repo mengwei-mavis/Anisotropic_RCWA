@@ -2,6 +2,8 @@
 
 本文档是 Python/C++ 接口的分类入口。快速安装和第一个算例见[README](../README.md)。
 
+近场多体热交换、热流、热导和局部热场见 [ThermalSystem API](thermal_api.md#近场热交换)；温度相关材料、导热与瞬态演化见 [ThermalModel](thermal_api.md#温度反馈与瞬态传热)。
+
 ## 通用约定
 
 除参数名另有说明外，长度和波长使用微米（um），角度使用度（deg）。普通求解使用正波长 `wavelength_um`；复频谐振的 `k0 = omega/c` 使用 rad/µm。时间约定为 `exp(-i omega t)`，有限层沿 `+z` 从上到下排列。
@@ -30,7 +32,7 @@ PWEM 和单胞建模沿用下划线参数与方法名，例如 `num_bands`、`ad
 | `Simulation.setRegionTriangle` | `Simulation.setRegionRegularPolygon(..., Sides=3, Radius=radius)`。 |
 | `Simulation.setRegionStripe` | `Simulation.setRegionRectangle(..., Halfwidths=(0.5*hypot(Px,Py)+width, 0.5*width))`；显式给出正条宽和单胞周期。 |
 
-本轮进一步统一以下入口，旧名称不保留：
+其他旧入口的替代方法：
 
 | 已删除入口或输入形式 | 使用方式 |
 | --- | --- |

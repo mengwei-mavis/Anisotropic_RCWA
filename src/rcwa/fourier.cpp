@@ -46,8 +46,7 @@ void validateMaterialGrid(const PiecewiseMaterialGrid& grid) {
     for (const auto* axis : {&grid.x,&grid.y}) {
         if (axis->size()<2 || axis->front()!=Real{-.5} || axis->back()!=Real{.5})
             throw std::invalid_argument("material grid must span [-.5,.5] on each axis");
-        // Fixed finite endpoints plus strict ordering also exclude NaN and
-        // infinities. Negate < so unordered (NaN) pairs are rejected.
+        // Negating < rejects NaN as well as unordered boundaries.
         if (std::adjacent_find(axis->begin(), axis->end(),
                 [](Real left, Real right) { return !(left < right); }) != axis->end())
             throw std::invalid_argument("material boundaries must be finite and increasing");
@@ -88,8 +87,7 @@ TensorFourierMatrices translateTensorFourierMatrices(
             for (auto& block : row) append(block);
     append(tensors.liEpsQZzInverse);
     append(tensors.liMuQZzInverse);
-    // All direct and factorized operators use the same D A D*. Reuse one
-    // row of factors across blocks, retaining O(N) temporary storage.
+    // Apply D A D* to every block with O(N) scratch storage.
     for (std::size_t r = 0; r < n; ++r) {
         for (std::size_t c = 0; c < n; ++c) factors[c] = phases[r] * std::conj(phases[c]);
         for (std::size_t b = 0; b < count; ++b) {
@@ -244,9 +242,7 @@ ReciprocalMetric2d reciprocalMetric2d(Real periodXUm, Real periodYUm) {
         throw std::invalid_argument("harmonic-basis lattice periods must be positive and finite");
     }
 
-    // The common reciprocal-length scale is irrelevant for ordering.  Scale
-    // by the shorter real-space period so that both weights are in (0, 1]
-    // and the comparison remains invariant if both periods change units.
+    // Scale by the shorter period to keep ordering independent of length units.
     const long double px = static_cast<long double>(periodXUm);
     const long double py = static_cast<long double>(periodYUm);
     const long double minimumPeriod = std::min(px, py);
@@ -836,8 +832,7 @@ FftwBuffer makeFftwBuffer(std::size_t size) {
 }
 
 struct FftwPlanKey {
-    // FFTW row-major shape: the last axis varies fastest. RCWA's 2-D
-    // grids use {y, x}; PWEM grids already supply their row-major shape.
+    // FFTW is row-major: RCWA supplies {y, x}; PWEM supplies its native shape.
     std::vector<int> shape;
     bool inPlace{};
 
@@ -861,8 +856,7 @@ public:
         if (mPlan == nullptr) {
             throw std::runtime_error("FFTW plan creation failed");
         }
-        // Only new-array execution is used. Scratch buffers can be freed
-        // after planning; all execution buffers have fftw_malloc alignment.
+        // New-array execution allows planning buffers to be freed; execution buffers use fftw_malloc.
     }
 
     ~CachedFftwPlan() {
@@ -928,9 +922,7 @@ std::mutex& fftwCoeffMapCacheMutex() {
 }
 
 std::map<FftwPlanKey, std::unique_ptr<CachedFftwPlan>>& fftwPlanCache() {
-    // Keep FFTW plans alive until process teardown.  When rcwa is loaded as a
-    // Python extension on Windows, DLL unload order can otherwise destroy FFTW
-    // before this static cache runs its destructors.
+    // Keep plans alive through DLL teardown: Windows may unload FFTW before static destructors run.
     static auto* cache = new std::map<FftwPlanKey, std::unique_ptr<CachedFftwPlan>>();
     return *cache;
 }
@@ -1193,8 +1185,7 @@ std::shared_ptr<const std::vector<std::size_t>> cachedRectangularConvIndices(
             const int lastX = rx + std::min(coeffHalfX, retainedCountX - 1 - rx);
             const auto r = harmonicIndex2d(rx, ry, retainedCountX);
             const auto rowBase = r * total;
-            // Equal basis origins cancel in r-c. Clip the iteration domain
-            // to available coefficients; missing entries keep their sentinel.
+            // Equal basis origins cancel in r-c; unavailable coefficients keep their sentinel.
             for (int cy = firstY; cy <= lastY; ++cy) {
                 const auto coefficientRow = static_cast<std::size_t>(ry - cy + coeffHalfY) * coeffCountX;
                 for (int cx = firstX; cx <= lastX; ++cx) {
@@ -1271,7 +1262,7 @@ std::shared_ptr<const std::vector<std::size_t>> cachedBasisConvIndices(
     return map;
 }
 
-} // namespace
+}
 
 FourierFormulation effectiveFourierFormulation(
     const FourierConvergenceOptions& options) noexcept {
@@ -1338,7 +1329,7 @@ Real lanczosFactorFromRadius(Real radius,
     return std::pow(jinc, lanczosPower);
 }
 
-} // namespace
+}
 
 void validateFourierConvergenceOptions(const FourierConvergenceOptions& options) {
     if (options.liOrder != LiOrder::YThenX && options.liOrder != LiOrder::XThenY &&
@@ -2077,7 +2068,7 @@ TensorFourierMatrices binaryGratingAlongAxis(
     return out;
 }
 
-} // namespace
+}
 
 TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     Real fillFactor,
@@ -2309,7 +2300,7 @@ Real normalizedSinc(Real x) {
     return std::abs(x) < Real{1e-12} ? Real{1} - pi * pi * x * x / Real{6} : std::sin(pi * x) / (pi * x);
 }
 
-} // namespace
+}
 
 Matrix piecewiseConvolution(const std::vector<Real> &boundaries, const std::vector<Complex> &values,
                             int order, Real period) {
@@ -2355,4 +2346,4 @@ Matrix piecewiseConvolution(const std::vector<Real> &boundaries, const std::vect
     return result;
 }
 
-} // namespace rcwa
+}

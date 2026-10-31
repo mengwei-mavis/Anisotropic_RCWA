@@ -10,9 +10,7 @@ namespace rcwa {
 
 struct SolverState;
 
-// Single orchestration boundary for stack preparation and scattering.  The
-// public RcwaSolver remains an API facade; wavelength batches and bindings can
-// reuse this engine without duplicating cache, basis, or polarization logic.
+// Shares stack preparation and scattering across solver and batch calls.
 class StackEngine {
 public:
     explicit StackEngine(const SolverState& state);
@@ -40,4 +38,4 @@ private:
     StackBuilder mBuilder;
 };
 
-} // namespace rcwa
+}

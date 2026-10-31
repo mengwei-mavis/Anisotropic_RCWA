@@ -151,4 +151,4 @@ inline std::string toString(Polarization p) {
     return "Unknown";
 }
 
-} // namespace rcwa
+}

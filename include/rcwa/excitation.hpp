@@ -108,4 +108,4 @@ sourceResponseMatrix(const std::vector<CurrentSource> &sources, Real planeOffset
                                               int centerIdx,
                                               Polarization pol);
 
-} // namespace rcwa
+}

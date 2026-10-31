@@ -20,7 +20,7 @@ rcwa::PwemInverseRule inverseRule(const std::string& name) {
 using RealArray = py::array_t<rcwa::Real, py::array::c_style | py::array::forcecast>;
 using ComplexArray = py::array_t<rcwa::Complex, py::array::c_style | py::array::forcecast>;
 
-} // namespace
+}
 
 void bindRcwaPwem(py::module_& module) {
     py::class_<rcwa::PwemCrystal>(module, "PwemCrystal")

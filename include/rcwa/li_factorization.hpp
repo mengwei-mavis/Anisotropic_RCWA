@@ -86,4 +86,4 @@ using LiComponentOrders = std::array<LiOrder, 3>;
     LiOrder order = LiOrder::YThenX,
     const std::optional<LiComponentOrders>& componentOrders = std::nullopt);
 
-} // namespace rcwa::detail
+}

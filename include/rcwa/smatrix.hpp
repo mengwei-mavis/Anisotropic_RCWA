@@ -255,4 +255,4 @@ struct StackAmplitudes {
 [[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
     const Matrix& topIncident, const Matrix& bottomIncident, const std::vector<Matrix>& jumps);
 
-} // namespace rcwa
+}

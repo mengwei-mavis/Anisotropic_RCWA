@@ -21,4 +21,4 @@ private:
     std::size_t harmonics{};
     Real wavelengthUm{}, thicknessUm{};
 };
-} // namespace rcwa
+}

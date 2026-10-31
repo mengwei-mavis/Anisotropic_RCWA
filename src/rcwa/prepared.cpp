@@ -57,7 +57,7 @@ struct ArchiveReader {
     }
     std::size_t count() {
         std::uint64_t n{}; (*this)(n);
-        // Every sequence entry occupies at least one byte; check before allocating.
+
         if (n > remaining || n > std::numeric_limits<std::size_t>::max())
             throw std::runtime_error("invalid prepared archive count");
         return static_cast<std::size_t>(n);
@@ -443,7 +443,7 @@ void PreparedStackSolver::save(const std::filesystem::path& path, const std::str
     temporary += ".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+
                  "-"+std::to_string(sequence++);
     try {
-        // Stream directly to disk; never duplicate all resident modal matrices.
+
         std::fstream stream(temporary,std::ios::in|std::ios::out|std::ios::binary|std::ios::trunc);
         if (!stream) throw std::runtime_error("cannot create prepared archive");
         ArchiveWriter writer{stream};
@@ -513,7 +513,7 @@ PreparedStackSolver PreparedStackSolver::load(const std::filesystem::path& path,
             (!compact && (layer.W.rows()!=4*count || layer.W.cols()!=4*count)))
             throw std::runtime_error("invalid prepared modal dimensions");
     }
-    // Validate geometry without rebuilding Fourier matrices or eigenvectors.
+
     const ComputationScope scope(state.computation);
     const auto builder=makeStackBuilder(state);
     const auto& expected=builder.geometry().basis.orders;
@@ -707,8 +707,7 @@ SParameterResult PreparedStackSolver::solveModules(const std::vector<ProfileModu
         }
         previousConductor = lastConductor;
     }
-    // Start at the physical substrate boundary and prepend modules. This also
-    // handles an empty profile without constructing or cascading an identity S.
+
     auto result = ThicknessScatteringPlan({data.media.front(), data.media.back()}, data.wavelengthUm).evaluate({});
     for (auto it = modules.rbegin(); it != modules.rend(); ++it) {
         const auto& module = *it;
@@ -875,4 +874,4 @@ PreparedStackSolver RcwaSolver::prepareStackSolver() const {
     return PreparedStackSolver(mState);
 }
 
-} // namespace rcwa
+}

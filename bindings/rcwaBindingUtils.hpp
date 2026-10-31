@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,6 +18,15 @@
 #include "rcwa/types.hpp"
 
 namespace rcwaPy {
+
+// Native callback copies share ownership; only final destruction touches Python reference counts.
+template<class T>
+std::shared_ptr<T> sharePython(T value) {
+    return std::shared_ptr<T>(new T(std::move(value)), [](T* pointer) {
+        pybind11::gil_scoped_acquire acquire;
+        delete pointer;
+    });
+}
 
 std::string lowercase(std::string text);
 int normalizedWorkerCount(int requested, std::size_t jobCount);
@@ -50,4 +60,4 @@ const char* polarizationName(rcwa::Polarization pol);
 rcwa::FieldComponent parseFieldComponent(std::string_view text);
 rcwa::FieldPlane parseFieldPlane(std::string_view text);
 
-} // namespace rcwaPy
+}

@@ -17,7 +17,6 @@ namespace rcwa {
 
 struct SolverState;
 
-// A homogeneous finite layer in the z stack.
 struct UniformLayer {
     Material material;
     Real thicknessUm{};
@@ -35,7 +34,7 @@ struct GratingLayer {
     FourierConvergenceOptions fourierOptions{};
 };
 
-// A tapered grating facade that expands into explicit lamellar slices.
+// Expands the taper into lamellar slices.
 struct AdaptiveTaperedGratingLayer {
     Material materialRidge;
     Material materialGroove;
@@ -55,7 +54,7 @@ struct FillFactorProfilePoint {
     Real fillFactor{};
 };
 
-// A profile-driven grating facade that expands into explicit lamellar slices.
+// Expands the fill profile into lamellar slices.
 struct AdaptiveProfiledGratingLayer {
     Material materialRidge;
     Material materialGroove;
@@ -91,7 +90,6 @@ struct AdaptiveProfiledGratingLayer {
 [[nodiscard]] std::vector<GratingLayer> expandAdaptiveProfiledGratingLayer(
     const AdaptiveProfiledGratingLayer& layer);
 
-// Every finite z-stack entry is normalized into one of these explicit layer forms.
 using LayerSpec = std::variant<
     UniformLayer,
     GratingLayer,
@@ -242,4 +240,4 @@ StackBuilder makeStackBuilder(SolverState&&, std::optional<Vec2> = std::nullopt)
 [[nodiscard]] std::vector<Real> finiteLayerThicknesses(const std::vector<LayerSpec>& layers);
 [[nodiscard]] LocatedDepth locateDepthInFiniteStack(const std::vector<Real>& thicknesses,
                                                         Real zUm);
-} // namespace rcwa
+}

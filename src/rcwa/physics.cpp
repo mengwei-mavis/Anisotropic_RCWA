@@ -9,6 +9,42 @@
 
 namespace rcwa {
 
+std::array<Complex, 4> physicalPlaneWaveTangentialState(Complex kx,
+                                                            Complex ky,
+                                                            Complex kz,
+                                                            Complex eps,
+                                                            Complex mu,
+                                                            bool te) {
+    const Complex kp = std::sqrt(kx * kx + ky * ky);
+    Complex sx{};
+    Complex sy{1.0, 0.0};
+    if (std::abs(kp) >= 1e-14) {
+        sx = -ky / kp;
+        sy = kx / kp;
+    }
+
+    if (te) {
+        return {
+            sx,
+            sy,
+            -kz * sy / mu,
+            kz * sx / mu,
+        };
+    }
+
+    const Complex n = outgoingSqrt(eps * mu);
+    const Complex px = sy * kz / n;
+    const Complex py = -sx * kz / n;
+    const Complex pz = (sx * ky - sy * kx) / n;
+    return {
+        px,
+        py,
+        (ky * pz - kz * py) / mu,
+        (kz * px - kx * pz) / mu,
+    };
+}
+
+
 std::array<Real,16> jonesToMueller(const std::array<Complex,4>& jones) {
     for (const auto value:jones) requireFinite(value,"Jones coefficient");
     // C = <e e^H> = (I sigma0+Q sigma1+U sigma2+V sigma3)/2;
@@ -178,7 +214,7 @@ std::pair<Complex, Complex> filmScattering(const IsotropicFilm& film,
             checkedRatio(Real{2}*phase, denominator, "film transmission")};
 }
 
-} // namespace
+}
 
 Complex isotropicLongitudinalWaveNumber(Complex epsilon,
                                         Complex mu,
@@ -336,4 +372,4 @@ Complex outgoingSqrt(Complex qSquared) {
     return q;
 }
 
-} // namespace rcwa
+}

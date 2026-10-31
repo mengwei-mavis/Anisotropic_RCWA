@@ -154,7 +154,7 @@ def solve_angle_sweep() -> np.ndarray:
     signed_angles_deg = np.concatenate(
         (-angle_sweep_deg[:0:-1], angle_sweep_deg)
     )
-    _, channels = sim.spectrumAndDirectionalThermalChannelsForAngles(
+    _, channels = sim.spectrumAndThermalForAngles(
         [angle_wavelength_um],
         signed_angles_deg,
         polarizations,

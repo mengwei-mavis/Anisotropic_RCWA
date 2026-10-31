@@ -7,6 +7,10 @@
 
 namespace rcwa {
 
+// Physical s/p electric amplitudes, including evanescent waves; H is Z0 H.
+[[nodiscard]] std::array<Complex, 4> physicalPlaneWaveTangentialState(
+    Complex kx, Complex ky, Complex kz, Complex epsilon, Complex mu, bool te);
+
 // Jones [s,p] -> real Mueller [I,Q,U,V], both row-major. Convention:
 // Q=|s|^2-|p|^2, U=2 Re(conj(s)*p), V=2 Im(conj(s)*p).
 // M maps input Stokes to output Stokes, retaining absolute intensity.
@@ -115,4 +119,4 @@ struct SurfacePlasmonResult {
     Complex metalEpsilon, Complex dielectricEpsilon, Real wavelengthUm,
     Complex kyNormalized = {});
 
-} // namespace rcwa
+}

@@ -161,7 +161,7 @@ Matrix clusterProjections(const ModeClusters& clusters, const Matrix& vectors) {
         }
         offset += group.basis.cols();
     }
-    // One BLAS product avoids quartic work for large degenerate subspaces.
+
     const Matrix overlaps = adjoint(bases) * vectors;
     Matrix scores(clusters.groups.size(), vectors.cols());
     offset = 0;
@@ -215,7 +215,6 @@ Matrix canonicalFrame(const Matrix& basis) {
     return basis * coefficients;
 }
 
-// Hungarian assignment workspace, reused for every augmenting path.
 class AssignmentWorkspace {
 public:
     explicit AssignmentWorkspace(const Matrix& cost)
@@ -399,7 +398,7 @@ void updateBandContinuity(BandFrame& result, const BandFrame& previous,
 
 void transportBandSubspaces(BandFrame& result, const ModeClusters& clusters,
                             const BandFrame* previous) {
-    // Build ordered labels once instead of scanning every mode for each cluster.
+
     std::vector<std::vector<std::size_t>> labels(clusters.groups.size());
     for (std::size_t group = 0; group < labels.size(); ++group) {
         labels[group].reserve(clusters.groups[group].indices.size());
@@ -675,7 +674,7 @@ void storeModeVelocity(GroupVelocityResult& result, std::size_t mode, std::size_
     }
 }
 
-} // namespace
+}
 
 std::vector<std::size_t> minimumCostAssignment(const Matrix& cost) {
     if (cost.rows() != cost.cols()) {
@@ -767,7 +766,6 @@ GroupVelocityResult cellGroupVelocity(const SolverState& state, Vec2 period, Com
     }
     return result;
 }
-
 
 ReciprocalPath reciprocalPath(const std::vector<std::vector<Real>>& vertices,
     int pointsPerSegment, const std::vector<std::vector<Real>>& reciprocalVectors) {
@@ -1021,4 +1019,4 @@ ResonanceBandResult resonanceBands(const ResonanceProblem& problem,
     }
     return out;
 }
-} // namespace rcwa
+}

@@ -148,11 +148,7 @@ void prepareMirrorPorts(std::vector<LayerModes>& media, const DiagonalOperator& 
     for (auto& layer : media) layer.mirrorPorts.reset();
     if ((!options.xUm && !options.yUm) || std::any_of(media.begin(),media.end(),
         [](const auto& layer) { return bool(layer.scattering); })) return;
-    // At a Rayleigh cutoff the two directions can coalesce. The parity-to-
-    // exterior basis change then has no inverse, even though the original
-    // interface continuity problem may still be solvable. Reuse the existing
-    // compact-block reliability test and retain the complete interface path,
-    // including its transparent-identical-basis treatment, for the whole stack.
+    // At Rayleigh cutoff the parity basis can be singular; use full interface continuity for the stack.
     for (const auto& layer : media) {
         if (std::any_of(layer.uniformBlocks.begin(), layer.uniformBlocks.end(),
             [](const auto& block) { return !block.inverseReliable; })) return;
@@ -299,8 +295,7 @@ TruncatedScattering MirrorScatteringPlan::evaluate(const std::vector<LayerModes>
     for (std::size_t sector=0; sector<data.interfaces.size(); ++sector) {
         SMatrix s;
         if (cutoff == 0) {
-            // Thickness scans normally retain every port. Reuse the prepared
-            // interfaces directly, without index lists or selected copies.
+
             s = data.interfaces[sector].front();
             for (std::size_t layer = 0; layer < propagation.size(); ++layer) {
                 const auto& port = data.ports[layer + 1]->sectors[sector];
@@ -352,4 +347,4 @@ TruncatedScattering MirrorScatteringPlan::evaluate(const std::vector<LayerModes>
     return out;
 }
 
-} // namespace rcwa
+}

@@ -10,6 +10,7 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 
 - **结构与材料：** 均匀层使用 TMM/Berreman，周期图案层使用 RCWA；支持标量及完整 ε/μ 张量、材料色散、三列 NK 数据、矩形/圆形/多边形等二维区域，以及有限层内的 PEC/PMC 导体孔道。
 - **求解与输出：** Li Fourier 分解和稳定散射矩阵级联；支持 TE/TM/圆偏振、波长与角度扫描、逐级次效率、S 参数、Jones 振幅、近场、局部功率与分层吸收。
+- **近场热辐射：** 多体热交换、热流与热导、两点热场关联、介质内部净热沉积；`ThermalModel` 联立温度相关光学响应、导热和热容，求稳态与瞬态温度。见 [热辐射 API](docs/thermal_api.md)及[文献依据](docs/thermal_references.md)。
 - **高级计算：** 相干光束与内部电/磁流、固定纹理的厚度扫描、Bloch 模态与能带、复频谐振及受限 QNM 归一化、磁盘缓存和部分求解工作区的内存预算。
 - **GDSII 导入：** `readGDS` 检查和展开版图，`Simulation.GDS` 将指定 layer/datatype 原子映射到已有材料层；支持层级、阵列、路径、单位转换和裁剪。需安装可选依赖 `pip install 'sRCWA[gds]'`，详见 [GDSII 导入](docs/simulation_api.md#gdsii-导入)。
 
@@ -21,31 +22,12 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 - QNM 归一化目前限于零 Bloch 波矢、互易且非简并的简单极点；实波长 NK 表不会自动成为复频解析材料。热辐射通道要求被动材料，不等同于多温度或内部热源模型。
 - `setScatteringMemory` 等预算只约束指定的临时工作区，并非整个进程的内存上限。大规模二维计算仍需监测模态、本征求解和结果数组的内存。
 
-各接口的准确参数与更完整的适用条件见 [API 总索引](docs/rcwa_api_reference.md)。
-无限周期光子晶体的 1D/2D/3D 平面波展开使用原生 C++ `PwemCrystal`，
-Python 入口为 `sRCWA.PWEM`；物理边界、偏振命名和截断条件见
-[PWE API](docs/pwem_api.md)。
-PWEM 保持独立建模体系，不使用 RCWA 层厚或“厚度为 0”的隐式识别。
-所有 PWEM 求解均显式指定 `polarization="TE"/"TM"/"vector"`：TE 求 Hz、TM 求 Ez、
-vector 求横向全矢量 H 场；不支持场分量别名或旧定义。逆介电规则使用 `inverse_rule`。
-二维介电区域可用 `UnitCell2D(lattice_vectors)` 定义晶格，再用
-`add_circle/add_ring/add_rectangle/add_triangle` 添加图案；`cell.plot()` 预览单胞，
-`cell.pwem().bands(path, polarization="TE", num_bands=4)` 返回 `BandResult`，
-`bands.plot(output="bands.png")` 直接保存能带图。
-求解和绘图的条数参数统一为 `num_bands`；`bands.path_gaps()` 提取采样路径间隙，
-不能据此直接认定全布里渊区带隙。当前为稠密全谱求解，减少返回条数不会降低本征求解成本。
-`crystal.berry(polarization="TE", band=0, mesh=40).plot(output="berry.png")`
-计算并绘制二维孤立单带 Berry 曲率。建模示例、返回数组的形状与单位见
-[区域建模与返回数据格式](docs/pwem_api.md#从介电区域开始建模)。
-三维使用通用 `UnitCell3D`，支持任意三维晶格和 `add_box/add_sphere` 区域；
-Woodpile 等结构由前端组合区域，调用同一个 C++ 矢量 PWEM 后端求解。
-三维 PWEM 支持实对称正定介电张量；通用单胞可组合长方体、球与任意方向圆柱。
-张量采样格式为 `(N1,N2,N3,3,3)`，能带频率为 `(路径点数,能带数)`；见
-[三维各向异性材料](docs/pwem_api.md#三维各向异性材料)。
-能力边界与 GitHub 项目对照见 [PWEM 完整性检查](docs/pwem_api.md#能力与完整性)，
-论文参数及历史数值记录见 [PWEM 算例说明](docs/pwem_examples.md)。
+接口参数见 [API 总索引](docs/rcwa_api_reference.md)。无限周期光子晶体使用
+`sRCWA.PWEM`，也可从 `UnitCell2D` 或 `UnitCell3D` 建模后调用 `cell.pwem()`。
+PWEM 中 TE 求 Hz、TM 求 Ez，`vector` 求全矢量 H；建模、能带和 Berry 曲率示例见
+[PWEM API](docs/pwem_api.md)。
 
-工程结构、模块职责和统一测试入口见[工程化约定与检查记录](docs/engineering.md)。
+项目布局和测试命令见[开发说明](docs/engineering.md)。
 
 ## 示例目录
 
@@ -55,8 +37,9 @@ Woodpile 等结构由前端组合区域，调用同一个 C++ 矢量 PWEM 后端
 | 各向同性结构 | `isotropic_case/exmaples/` | `isotropic_case/images/` |
 | 光子晶体能带 | `pwem_case/example/` | `pwem_case/images/` |
 
-示例可从仓库根目录或脚本所在目录启动，只保存图片；计算数据保留在内存中，
+示例可从仓库根目录或脚本所在目录启动，多数示例只保存图片；计算数据保留在内存中，
 诊断结果输出到终端。材料输入使用 `config.json` 中的 `rcwa_materials_dir`。
+近场热交换示例还可导出 NPZ/CSV 数据，具体开关在脚本顶部。
 图像路径设置为 `rcwa_images_dir` 和 `rcwa_isotropic_images_dir`，分别对应非互易和各向同性图片目录。
 旧的 `rcwa_instance_dir` 配置也指向 `isotropic_case/images/`。
 
@@ -81,7 +64,9 @@ Windows 源码安装使用本机已有的 Python、CMake、支持 C++20 的编�
 - `paths.fetchcontent_source_dir_fftw3` / `paths.fetchcontent_source_dir_catch2`：已下载的本地源码，当前分别为 `build/_deps/fftw3-src` 和 `build/_deps/catch2-src`。依赖缺失时直接报错，不自动下载。
 - `runtime`：BLAS 线程数与 MKL 线程层默认值。
 
-配置键使用小写；环境变量、CMake 选项及 MKL 枚举值（如 `SEQUENTIAL`）保留其标准大写形式。配置文件中的相对路径以该文件所在目录为基准，不受运行时工作目录影响。对应的大写环境变量可覆盖 `paths` 设置，例如 `RCWA_BUILD_DIR` 覆盖 `paths.rcwa_build_dir`；旧的大写配置键仍兼容。跨 Python/CMake 使用时，环境变量中的路径建议填写绝对路径。`RCWA_BLAS_THREADS` 可覆盖线程数，`MKL_THREADING_LAYER` 可覆盖线程层。需要独立本机配置时，用 `$env:RCWA_CONFIG_FILE = "D:/local/rcwa-config.json"` 指定一份完整配置；CMake 也支持 `-DRCWA_CONFIG_FILE=...`。修改配置后重新启动 Python；构建依赖路径变更后重新配置 CMake，已有依赖缓存可用 `cmake --fresh --preset release` 清除（需要 CMake 3.24+）。
+配置键使用小写，相对路径以配置文件所在目录为基准。对应的大写环境变量可覆盖 `paths` 设置，例如 `RCWA_BUILD_DIR` 覆盖 `paths.rcwa_build_dir`；环境变量中的路径建议填写绝对路径。`RCWA_BLAS_THREADS` 和 `MKL_THREADING_LAYER` 分别覆盖线程数和线程层。
+
+独立本机配置可通过 `$env:RCWA_CONFIG_FILE = "D:/local/rcwa-config.json"` 指定，CMake 也支持 `-DRCWA_CONFIG_FILE=...`。修改配置后重启 Python；构建依赖路径变更后重新配置 CMake，需要清除旧缓存时运行 `cmake --fresh --preset release`（CMake 3.24+）。
 
 Python 中使用 `sRCWA.configPath("rcwa_materials_dir") / "Ag_Johnson.txt"` 获取材料路径，`sRCWA.CONFIG_FILE` 可检查实际配置文件。已有显式文件参数（例如 `setMaterialNK` 的文件名、命令行 `--output` 和缓存目录）仍由调用者指定，不会被全局配置强制覆盖。
 

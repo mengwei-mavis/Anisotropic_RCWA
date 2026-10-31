@@ -40,6 +40,13 @@ struct PreparedObservables {
 [[nodiscard]] FieldGridResult samplePreparedFieldGrid(const SolverState& state,
     const PreparedStack& stack, const PeriodicTensorCache& cache,
     const FieldPlaneRequest& request, const PlaneWaveExcitation& excitation);
+struct PreparedFieldResponse {
+    std::vector<Matrix> fields;
+    std::vector<std::pair<Tensor3,Tensor3>> materials;
+};
+[[nodiscard]] PreparedFieldResponse samplePreparedFieldResponse(const SolverState& state,
+    const PreparedStack& stack, const PeriodicTensorCache& cache,
+    const std::vector<Vec3>& points, const Matrix& top, const Matrix& bottom);
 [[nodiscard]] PowerFluxResult samplePreparedPowerFlux(const SolverState& state,
     const PreparedStack& stack, const PeriodicTensorCache& cache,
     int layer, Real z, const PlaneWaveExcitation& excitation);
@@ -121,4 +128,4 @@ private:
     std::shared_ptr<const Data> mData;
 };
 
-} // namespace rcwa
+}

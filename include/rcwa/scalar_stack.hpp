@@ -27,4 +27,4 @@ solveUniformScalarTotals(
     Real phiDeg,
     const std::vector<Polarization>& polarizations);
 
-} // namespace rcwa
+}

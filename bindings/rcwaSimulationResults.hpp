@@ -71,4 +71,4 @@ pybind11::dict fieldGridDict(
     const std::string& polarization,
     rcwa::FieldGridResult result);
 
-} // namespace rcwaPy
+}

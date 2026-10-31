@@ -85,7 +85,6 @@ class ComputationScope {
     const ComputationOptions *previous;
 };
 
-
 // Shared indexed work scheduler for spectra, fields, and binding utilities.
 // Zero requests automatic hardware-limited concurrency.
 inline int hardwareWorkerCount() noexcept {
@@ -207,7 +206,6 @@ void runIndexedJobs(std::size_t jobCount, int workers, JobFn&& jobFn) {
     errors.rethrowIfSet();
 }
 
-
 struct DiskState;
 class DiskMatrix {
   public:
@@ -279,4 +277,4 @@ class ScanStore {
     std::filesystem::path mDirectory;
     bool mClosed{};
 };
-} // namespace rcwa
+}

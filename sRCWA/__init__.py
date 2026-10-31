@@ -37,8 +37,13 @@ from .pwem import (
 )
 from .unit_cell import UnitCell2D, UnitCell3D
 from .gds import GDSPolygon, GDSLayout, readGDS
+from .thermal import (
+    ThermalSystem, ThermalSpectrum, ThermalQuadrature, ThermalModel,
+    planckEnergy, planckTemperatureDerivative, thermalFrequencyGrid,
+)
 
 __all__ = [
+    "ThermalSystem", "ThermalSpectrum", "ThermalQuadrature", "ThermalModel", "planckEnergy", "planckTemperatureDerivative", "thermalFrequencyGrid",
     "__version__", "new", "Simulation", "PreparedStack", "ModeSolution",
     "SparseMatrix", "PerfectBoundary", "PEC", "PMC", "wavelengthGrid",
     "setupEnv", "buildDir", "loadBackend", "extDir", "timer", "converge",

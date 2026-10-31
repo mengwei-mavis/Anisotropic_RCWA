@@ -17,6 +17,32 @@
 
 namespace rcwa {
 
+Complex physicalChannelScale(const LayerModes& superstrateModes,
+                               std::size_t harmonicCount,
+                               std::size_t harmonic,
+                               std::size_t column,
+                               const std::array<Complex, 4>& target) {
+    std::size_t best = 0;
+    Real bestAbs = 0.0;
+    for (std::size_t component = 0; component < target.size(); ++component) {
+        const Real magnitude = std::abs(target[component]);
+        if (magnitude > bestAbs) {
+            bestAbs = magnitude;
+            best = component;
+        }
+    }
+    if (bestAbs < 1e-300) {
+        return {1.0, 0.0};
+    }
+    const std::size_t row = best * harmonicCount + harmonic;
+    const Complex normalized = modeStateValue(superstrateModes, row, column);
+    if (std::abs(normalized) < 1e-300) {
+        throw std::runtime_error("could not normalize incident field amplitude from modal basis");
+    }
+    return target[best] / normalized;
+}
+
+
 namespace {
 
 inline constexpr Real matrixScalarCheckTol =
@@ -766,10 +792,8 @@ std::optional<std::vector<std::size_t>> transverseSymmetryHarmonicMapImpl(
         }
     }
 
-    // targetToSource[t] identifies the source harmonic whose transformed
-    // transverse wavevector is the target harmonic. Current physical Kx/Ky
-    // operators are real-valued, so use an O(N log N) ordered lookup there
-    // and retain the full complex O(N^2) matcher as a conservative fallback.
+    // targetToSource[t] maps the target harmonic to its transformed source.
+    // Real wavevectors use ordered lookup; complex ones use pairwise matching.
     if (auto realMap = realTransverseSymmetryHarmonicMap(
             sourceKxValues,
             sourceKyValues,
@@ -1030,10 +1054,7 @@ std::optional<MirrorSplitReducedModes> solveYMirrorSectors(
         return std::nullopt;
     }
 
-    // H is an axial vector. For a physical even mode its [Hx,Hy] coefficient
-    // pattern is the numerical odd-sector basis, and conversely for an odd
-    // mode. C therefore maps E-even -> H-even(odd basis) and
-    // E-odd -> H-odd(even basis).
+    // H is axial: physical E/H parity uses opposite numerical sector bases.
     const Matrix evenMagneticOperator = projectSymmetryBlock(
         magneticOperator,
         basis.oddSector,
@@ -1214,8 +1235,7 @@ Matrix makeInPlaneMagneticFromElectric(
     for (const auto* block : {&E11, &E12, &E21, &E22})
         requireSquareSize(*block, n, "in-plane magnetic operator");
     Matrix result = block2(-E21, -E22, E11, E12);
-    // Diagonal wavevector products affect only four block diagonals.
-    // Update them directly instead of materializing four N x N zero matrices.
+
     for (std::size_t i = 0; i < n; ++i) {
         result(i, i) -= invMu * kx[i] * ky[i];
         result(i, n + i) += invMu * kx[i] * kx[i];
@@ -1459,9 +1479,7 @@ std::optional<LayerModes> computePeriodicModesInPlaneReduced(
         invE33 = &computedInvE33;
     }
 
-    // In-plane tensor epsilon with scalar mu has the block form
-    // gamma * E_t = Q * H_t, gamma * H_t = C * E_t.  Solving
-    // (Q*C)E_t = gamma^2 E_t avoids the full 4N first-order eigenproblem.
+    // For in-plane epsilon and scalar mu, solve QC E = gamma^2 E in 2N dimensions.
     const Matrix Q = makeInPlaneElectricFromMagnetic(
         *invE33, kx, ky, muR);
     const Matrix C = makeInPlaneMagneticFromElectric(
@@ -1527,7 +1545,7 @@ std::optional<Eigensystem> offDiagonalStateEigensystem(
             if (!isFinite(magnetic(row, column))) return std::nullopt;
         }
     }
-    // Check the original first-order equation, not just the squared one.
+
     const Matrix electricNumerator = Q * magnetic;
     for (std::size_t column = 0; column < half; ++column) {
         Real residual{}, vectorNorm{};
@@ -1608,11 +1626,8 @@ Matrix berremanDeltaMatrixImpl(const Tensor3& eps,
             "uniform anisotropic layer has singular epsilon_zz or mu_zz");
     }
 
-    // Canonical Berreman/Passler state psi=[Ex, Hy, Ey, -Hx]^T. For the
-    // project-wide exp(-i*omega*t+i*k0*k.r) convention, eliminate Ez and Hz
-    // from k x E=mu H and k x H=-eps E, then form Delta psi=gamma psi.
-    // See Passler and Paarmann, JOSA B 34 (2017) 2128, Eq. (5); the expression
-    // below is derived directly from Maxwell's equations.
+    // Berreman state: psi=[Ex, Hy, Ey, -Hx], with exp(-i*omega*t).
+    // See Passler and Paarmann, JOSA B 34 (2017) 2128, Eq. (5).
     const Complex invE33 = Complex{1.0, 0.0} / eps(2, 2);
     const Complex invM33 = Complex{1.0, 0.0} / mu(2, 2);
 
@@ -1631,7 +1646,7 @@ Matrix berremanDeltaMatrixImpl(const Tensor3& eps,
 
     Matrix delta(4, 4);
     for (std::size_t column = 0; column < 4; ++column) {
-        // gamma Ex = kx Ez + mu_yy Hy - mu_yx(-Hx) + mu_yz Hz
+
         delta(0, column) = kx * ez[column] + mu(1, 2) * hz[column];
         if (column == 1) {
             delta(0, column) += mu(1, 1);
@@ -1639,7 +1654,6 @@ Matrix berremanDeltaMatrixImpl(const Tensor3& eps,
             delta(0, column) -= mu(1, 0);
         }
 
-        // gamma Hy = ky Hz + eps_xx Ex + eps_xy Ey + eps_xz Ez
         delta(1, column) = ky * hz[column] + eps(0, 2) * ez[column];
         if (column == 0) {
             delta(1, column) += eps(0, 0);
@@ -1647,7 +1661,6 @@ Matrix berremanDeltaMatrixImpl(const Tensor3& eps,
             delta(1, column) += eps(0, 1);
         }
 
-        // gamma Ey = ky Ez + mu_xx(-Hx) - mu_xy Hy - mu_xz Hz
         delta(2, column) = ky * ez[column] - mu(0, 2) * hz[column];
         if (column == 1) {
             delta(2, column) -= mu(0, 1);
@@ -1655,7 +1668,6 @@ Matrix berremanDeltaMatrixImpl(const Tensor3& eps,
             delta(2, column) += mu(0, 0);
         }
 
-        // gamma(-Hx) = eps_yx Ex + eps_yy Ey + eps_yz Ez - kx Hz
         delta(3, column) = eps(1, 2) * ez[column] - kx * hz[column];
         if (column == 0) {
             delta(3, column) += eps(1, 0);
@@ -1883,10 +1895,7 @@ bool tryReducedBerremanEigensystem(const Tensor3& eps,
         return false;
     }
 
-    // With no z/transverse constitutive coupling, the canonical Berreman
-    // state separates as gamma*E=A*M and gamma*M=C*E, where
-    // E=[Ex,Ey] and M=[Hy,-Hx].  Solving the 2x2 AC problem gives the exact
-    // four modes without invoking a general 4x4 eigensolver.
+    // Without longitudinal coupling, E=[Ex,Ey] and M=[Hy,-Hx] give a 2x2 AC eigenproblem.
     const Complex invEzz = Complex{1} / eps(2, 2);
     const Complex invMzz = Complex{1} / mu(2, 2);
     const Complex kxKy = kx * ky;
@@ -2055,10 +2064,8 @@ bool tryYGyrotropicBerremanEigensystem(
         return false;
     }
 
-    // A y-axis gyrotropic tensor is rotationally invariant in the x-z plane.
-    // For q^2=kx^2+gamma^2 and u=mu*epsilon-q^2, Maxwell's determinant is
-    // epsilon*(u-ky^2)^2 + mu*gyration^2*u = 0.  Solve this quadratic, then
-    // recover the two +/-gamma pairs and their null-space field vectors.
+    // For q^2=kx^2+gamma^2 and u=mu*epsilon-q^2, solve
+    // epsilon*(u-ky^2)^2 + mu*gyration^2*u = 0 for the two mode pairs.
     const Complex kySquared = ky * ky;
     const Complex b = permeability * gyration * gyration -
         Complex{2} * epsilon * kySquared;
@@ -2421,7 +2428,7 @@ LayerModes scalarBerremanModes(Complex epsR,
     };
 }
 
-} // namespace
+}
 
 std::optional<std::vector<std::size_t>> transverseSymmetryHarmonicMap(
     const DiagonalOperator& sourceKx,
@@ -2826,7 +2833,7 @@ Real propagatingFluxWeight(const LayerModes& modes, std::size_t column) {
 
 Matrix propagationMatrixBlock(const LayerModes& modes, std::size_t offset, std::size_t count) {
     const auto& phase = propagationPhase(modes);
-    if (offset + count > phase.size()) {
+    if (offset > phase.size() || count > phase.size() - offset) {
         throw std::invalid_argument("propagation phase block is outside layer mode storage");
     }
     Matrix out(count, count);
@@ -2854,10 +2861,7 @@ LayerModes computeUniformModes(
     // is physical input and must not be discarded by an isotropy tolerance.
     if (tensorIsScalar(eps, &epsScalar, Real{0}) &&
         tensorIsScalar(mu, &muScalar, Real{0})) {
-        // The scalar case is still the same 4x4 Berreman TMM state.  Its two
-        // forward and two backward eigenvalues are exactly degenerate, so use
-        // the analytic TE/TM eigenbasis instead of accepting an arbitrary and
-        // potentially ill-conditioned numerical basis from a 4x4 eigensolve.
+        // Scalar TE/TM modes are degenerate; use their analytic basis to avoid arbitrary eigenvectors.
         return scalarBerremanModes(
             epsScalar, muScalar, Kx, Ky, thicknessUm, wavelengthUm);
     }
@@ -3061,4 +3065,4 @@ Matrix berremanStateMatrix(const Tensor3& eps,
         berremanDeltaMatrixImpl(eps, mu, kx, ky));
 }
 
-} // namespace rcwa
+}

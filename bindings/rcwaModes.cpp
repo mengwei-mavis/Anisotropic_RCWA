@@ -162,7 +162,7 @@ py::dict projection(const rcwa::LeastSquaresResult& result) {
     return out;
 }
 
-} // namespace
+}
 void bindRcwaModes(py::module_ &m) {
     m.def("reciprocalPath", [](const std::vector<std::vector<rcwa::Real>>& vertices,
                               int steps, const std::vector<std::vector<rcwa::Real>>& basis) {
@@ -317,10 +317,10 @@ void bindRcwaModes(py::module_ &m) {
             std::vector<rcwa::ResonanceProblem::Layer> callbacks;
             for (py::handle item:layers) {
                 if (!PyCallable_Check(item.ptr())) throw std::invalid_argument("resonance layers must be callbacks");
-                py::function fn=py::reinterpret_borrow<py::function>(item);
+                auto fn=rcwaPy::sharePython(py::reinterpret_borrow<py::function>(item));
                 callbacks.emplace_back([fn,basis](rcwa::Complex k) {
                     py::gil_scoped_acquire acquire;
-                    py::dict raw=fn(k).cast<py::dict>();
+                    py::dict raw=(*fn)(k).cast<py::dict>();
                     const auto callbackBasis=raw.contains("orders") ? orders(raw["orders"]) :
                         std::vector<rcwa::HarmonicIndex>{};
                     if (callbackBasis.size()!=basis.size() || !std::equal(callbackBasis.begin(),
@@ -334,9 +334,12 @@ void bindRcwaModes(py::module_ &m) {
                 std::array<rcwa::ComplexFunction,2> out;
                 for (int i=0;i<2;++i) {
                     py::object value=py::reinterpret_borrow<py::object>(values[i]);
-                    if (PyCallable_Check(value.ptr())) out[i]=[value](rcwa::Complex k) {
-                        py::gil_scoped_acquire acquire;return value(k).cast<rcwa::Complex>();
-                    };
+                    if (PyCallable_Check(value.ptr())) {
+                        auto fn=rcwaPy::sharePython(std::move(value));
+                        out[i]=[fn](rcwa::Complex k) {
+                            py::gil_scoped_acquire acquire;return (*fn)(k).cast<rcwa::Complex>();
+                        };
+                    }
                     else {const auto constant=value.cast<rcwa::Complex>();
                         out[i]=[constant](rcwa::Complex) {return constant;};}
                 }

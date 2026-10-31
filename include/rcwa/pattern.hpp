@@ -187,4 +187,4 @@ patternedTensorFactorizationApplicability(
     const HarmonicBasis& basis,
     Real wavelengthUm);
 
-} // namespace rcwa
+}

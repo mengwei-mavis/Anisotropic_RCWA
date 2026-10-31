@@ -12,6 +12,9 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      matrix:
+        build_type: [Release, Debug]
     env:
       MKL_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
@@ -39,7 +42,7 @@ jobs:
       - name: Configure
         run: >-
           cmake -S . -B build-ci -G Ninja
-          -DCMAKE_BUILD_TYPE=Release -DRCWA_ENABLE_IPO=OFF
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DRCWA_ENABLE_IPO=OFF
           -DRCWA_ENABLE_WARNINGS=ON -DRCWA_BUILD_TESTING=ON
           -DRCWA_ENABLE_PYTHON_BINDINGS=ON -DPython3_EXECUTABLE=$(which python)
       - name: Build
@@ -47,6 +50,7 @@ jobs:
       - name: Test native algorithms and GDS import
         run: ctest --test-dir build-ci --output-on-failure
       - name: Check single precision kernels
+        if: matrix.build_type == 'Release'
         run: |
           cmake -S . -B build-ci-single -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DRCWA_ENABLE_IPO=OFF -DRCWA_ENABLE_PYTHON_BINDINGS=OFF \
@@ -57,7 +61,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ctest-log
+          name: ctest-log-${{ matrix.build_type }}
           path: |
             build-ci/Testing/Temporary/LastTest.log
             build-ci-single/Testing/Temporary/LastTest.log

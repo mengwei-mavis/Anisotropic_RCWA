@@ -1,254 +1,78 @@
-# 工程结构与验证约定
+# 开发说明
 
-底层数值运算集中在 C++，Python 提供建模、数组组织、绘图和调用接口。
-新增功能应复用已有数值内核，并同时接入构建和回归验证。
+C++ 负责数值求解，Python 负责建模、数组组织和绘图。Python 绑定放在 `bindings/`，
+原生接口放在 `include/rcwa/`。
 
-## 模块职责
+## 代码布局
 
-| 层次 | 实现文件（位于 `src/rcwa/`） | 负责内容 |
-| --- | --- | --- |
-| 数值与资源 | `matrix.cpp`, `sparse.cpp`, `computation.cpp`, `modal_cache.cpp` | 稠密/稀疏线性代数、执行上下文、内存与磁盘工作区、模态缓存 |
-| 物性 | `material.cpp`, `physics.cpp` | 材料色散、张量、传播分支、各向同性界面/薄膜公式 |
-| 几何与材料算子 | `pattern.cpp`, `geometry.cpp`, `fourier.cpp`, `li_factorization.cpp` | 几何准备、解析/采样 Fourier 系数、FFT、Li 分解 |
-| 模态与能带 | `layer.cpp`, `modes.cpp`, `conductor.cpp`, `symmetry.cpp`, `bands.cpp`, `pwem.cpp` | 层模态、映射坐标、导体孔径、对称约化、模态跟踪、PWEM |
-| 堆栈传播 | `smatrix.cpp`, `scalar_stack.cpp` | 散射级联、内部振幅、均匀标量堆栈专用路径 |
-| 激励与观测量 | `excitation.cpp`, `field.cpp`, `spectrum.cpp` | 激励源、场重建、功率/吸收、光谱扫描与分析 |
-| 调度与结果 | `solver.cpp`, `engine.cpp`, `prepared.cpp`, `results.cpp` | 公共状态、求解调度、准备结果复用/持久化、输出组织 |
+| 实现文件（`src/rcwa/`） | 用途 |
+| --- | --- |
+| `matrix.cpp`、`sparse.cpp` | 稠密和稀疏线性代数 |
+| `computation.cpp`、`modal_cache.cpp` | 执行选项、工作区和模态缓存 |
+| `material.cpp`、`physics.cpp` | 材料色散、张量与传播约定 |
+| `pattern.cpp`、`geometry.cpp`、`fourier.cpp`、`li_factorization.cpp` | 几何、Fourier 材料矩阵和 Li 分解 |
+| `layer.cpp`、`conductor.cpp`、`modes.cpp`、`symmetry.cpp` | 层模态、导体孔道、Bloch 模态与对称约化 |
+| `bands.cpp`、`pwem.cpp` | 模态跟踪与平面波展开 |
+| `smatrix.cpp`、`scalar_stack.cpp` | 散射级联和均匀标量堆栈 |
+| `excitation.cpp`、`field.cpp`、`spectrum.cpp`、`thermal.cpp` | 激励、场、光谱、热交换与温度求解 |
+| `solver.cpp`、`engine.cpp`、`prepared.cpp`、`results.cpp` | 求解调用、冻结栈复用与结果整理 |
 
-`include/rcwa/` 声明 C++ 接口；`bindings/` 负责 Python 类型转换、GIL 和注册；
-`sRCWA/` 负责 Python 建模与用户接口。内部辅助函数优先放在实现文件的匿名命名空间。
-只有确实跨模块共享的运算才提升到公共数值接口。
+FFTW 调用集中在 `fourier.cpp`，稠密 LAPACK/BLAS 在 `matrix.cpp`，
+稀疏 MKL 在 `sparse.cpp`。数值内核不依赖 pybind11。
 
-Python 仿真层的材料区域、有限层及线程安全缓存状态集中在
-`bindings/rcwaSimulationModel.hpp`。缓存对象独立负责锁、快照、复制/移动和材料依赖，
-`rcwaSimulation.cpp` 只通过其公开操作读取、生成或失效缓存。工作区内存策略由
-`validateComputationOptions` 统一验证，求解器、归档恢复和绑定入口不得复制边界规则。
-结构化 NumPy 数组、矩阵转换和结果字典集中在
-`bindings/rcwaSimulationResults.cpp`，仿真门面只负责调度求解并调用结果转换接口。
-结果转换模块不得读取或修改 `Simulation` 的可变状态，使直接求解和 prepared 路径共享同一输出契约。
+`bindings/rcwaSimulationModel.hpp` 保存材料、层和线程安全缓存；
+`rcwaSimulationResults.cpp` 转换数组及结果字典；
+`rcwaPreparedSimulation.hpp/.cpp` 保存冻结栈及其 Python 元数据。
+公共参数解析放在 `rcwaBindingUtils`，工作区选项由
+`validateComputationOptions` 检查。
 
-冻结栈的 Python 快照类型、存档元数据及注册入口集中在
-`bindings/rcwaPreparedSimulation.hpp/.cpp`。求解器、层名称和激励状态由私有成员共同持有，
-仅提供只读访问；构造时检查层名称数量与有限层数量一致。派生 profile/module 返回新快照。
-数组、偏振及吸收积分参数解析复用 `rcwaBindingUtils`，不依赖可变仿真类。
-修改这些边界时需验证存档往返、快照独立性、重复名称歧义及非法输入行为。
+## 修改代码
 
-参考自响应会清空有限层并在裸界面上放置源。`splitLayersAtSources` 必须先判断
-层容器非空，再检查首尾层是否为导体；空容器访问曾导致偶发的导体表面异常。
-`tests/excitationTests.cpp` 覆盖保留已分配存储后清空层的情况，以及裸界面源的解析功率。
+局部辅助函数放在匿名命名空间。跨模块确实需要同一运算时再提取公共函数。
+注释说明公式约定或容易误改的边界，避免重复函数名和代码步骤。
 
-直接访问 FFTW 的唯一位置是 `fourier.cpp`；稠密 LAPACK/BLAS 位于 `matrix.cpp`；
-稀疏 MKL 位于 `sparse.cpp`。数值内核不依赖 pybind11。
-评审时检查这些边界以及 C++ 源文件是否登记到 CMake；结构检查不能代替数值评审。
+均匀标量、紧凑 4×4 层模态和一般张量 RCWA 的成本不同，应保留各自的求解路径。
+RCWA 与 PWEM 的 FFT 轴序、相位和谐波布局也不同，合并实现时必须保留这些约定。
+Python 和 C++ 都能独立接收输入，各自需要边界检查。
 
-## 去重的判断依据
+FFTW 计划按形状和执行方式缓存，规划时加锁，执行使用线程私有缓冲区。
+计划保留到进程结束，以避开 Windows 扩展的 DLL 卸载顺序问题。
 
-应合并同一契约下的重复实现，例如共轭转置、尺寸检查、FFT 资源管理和
-仅方向不同的光栅算子组装。没有调用者的内部函数应删除，不为其保留抽象层。
+数值算法改动应通过解析解或独立实现核对，再检查阶数、采样或积分收敛。
+性能改动用代表性算例计时，并记录精度、线程数和问题规模。
 
-以下差异具有计算意义，应保留并用回归测试约束：
+## 构建与测试
 
-- 均匀标量堆栈、紧凑 4×4 层模态、一般张量 RCWA 的适用条件和成本不同。
-- 稀疏乘法与稠密乘法、磁性与非磁性约化采用不同存储或方程。
-- PWEM 原始行主序 FFT 与 RCWA 中心化谐波的轴顺序、相位约定不同。
-- Python 的形状检查与 C++ 的安全边界检查服务于两个可独立调用的接口。
-- 单胞几何采样属于建模，不在 Python 再实现 Maxwell 特征值求解。
-
-FFT 计划按形状和原地/非原地执行方式缓存，规划使用同一把锁，执行使用各线程私有
-缓冲区。缓存只保留计划；规划用临时缓冲区及时释放。计划仍按既有策略存活到进程退出，
-避免 Windows DLL 卸载顺序问题。大量不同网格形状的长期服务仍需评估计划缓存增长。
-
-## 本地验证
-
-2026-10-23：PWEM 新增全矢量磁场 Fourier 本征系数输出。内部仍使用 2N 横向基求解，
-仅在请求本征场时转换为固定笛卡尔坐标下的 3N 系数。算子与输出共用同一个正交横向基，
-精确 q=0 时明确采用 x/y 基，保留两条归一化零频分支。
-
-新增 `tests/test_pwem_modes.py` 使用显式 DFT 和独立的完整 Maxwell 矩阵
-`-cross(q_r) eta_rc cross(q_c)` 验证本征残差、无散约束、正交归一和频率，覆盖斜晶格、
-非均匀标量/张量、Fourier/矩阵求逆；另用均匀各向异性介质的解析双折射频率验证。
-这与 [MPB 的磁场本征方程及横向约束](https://github.com/NanoComp/mpb/blob/master/doc/docs/Developer_Information.md)
-一致。数值对照验证有限基底的离散问题，不替代对具体结构的采样网格和谐波阶数收敛检查。
-本次双精度完整 CTest 4/4 通过（主测试 261 用例、内核 21 用例、Python 9 用例），
-单精度内核/PWEM 21 用例通过；未据此宣称单精度全项目测试通过。
-
-2026-10-23 后续：新增 `PwemCrystal::sampleModes` / `PWEM.sample_modes`，
-由现有 Fourier 系数直接采样 TE Hz、TM Ez 或矢量 H，无须再次求解本征问题。
-计算留在 C++，绑定只转换数组并释放 GIL。接口明确采用相对 epsilon 全零索引样点的
-分数坐标，并区分完整 Bloch 场与周期部分；居中几何坐标的转换见 `docs/pwem_api.md`。
-完整场与周期部分的区别参照 [MPB 场读取接口](https://mpb.readthedocs.io/en/latest/Python_User_Interface/#loading-and-manipulating-the-current-field)。
-本项目保留已有的单位胞平均范数归一化，不采用 MPB 的单位胞积分归一化。
-
-新增两项原生测试、五项 Python 测试，覆盖正负单谐波解析场、1D/2D/3D 独立笛卡尔
-Fourier 求和、Bloch 胞外平移、均匀介质 Helmholtz 方程、非均匀标量介质能量度量、
-斜晶格非均匀张量磁场零散度，以及非法输入和空点集。有限差分独立验证空间导数，
-无需复用底层横向基或采样求和实现作为参考。
-Release 构建及完整 CTest 4/4 通过；追加能量测试后 Python 目标重跑通过，共 14 用例。
-单精度内核/PWEM 23 用例、6136 断言通过。既有 MinGW/LTO 与 modal_cache 编译告警仍在；
-未据此宣称全部算法、所有收敛阶数或完整单精度应用均已验证。
-
-配置 `config.json` 中的本机依赖路径，准备 NumPy、pybind11 和 Matplotlib。
-此前新增的 Python 测试和架构检查脚本已移除，当前自动回归使用已有 C++ 测试目标。
-编译器告警默认只作用于本项目的库和绑定，不给第三方依赖添加告警选项。
-
-Windows 开发环境：
+先在 `config.json` 设置本机依赖路径。Windows 开发使用 MinGW-w64、MKL、
+FFTW3、Catch2，以及 Python 环境中的 NumPy 和 pybind11。
+GDS 测试还使用 gdstk，部分交叉验证使用 KLayout。
 
 ```powershell
+. ./tools/build_wheel.ps1 -EnvironmentOnly
 cmake --preset release
 cmake --build --preset release --parallel 4
 ctest --preset release
 ```
 
-启用 `RCWA_BUILD_TESTING` 后，CTest 包括：
+| CTest 目标 | 覆盖范围 |
+| --- | --- |
+| `rcwaTests` | 散射、场、材料、导体、激励、冻结栈与模态 |
+| `rcwaKernelTests` | 数值内核与 PWEM |
+| `rcwaGdsTests` | Python GDS 导入 |
 
-- `rcwaTests`：RCWA 集成回归，包括散射、场、材料、缓存与模态。
-- `rcwaKernelTests`：数值内核与 PWEM 独立回归，支持双精度和单精度。
+关闭 Python 绑定后只注册两个原生目标。测试固定 BLAS/OMP 单线程。
+Python GDS 回归需要 `pip install '.[test]'` 中的依赖。
+启用测试构建时，Python 扩展同时启用 GIL 引用计数检查。
 
-数值测试固定 BLAS/OMP 单线程。关闭 Python 绑定时，C++ 构建与测试不要求 Python。
-上述 Python 验证记录属于脚本移除之前的历史结果。
-
-单独检查：
+只运行原生测试：
 
 ```powershell
 ctest --test-dir build --output-on-failure -L native
 ```
 
-Linux CI 使用显式 `cmake -S . -B build-ci -G Ninja`，安装 MKL、FFTW、Catch2、
-Python 依赖后执行相同 CTest。依赖安装是 CI 的独立步骤，CMake 仍不自动下载依赖。
-工作流见 `.github/workflows/ci.yml`。
+单精度使用独立构建目录，设置 `RCWA_SINGLE_PRECISION=ON`，构建
+`rcwaKernelTests` 后运行 `ctest -L kernels`。集成测试仍包含双精度容差。
 
-单精度检查单独构建 `rcwaKernelTests`，通过 `ctest -L kernels` 运行。
-既有 RCWA 集成测试仍包含双精度常量和严格容差，不能据此宣称完整测试套件已经
-支持单精度；CI 对单精度验证的是内核/PWEM 范围。两个原生测试目标使用不同源码，
-默认双精度回归中每个用例只运行一次。
-
-## 2026-10-13 检查与重构记录
-
-以当时工作区为基线，盘点全部 25 个原生实现文件及对应接口、绑定和 Python 模块，
-检查公共调用路径、重复代码候选、编译告警、资源所有权和测试接入。
-保留了工作区已有的 PWEM、接口修改和案例迁移。
-
-已落实：
-
-- FFTW 缓冲区与 1D/2D/3D 计划管理统一，PWEM 不再每次重建计划或持锁执行 FFT。
-- 共轭转置、Li 网格尺寸检查、X/Y 二元光栅组装、均匀层通量计算复用公共实现。
-- 删除未使用的 `addModeBlock`、`intervalCoefficients2d` 和无效内部参数。
-- 材料多项式使用单一实现，合金系数使用固定数组，避免临时堆分配。
-- 修复材料模型和映射源中混合 `double` / `complex<float>` 导致的单精度编译错误。
-- PWEM 绑定复用字符串工具，并用专用头文件声明注册入口。
-- 清理歧义缩进、符号比较及聚合对象默认初始化告警。
-- 新增独立 DFT 参考、非方形轴序、并发与执行方式复用、非法输入、共轭内积及
-  高精度材料参考值测试；接入 Python 回归、架构检查和 CI。
-
-检查边界：大文件仍有维护成本，尤其是 `rcwaSimulation.cpp`、`pattern.cpp`、
-`field.cpp` 和 `layer.cpp`。本轮没有按行数机械拆文件，也不声称完成所有数值分支的
-形式化证明或证明全库绝无等价实现。新增或改动算法时，应提供独立解析/数值参考，
-同时核查适用条件、精度、资源占用与公开接口的兼容性。
-
-本地验证结果（Windows / MinGW GCC 15.2 / Python 3.11 / MKL / FFTW）：
-
-| 验证范围 | 结果 |
-| --- | --- |
-| 双精度 Release 构建 | 通过 |
-| RCWA 集成回归 | 257 用例，179037 断言，通过 |
-| 数值内核与 PWEM | 13 用例，2320 断言，通过 |
-| Python API / 建模 / 绘图 | 28 用例，通过 |
-| 架构边界与构建登记 | 通过 |
-| 单精度内核与 PWEM | 13 用例，2320 断言，通过 |
-| `git diff --check` | 通过 |
-| Linux GitHub Actions | 已配置，尚未在远端运行 |
-
-PWEM 准备阶段的本机微基准：各方向 `orders=1`，常量介质，8 组各 15 次，
-舍弃首组后取单次耗时中位数。该结果不代表高阶数、大型非均匀结构或整条能带求解性能。
-
-| 采样网格 | 重构前（ms） | 重构后（ms） |
-| --- | ---: | ---: |
-| 2D 标量 128×96 | 0.127 | 0.110 |
-| 3D 标量 25×21×17 | 0.182 | 0.145 |
-| 3D 对角张量 17×15×13 | 1.007 | 0.835 |
-
-告警边界：GCC 15 的非 LTO 构建仍报告既有 `std::variant` 移动路径及缓存字节写入
-相关的优化告警；单精度其他模块仍有窄化转换告警。本轮未将这些诊断屏蔽或宣称
-整个仓库已实现零告警，也未把全部告警提升为构建错误。
-
-## 判断消除与等价变换
-
-2026-10-13 在上述重构基础上继续简化 `fourier.cpp` 和 `pwem.cpp`：
-
-- 材料网格端点固定为有限的 `[-.5,.5]`，因此严格递增已蕴含所有坐标有限。
-  用相邻元素的 `!(left < right)` 同时拒绝逆序、重复和 NaN，删除逐点有限性检查。
-- Fourier 平移先收集并验证非空矩阵块，行循环只遍历有效块，删除逐行重复的空块判断。
-  对角线仍保持原值，非对角线仍执行 `D A D*`。
-- PWEM 构造入口先验证维度、周期和阶数的长度，删除后续重复检查及循环长度截断。
-  周期正值、倒格矢有限性、阶数上界和网格尺寸检查继续约束内部运算。
-- PWEM 卷积由 `shape >= 4*order+1` 保证 `|difference| <= 2*order < shape`，
-  两次整数取模等价替换为负索引加一次轴长度；对角项单独赋值，移除内循环对角判断。
-- 向量算子在循环外区分标量与张量材料。张量收缩 `C_r^T eta_rc C_c` 先计算
-  `eta_rc C_c` 并复用，避免为两个输出行重复计算。该变换在实数算术中等价，
-  浮点求和顺序改变，使用数值容差验证而非承诺逐位一致。
-
-新增四个回归用例覆盖非法坐标轴、部分张量块为空、PWEM 构造边界、零阶基底，以及最低
-采样数下最大正负谐波差值的解析频谱。既有 Python 测试继续用独立的完整电场 Maxwell
-本征问题验证非均匀张量的两种逆规则。
-
-本轮验证：双精度 274 个 C++ 用例（181459 个断言）、28 个 Python 用例、架构检查全部通过；
-单精度内核/PWEM 17 个用例（2422 个断言）通过。`git diff --check` 通过。
-六组前后频谱共 1196 个频率：标量结果一致，张量最大绝对差 `3.16e-13`，
-全部满足 `rtol=atol=1e-12`。
-
-微基准采用非均匀介质：3D 网格 `13×13×13`、`orders=2`；2D 网格 `13×13`、`orders=3`。
-标量介电常数为 `3+.6 sin(2πu)+.3 cos(2πv)+.2 sin(2πw)`，2D 取 `w=0` 切片；
-张量为该标量乘以 `[[2,.2,.1],[.2,1.5,.15],[.1,.15,1.1]]`。周期均为 1，
-约化波矢为 `(.19,.23,.17)`（2D 取前两维）。每项测量 8 组、每组 6 次，舍弃首组取中位数；
-求解使用向量极化和 Fourier 逆规则。下表为本机实测，不能推断所有规模均加速。
-
-| 路径 | 准备：前 → 后（ms） | 求解：前 → 后（ms） |
-| --- | ---: | ---: |
-| 3D 标量 | 0.8354 → 0.8354 | 3.5673 → 3.6429 |
-| 3D 张量 | 11.9164 → 11.4753 | 4.1491 → 3.9619 |
-| 2D 标量 | 0.0695 → 0.0606 | 0.3446 → 0.3456 |
-
-## 指定九个模块的后续审查
-
-2026-10-13 按指定范围审查 `bands.cpp`、`computation.cpp`、`conductor.cpp`、`engine.cpp`、
-`excitation.cpp`、`field.cpp`、`fourier.cpp`、`geometry.cpp`、`layer.cpp`，以本轮开始时工作区为基线。
-实际修改八个实现文件，生产代码净减少 25 行；保留已有未提交的功能改动。
-
-| 文件 | 落地的简化及依据 |
-| --- | --- |
-| `bands.cpp` | 将 `L B R` 结合为 `L (B R)`，复用条件评估已需要的 `B R`；模式匹配的逐列内积改为 `U* V` 的公共矩阵乘法。 |
-| `computation.cpp` | LU 记录主元时过滤恒等置换。后续 LU/RHS 面板只执行真正的换行，删除每个磁盘块内的重复判断。 |
-| `conductor.cpp` | 复用 Fourier 积分中的同一指数相位及其共轭；完全开放孔径直接使用已经验证的标量材料值，避免再次访问材料。 |
-| `engine.cpp` | 保留。它是薄调度层，计算作用域负责传递资源与执行策略，没有可证明冗余的运行时判断。 |
-| `excitation.cpp` | 在“阶次或系数至少一者非空”的分支中，长度相等已保证两者非空，删除重复的阶次空判断。 |
-| `field.cpp` | 用布尔分配律展开连续场分流；平移相位提升到网格单元循环外；`size == 6*weights.size()` 已蕴含能被 6 整除；无权投影直接调用最小二乘，跳过单位权重缩放及多余矩阵复制。 |
-| `fourier.cpp` | 利用同一基底原点在谐波差中抵消，将系数有效范围转换成行列循环上下界，删除 Toeplitz 和矩形索引表中的逐元素范围判断。范围外仍为零/缺失标记。 |
-| `geometry.cpp` | 已排序且端点已处理的剖面使用二分定位；切片权重和由 `sum(desired)-segments` 直接给出；下调预算路径保证权重和严格为正，删除不可达分支；中点插值直接使用局部参数。 |
-| `layer.cpp` | 层算子只更新四个块的对角项，避免四个稠密对角临时矩阵；删除失去调用者的矩阵构造辅助函数；有限性判断统一使用已有 `isFinite`。 |
-
-Fourier 循环上界采用 `r + min(halfWidth, N-1-r)`，避免先求 `r+halfWidth` 的整数溢出。
-几何中点采用 `t=(i+.5)/count`：原表达式先生成 `z=lower+span*t` 再计算 `(z-lower)/span`，
-在相邻可表示深度间可能把中点舍入为端点。直接使用局部参数既消去多余运算，也保留正确的中点材料值。
-
-保留导体截止点的级数展开、复 Bloch 波矢的解析对偶、病态本征系统的回退、材料被动性检查、
-磁盘状态/尺寸/读写检查，以及独立公开接口的输入校验。它们具有不同的数值或接口职责。
-本次未修改公开函数签名；浮点乘法结合次序的变化按数值容差验证，不承诺逐位一致。
-
-验证结果：双精度 Release 构建、276 个 C++ 用例（183482 个断言）、28 个 Python 用例、架构检查全部通过；
-单精度构建及 19 个内核用例（4438 个断言）通过。单精度验证范围仍限于内核套件。
-新增边界回归覆盖窄/宽 Fourier 系数带、零填充、索引缓存复用、切片预算各分支、不可表示的绝对中点、
-全部恒等 LU 主元、单位权重投影和源阶次/系数单边为空。既有解析解、V10 场参考、导体与群速度测试继续通过。
-
-在同一台 Windows/MKL 单线程机器上交替运行前后静态链接版本三轮。每轮每项测量八组，
-舍弃首组，先取组中位数再取三轮中位数；每组卷积 300 次、光谱 10 次、群速度 3 次。
-
-| 微基准 | 修改前（ms） | 修改后（ms） |
-| --- | ---: | ---: |
-| 9 个系数组装 255 阶 Toeplitz 矩阵并计算 `maxAbs` | 0.4505 | 0.4443 |
-| 21 个谐波的有损二元光栅完整光谱 | 1.1838 | 1.1932 |
-| 9 个谐波的均匀有损单胞群速度 | 1.7350 | 1.6783 |
-
-光栅使用 `epsilon=4+.02i`、填充比 `.37`、周期 `(1.2,1.1)`、厚度 `.23`、波长 `1.37`、
-入射角 `(13°,21°)`；群速度使用 `epsilon=2.25+.08i`、相同周期与波长、厚度 `.2`、Bloch 坐标 `(.13,-.07)`。
-卷积与反射率累计校验值前后一致，群速度累计校验值差约 `7.1e-15`。
-这些耗时存在波动，未据此宣称全面加速；可确定的收益是分支、重复乘积和临时分配减少，以及极薄分段精度修复。
+Linux 构建和单精度内核检查见
+[GitHub Actions 配置](../.github/workflows/ci.yml)。依赖由工作流安装，
+CMake 不自动下载源码。打包和构建选项见[工作流 API](workflow_api.md#构建与验证)。

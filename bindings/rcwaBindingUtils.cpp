@@ -35,13 +35,6 @@ using rcwa::WsmModelParameters;
 using rcwa::YigModelParameters;
 using rcwa::LorentzDrudeModelParameters;
 using rcwa::builtinMaterialModel;
-using rcwa::defaultBlackPhosphorusModelParameters;
-using rcwa::defaultDrudeModelParameters;
-using rcwa::defaultGrapheneModelParameters;
-using rcwa::defaultMagnetoDrudeModelParameters;
-using rcwa::defaultPhononPolaritonModelParameters;
-using rcwa::defaultWsmModelParameters;
-using rcwa::defaultYigModelParameters;
 using rcwa::isBlackPhosphorusMaterialModel;
 using rcwa::isDrudeMaterialModel;
 using rcwa::isGrapheneMaterialModel;
@@ -130,8 +123,7 @@ void validateParameterKeys(const py::dict& dict,
     }
 }
 
-GrapheneModelParameters grapheneParametersFromDict(const std::string& model,
-                                                      const py::dict& dict) {
+GrapheneModelParameters grapheneParametersFromDict(const py::dict& dict) {
     validateParameterKeys(
         dict,
         "GrapheneKubo",
@@ -140,7 +132,7 @@ GrapheneModelParameters grapheneParametersFromDict(const std::string& model,
         throw std::invalid_argument(
             "GrapheneKubo accepts either tau_ps or gamma_ev, not both");
     }
-    GrapheneModelParameters parameters = defaultGrapheneModelParameters(model);
+    GrapheneModelParameters parameters{};
     parameters.fermiEnergyEv = getReal(dict, "ef_ev", parameters.fermiEnergyEv);
     parameters.temperatureK = getReal(dict, "T_K", parameters.temperatureK);
     parameters.relaxationTimeS = getReal(dict, "tau_ps", parameters.relaxationTimeS * Real{1e12}) * Real{1e-12};
@@ -156,22 +148,18 @@ GrapheneModelParameters grapheneParametersFromDict(const std::string& model,
     return parameters;
 }
 
-DrudeModelParameters drudeParametersFromDict(const std::string& model,
-                                                const py::dict& dict) {
+DrudeModelParameters drudeParametersFromDict(const py::dict& dict) {
     validateParameterKeys(dict, "Drude", {"eps_inf", "wp_rad_s", "gamma_rad_s"});
-    DrudeModelParameters parameters = defaultDrudeModelParameters(model);
+    DrudeModelParameters parameters{};
     parameters.epsInf = getReal(dict, "eps_inf", parameters.epsInf);
     parameters.plasmaFrequencyRadS = getReal(dict, "wp_rad_s", parameters.plasmaFrequencyRadS);
     parameters.dampingRateRadS = getReal(dict, "gamma_rad_s", parameters.dampingRateRadS);
     return parameters;
 }
 
-PhononPolaritonModelParameters phononPolaritonParametersFromDict(
-    const std::string& model,
-    const py::dict& dict) {
+PhononPolaritonModelParameters phononPolaritonParametersFromDict(const py::dict& dict) {
     validateParameterKeys(dict, "PhononPolariton", {"eps_inf", "wt_cm_inv", "wl_cm_inv", "gamma_cm_inv", "twist_deg"});
-    PhononPolaritonModelParameters parameters =
-        defaultPhononPolaritonModelParameters(model);
+    PhononPolaritonModelParameters parameters{};
     parameters.epsilonInf = getVec(dict, "eps_inf", parameters.epsilonInf);
     parameters.transverseWavenumberCmInv = getVec(dict, "wt_cm_inv", parameters.transverseWavenumberCmInv);
     parameters.longitudinalWavenumberCmInv = getVec(dict, "wl_cm_inv", parameters.longitudinalWavenumberCmInv);
@@ -180,20 +168,18 @@ PhononPolaritonModelParameters phononPolaritonParametersFromDict(
     return parameters;
 }
 
-YigModelParameters yigParametersFromDict(const std::string& model,
-                                         const py::dict& dict) {
+YigModelParameters yigParametersFromDict(const py::dict& dict) {
     validateParameterKeys(dict, "YIG", {"eps_inf", "g", "direction"});
-    YigModelParameters parameters = defaultYigModelParameters(model);
+    YigModelParameters parameters{};
     parameters.diagonalEpsilon = getComplex(dict, "eps_inf", parameters.diagonalEpsilon);
     parameters.offDiagonalGyration = getComplex(dict, "g", parameters.offDiagonalGyration);
     parameters.magnetizationDirection = getVec(dict, "direction", parameters.magnetizationDirection);
     return parameters;
 }
 
-WsmModelParameters wsmParametersFromDict(const std::string& model,
-                                            const py::dict& dict) {
+WsmModelParameters wsmParametersFromDict(const py::dict& dict) {
     validateParameterKeys(dict, "WSM", {"b_m_inv", "direction", "vf_m_s", "xi", "eps_b", "T_K", "g", "tau_fs", "ef_ev"});
-    WsmModelParameters parameters = defaultWsmModelParameters(model);
+    WsmModelParameters parameters{};
     parameters.nodeSeparationMInv = getReal(dict, "b_m_inv", parameters.nodeSeparationMInv);
     parameters.nodeSeparationDirection = getVec(dict, "direction", parameters.nodeSeparationDirection);
     parameters.fermiVelocityMS = getReal(dict, "vf_m_s", parameters.fermiVelocityMS);
@@ -206,12 +192,9 @@ WsmModelParameters wsmParametersFromDict(const std::string& model,
     return parameters;
 }
 
-BlackPhosphorusModelParameters blackPhosphorusParametersFromDict(
-    const std::string& model,
-    const py::dict& dict) {
+BlackPhosphorusModelParameters blackPhosphorusParametersFromDict(const py::dict& dict) {
     validateParameterKeys(dict, "BlackPhosphorusDrude", {"n_cm2", "eta_ev", "thickness_nm", "gap_ev", "a_nm", "twist_deg"});
-    BlackPhosphorusModelParameters parameters =
-        defaultBlackPhosphorusModelParameters(model);
+    BlackPhosphorusModelParameters parameters{};
     parameters.carrierDensityCm2 = getReal(dict, "n_cm2", parameters.carrierDensityCm2);
     parameters.scatteringRateEv = getReal(dict, "eta_ev", parameters.scatteringRateEv);
     parameters.thicknessM = getReal(dict, "thickness_nm", parameters.thicknessM * Real{1e9}) * Real{1e-9};
@@ -233,18 +216,14 @@ Parameters carrierMagnetoParametersFromDict(
     return parameters;
 }
 
-MagnetoDrudeModelParameters magnetoDrudeParametersFromDict(
-    const std::string& model,
-    const py::dict& dict) {
+MagnetoDrudeModelParameters magnetoDrudeParametersFromDict(const py::dict& dict) {
     validateParameterKeys(dict, "MagnetoDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "gamma_rad_s"});
-    return carrierMagnetoParametersFromDict(defaultMagnetoDrudeModelParameters(model), dict);
+    return carrierMagnetoParametersFromDict(MagnetoDrudeModelParameters{}, dict);
 }
 
-LorentzDrudeModelParameters lorentzDrudeParametersFromDict(
-    const std::string& model,
-    const py::dict& dict) {
+LorentzDrudeModelParameters lorentzDrudeParametersFromDict(const py::dict& dict) {
     validateParameterKeys(dict, "LorentzDrude", {"B_T", "eps_inf", "n_cm3", "m_eff", "wt_rad_s", "gamma_rad_s"});
-    LorentzDrudeModelParameters parameters = rcwa::defaultLorentzDrudeModelParameters(model);
+    LorentzDrudeModelParameters parameters{};
     parameters.B_T = getReal(dict, "B_T", parameters.B_T);
     parameters.eps_inf = getReal(dict, "eps_inf", parameters.eps_inf);
     parameters.n_cm3 = getReal(dict, "n_cm3", parameters.n_cm3);
@@ -308,7 +287,7 @@ rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
         extrapolationMode);
 }
 
-} // namespace
+}
 
 std::string lowercase(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
@@ -381,43 +360,43 @@ rcwa::Material builtinMaterialModelFromObject(const std::string& name,
         const py::dict dict = py::reinterpret_borrow<py::dict>(parameters);
         if (isGrapheneMaterialModel(model)) {
             return builtinMaterialModel(
-                name, model, grapheneParametersFromDict(model, dict));
+                name, model, grapheneParametersFromDict(dict));
         }
         if (isDrudeMaterialModel(model)) {
             return builtinMaterialModel(
-                name, model, drudeParametersFromDict(model, dict));
+                name, model, drudeParametersFromDict(dict));
         }
         if (isMagnetoDrudeMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
                 model,
-                magnetoDrudeParametersFromDict(model, dict));
+                magnetoDrudeParametersFromDict(dict));
         }
         if (isPhononPolaritonMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
                 model,
-                phononPolaritonParametersFromDict(model, dict));
+                phononPolaritonParametersFromDict(dict));
         }
         if (isYigMaterialModel(model)) {
             return builtinMaterialModel(
-                name, model, yigParametersFromDict(model, dict));
+                name, model, yigParametersFromDict(dict));
         }
         if (isWsmMaterialModel(model)) {
             return builtinMaterialModel(
-                name, model, wsmParametersFromDict(model, dict));
+                name, model, wsmParametersFromDict(dict));
         }
         if (isBlackPhosphorusMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
                 model,
-                blackPhosphorusParametersFromDict(model, dict));
+                blackPhosphorusParametersFromDict(dict));
         }
         if (isLorentzDrudeMaterialModel(model)) {
             return builtinMaterialModel(
                 name,
                 model,
-                lorentzDrudeParametersFromDict(model, dict));
+                lorentzDrudeParametersFromDict(dict));
         }
         throw std::invalid_argument(
             "this built-in material model does not accept parameter dictionaries");
@@ -547,7 +526,6 @@ std::vector<Polarization> thermalChannelPolarizations(py::handle obj) {
     return channels;
 }
 
-
 rcwa::AbsorptionOptions absorptionOptions(std::array<int,3> quadrature,
     py::object layers, std::array<int,3> subdivisions, bool density,
     int maxRefinements, Real absoluteTolerance,
@@ -573,7 +551,7 @@ rcwa::AbsorptionOptions absorptionOptions(std::array<int,3> quadrature,
     return options;
 }
 
-} // namespace rcwaPy
+}
 
 pybind11::array rcwaPy::pairedSpectrumArray(const std::vector<rcwa::PairedSpectrumRow>& result) {
             auto dtype = rcwaPy::makeDtype({{"lambda_um", "f8"},

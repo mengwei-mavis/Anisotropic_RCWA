@@ -13,8 +13,7 @@
 
 namespace rcwa {
 
-// Mutable configuration behind RcwaSolver. It is declared here because solver,
-// spectrum, and field implementations are intentionally split across files.
+// Configuration shared by solver, spectrum and field calculations.
 struct SolverState {
     Real wavelengthUm{0.633};
     Real thetaDeg{0.0};
@@ -35,15 +34,13 @@ struct SolverState {
     std::vector<LayerSpec> layers;
 };
 
-// Public facade for configuring an RCWA stack and evaluating spectra, amplitudes,
-// S-parameters, and field planes. Geometry allocation and modal stack preparation
-// live behind the facade in geometry.cpp so new layer types can extend one route.
+// Configures a stack and computes spectra, scattering and fields.
 class RcwaSolver {
 public:
     void setComputationOptions(ComputationOptions options);
     void setHarmonicRanges(HarmonicRanges ranges);
-    [[nodiscard]] ModeSolution getLayerEigenmodes(std::size_t layer,Vec2 period,Complex bx=0,Complex by=0) const;
-    [[nodiscard]] ModeSolution getBlochModes(Vec2 period,Complex bx=0,Complex by=0,int branch=0,bool fieldData=true,bool derivatives=false) const;
+    [[nodiscard]] ModeSolution layerEigenmodes(std::size_t layer,Vec2 period,Complex bx=0,Complex by=0) const;
+    [[nodiscard]] ModeSolution blochModes(Vec2 period,Complex bx=0,Complex by=0,int branch=0,bool fieldData=true,bool derivatives=false) const;
     [[nodiscard]] const SolverState& state() const noexcept { return mState; }
     void setWavelength(Real lambdaUm);
     void setPeriod(Vec2 periodUm);
@@ -84,60 +81,35 @@ public:
         const std::vector<Polarization>& polarizations) const;
     [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchOnly(
         const std::vector<Real>& wavelengthsUm,
-        const std::vector<Polarization>& polarizations) const;
-    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchOnly(
-        const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
-        int workers) const;
-    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAngles(
-        const std::vector<Real>& thetaDegs,
-        Real phiDeg,
-        const std::vector<Real>& wavelengthsUm,
-        const std::vector<Polarization>& polarizations) const;
+        int workers = 1) const;
     [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAngles(
         const std::vector<Real>& thetaDegs,
         Real phiDeg,
         const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
-        int workers) const;
-    [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAnglePolarizations(
-        const std::vector<SpectrumAnglePolarization>& requests,
-        Real phiDeg,
-        const std::vector<Real>& wavelengthsUm) const;
+        int workers = 1) const;
     [[nodiscard]] std::vector<SpectrumResult> solveSpectrumBatchForAnglePolarizations(
         const std::vector<SpectrumAnglePolarization>& requests,
         Real phiDeg,
         const std::vector<Real>& wavelengthsUm,
-        int workers) const;
-    [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsOnly(
-        const std::vector<Real>& wavelengthsUm,
-        const std::vector<Polarization>& polarizations) const;
+        int workers = 1) const;
     [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsOnly(
         const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
-        int workers) const;
-    [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsForAngles(
-        const std::vector<Real>& thetaDegs,
-        Real phiDeg,
-        const std::vector<Real>& wavelengthsUm,
-        const std::vector<Polarization>& polarizations) const;
+        int workers = 1) const;
     [[nodiscard]] std::vector<SpectrumTotalsResult> solveSpectrumBatchTotalsForAngles(
         const std::vector<Real>& thetaDegs,
         Real phiDeg,
         const std::vector<Real>& wavelengthsUm,
         const std::vector<Polarization>& polarizations,
-        int workers) const;
-    [[nodiscard]] std::vector<SpectrumTotalsResult>
-    solveSpectrumBatchTotalsForAnglePolarizations(
-        const std::vector<SpectrumAnglePolarization>& requests,
-        Real phiDeg,
-        const std::vector<Real>& wavelengthsUm) const;
+        int workers = 1) const;
     [[nodiscard]] std::vector<SpectrumTotalsResult>
     solveSpectrumBatchTotalsForAnglePolarizations(
         const std::vector<SpectrumAnglePolarization>& requests,
         Real phiDeg,
         const std::vector<Real>& wavelengthsUm,
-        int workers) const;
+        int workers = 1) const;
     [[nodiscard]] SParameterResult solveSParameters() const;
     // Repeat the finite cell without expanding its geometry. Identical exterior
     // tensors ensure that adjacent cells share the same reference port basis.
@@ -161,16 +133,12 @@ public:
         int workers = 1) const;
     [[nodiscard]] ZeroOrderAmplitudeResult solveZeroOrderAmplitudes() const;
     [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
-        const std::vector<Real>& wavelengthsUm) const;
-    [[nodiscard]] std::vector<ZeroOrderAmplitudeResult> solveZeroOrderAmplitudesBatchOnly(
         const std::vector<Real>& wavelengthsUm,
-        int workers) const;
+        int workers = 1) const;
     [[nodiscard]] DirectionalThermalChannelResult solveDirectionalThermalChannels() const;
     [[nodiscard]] std::vector<DirectionalThermalChannelResult>
-    solveDirectionalThermalChannelsBatchOnly(const std::vector<Real>& wavelengthsUm) const;
-    [[nodiscard]] std::vector<DirectionalThermalChannelResult>
     solveDirectionalThermalChannelsBatchOnly(const std::vector<Real>& wavelengthsUm,
-                                               int workers) const;
+                                               int workers = 1) const;
     [[nodiscard]] SpectrumThermalBatchResult solveSpectrumThermalBatchForAngles(
         const std::vector<Real>& thetaDegs,
         Real phiDeg,
@@ -232,4 +200,4 @@ private:
     SolverState mState;
 };
 
-} // namespace rcwa
+}

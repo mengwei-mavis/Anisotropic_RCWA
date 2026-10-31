@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+from importlib.machinery import EXTENSION_SUFFIXES
 import json
 import os
 import sys
@@ -70,7 +71,6 @@ DEFAULT_BUILD_DIR = configPaths("build_dirs")[0]
 
 _DLL_DIRECTORY_HANDLES: list[object] = []
 _DLL_DIRECTORY_PATHS: set[str] = set()
-_EXTENSION_GLOBS = ("rcwa_cpp*.pyd", "rcwa_cpp*.so", "rcwa_cpp*.dylib")
 _REQUIRED_SIMULATION_METHODS = (
     "bandStructure",
     "addLayer",
@@ -80,15 +80,16 @@ _REQUIRED_SIMULATION_METHODS = (
     "spectrum",
     "diffractionOrders",
     "spectrumForAngles",
-    "spectrumAndDirectionalThermalChannelsForAngles",
+    "spectrumAndThermalForAngles",
     "diffractionOrdersForAngles",
-    "spectrumForAnglePolarizationPairs",
-    "diffractionOrdersForAnglePolarizationPairs",
+    "spectrumForPairs",
+    "diffractionOrdersForPairs",
     "S",
     "sParametersAnalyticContinuation",
     "findAbsorptivityPeak",
     "zeroOrderAmplitudes",
     "directionalThermalChannels",
+    "thermalBody",
     "fieldGrid",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
@@ -97,6 +98,10 @@ _REQUIRED_MODULE_FUNCTIONS = (
     "materialModelTensors",
     "materialModelTensorsBatch",
     "new",
+    "NativeThermalSystem",
+    "solveThermalBalance",
+    "evolveThermalTemperatures",
+    "integrateThermalAdaptive",
 )
 _API_SOURCE_ROOTS = (
     ROOT / "bindings",
@@ -111,11 +116,10 @@ _API_SOURCE_PATHS = (
 
 def loadBackend():
     """Import the compiled extension and prepare native runtime search paths."""
-    module_dir = extDir()
-    _apply_runtime_environment(runtimeLibraryDirs(module_dir))
-    addDllDirectories([module_dir, Path(sys.executable).parent])
-    if module_dir.exists() and str(module_dir) not in sys.path:
-        sys.path.insert(0, str(module_dir))
+    path = extDir()
+    _apply_runtime_environment(_runtime_dirs(path))
+    if path.exists() and str(path) not in sys.path:
+        sys.path.insert(0, str(path))
     importlib.invalidate_caches()
     try:
         module = importlib.import_module("rcwa_cpp")
@@ -125,42 +129,40 @@ def loadBackend():
             "run `python -m pip install -e .` from the project root, or configure "
             "paths.rcwa_build_dir / paths.rcwa_extension_dir in config.json."
         ) from exc
-    requireSimulationApi(module)
+    _check_api(module)
     return module
 
 
 def extDir() -> Path:
-    configured_extension_dir = configPath("rcwa_extension_dir")
-    if configured_extension_dir is not None:
-        return configured_extension_dir
-
-    package_extension_dir = extensionDirectoryFrom(PACKAGE_DIR)
-    if package_extension_dir is not None:
-        return package_extension_dir
-
+    path = configPath("rcwa_extension_dir")
+    if path is not None:
+        return path
+    if _extension_mtime(PACKAGE_DIR) is not None:
+        return PACKAGE_DIR
     return buildDir() / "python"
 
 
 def buildDir() -> Path:
-    configured = configPath("rcwa_build_dir")
-    if configured is not None:
-        return configured
+    path = configPath("rcwa_build_dir")
+    if path is not None:
+        return path
 
-    candidates = [
-        candidate
-        for candidate in candidateBuildDirectories()
-        if hasExtension(candidate / "python")
-    ]
-    source_mtime = apiSourceMtime() if candidates else 0.0
-    for candidate in candidates:
-        if extensionIsCurrent(candidate / "python", source_mtime):
-            return candidate
-    if candidates:
-        return max(candidates, key=lambda path: newestExtensionMtime(path / "python") or 0.0)
-    return DEFAULT_BUILD_DIR
+    builds = []
+    for path in _build_candidates():
+        mtime = _extension_mtime(path / "python")
+        if mtime is not None:
+            builds.append((path, mtime))
+    if not builds:
+        return DEFAULT_BUILD_DIR
+
+    source_mtime = _source_mtime()
+    for path, mtime in builds:
+        if mtime >= source_mtime:
+            return path
+    return max(builds, key=lambda item: item[1])[0]
 
 
-def candidateBuildDirectories() -> list[Path]:
+def _build_candidates() -> list[Path]:
     preferred = configPaths("build_dirs")
     discovered = sorted(
         (path for path in ROOT.glob("build-*") if path.is_dir()),
@@ -176,40 +178,15 @@ def candidateBuildDirectories() -> list[Path]:
     return candidates
 
 
-def extensionDirectoryFrom(path: Path) -> Path | None:
-    return path if hasExtension(path) else None
+def _extension_mtime(path: Path) -> float | None:
+    for suffix in EXTENSION_SUFFIXES:
+        binary = path / ("rcwa_cpp" + suffix)
+        if binary.is_file():
+            return binary.stat().st_mtime
+    return None
 
 
-def hasExtension(module_dir: Path) -> bool:
-    if not module_dir.exists():
-        return False
-    return any(any(module_dir.glob(pattern)) for pattern in _EXTENSION_GLOBS)
-
-
-def extensionIsCurrent(module_dir: Path, source_mtime: float | None = None) -> bool:
-    extension_mtime = newestExtensionMtime(module_dir)
-    if source_mtime is None:
-        source_mtime = apiSourceMtime()
-    return extension_mtime is not None and extension_mtime >= source_mtime
-
-
-def newestExtensionMtime(module_dir: Path) -> float | None:
-    files = extensionFiles(module_dir)
-    if not files:
-        return None
-    return max(path.stat().st_mtime for path in files)
-
-
-def extensionFiles(module_dir: Path) -> list[Path]:
-    if not module_dir.exists():
-        return []
-    files: list[Path] = []
-    for pattern in _EXTENSION_GLOBS:
-        files.extend(module_dir.glob(pattern))
-    return files
-
-
-def apiSourceMtime() -> float:
+def _source_mtime() -> float:
     existing = [path for path in _API_SOURCE_PATHS if path.exists()]
     for root in _API_SOURCE_ROOTS:
         if root.exists():
@@ -220,7 +197,7 @@ def apiSourceMtime() -> float:
     return max(path.stat().st_mtime for path in existing)
 
 
-def requireSimulationApi(module: object) -> None:
+def _check_api(module: object) -> None:
     simulation = getattr(module, "Simulation", None)
     missing = [
         method
@@ -244,12 +221,8 @@ def requireSimulationApi(module: object) -> None:
     )
 
 
-def absolutePath(path: Path) -> Path:
-    return path if path.is_absolute() else (Path.cwd() / path).resolve()
-
-
 def setupEnv() -> None:
-    _apply_runtime_environment(runtimeLibraryDirs())
+    _apply_runtime_environment(_runtime_dirs())
 
 
 def _apply_runtime_environment(runtime_dirs: list[Path]) -> None:
@@ -257,11 +230,7 @@ def _apply_runtime_environment(runtime_dirs: list[Path]) -> None:
     for key in ("PATH", "MKL_NUM_THREADS", "OMP_NUM_THREADS", "MKL_THREADING_LAYER"):
         if key in env:
             os.environ[key] = env[key]
-    addDllDirectories(runtime_dirs)
-
-
-def commandEnvironment() -> dict[str, str]:
-    return _command_environment(runtimeLibraryDirs())
+    _add_dll_dirs(runtime_dirs)
 
 
 def _command_environment(runtime_dirs: list[Path]) -> dict[str, str]:
@@ -289,7 +258,7 @@ def _command_environment(runtime_dirs: list[Path]) -> dict[str, str]:
     return env
 
 
-def runtimeLibraryDirs(module_dir: Path | None = None) -> list[Path]:
+def _runtime_dirs(module_dir: Path | None = None) -> list[Path]:
     candidates = [
         extDir() if module_dir is None else module_dir,
         configPath("rcwa_oneapi_mkl_bin"),
@@ -317,7 +286,7 @@ def _oneapi_bin_candidates() -> list[Path]:
     candidates: list[Path] = []
     roots = configPaths("oneapi_roots")
     if os.environ.get("ONEAPI_ROOT"):
-        roots.insert(0, absolutePath(Path(os.environ["ONEAPI_ROOT"])))
+        roots.insert(0, Path(os.environ["ONEAPI_ROOT"]).resolve())
     for root in roots:
         if not root.exists():
             continue
@@ -335,7 +304,7 @@ def _path_key(path: str | Path) -> str:
     return os.path.normcase(os.path.abspath(os.path.expanduser(str(path))))
 
 
-def addDllDirectories(paths: list[Path]) -> None:
+def _add_dll_dirs(paths: list[Path]) -> None:
     add_directory = getattr(os, "add_dll_directory", None)
     if add_directory is None:
         return

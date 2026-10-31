@@ -76,7 +76,7 @@ TEST_CASE("Cell group velocity matches homogeneous dispersion", "[bands]") {
         solver.setHarmonicOrders(0, 0);
         solver.addUniformLayer(Material::constant("film", epsilon), .2);
         for (const Vec2 bloch : {Vec2{0, 0}, Vec2{.13, -.07}}) {
-            const auto modes = solver.getBlochModes(period, bloch.x, bloch.y, 0, false, true);
+            const auto modes = solver.blochModes(period, bloch.x, bloch.y, 0, false, true);
             const auto velocity = cellGroupVelocity(solver.state(), period, bloch.x, bloch.y, modes);
             const Real k0 = twoPi / solver.state().wavelengthUm;
             const Complex kx = twoPi * bloch.x / period.x;
@@ -117,7 +117,7 @@ TEST_CASE("Cell group velocity includes electric and magnetic dispersion", "[ban
         }), .2);
         for (const Real decay : {Real{0}, Real{.02}}) {
             const Complex bx{.13, decay}, by{-.07};
-            const auto modes = solver.getBlochModes(period, bx, by, 0, false, true);
+            const auto modes = solver.blochModes(period, bx, by, 0, false, true);
             const auto velocity = cellGroupVelocity(solver.state(), period, bx, by, modes);
             const Complex epsilon{2.4, loss}, mu{1.1};
             // Differentiate k.k = epsilon(k0) * mu(k0) * k0^2 independently.
@@ -148,7 +148,7 @@ TEST_CASE("Cell group velocity rejects a material table kink", "[bands]") {
     solver.setWavelength(1.37);
     solver.setHarmonicOrders(0, 0);
     solver.addUniformLayer(Material::tabulatedIndex("kink", {1, 1.37, 2}, {1.4, 1.5, 2}), .2);
-    const auto modes = solver.getBlochModes({1, 1}, .13, -.07, 0, false, true);
+    const auto modes = solver.blochModes({1, 1}, .13, -.07, 0, false, true);
     const auto velocity = cellGroupVelocity(solver.state(), {1, 1}, .13, -.07, modes);
     for (std::size_t i = 0; i < modes.effectiveIndices.size(); ++i) {
         REQUIRE_FALSE(velocity.derivativeValid[i]);

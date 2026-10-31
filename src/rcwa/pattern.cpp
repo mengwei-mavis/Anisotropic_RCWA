@@ -715,7 +715,6 @@ Complex centeredIntervalIndicatorCoefficient(int p,
     return {amplitude * std::cos(phase), amplitude * std::sin(phase)};
 }
 
-
 std::vector<Complex> lamellarCoefficients2d(
     const std::vector<Interval1D>& intervals,
     const std::vector<Complex>& values,
@@ -828,10 +827,7 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
         return false;
     }
 
-    // A single tensor rectangle spanning the complete transverse cell is an
-    // analytic lamellar problem. Keep it on the directional Li inverse-rule
-    // path instead of sampling merely because it entered through the general
-    // PatternedLayer2D facade.
+    // A full-width tensor rectangle uses the analytic lamellar Li rule.
     if (layer.regions.size() == 1) {
         constexpr Real tensorLamellarTolerance = Real{1e-12};
         const PatternRegion& region = layer.regions.front();
@@ -1159,7 +1155,7 @@ bool tryFullCellLamellarRectangles(const PatternedLayer2D& layer,
     return true;
 }
 
-} // namespace
+}
 
 bool patternedLayerHasTensorBoundary(const PatternedLayer2D& layer,
                                      Real wavelengthUm) {
@@ -2333,7 +2329,7 @@ void applyAnalyticConvolutions(const PatternedLayer2D& layer,
     const int countY = patternedCoeffCountY(basis);
     const auto count = checkedGridSize(countX, countY, "analytic Fourier coefficients");
     const Real cellArea = layer.periodXUm * layer.periodYUm;
-    // Geometry transforms are shared by all 18 epsilon/mu tensor components.
+
     std::vector<std::vector<Complex>> weights(plan.size(), std::vector<Complex>(count));
     for (std::size_t r = 0; r < plan.size(); ++r) {
         for (int n = 0; n <= 2 * basis.orderY; ++n) {
@@ -3959,7 +3955,7 @@ TensorFourierMatrices kottkePatternedTensors(const PatternedLayer2D& layer,
     return out;
 }
 
-} // namespace
+}
 
 TensorFourierMatrices tensorFourierMatricesPatternedLayer2d(
     const PatternedLayer2D& layer,
@@ -4107,4 +4103,4 @@ const Material& patternedMaterialAt(const PatternedLayer2D& layer, Real x, Real 
     return patternedMaterialForSlot(layer, patternedMaterialSlotAt(layer, x, y));
 }
 
-} // namespace rcwa
+}

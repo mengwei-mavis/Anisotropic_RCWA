@@ -159,7 +159,7 @@ DiffractionTotals makeScalarTotals(const FresnelAmplitudes& response) {
     };
 }
 
-} // namespace
+}
 
 std::optional<std::vector<DiffractionResult>> solveUniformScalarSpectra(
     const SolverState& state,
@@ -212,4 +212,4 @@ std::optional<std::vector<DiffractionTotals>> solveUniformScalarTotals(
     return results;
 }
 
-} // namespace rcwa
+}

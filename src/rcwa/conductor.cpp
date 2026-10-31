@@ -10,7 +10,6 @@
 
 namespace rcwa {
 
-
 namespace {
 
 Complex sinc(Complex x) {
@@ -268,7 +267,7 @@ void connectRun(std::vector<LayerModes>& media, std::size_t start, std::size_t e
     }
 }
 
-} // namespace
+}
 
 void connectConductorLayers(std::vector<LayerModes>& media) {
     for (std::size_t start = 0; start < media.size();) {
@@ -531,4 +530,4 @@ std::array<Real, 3> conductorPowerFlux(const ConductorModalData& data,
     return flux;
 }
 
-} // namespace rcwa
+}

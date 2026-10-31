@@ -12,6 +12,8 @@
 
 ## 目录
 
+- [真空间隙热场](#真空间隙热场)
+
 - [Field Scale](#field-scale)
 - [Python Field API](#python-field-api)
 - [Physical order amplitudes and local power](#physical-order-amplitudes-and-local-power)
@@ -1124,3 +1126,7 @@ layerAbsorption、excitedLayerAbsorption、PreparedStack.layerAbsorption 及 sou
 | `relative_residual` | `float` | 残差 / 源供能 / 条件数 |
 | `supplied_power` | `float` | 残差 / 源供能 / 条件数 |
 | `condition` | `float` | 残差 / 源供能 / 条件数 |
+
+## 真空间隙热场
+
+完整说明见 [热辐射 API](thermal_api.md#真空间隙热场)。

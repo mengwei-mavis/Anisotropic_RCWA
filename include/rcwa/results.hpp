@@ -178,4 +178,4 @@ struct SpectrumThermalBatchResult {
     Real thetaDeg,
     Real phiDeg);
 
-} // namespace rcwa
+}

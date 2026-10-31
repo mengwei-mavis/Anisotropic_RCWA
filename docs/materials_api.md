@@ -467,9 +467,9 @@ metadata = material.metadata()
 | `TabulatedCatalogMaterial.epsilonK0(...)` | `complex` 或 `complex128[input.shape]` | 复 k0 的解析延拓；表格材料不支持，会抛异常 |
 | `TabulatedCatalogMaterial.metadata()` | `dict` | [表格目录元数据字段](#表格目录元数据字段) |
 | `TabulatedCatalogMaterial.install(...)` | `None` | 注册到 Simulation，无字段 |
-| `material.indexBatch(...)` | `complex128[W]` | 经 __getattr__ 转发原生方法，仅接受一维输入；一维波长输入对应的折射率 |
-| `material.epsilonBatch(...)` | `complex128[W]` | 经 __getattr__ 转发原生方法，仅接受一维输入；一维波长输入对应的介电常数 |
-| `material.epsilonK0Batch(...)` | `complex128[W]` | 经 __getattr__ 转发原生方法，仅接受一维输入；一维复 k0 输入对应的介电常数；表格材料不支持复频延拓 |
+
+批量计算直接向 `index`、`epsilon` 或 `epsilonK0` 传入数组，返回值保留输入形状。
+目录对象仅转发原生数据属性，不额外导出原生批量方法。
 
 ### 模型张量字段
 

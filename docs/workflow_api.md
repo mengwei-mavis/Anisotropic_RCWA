@@ -12,6 +12,8 @@
 
 ## 目录
 
+- [热交换计算工作流](thermal_api.md#热交换计算工作流)
+
 - [构建与验证](#构建与验证)
 - [Python prepared stack API](#python-prepared-stack-api)
 - [`sRCWA` 运行时工具](#srcwa-运行时工具)
@@ -50,7 +52,7 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python �
 | `RCWA_ENABLE_PYTHON_BINDINGS` | 顶层 `ON`，子项目 `OFF` | 构建 Python 扩展。 |
 | `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数、复数与 FFTW3f；需重新验证数值误差。 |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO。 |
-| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 构建并注册 C++ 集成/内核测试；启用 Python 绑定时也注册 Python 回归和架构检查。 |
+| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 注册 C++ 集成和内核测试；启用 Python 绑定时也注册 GDS 导入测试。 |
 | `RCWA_ENABLE_WARNINGS` | 顶层 `ON`，子项目 `OFF` | 对本项目的库和绑定启用编译器告警，不影响第三方依赖。 |
 | `RCWA_CONFIG_FILE` | 根目录 `config.json` | 指定 Python/CMake 共用的完整配置文件；也可使用同名环境变量。 |
 
@@ -244,7 +246,7 @@ print(mode['bound'], mode['beta'], mode['propagation_length_um'])
 | --- | --- |
 | `setupEnv()` | 配置 DLL 搜索目录以及 MKL/OMP 线程环境。导入 `sRCWA` 时已自动调用。 |
 | `CONFIG_FILE` | 实际读取的 `config.json` 的绝对路径。 |
-| `configPath(name)` | 读取 `paths` 中的小写配置键，对应的大写环境变量优先，兼容旧的大写键名；JSON 相对路径以配置目录为基准，环境变量相对路径以 Python 工作目录为基准。可选路径为 `null` 时返回 `None`。 |
+| `configPath(name)` | 读取 `paths` 中的小写配置键，对应的大写环境变量优先；JSON 相对路径以配置目录为基准，环境变量相对路径以 Python 工作目录为基准。可选路径为 `null` 时返回 `None`。 |
 | `configPaths(name)` | 读取 `search_paths` 中的路径列表，返回绝对路径列表。 |
 | `configValue(section, name)` | 读取原始配置值；配置项缺失时报告配置文件和键名。 |
 | `buildDir()` | 返回当前选择的 CMake 构建目录 `pathlib.Path`。优先读取 `RCWA_BUILD_DIR`。 |

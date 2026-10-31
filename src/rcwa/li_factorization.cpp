@@ -705,7 +705,7 @@ LiFactorization liFactorizeTensor2dReticoloImpl(
     return result;
 }
 
-} // namespace
+}
 
 LiFieldStrip liFieldStrip(const std::vector<Tensor3>& cells, const std::vector<Real>& boundaries,
     int retainedCount, LiInterfaceAxis outerAxis, bool midpointQuadrature,
@@ -907,4 +907,4 @@ LiFactorization liFactorizeTensor2dReticoloCells(
         order, componentOrders);
 }
 
-} // namespace rcwa::detail
+}

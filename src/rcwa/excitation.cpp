@@ -384,4 +384,4 @@ Matrix RcwaSolver::solveSourceResponse(const std::vector<CurrentSource>& sources
         });
 }
 
-} // namespace rcwa
+}

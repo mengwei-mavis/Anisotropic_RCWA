@@ -63,7 +63,7 @@ SMatrix makePerfectBoundarySmatrix(const PreparedStack& stack,
     };
 }
 
-} // namespace
+}
 
 void RcwaSolver::setWavelength(Real lambdaUm) {
     mState.wavelengthUm = lambdaUm;
@@ -246,4 +246,4 @@ SParameterResult RcwaSolver::solveSParametersAnalyticContinuation(
                                 s.wavelengthUm, Real{0}, Real{0});
 }
 
-} // namespace rcwa
+}

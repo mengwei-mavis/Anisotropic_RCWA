@@ -133,7 +133,7 @@ Matrix sparseProduct(const SparseMatrix& sparse, const Matrix& dense, bool spars
     for(std::size_t i=0;i<result.size();++i) out.data()[i]={Real(result[i].real),Real(result[i].imag)};
     return out;
 }
-} // namespace
+}
 
 Matrix SparseMatrix::multiply(const Matrix& rhs) const {
     return sparseProduct(*this, rhs, false);
@@ -215,4 +215,4 @@ std::optional<Matrix> trySparseMultiply(const Matrix& a,const Matrix& b) {
     if(auto stats=computationOptions().statistics) ++stats->sparseProducts;
     return SparseMatrix::fromDense(a).multiply(b);
 }
-} // namespace rcwa
+}

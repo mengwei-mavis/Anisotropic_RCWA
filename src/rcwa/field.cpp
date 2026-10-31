@@ -26,7 +26,7 @@ namespace rcwa {
 namespace {
 
 struct FieldLayerOperators {
-    // Empty cross blocks represent exact zeros; skip them at every depth.
+
     Matrix E31;
     Matrix E32;
     Matrix invE33;
@@ -565,8 +565,7 @@ FieldComponentMask requestedFieldComponents(
 
 void prepareHarmonicRecovery(FieldHarmonicState& out, const FieldLayerOperators& ops,
                              std::size_t harmonicCount) {
-    // Compute continuous normal harmonics once per depth, after Ez/Hz have
-    // used the original tangential E/H. All point samplers share this route.
+
     if (ops.tensorOuter>=0) {
         // Undo the outer transform in inner-axis Fourier space first. The
         // final pointwise inversion of D_inner/B_inner happens after synthesis.
@@ -684,66 +683,6 @@ Complex isotropicScalar(const Tensor3& tensor, const char* name, Real tol = 1e-1
         }
     }
     return value;
-}
-
-std::array<Complex, 4> physicalPlaneWaveTangentialState(Complex kx,
-                                                            Complex ky,
-                                                            Complex kz,
-                                                            Complex eps,
-                                                            Complex mu,
-                                                            bool te) {
-    const Complex kp = std::sqrt(kx * kx + ky * ky);
-    Complex sx{};
-    Complex sy{1.0, 0.0};
-    if (std::abs(kp) >= 1e-14) {
-        sx = -ky / kp;
-        sy = kx / kp;
-    }
-
-    if (te) {
-        return {
-            sx,
-            sy,
-            -kz * sy / mu,
-            kz * sx / mu,
-        };
-    }
-
-    const Complex n = outgoingSqrt(eps * mu);
-    const Complex px = sy * kz / n;
-    const Complex py = -sx * kz / n;
-    const Complex pz = (sx * ky - sy * kx) / n;
-    return {
-        px,
-        py,
-        (ky * pz - kz * py) / mu,
-        (kz * px - kx * pz) / mu,
-    };
-}
-
-Complex physicalChannelScale(const LayerModes& superstrateModes,
-                               std::size_t harmonicCount,
-                               std::size_t harmonic,
-                               std::size_t column,
-                               const std::array<Complex, 4>& target) {
-    std::size_t best = 0;
-    Real bestAbs = 0.0;
-    for (std::size_t component = 0; component < target.size(); ++component) {
-        const Real magnitude = std::abs(target[component]);
-        if (magnitude > bestAbs) {
-            bestAbs = magnitude;
-            best = component;
-        }
-    }
-    if (bestAbs < 1e-300) {
-        return {1.0, 0.0};
-    }
-    const std::size_t row = best * harmonicCount + harmonic;
-    const Complex normalized = modeStateValue(superstrateModes, row, column);
-    if (std::abs(normalized) < 1e-300) {
-        throw std::runtime_error("could not normalize incident field amplitude from modal basis");
-    }
-    return target[best] / normalized;
 }
 
 std::size_t incidentHarmonic(const PreparedStack& stack, HarmonicIndex order) {
@@ -1181,7 +1120,7 @@ void rejectExactRayleighCutoff(const PreparedStack& stack) {
     }
 }
 
-} // namespace
+}
 
 struct FourierFieldRecoveryData {
     FieldLayerOperators ops;
@@ -1534,7 +1473,7 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
     return out;
 }
 
-} // namespace
+}
 
 FieldGridResult RcwaSolver::solveFieldGrid(const FieldPlaneRequest& request) const {
     return solveFieldGrid(request, planeWavePolarization(mState.pol));
@@ -1578,8 +1517,6 @@ FieldGridResult samplePreparedFieldGrid(const SolverState& s, const PreparedStac
 
 namespace {
 
-// Share angular-spectrum construction and source injection across field and
-// power observables. Each Bloch solve is consumed immediately, not retained.
 template<class Consume>
 void visitExcitedStacks(const SolverState& initial, const FieldExcitation& excitation, Consume&& consume) {
     const ComputationScope scope(initial.computation);
@@ -1717,7 +1654,7 @@ void visitExcitedStacks(const SolverState& initial, const FieldExcitation& excit
     if (!evaluated) throw std::invalid_argument("excitation must contain at least one wave, beam or current source");
 }
 
-} // namespace
+}
 
 FieldGridResult RcwaSolver::solveExcitedFieldGrid(const FieldPlaneRequest& request,
                                                 const FieldExcitation& excitation) const {
@@ -1758,7 +1695,7 @@ FieldGridResult RcwaSolver::solveExcitedFieldGrid(const FieldPlaneRequest& reque
             sum.values[c*points+i]=fieldComponentValue(value,request.components[c]);
         }
     }
-    // Restore original layer indices after the internal source-plane splits.
+
     for (int v=0; v<request.vPoints; ++v) {
         const auto depth=locateGlobalDepth(originalThickness,fieldPlanePoint(request,0,v).z);
         sum.layerIndexByV[v]=depth.layerIndex; sum.zLocalUmByV[v]=depth.zLocalUm;
@@ -1793,7 +1730,6 @@ PowerDensity density(const FieldValue& f, const std::pair<Tensor3,Tensor3>* tens
     return out;
 }
 
-// Composite Gauss-Legendre nodes. Split at known material discontinuities.
 std::vector<std::pair<Real,Real>> gauss(std::vector<Real> cuts, int order, int subdivisions=1) {
     if (order<1 || order>256) throw std::invalid_argument("Gauss orders must be between 1 and 256");
     if (subdivisions<1 || subdivisions>4096) throw std::invalid_argument("Gauss subdivisions must be between 1 and 4096");
@@ -2052,14 +1988,14 @@ std::vector<Real> integrationCuts(const LayerSpec& spec, Real period, bool yAxis
     },spec);
     return cuts;
 }
-} // namespace
+}
 
 std::vector<DiffractionAmplitude> RcwaSolver::solveDiffractionAmplitudes(Complex a,Complex b) const {
     return solveDiffractionAmplitudes(PlaneWaveExcitation{a,b});
 }
 
 std::vector<MaterialSample> RcwaSolver::sampleMaterials(const std::vector<Vec3>& points) const {
-    // Validate the lattice without constructing Fourier operators or modes.
+
     const auto builder=makeStackBuilder(mState);
     const auto thickness=finiteLayerThicknesses(mState.layers);
     for (const auto h:thickness) {
@@ -2202,7 +2138,7 @@ std::vector<PowerDensity> samplePowerDensity(PowerAnalysis& solve, const std::ve
     return out;
 }
 
-} // namespace
+}
 
 std::vector<PowerDensity> RcwaSolver::solvePowerDensity(const std::vector<Vec3>& points,
     const PlaneWaveExcitation& excitation) const {
@@ -2492,7 +2428,7 @@ std::vector<LayerAbsorption> integrateLayerAbsorption(PowerAnalysis& solve,
         });
 }
 
-} // namespace
+}
 
 std::vector<LayerAbsorption> RcwaSolver::solveLayerAbsorption(int gx,int gy,int gz,
     const PlaneWaveExcitation& excitation,std::optional<Vec2> periodUm) const {
@@ -2560,7 +2496,7 @@ std::vector<LayerAbsorption> integrateExcitedAbsorptionFixed(const SolverState& 
     struct Samples {
         Nodes xs, ys, zs;
         std::vector<Real> x, y, z;
-        // Each plane: xy volume points, x-/x+ side points, y-/y+ side points.
+
         std::size_t planeSize{}, xySize{};
         std::vector<FieldValue> fields;
     };
@@ -2651,7 +2587,7 @@ std::vector<LayerAbsorption> integrateExcitedAbsorptionFixed(const SolverState& 
         std::vector<LossSample> lossSamples(a.xySize);
         for (std::size_t y = 0; y < ny; ++y) for (std::size_t x = 0; x < nx; ++x) {
             const auto i = y*nx+x;
-            // The extruded material is independent of z; locate and evaluate it once.
+
             if (const auto* material = materialAt(split.layers[layer], a.x[x], a.y[y])) {
                 auto [it, inserted] = materialTensors.try_emplace(material);
                 if (inserted) it->second = material->tensors(solverState.wavelengthUm);
@@ -2705,7 +2641,7 @@ std::vector<LayerAbsorption> integrateExcitedAbsorptionFixed(const SolverState& 
     return mergeAbsorptionPieces(std::move(pieces), original, solverState.layers.size());
 }
 
-} // namespace
+}
 
 std::vector<LayerAbsorption> RcwaSolver::solveExcitedLayerAbsorption(
     const FieldExcitation& excitation, const AbsorptionOptions& options) const {
@@ -2738,7 +2674,7 @@ SourceObservables RcwaSolver::solveSourceObservables(const std::vector<CurrentSo
                 out = solveSourceObservables(sources, bloch, q, referenceSelf, blochPoints);
                 return std::move(out.layers);
             }, [&](std::size_t layer) {
-                // Use a common spatial grid for every Bloch power sample.
+
                 return std::array<bool,3>{true, true, thickness[layer] != 0};
             });
         out.layers = std::move(layers);
@@ -2955,7 +2891,7 @@ Matrix ModeSolution::fields(std::size_t mode,const std::vector<Vec3>& points,boo
     }
     Matrix out(points.size(),6);
     const PointPhaseCache phases(points,stack,wavelengthUm);
-    // Reuse one Fourier reconstruction per distinct depth, shared by all xy points.
+
     std::map<Real,FieldHarmonicState> depthFields;
     for(std::size_t index=0;index<points.size();++index) {
         const auto point=points[index];
@@ -3238,4 +3174,70 @@ PowerDensity fieldPowerDensity(const FieldValue& field,
     return density(field,&tensors,wavelength);
 }
 
-} // namespace rcwa
+PreparedFieldResponse samplePreparedFieldResponse(const SolverState& s, const PreparedStack& stack,
+    const PeriodicTensorCache& cache, const std::vector<Vec3>& points,
+    const Matrix& top, const Matrix& bottom) {
+    const ComputationScope scope(s.computation);
+    const auto n = stack.basis.size(), channels = 2*n;
+    if (top.rows() != channels || bottom.rows() != channels || top.cols() != bottom.cols() || !top.cols())
+        throw std::invalid_argument("field response ports must have matching columns and 2N rows");
+    for (const auto& modes : stack.media)
+        if (modes.conductor) throw std::invalid_argument("field response does not support ideal conductor apertures");
+    PreparedFieldResponse result;
+    if (points.empty()) return result;
+    const auto amplitudes = solveStackAmplitudes(stack,top,bottom,{});
+    const auto thickness = finiteLayerThicknesses(s.layers);
+    const auto layers = buildFieldLayerOperators(s.layers,stack.basis,s.wavelengthUm,
+        cache.empty() ? nullptr : &cache,s.fieldReconstruction);
+    const auto upper = buildFieldLayerOperators(UniformLayer{s.superstrate,0},stack.basis,s.wavelengthUm,nullptr);
+    const auto lower = buildFieldLayerOperators(UniformLayer{s.substrate,0},stack.basis,s.wavelengthUm,nullptr);
+    const FieldComponentMask mask{true,true,true,true,true,true};
+    for (auto point : points) {
+        requireFinite(point.x,"point_x"); requireFinite(point.y,"point_y"); requireFinite(point.z,"point_z");
+        const auto depth = locateGlobalDepth(thickness,point.z);
+        const auto& ops = operatorsForDepth(layers,depth,upper,lower);
+        const LayerModes* modes;
+        const Matrix *down, *up;
+        Real upperZ = depth.zLocalUm, lowerZ = depth.zLocalUm;
+        const Material* material;
+        if (depth.region == LocatedRegion::Superstrate) {
+            modes = &stack.media.front(); down = &top; up = &amplitudes.reflected;
+            material = &s.superstrate;
+        } else if (depth.region == LocatedRegion::Substrate) {
+            modes = &stack.media.back(); down = &amplitudes.transmitted; up = &bottom;
+            material = &s.substrate;
+        } else {
+            const auto layer = depth.layerIndex;
+            modes = &stack.media[layer+1]; down = &amplitudes.layerDownTop[layer]; up = &amplitudes.layerUpBottom[layer];
+            lowerZ -= thickness[layer];
+            material = materialAt(s.layers[layer],point.x,point.y);
+        }
+        if (!material) throw std::invalid_argument("field response requires local material geometry");
+        result.materials.emplace_back(material->epsilonTensor(s.wavelengthUm),material->muTensor(s.wavelengthUm));
+        Matrix modal(2*channels,top.cols());
+        for (std::size_t mode = 0; mode < channels; ++mode) {
+            const auto forward = boundedExp(iu*twoPi/s.wavelengthUm*modes->gamma[mode]*upperZ);
+            const auto backward = boundedExp(iu*twoPi/s.wavelengthUm*modes->gamma[channels+mode]*lowerZ);
+            for (std::size_t col = 0; col < top.cols(); ++col) {
+                modal(mode,col) = (*down)(mode,col)*forward;
+                modal(channels+mode,col) = (*up)(mode,col)*backward;
+            }
+        }
+        Matrix response(6,top.cols());
+        for (std::size_t col = 0; col < top.cols(); ++col) {
+            const auto state = modalStateCoefficients(*modes,modal.block(0,col,2*channels,1));
+            const auto harmonics = harmonicFieldComponents(state,ops,
+                stack.Kx.values(),stack.Ky.values(),n,mask);
+            auto value = synthesizeFieldValue(harmonics,n,[&](std::size_t h) {
+                return std::exp(iu*twoPi/s.wavelengthUm*(stack.Kx[h]*point.x+stack.Ky[h]*point.y));
+            },mask,&ops,point.x,point.y);
+            value = recoverLocalField(value,ops,point.x,point.y);
+            const std::array<Complex,6> components{value.Ex,value.Ey,value.Ez,value.Hx,value.Hy,value.Hz};
+            for (std::size_t row = 0; row < 6; ++row) response(row,col) = components[row];
+        }
+        result.fields.push_back(std::move(response));
+    }
+    return result;
+}
+
+}

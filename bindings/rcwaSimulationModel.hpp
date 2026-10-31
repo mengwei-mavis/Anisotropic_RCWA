@@ -37,9 +37,7 @@ struct Region {
     std::optional<rcwa::PatternRegion> native;
 };
 
-// Own the synchronization and dependency metadata for one patterned layer.
-// Keeping the mutex with its protected state makes Layer safely copyable while
-// preventing cache coherency rules from leaking through the simulation API.
+// Keeps the layer cache and its lock together during copies and updates.
 class LayerCache {
 public:
     using MaterialDependencies = std::set<std::string, std::less<>>;
@@ -159,4 +157,4 @@ struct Layer {
           background(std::move(material)) {}
 };
 
-} // namespace rcwaPy
+}

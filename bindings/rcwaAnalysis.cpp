@@ -70,7 +70,7 @@ py::array_t<rcwa::Complex> catalogValues(
     }
     return output;
 }
-} // namespace
+}
 
 void bindRcwaAnalysis(py::module_ &module) {
     module.def("planarSurfacePlasmon", [](rcwa::Complex metalEpsilon,

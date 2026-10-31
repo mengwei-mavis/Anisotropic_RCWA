@@ -340,7 +340,7 @@ TEST_CASE("circular tensor mode fields retain complex Bloch phases with cached a
             {.03,-.02},0,{.225,.275}));
         solver.addPatternedLayer2d(layer);
         const Complex bx{.13,.015}, by{-.07,.009};
-        const auto modes=solver.getLayerEigenmodes(0,{1,1.2},bx,by);
+        const auto modes=solver.layerEigenmodes(0,{1,1.2},bx,by);
         std::vector<Vec3> points;
         for (int y=0;y<5;++y) for (int x=0;x<4;++x) points.push_back({-.31+.17*x,-.39+.19*y,0});
         const auto cached=modes.fields(0,points);
@@ -1084,6 +1084,22 @@ TEST_CASE("native mapped and invariant vacuum layers retain phase and decay", "[
     REQUIRE(maxAbs(k - Matrix::diagonal({-twoPi, 0, twoPi})) == 0);
     REQUIRE_THROWS(CoordinateMap(1, 0, 2));
 }
+TEST_CASE("real coordinate maps invert the same physical chart on both sides of the cut", "[mapped]") {
+    for (Real center : {Real{-.2}, Real{.1}, Real{.5}, Real{.9}}) {
+        for (Real width : {Real{.05}, Real{.2}, Real{.6}}) {
+            const CoordinateMap map(1.3,center,width);
+            Real cut=std::fmod(center,Real{1.3});
+            if (cut<0) cut+=Real{1.3};
+            const Real lower=cut+width/2-Real{1.3},upper=cut-width/2;
+            for (Real physical : {lower-5,lower-Real{.1},(lower+upper)/2,upper+Real{.1},upper+5}) {
+                const auto numerical=map.numerical(physical);
+                REQUIRE(std::abs(map.physical(numerical)-physical)<1e-10);
+                REQUIRE(std::abs(map.physical(numerical+Real{3.9})-physical)<1e-10);
+            }
+        }
+    }
+}
+
 TEST_CASE("mapped excitation snapshots reproduce analytic oblique vacuum fields", "[mapped]") {
     const auto vacuum = tensorFourierMatricesUniform(Tensor3::isotropic(1), Tensor3::isotropic(1), 1);
     const Real wavelength=.73;

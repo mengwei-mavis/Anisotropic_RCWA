@@ -17,6 +17,7 @@ Stokes 约定为 `[I, |s|²-|p|², 2 Re(conj(s)*p), 2 Im(conj(s)*p)]`。
 无损倏逝级为零矩阵；不支持功率归一化的出射介质为 NaN。详见
 [Mueller 与部分偏振](simulation_api.md#衍射-mueller-矩阵与部分偏振)。
 
+- [热辐射接口](#热辐射接口)
 - [C++ API](#c-api)
 - [Basic Spectrum solve](#basic-spectrum-solve)
 - [Solver Configuration](#solver-configuration)
@@ -163,9 +164,10 @@ parameters)` 重载。模型族为 `GrapheneKubo`、`Drude`、
 `Ge` 和 `MoS2`。模型选择只由 `model` 决定，`name` 仅为材料标签。
 
 磁化载流子模型的 C++ 接口为 `MagnetoDrudeModelParameters`、
-`defaultMagnetoDrudeModelParameters(model)`、`isMagnetoDrudeMaterialModel(model)`
+`isMagnetoDrudeMaterialModel(model)`
 以及 `builtinMaterialModel(name, "MagnetoDrude", parameters)`。
 参数结构的字段、默认值与单位如下：
+默认参数直接通过 `MagnetoDrudeModelParameters{}` 构造。
 
 | 字段 | 默认值 | 单位与约束 |
 | --- | --- | --- |
@@ -626,8 +628,7 @@ auto root = rcwa::findComplexRoot(
 
 For a cell of height h, `F(z+h)=lambda*F(z)` with
 `lambda=exp(i*k0*neff*h)`. The result includes
-homogeneous `alpha`/`beta` and backward `residuals`. Its legacy `transfer` member
-is left empty. `sMatrixToTransferMatrix` remains available explicitly and uses
+homogeneous `alpha`/`beta` and backward `residuals`. `sMatrixToTransferMatrix` is an explicit conversion and uses
 the corrected forward ordering `[a_bottom;b_bottom]=T*[a_top;b_top]`, requiring
 invertible transmission `S12`. Its blocks are not an internal port
 layout; callers should use the documented field/port ordering.
@@ -923,3 +924,34 @@ incident 和 outgoing。圆偏振投影保留 TE/TM 相干项；`results` 接收
 若应用只需要建模和求解，不应直接组合 `matrix.hpp`、`fourier.hpp`、`layer.hpp`
 和 `engine.hpp`；这些接口暴露是为了算法测试、诊断和扩展，内部维度与模态排序可随
 实现优化而变化。
+
+## 热辐射接口
+
+头文件 `rcwa/thermal.hpp` 提供原生热交换接口，复用既有 `SolverState`、层模态、S 矩阵、材料被动性与任务调度。Python 建模和物理约定见 [热储库与多体建模](thermal_api.md#热储库与多体建模)。
+
+| 类型或函数 | 参数与返回值 |
+| --- | --- |
+| `ThermalBody` | 持有 `SolverState state` 和 `Vec2 shiftUm`；不改变原张量坐标 |
+| `ThermalSystem(bodies, gapsUm)` | 按全局 +z 排列物体，每相邻物体一个非负真空间隙 |
+| `ThermalSystem::prepare(wavelengthUm, wavevectorUmInv)` | 返回不可变 `ThermalPoint`，保留该频率/波矢的单体散射与源关联 |
+| `ThermalSystem::transmission(wavelengthsUm, wavevectorsUmInv, gapProfilesUm={}, workers=1)` | 返回 `ThermalTransmission`；`gapProfilesUm` 为空时使用构造时的间隙 |
+| `ThermalSystem::gaps()` | 返回构造时的间隙配置 |
+| `ThermalPoint::transmission(gapProfilesUm)` | 复用单体散射计算多组间隙；配置列表不能为空 |
+| `ThermalPoint::gapCorrelation(gapsUm, gap, pointsUm, temperaturesK)` | 每采样点返回 6×6 物理 E/H 关联矩阵，单位见 [真空间隙热场](thermal_api.md#真空间隙热场) |
+| `ThermalPoint::gapCrossCorrelation(gapsUm, gap, pointsUm, otherGap, otherPointsUm, temperaturesK)` | 等长点列表的复两点关联，允许跨间隙 |
+| `ThermalPoint::bodyExcess(gapsUm, body, pointsUm, temperaturesK)` | 返回 `ThermalField`：内部超额关联 `correlation` 和净热沉积积分核 `loss`，参考温度为该物体温度 |
+| `ThermalSystem::planar()` | 是否所有物体均为只保留零阶谐波的均匀平面结构 |
+| `thermalLayerGroups(body, boundaries)` | 按有限层边界索引分成连续热储库；零间隙重接原界面 |
+| `planckEnergy(omegaRadS, temperatureK)` | 热 Planck 能量，单位 J，不含零点项 |
+| `planckTemperatureDerivative(omegaRadS, temperatureK)` | 固定频率的温度导数，单位 J/K |
+| `integrateThermalWavevectors(transmission, kWeights)` | 权重积分 dkx·dky，单位 um^-2，不含 `(2π)^-2`；返回 K，单位 m^-2 |
+| `integrateThermalExchange(omegaRadS, omegaWeights, kernelsPerM2, temperaturesK)` | 角频率权重不含 `(2π)^-1`；返回 `ThermalExchange`，光学状态固定 |
+| `solveThermalBalance(power, temperatures, fixed, time=0, tolerance=1e-6, maxIterations=40)` | `power(time, temperatures)` 返回净热流 W/m²；返回 `ThermalBalance`，含温度、残差、完整 Jacobian、迭代与求值次数 |
+| `evolveThermalTemperatures(rate, temperatures, fixed, times, absoluteTolerance=1e-3, relativeTolerance=1e-5, maxStep=0, maxSteps=10000)` | `rate` 返回 K/s；隐式 Euler 与步长加倍。`ThermalHistory.temperatures` 为 `[time][reservoir]`，另含接受、拒绝步数与求值次数 |
+| `integrateThermalAdaptive(evaluate, edges, absoluteTolerance, relativeTolerance, maxIntervals=256)` | `evaluate(x)` 返回固定长度实向量；返回 `ThermalIntegral` 的积分 `value`、估计误差 `error`、区间/求值数及 `converged` |
+
+`ThermalTransmission` 的 `total/te/tm` 为连续扁平数组，顺序为 `[gap profile][wavelength][k point][source][receiver]`；`balanceResidual` 顺序为 `[gap profile][wavelength][k point]`。坐标字段为 `wavelengthsUm`、`wavevectorsUmInv`、`gapsUm`、`reservoirs`。`total` 是完整通道和；`te/tm` 为接收侧投影，偏振耦合时不代表独立非负通道。源与接收端相同的条目置零。
+
+波矢积分结果顺序为 `[gap profile][wavelength][source][receiver]`；调用频率积分时每次传入一组 gap 的 `[frequency][source][receiver]` 核。`ThermalExchange::directed` 按 `[source][receiver]` 给出 W/m²；`net` 为每储库净吸热 W/m²；`photonsNet` 为净光子通量 m^-2 s^-1；`conductance` 按 `[receiver][temperature source]` 给出 W/(m² K)。
+
+两端真空外环境作为独立储库追加在物体之后；非真空外侧半空间并入对应端部物体。内部相邻端口必须是真空，所有物体必须共享相同物理 Fourier 波矢。频率和波矢接口使用实数；精确真空 Rayleigh 截止报错。积分只覆盖调用者提供的范围，不自动证明尾部或谐波收敛。完整适用边界见 [支持范围](thermal_api.md#支持范围)。

@@ -8,21 +8,21 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
-    set(_rcwa_top_level ON)
+    set(_top_level ON)
 else()
-    set(_rcwa_top_level OFF)
+    set(_top_level OFF)
 endif()
 option(
     RCWA_ENABLE_PYTHON_BINDINGS
     "Build Python extension bindings (defaults to ON only for a top-level build)"
-    ${_rcwa_top_level})
+    ${_top_level})
 option(RCWA_SINGLE_PRECISION "Build the solver with float/complex-float arithmetic" OFF)
 option(RCWA_ENABLE_IPO "Enable interprocedural optimization for release builds when available" ON)
-option(RCWA_ENABLE_WARNINGS "Enable compiler warnings for project implementation targets" ${_rcwa_top_level})
+option(RCWA_ENABLE_WARNINGS "Enable compiler warnings for project implementation targets" ${_top_level})
 option(
     RCWA_BUILD_TESTING
     "Build RCWA tests (defaults to ON only for a top-level build)"
-    ${_rcwa_top_level})
+    ${_top_level})
 set(RCWA_REQUIRE_FFTW ON)
 
 rcwa_add_mkl()
@@ -31,46 +31,33 @@ if(RCWA_BUILD_TESTING)
     rcwa_add_catch2()
 endif()
 
-# Sources grouped by responsibility; all groups form one native library.
 set(RCWA_SOURCES
-    # Numerical kernels and execution/storage resources.
-    src/rcwa/matrix.cpp
-    src/rcwa/sparse.cpp
-    src/rcwa/computation.cpp
-    src/rcwa/modal_cache.cpp
-
-    # Constitutive models and propagation conventions.
-    src/rcwa/material.cpp
-    src/rcwa/physics.cpp
-
-    # Geometric descriptions and Fourier material operators.
-    src/rcwa/pattern.cpp
-    src/rcwa/geometry.cpp
-    src/rcwa/fourier.cpp
-    src/rcwa/li_factorization.cpp
-
-    # Layer/cell modes, conductor apertures, symmetry and band tracking.
-    src/rcwa/layer.cpp
-    src/rcwa/modes.cpp
-    src/rcwa/conductor.cpp
-    src/rcwa/symmetry.cpp
     src/rcwa/bands.cpp
-    src/rcwa/pwem.cpp
-
-    # Stack scattering and exact uniform-scalar specialization.
-    src/rcwa/smatrix.cpp
-    src/rcwa/scalar_stack.cpp
-
-    # Excitation, field observables and spectral scans/analysis.
+    src/rcwa/computation.cpp
+    src/rcwa/conductor.cpp
+    src/rcwa/engine.cpp
     src/rcwa/excitation.cpp
     src/rcwa/field.cpp
-    src/rcwa/spectrum.cpp
-
-    # Public state, solve orchestration, prepared reuse and result assembly.
-    src/rcwa/solver.cpp
-    src/rcwa/engine.cpp
+    src/rcwa/fourier.cpp
+    src/rcwa/geometry.cpp
+    src/rcwa/layer.cpp
+    src/rcwa/li_factorization.cpp
+    src/rcwa/material.cpp
+    src/rcwa/matrix.cpp
+    src/rcwa/modal_cache.cpp
+    src/rcwa/modes.cpp
+    src/rcwa/pattern.cpp
+    src/rcwa/physics.cpp
     src/rcwa/prepared.cpp
+    src/rcwa/pwem.cpp
     src/rcwa/results.cpp
+    src/rcwa/scalar_stack.cpp
+    src/rcwa/smatrix.cpp
+    src/rcwa/solver.cpp
+    src/rcwa/sparse.cpp
+    src/rcwa/spectrum.cpp
+    src/rcwa/symmetry.cpp
+    src/rcwa/thermal.cpp
 )
 
 add_library(rcwa STATIC ${RCWA_SOURCES})
@@ -87,38 +74,37 @@ function(rcwa_enable_warnings target_name)
     endif()
 endfunction()
 rcwa_enable_warnings(rcwa)
-# Persistent modes must be invalidated when any solver implementation changes,
-# including an incremental rebuild which does not recompile modal_cache.cpp.
-file(GLOB _rcwa_cache_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/rcwa/*.hpp")
-set(_rcwa_cache_inputs ${RCWA_SOURCES} ${_rcwa_cache_headers}
+# Include all solver sources so incremental builds invalidate the modal cache.
+file(GLOB _cache_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/rcwa/*.hpp")
+set(_cache_inputs ${RCWA_SOURCES} ${_cache_headers}
     "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake")
-set(_rcwa_cache_signature "${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${CMAKE_CXX_FLAGS}:${CMAKE_CXX_FLAGS_RELEASE}:${RCWA_SINGLE_PRECISION}")
-foreach(_rcwa_cache_input IN LISTS _rcwa_cache_inputs)
-    get_filename_component(_rcwa_cache_input "${_rcwa_cache_input}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_rcwa_cache_input}")
-    file(SHA256 "${_rcwa_cache_input}" _rcwa_cache_digest)
-    string(APPEND _rcwa_cache_signature ":${_rcwa_cache_digest}")
+set(_cache_signature "${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${CMAKE_CXX_FLAGS}:${CMAKE_CXX_FLAGS_RELEASE}:${RCWA_SINGLE_PRECISION}")
+foreach(_cache_input IN LISTS _cache_inputs)
+    get_filename_component(_cache_input "${_cache_input}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_cache_input}")
+    file(SHA256 "${_cache_input}" _cache_digest)
+    string(APPEND _cache_signature ":${_cache_digest}")
 endforeach()
-string(SHA256 _rcwa_cache_build_id "${_rcwa_cache_signature}")
+string(SHA256 _cache_id "${_cache_signature}")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/rcwa_cache_build_id.hpp"
-    CONTENT "#pragma once\n#define RCWA_CACHE_BUILD_ID \"${_rcwa_cache_build_id}\"\n" @ONLY)
+    CONTENT "#pragma once\n#define RCWA_CACHE_BUILD_ID \"${_cache_id}\"\n" @ONLY)
 target_include_directories(rcwa PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(rcwa PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 set_target_properties(rcwa PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(_rcwa_ipo_supported OFF)
+set(_ipo_supported OFF)
 if(RCWA_ENABLE_IPO)
     include(CheckIPOSupported)
-    check_ipo_supported(RESULT _rcwa_ipo_supported OUTPUT _rcwa_ipo_error)
-    if(NOT _rcwa_ipo_supported)
-        message(STATUS "RCWA: IPO/LTO unavailable: ${_rcwa_ipo_error}")
+    check_ipo_supported(RESULT _ipo_supported OUTPUT _ipo_error)
+    if(NOT _ipo_supported)
+        message(STATUS "RCWA: IPO/LTO unavailable: ${_ipo_error}")
     endif()
 endif()
 
 function(rcwa_enable_release_ipo target_name)
-    if(_rcwa_ipo_supported)
+    if(_ipo_supported)
         set_property(TARGET ${target_name} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
         set_property(TARGET ${target_name} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
         set_property(TARGET ${target_name} PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
@@ -131,24 +117,24 @@ function(rcwa_collect_windows_runtime_dirs out_var)
     set(_runtime_dirs)
     if(WIN32)
         if(MKL_INCLUDE_DIR)
-            get_filename_component(_rcwa_mkl_root "${MKL_INCLUDE_DIR}" DIRECTORY)
-            list(APPEND _runtime_dirs "${_rcwa_mkl_root}/bin")
+            get_filename_component(_mkl_root "${MKL_INCLUDE_DIR}" DIRECTORY)
+            list(APPEND _runtime_dirs "${_mkl_root}/bin")
         endif()
 
         list(APPEND _runtime_dirs "${RCWA_MKL_BIN}" "${RCWA_MINGW_BIN}")
-        set(_rcwa_compiler_bins "${RCWA_COMPILER_BIN}")
-        foreach(_rcwa_oneapi_root IN LISTS RCWA_ONEAPI_ROOTS)
-            list(APPEND _rcwa_compiler_bins "${_rcwa_oneapi_root}/compiler/latest/bin")
+        set(_compiler_bins "${RCWA_COMPILER_BIN}")
+        foreach(_oneapi_root IN LISTS RCWA_ONEAPI_ROOTS)
+            list(APPEND _compiler_bins "${_oneapi_root}/compiler/latest/bin")
         endforeach()
-        foreach(_rcwa_compiler_bin IN LISTS _rcwa_compiler_bins)
-            if(EXISTS "${_rcwa_compiler_bin}")
-                list(APPEND _runtime_dirs "${_rcwa_compiler_bin}")
+        foreach(_compiler_bin IN LISTS _compiler_bins)
+            if(EXISTS "${_compiler_bin}")
+                list(APPEND _runtime_dirs "${_compiler_bin}")
             endif()
         endforeach()
 
         if(CMAKE_CXX_COMPILER)
-            get_filename_component(_rcwa_cxx_runtime_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
-            list(APPEND _runtime_dirs "${_rcwa_cxx_runtime_dir}")
+            get_filename_component(_cxx_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+            list(APPEND _runtime_dirs "${_cxx_bin}")
         endif()
 
         list(FILTER _runtime_dirs INCLUDE REGEX ".+")
@@ -158,15 +144,15 @@ function(rcwa_collect_windows_runtime_dirs out_var)
 endfunction()
 
 function(rcwa_add_test_with_runtime test_name target_name)
-    rcwa_collect_windows_runtime_dirs(_rcwa_runtime_dirs)
-    if(WIN32 AND _rcwa_runtime_dirs)
-        cmake_path(CONVERT "${_rcwa_runtime_dirs}" TO_NATIVE_PATH_LIST _rcwa_runtime_path NORMALIZE)
-        string(REPLACE ";" "\\;" _rcwa_runtime_path "${_rcwa_runtime_path}")
-        string(REPLACE ";" "\\;" _rcwa_host_path "$ENV{PATH}")
+    rcwa_collect_windows_runtime_dirs(_runtime_dirs)
+    if(WIN32 AND _runtime_dirs)
+        cmake_path(CONVERT "${_runtime_dirs}" TO_NATIVE_PATH_LIST _runtime_path NORMALIZE)
+        string(REPLACE ";" "\\;" _runtime_path "${_runtime_path}")
+        string(REPLACE ";" "\\;" _host_path "$ENV{PATH}")
         add_test(
             NAME ${test_name}
             COMMAND "${CMAKE_COMMAND}" -E env
-                "PATH=${_rcwa_runtime_path}\;${_rcwa_host_path}"
+                "PATH=${_runtime_path}\;${_host_path}"
                 "$<TARGET_FILE:${target_name}>" ${ARGN})
     else()
         add_test(NAME ${test_name} COMMAND ${target_name} ${ARGN})
@@ -200,8 +186,6 @@ else()
     message(FATAL_ERROR "RCWA: FFTW3 backend is required")
 endif()
 
-# Tests
-
 if(RCWA_BUILD_TESTING)
     enable_testing()
 
@@ -213,15 +197,13 @@ if(RCWA_BUILD_TESTING)
         tests/preparedTests.cpp
         tests/continuousTests.cpp)
     add_executable(rcwaKernelTests tests/pwemTests.cpp tests/numericalKernelTests.cpp)
-    foreach(_rcwa_test_target rcwaTests rcwaKernelTests)
-        target_link_libraries(${_rcwa_test_target} PRIVATE rcwa Catch2::Catch2WithMain)
-        rcwa_add_test_with_runtime(${_rcwa_test_target} ${_rcwa_test_target})
-        set_tests_properties(${_rcwa_test_target} PROPERTIES LABELS "native")
+    foreach(_test rcwaTests rcwaKernelTests)
+        target_link_libraries(${_test} PRIVATE rcwa Catch2::Catch2WithMain)
+        rcwa_add_test_with_runtime(${_test} ${_test})
+        set_tests_properties(${_test} PROPERTIES LABELS "native")
     endforeach()
     set_tests_properties(rcwaKernelTests PROPERTIES LABELS "native;kernels")
 endif()
-
-# Python bindings
 
 if(RCWA_ENABLE_PYTHON_BINDINGS)
     find_package(Python3 COMPONENTS Interpreter Development.Module NumPy REQUIRED)
@@ -245,25 +227,27 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         bindings/rcwaModes.cpp
         bindings/rcwaAnalysis.cpp
         bindings/rcwaPwem.cpp
+        bindings/rcwaThermal.cpp
     )
 
     rcwa_enable_release_ipo(rcwa_cpp)
     rcwa_enable_warnings(rcwa_cpp)
     target_link_libraries(rcwa_cpp PRIVATE rcwa Python3::NumPy)
-    set(_rcwa_python_output_dir "${CMAKE_CURRENT_BINARY_DIR}/python")
+    set(_python_dir "${CMAKE_CURRENT_BINARY_DIR}/python")
     set_target_properties(rcwa_cpp PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${_rcwa_python_output_dir}"
-        RUNTIME_OUTPUT_DIRECTORY "${_rcwa_python_output_dir}"
+        LIBRARY_OUTPUT_DIRECTORY "${_python_dir}"
+        RUNTIME_OUTPUT_DIRECTORY "${_python_dir}"
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     )
-    foreach(_rcwa_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    foreach(_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
         set_target_properties(rcwa_cpp PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY_${_rcwa_config} "${_rcwa_python_output_dir}"
-            RUNTIME_OUTPUT_DIRECTORY_${_rcwa_config} "${_rcwa_python_output_dir}"
+            LIBRARY_OUTPUT_DIRECTORY_${_config} "${_python_dir}"
+            RUNTIME_OUTPUT_DIRECTORY_${_config} "${_python_dir}"
         )
     endforeach()
 
     if(RCWA_BUILD_TESTING)
+        target_compile_definitions(rcwa_cpp PRIVATE PYBIND11_ASSERT_GIL_HELD_INCREF_DECREF)
         rcwa_add_test_with_runtime(rcwaGdsTests Python3::Interpreter
             -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_gds_import.py)
         set_tests_properties(rcwaGdsTests PROPERTIES
@@ -279,13 +263,13 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         RUNTIME DESTINATION sRCWA
         ARCHIVE DESTINATION sRCWA
     )
-    string(JSON _rcwa_package_config SET "${_rcwa_config_json}" paths rcwa_materials_dir "\"materials\"")
-    string(JSON _rcwa_package_config SET "${_rcwa_package_config}" paths rcwa_public_data_dir "\"public_data\"")
-    foreach(_rcwa_source_path rcwa_build_dir rcwa_extension_dir
+    string(JSON _package_config SET "${_rcwa_config_json}" paths rcwa_materials_dir "\"materials\"")
+    string(JSON _package_config SET "${_package_config}" paths rcwa_public_data_dir "\"public_data\"")
+    foreach(_source_path rcwa_build_dir rcwa_extension_dir
             fetchcontent_source_dir_fftw3 fetchcontent_source_dir_catch2)
-        string(JSON _rcwa_package_config SET "${_rcwa_package_config}" paths ${_rcwa_source_path} null)
+        string(JSON _package_config SET "${_package_config}" paths ${_source_path} null)
     endforeach()
-    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" CONTENT "${_rcwa_package_config}\n")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" CONTENT "${_package_config}\n")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" DESTINATION sRCWA)
     install(DIRECTORY "${RCWA_MATERIALS_DIR}/"
         DESTINATION sRCWA/materials

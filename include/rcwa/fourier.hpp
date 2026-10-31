@@ -357,7 +357,7 @@ inline bool matrixIsScalarIdentity(const Matrix& matrix,
     return true;
 }
 
-} // namespace detail
+}
 
 // Exact Fourier convolution of a piecewise-constant one-dimensional profile.
 // The returned basis is ordered from -order through +order.  This is shared by
@@ -366,4 +366,4 @@ inline bool matrixIsScalarIdentity(const Matrix& matrix,
 [[nodiscard]] Matrix piecewiseConvolution(const std::vector<Real> &boundaries,
                                           const std::vector<Complex> &values, int order, Real period);
 
-} // namespace rcwa
+}

@@ -197,4 +197,4 @@ class MappedStack {
   private:
     std::shared_ptr<const MappedStackData> mData;
 };
-} // namespace rcwa
+}

@@ -115,4 +115,4 @@ private:
     Matrix mInverseEpsilonMatrix;
 };
 
-} // namespace rcwa
+}

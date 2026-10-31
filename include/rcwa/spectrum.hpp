@@ -89,4 +89,4 @@ struct PeakMetrics {
 [[nodiscard]] PeakMetrics measurePeak(const std::vector<Real> &x, const std::vector<Real> &y,
                                       std::optional<std::array<Real, 2>> window = std::nullopt);
 
-} // namespace rcwa
+}

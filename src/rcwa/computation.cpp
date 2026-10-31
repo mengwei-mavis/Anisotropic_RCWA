@@ -31,7 +31,7 @@ void validateComputationOptions(const ComputationOptions& options) {
 namespace {
 const ComputationOptions defaults;
 thread_local const ComputationOptions *current = &defaults;
-} // namespace
+}
 const ComputationOptions &computationOptions() {
     return *current;
 }
@@ -180,7 +180,7 @@ DiskMatrix DiskWorkspace::empty(std::size_t rows, std::size_t columns) {
 }
 DiskMatrix DiskWorkspace::array(const Matrix &source) {
     auto out = empty(source.rows(), source.cols());
-    // The source is already resident; writing it directly needs no panel copy.
+
     out.write(0, 0, source);
     return out;
 }
@@ -256,7 +256,7 @@ void swapDiskRows(const DiskMatrix &a, std::size_t first, std::size_t second, st
     a.write(first, col, y);
     a.write(second, col, x);
 }
-} // namespace
+}
 DiskMatrix DiskWorkspace::solve(const DiskMatrix &a, const DiskMatrix &rhs) {
     const auto n = a.rows();
     if (a.cols() != n || rhs.rows() != n)
@@ -270,7 +270,7 @@ DiskMatrix DiskWorkspace::solve(const DiskMatrix &a, const DiskMatrix &rhs) {
             auto panel = factorLuPanel(lu.read(k, k, n - k, width));
             for (std::size_t j = 0; j < width; ++j) {
                 const auto first = k + j, second = k + panel.pivots[j];
-                // An identity pivot has no effect on LU or any RHS panel.
+
                 if (first == second) continue;
                 pivots.emplace_back(first, second);
                 for (std::size_t c = 0; c < k; c += b)
@@ -468,7 +468,7 @@ std::filesystem::path stagingDirectory(const std::filesystem::path &parent) {
     }
     throw std::runtime_error("cannot create checkpoint staging directory");
 }
-} // namespace
+}
 std::string sha256Bytes(const std::string &data) {
     Sha256 hash;
     hash.update(data.data(), data.size());
@@ -577,4 +577,4 @@ void ScanStore::put(const std::string &point, const std::string &payload) {
         throw;
     }
 }
-} // namespace rcwa
+}

@@ -99,7 +99,7 @@ const char* tensorFactorizationApplicabilityName(
     return "Unknown";
 }
 
-} // namespace
+}
 
 py::list diffractionJonesList(const std::vector<rcwa::DiffractionJonesResult>& values) {
     const auto array = [](const auto& values, int rows) {
@@ -809,8 +809,7 @@ py::dict fieldGridDict(const std::string& pol, FieldGridResult result) {
     out[py::str("phi_deg")] = result.phiDeg;
     out[py::str("harmonics")] = result.N;
 
-    // Named axis/component views make the common one-component plotting
-    // path independent of the compact storage dimension order.
+    // Named component views hide the compact array axis order from plotting code.
     out[py::str(std::string(uAxis) + "_um")] = out[py::str("u_um")];
     out[py::str(std::string(vAxis) + "_um")] = out[py::str("v_um")];
     out[py::str(std::string(fixedAxis) + "_um")] = result.fixedUm;
@@ -833,4 +832,4 @@ py::array spectrumArray(
     return spectrumArrayImpl(results, polarizations);
 }
 
-} // namespace rcwaPy
+}

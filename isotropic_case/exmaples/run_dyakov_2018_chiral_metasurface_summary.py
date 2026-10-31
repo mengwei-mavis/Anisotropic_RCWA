@@ -187,7 +187,7 @@ def safe_dcp(rcp: np.ndarray, lcp: np.ndarray) -> np.ndarray:
 
 def solve_normal_spectrum() -> dict[str, np.ndarray | float]:
     simulation = build_simulation(orders=spectrum_orders)
-    raw, thermal = simulation.spectrumAndDirectionalThermalChannelsForAngles(
+    raw, thermal = simulation.spectrumAndThermalForAngles(
         wavelengths_um,
         (0.0,),
         ("LCP", "RCP"),
@@ -253,14 +253,14 @@ def solve_momentum_dcp() -> dict[str, np.ndarray]:
     )
     simulation = build_simulation(orders=map_orders)
 
-    _, x_rows = simulation.spectrumAndDirectionalThermalChannelsForAngles(
+    _, x_rows = simulation.spectrumAndThermalForAngles(
         wavelength_grid_um,
         theta_grid_deg,
         ("LCP", "RCP"),
         Phi=0.0,
         Workers=workers,
     )
-    _, m_rows = simulation.spectrumAndDirectionalThermalChannelsForAngles(
+    _, m_rows = simulation.spectrumAndThermalForAngles(
         wavelength_grid_um,
         theta_grid_deg,
         ("LCP", "RCP"),

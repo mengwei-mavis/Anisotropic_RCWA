@@ -220,7 +220,7 @@ std::pair<Tensor3, Tensor3> transformCoordinateTensors(
     return {std::move(transformedEpsilon), std::move(transformedMu)};
 }
 
-} // namespace
+}
 
 MaterialPassivityResult materialPassivity(const Tensor3& epsilon,
                                            const Tensor3& mu) {
@@ -660,12 +660,10 @@ CatalogMaterial tabulatedCatalogMaterial(
     return out;
 }
 
-} // namespace rcwa
+}
 
 namespace rcwa {
 
-// Built-in model formulas stay in material.cpp so Material has one
-// implementation unit while bindings only translate user input.
 namespace {
 
 enum class MaterialModelKind {
@@ -1378,7 +1376,7 @@ rcwa::Tensor3 lorentzDrudeEpsilonTensor(
     return eps;
 }
 
-} // namespace
+}
 
 bool isGrapheneMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::GrapheneKubo;
@@ -1412,43 +1410,6 @@ bool isLorentzDrudeMaterialModel(const std::string& model) {
     return materialModelKind(model) == MaterialModelKind::LorentzDrude;
 }
 
-GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model) {
-    (void)model;
-    return {};
-}
-
-DrudeModelParameters defaultDrudeModelParameters(const std::string& model) {
-    (void)model;
-    return {};
-}
-
-PhononPolaritonModelParameters defaultPhononPolaritonModelParameters(
-    const std::string&) {
-    return {};
-}
-
-YigModelParameters defaultYigModelParameters(const std::string&) {
-    return {};
-}
-
-WsmModelParameters defaultWsmModelParameters(const std::string&) {
-    return {};
-}
-
-BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
-    const std::string&) {
-    return {};
-}
-
-MagnetoDrudeModelParameters defaultMagnetoDrudeModelParameters(const std::string&) {
-    return {};
-}
-
-LorentzDrudeModelParameters defaultLorentzDrudeModelParameters(
-    const std::string&) {
-    return {};
-}
-
 rcwa::Material builtinMaterialModel(const std::string& name, const std::string& model) {
     switch (materialModelKind(model)) {
     case MaterialModelKind::Air:
@@ -1458,27 +1419,27 @@ rcwa::Material builtinMaterialModel(const std::string& name, const std::string& 
     case MaterialModelKind::Germanium:
         return rcwa::Material::fromIndex(name, Complex{4.0, 0.0});
     case MaterialModelKind::GrapheneKubo:
-        return builtinMaterialModel(name, model, defaultGrapheneModelParameters(model));
+        return builtinMaterialModel(name, model, GrapheneModelParameters{});
     case MaterialModelKind::Drude:
-        return builtinMaterialModel(name, model, defaultDrudeModelParameters(model));
+        return builtinMaterialModel(name, model, DrudeModelParameters{});
     case MaterialModelKind::PhononPolariton:
         return builtinMaterialModel(
             name,
             model,
-            defaultPhononPolaritonModelParameters(model));
+            PhononPolaritonModelParameters{});
     case MaterialModelKind::Yig:
-        return builtinMaterialModel(name, model, defaultYigModelParameters(model));
+        return builtinMaterialModel(name, model, YigModelParameters{});
     case MaterialModelKind::Wsm:
-        return builtinMaterialModel(name, model, defaultWsmModelParameters(model));
+        return builtinMaterialModel(name, model, WsmModelParameters{});
     case MaterialModelKind::BlackPhosphorusDrude:
         return builtinMaterialModel(
             name,
             model,
-            defaultBlackPhosphorusModelParameters(model));
+            BlackPhosphorusModelParameters{});
     case MaterialModelKind::MagnetoDrude:
-        return builtinMaterialModel(name, model, defaultMagnetoDrudeModelParameters(model));
+        return builtinMaterialModel(name, model, MagnetoDrudeModelParameters{});
     case MaterialModelKind::LorentzDrude:
-        return builtinMaterialModel(name, model, defaultLorentzDrudeModelParameters(model));
+        return builtinMaterialModel(name, model, LorentzDrudeModelParameters{});
     case MaterialModelKind::MoS2:
         return rcwa::Material::dispersive(
             name,
@@ -1676,4 +1637,4 @@ std::vector<Real> materialTensorComponentRatio(const Material &material,
     }
     return out;
 }
-} // namespace rcwa
+}

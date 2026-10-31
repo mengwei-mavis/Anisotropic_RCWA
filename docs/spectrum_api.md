@@ -80,7 +80,7 @@ When both spectra and exact directional thermal channels are required, use
 the fused backend call:
 
 ```python
-spectrum, thermal = sim.spectrumAndDirectionalThermalChannelsForAngles(
+spectrum, thermal = sim.spectrumAndThermalForAngles(
     wavelengths,
     [+5.0, -5.0],
     ["TE", "TM"],
@@ -105,7 +105,7 @@ For per-angle polarization requests, use:
 angles = np.r_[np.linspace(-10.0, 0.0, 21), np.linspace(0.0, 10.0, 21)]
 pols = ["LCP"] * 21 + ["RCP"] * 21
 
-rows = sim.spectrumForAnglePolarizationPairs(
+rows = sim.spectrumForPairs(
     np.linspace(5.15, 5.50, 151),
     angles,
     pols,
@@ -114,7 +114,7 @@ rows = sim.spectrumForAnglePolarizationPairs(
 )
 ```
 
-`spectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations,
+`spectrumForPairs(Wavelengths, Angles, Polarizations,
 Phi=0.0, Workers=1)` accepts one polarization string for all angles or one
 polarization per angle. Rows are request-major, then wavelength-major. Matching
 angles are solved once with the union of requested polarizations, which avoids
@@ -149,7 +149,7 @@ Structured-array fields:
 | --- | --- |
 | `spectrum` | `numpy.ndarray`，shape `(W*P,)`；波长主序、偏振次序。 |
 | `spectrumForAngles` | 同一结构化 dtype，shape `(len(Angles)*W*P,)`；角度主序、波长次序、偏振次序。 |
-| `spectrumForAnglePolarizationPairs` | shape `(len(Angles)*W,)`；请求主序、波长次序。 |
+| `spectrumForPairs` | shape `(len(Angles)*W,)`；请求主序、波长次序。 |
 | `diffractionOrders` | shape `(W*P*N,)`；每条光谱行按 `order_index` 展开。完整字段见[衍射功率字段](#衍射功率字段)，不含 R0/T0/A/conservation。 |
 | `diffractionOrdersForAngles` | shape `(len(Angles)*W*P*N,)`；保留角度/波长/偏振/级次顺序。 |
 | `incidentSpectrum` | `dict`；`lambda_um,R0,T0,R,T,A` 均为 shape `(W,)` 的 `float64` 数组，另有 `excitation` 元数据字典。 |
@@ -199,7 +199,7 @@ cd = rows[rows["pol"] == "LCP"]["A"] - rows[rows["pol"] == "RCP"]["A"]
 ```
 
 For angle-resolved circular dichroism where LCP and RCP are sampled at
-different angle sets, prefer `spectrumForAnglePolarizationPairs` so shared
+different angle sets, prefer `spectrumForPairs` so shared
 angles reuse one S-matrix solve.
 
 For diffraction-order-resolved output, use the matching order APIs:
@@ -213,7 +213,7 @@ orders_by_angle = sim.diffractionOrdersForAngles(
     Phi=0.0,
     Workers=20,
 )
-orders_by_pair = sim.diffractionOrdersForAnglePolarizationPairs(
+orders_by_pair = sim.diffractionOrdersForPairs(
     wavelengths,
     angles,
     polarizations,
@@ -350,6 +350,10 @@ full `S11/S12/S21/S22` matrices for every wavelength.
 For directional thermal radiation, use the power-normalized complete two-port
 channel deficits rather than substituting reverse-angle absorptivity for
 emissivity:
+
+For near-field exchange between multiple thermal reservoirs, including evanescent
+waves, use [ThermalSystem](thermal_api.md#近场热交换). It shares the existing Maxwell/S-matrix
+solver; the directional far-field APIs below retain their original scope.
 
 ```python
 channels = sim.directionalThermalChannels(
@@ -586,7 +590,8 @@ q = qFactor(result.root, variable='frequency')
 
 | 属性 | 类型 | 含义 |
 | --- | --- | --- |
-| `root` / `value` | `complex` | 求得的复根；两者为同一根的兼容命名。 |
+| `root` | `complex` | 求得的复根位置。 |
+| `value` | `complex` | 该位置的函数值 `function(root)`。 |
 | `residual` / `error` | `float` | 函数残差绝对值/最近一步长估计。 |
 | `iterations` | `int` | 实际迭代次数。 |
 | `converged` | `bool` | 是否同时满足根和残差判据。 |
@@ -678,11 +683,11 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 | --- | --- | --- | --- |
 | `Simulation.spectrum(...)` | `ndarray`（结构化） | (W*P,) | [总光谱字段](#总光谱字段) |
 | `Simulation.spectrumForAngles(...)` | `ndarray`（结构化） | (J*W*P,) | [总光谱字段](#总光谱字段) |
-| `Simulation.spectrumForAnglePolarizationPairs(...)` | `ndarray`（结构化） | (J*W,) | [总光谱字段](#总光谱字段) |
+| `Simulation.spectrumForPairs(...)` | `ndarray`（结构化） | (J*W,) | [总光谱字段](#总光谱字段) |
 | `Simulation.spectrumWithPerfectBoundary(...)` | `ndarray`（结构化） | (P,)，使用配置偏振 | [总光谱字段](#总光谱字段) |
 | `Simulation.diffractionOrders(...)` | `ndarray`（结构化） | (W*P*N,) | [衍射功率字段](#衍射功率字段) |
 | `Simulation.diffractionOrdersForAngles(...)` | `ndarray`（结构化） | (J*W*P*N,) | [衍射功率字段](#衍射功率字段) |
-| `Simulation.diffractionOrdersForAnglePolarizationPairs(...)` | `ndarray`（结构化） | (J*W*N,) | [衍射功率字段](#衍射功率字段) |
+| `Simulation.diffractionOrdersForPairs(...)` | `ndarray`（结构化） | (J*W*N,) | [衍射功率字段](#衍射功率字段) |
 | `Simulation.diffractionOrdersWithPerfectBoundary(...)` | `ndarray`（结构化） | (P*N,) | [衍射功率字段](#衍射功率字段) |
 | `Simulation.S(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
 | `Simulation.repeatedSParameters(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
@@ -690,7 +695,7 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 | `Simulation.sParametersWithPerfectBoundary(...)` | `ndarray`（结构化） | (16*N*N,) | [S 参数字段](#s-参数字段) |
 | `Simulation.zeroOrderAmplitudes(...)` | `ndarray`（结构化） | (8*W,) | [零级振幅字段](#零级振幅字段) |
 | `Simulation.directionalThermalChannels(...)` | `ndarray`（结构化） | (W*P,) | [热通道字段](#热通道字段) |
-| `Simulation.spectrumAndDirectionalThermalChannelsForAngles(...)` | `tuple[ndarray,ndarray]` | 两项均 (J*W*P,) | 第 0 项为总光谱表，第 1 项为热通道表 |
+| `Simulation.spectrumAndThermalForAngles(...)` | `tuple[ndarray,ndarray]` | 两项均 (J*W*P,) | 第 0 项为总光谱表，第 1 项为热通道表 |
 | `Simulation.incidentSpectrum(...)` | `dict` | 每个数值数组 (W,) | [配置激励光谱字段](#配置激励光谱字段) |
 | `Simulation.findAbsorptivityPeak(...)` | `dict` | 标量字段 | [吸收峰字段](#吸收峰字段) |
 | `solveFr(...)` | `ndarray`（结构化） | (W*P,) | [正反向配对字段](#正反向配对字段) |

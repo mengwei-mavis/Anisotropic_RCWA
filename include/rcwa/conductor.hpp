@@ -83,4 +83,4 @@ void connectConductorLayers(std::vector<LayerModes>& media);
 [[nodiscard]] std::array<Real, 3> conductorPowerFlux(
     const ConductorModalData& data, const Matrix& amplitudes, Real zLocalUm);
 
-} // namespace rcwa
+}

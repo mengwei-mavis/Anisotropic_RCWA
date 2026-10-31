@@ -858,31 +858,21 @@ private:
         const std::vector<SpectrumAnglePolarization>& requests) {
         std::vector<AngleGroup> groups;
         groups.reserve(requests.size());
-        // Angle requests are commonly generated from dense sweeps.  Keep the
-        // insertion order (which defines the public result ordering) while
-        // using an index for O(1) angle lookup instead of rescanning every
-        // previously seen group for each request.
-        std::unordered_map<Real, std::size_t> groupByTheta;
-        groupByTheta.reserve(requests.size());
-        for (std::size_t requestIndex = 0; requestIndex < requests.size(); ++requestIndex) {
-            const auto& request = requests[requestIndex];
-            const auto [groupIt, inserted] = groupByTheta.emplace(
-                request.thetaDeg,
-                groups.size());
-            const std::size_t groupIndex = groupIt->second;
-            if (inserted) {
-                groups.push_back(AngleGroup{request.thetaDeg, {}, {}});
-            }
+        std::unordered_map<Real, std::size_t> byAngle;
+        byAngle.reserve(requests.size());
+        for (std::size_t i = 0; i < requests.size(); ++i) {
+            const auto& req = requests[i];
+            const auto [it, inserted] = byAngle.emplace(req.thetaDeg, groups.size());
+            if (inserted) groups.push_back(AngleGroup{req.thetaDeg, {}, {}});
 
-            AngleGroup& group = groups[groupIndex];
-            const std::size_t polIndex = findIndex(
-                group.polarizations,
-                [&](Polarization pol) { return pol == request.polarization; });
-            if (polIndex == group.polarizations.size()) {
-                group.polarizations.push_back(request.polarization);
+            auto& group = groups[it->second];
+            const auto pol = findIndex(group.polarizations,
+                [&](Polarization value) { return value == req.polarization; });
+            if (pol == group.polarizations.size()) {
+                group.polarizations.push_back(req.polarization);
                 group.requestIndicesByPol.emplace_back();
             }
-            group.requestIndicesByPol[polIndex].push_back(requestIndex);
+            group.requestIndicesByPol[pol].push_back(i);
         }
         return groups;
     }
@@ -1097,12 +1087,6 @@ SpectrumThermalBatchResult runThermalSweep(
     return out;
 }
 
-} // namespace
-
-std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchOnly(
-    const std::vector<Real>& wavelengthsUm,
-    const std::vector<Polarization>& polarizations) const {
-    return solveSpectrumBatchOnly(wavelengthsUm, polarizations, 1);
 }
 
 std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchOnly(
@@ -1122,25 +1106,10 @@ std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAngles(
     const std::vector<Real>& thetaDegs,
     Real phiDeg,
     const std::vector<Real>& wavelengthsUm,
-    const std::vector<Polarization>& polarizations) const {
-    return solveSpectrumBatchForAngles(thetaDegs, phiDeg, wavelengthsUm, polarizations, 1);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAngles(
-    const std::vector<Real>& thetaDegs,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
     const std::vector<Polarization>& polarizations,
     int workers) const {
     return runAngleSweep<false>(
         mState, thetaDegs, phiDeg, wavelengthsUm, polarizations, workers);
-}
-
-std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAnglePolarizations(
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm) const {
-    return solveSpectrumBatchForAnglePolarizations(requests, phiDeg, wavelengthsUm, 1);
 }
 
 std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAnglePolarizations(
@@ -1154,12 +1123,6 @@ std::vector<SpectrumResult> RcwaSolver::solveSpectrumBatchForAnglePolarizations(
 
 std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsOnly(
     const std::vector<Real>& wavelengthsUm,
-    const std::vector<Polarization>& polarizations) const {
-    return solveSpectrumBatchTotalsOnly(wavelengthsUm, polarizations, 1);
-}
-
-std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsOnly(
-    const std::vector<Real>& wavelengthsUm,
     const std::vector<Polarization>& polarizations,
     int workers) const {
     return runAngleSweep<true>(
@@ -1175,28 +1138,10 @@ std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsForAngles(
     const std::vector<Real>& thetaDegs,
     Real phiDeg,
     const std::vector<Real>& wavelengthsUm,
-    const std::vector<Polarization>& polarizations) const {
-    return solveSpectrumBatchTotalsForAngles(
-        thetaDegs, phiDeg, wavelengthsUm, polarizations, 1);
-}
-
-std::vector<SpectrumTotalsResult> RcwaSolver::solveSpectrumBatchTotalsForAngles(
-    const std::vector<Real>& thetaDegs,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm,
     const std::vector<Polarization>& polarizations,
     int workers) const {
     return runAngleSweep<true>(
         mState, thetaDegs, phiDeg, wavelengthsUm, polarizations, workers);
-}
-
-std::vector<SpectrumTotalsResult>
-RcwaSolver::solveSpectrumBatchTotalsForAnglePolarizations(
-    const std::vector<SpectrumAnglePolarization>& requests,
-    Real phiDeg,
-    const std::vector<Real>& wavelengthsUm) const {
-    return solveSpectrumBatchTotalsForAnglePolarizations(
-        requests, phiDeg, wavelengthsUm, 1);
 }
 
 std::vector<SpectrumTotalsResult>
@@ -1311,7 +1256,7 @@ bool inside(Complex z, const std::optional<std::array<Real, 4>> &b) {
     return !b ||
            (z.real() >= (*b)[0] && z.real() <= (*b)[1] && z.imag() >= (*b)[2] && z.imag() <= (*b)[3]);
 }
-} // namespace
+}
 void validateRootOptions(const RootOptions& o) {
     requirePositive(o.tolerance, "root tolerance");
     requireFinite(o.residualTolerance, "residual tolerance");
@@ -1698,7 +1643,7 @@ std::vector<SpectrumResult> solveCurrentSpectra(
     return results;
 }
 
-} // namespace
+}
 
 SpectrumResult RcwaSolver::solveSpectrumOnly() const {
     auto results = solveCurrentSpectra(mState, {mState.pol});
@@ -1735,12 +1680,7 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
             "absorptivity peak refinements must lie in [1, 10]");
     }
 
-    // Refine the complete bracket at every level.  The former implementation
-    // refined only the three points around the current maximum; that is fast
-    // for broad, unimodal responses but can permanently miss a narrow peak if
-    // the initial grid happens to fall between its samples.  Keeping all
-    // sampled points in the cache makes the search deterministic and allows
-    // multiple resonances to compete at the final level.
+    // Refine the entire bracket so a narrow peak missed by the initial grid can still be found.
     std::vector<Real> wavelengths;
     std::vector<const SpectrumTotalsResult*> spectra;
     std::map<Real, SpectrumTotalsResult> evaluated;
@@ -1793,9 +1733,7 @@ SpectrumResult RcwaSolver::findAbsorptivityPeak(
         }
     }
 
-    // A bracket boundary can be the true maximum when the requested interval
-    // clips a resonance.  Return the sampled boundary rather than throwing;
-    // callers can enlarge the bracket when an interior resonance is required.
+    // A clipped resonance may peak at the bracket boundary; return that sample.
     Real peakWavelength = wavelengths[peakIndex];
     if (peakIndex == 0 || peakIndex + 1 == spectra.size()) {
         RcwaSolver peakSolver = *this;
@@ -1849,11 +1787,6 @@ ZeroOrderAmplitudeResult RcwaSolver::solveZeroOrderAmplitudes() const {
 }
 
 std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchOnly(
-    const std::vector<Real>& wavelengthsUm) const {
-    return solveZeroOrderAmplitudesBatchOnly(wavelengthsUm, 1);
-}
-
-std::vector<ZeroOrderAmplitudeResult> RcwaSolver::solveZeroOrderAmplitudesBatchOnly(
     const std::vector<Real>& wavelengthsUm,
     int workers) const {
     const SolverState& s = mState;
@@ -1898,12 +1831,6 @@ DirectionalThermalChannelResult RcwaSolver::solveDirectionalThermalChannels() co
         s.wavelengthUm,
         s.thetaDeg,
         s.phiDeg);
-}
-
-std::vector<DirectionalThermalChannelResult>
-RcwaSolver::solveDirectionalThermalChannelsBatchOnly(
-    const std::vector<Real>& wavelengthsUm) const {
-    return solveDirectionalThermalChannelsBatchOnly(wavelengthsUm, 1);
 }
 
 std::vector<DirectionalThermalChannelResult>
@@ -2000,4 +1927,4 @@ std::vector<PairedSpectrumRow> RcwaSolver::solveForwardReverseSpectrum(
     return combineDirectionalSpectra(raw, forward, reverse, angles[0], angles[1]);
 }
 
-} // namespace rcwa
+}

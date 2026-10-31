@@ -70,7 +70,7 @@ void requireBlockInBounds(const Matrix& m,
     }
 }
 
-} // namespace
+}
 
 const char* linearAlgebraBackendDetail() {
 #ifdef RCWA_HAS_MKL
@@ -854,10 +854,7 @@ void copyToColMajorLapack(const Matrix& source,
     const std::size_t cols = source.cols();
     destination.resize(rows * cols);
     const auto& src = source.data();
-    // LAPACK is called in column-major mode to avoid the allocation and
-    // transpose performed by LAPACKE's row-major wrappers.  Tile our explicit
-    // transpose so both the row-major source and column-major destination stay
-    // resident in cache for the whole block.
+    // Use column-major LAPACK with a tiled transpose to avoid LAPACKE row-major copies.
     constexpr std::size_t tileSize = 32;
     for (std::size_t r0 = 0; r0 < rows; r0 += tileSize) {
         const std::size_t rEnd = std::min(rows, r0 + tileSize);
@@ -1214,7 +1211,7 @@ Matrix solveDiagonal(const Matrix& matrix, const Matrix& rhs) {
     return solution;
 }
 
-} // namespace
+}
 
 Matrix solveLinear(const Matrix& A, const Matrix& B) {
     if (A.rows() != A.cols() || A.rows() != B.rows()) {
@@ -1524,7 +1521,7 @@ LeastSquaresResult leastSquares(const Matrix &a, const Matrix &b, Real rcond) {
 }
 
 Real conditionNumber(const Matrix &a) {
-    // The same rank-revealing SVD used by sampled-field projections.
+
     const auto result = leastSquares(a, Matrix(a.rows(), 1), 0);
     return result.singularValues.back() == 0
                ? std::numeric_limits<Real>::infinity()
@@ -1687,4 +1684,4 @@ std::ostream& operator<<(std::ostream& os, const Matrix& m) {
     return os;
 }
 
-} // namespace rcwa
+}

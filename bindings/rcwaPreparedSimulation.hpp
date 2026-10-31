@@ -10,7 +10,6 @@
 
 namespace rcwaPy {
 
-// Frozen solver and its Python metadata form one immutable snapshot.
 class PreparedSimulation {
 public:
     PreparedSimulation(rcwa::PreparedStackSolver solver,
@@ -34,4 +33,4 @@ private:
 
 void bindPreparedStack(pybind11::module_& module);
 
-} // namespace rcwaPy
+}

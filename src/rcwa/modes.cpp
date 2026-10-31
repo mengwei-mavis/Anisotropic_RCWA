@@ -93,7 +93,7 @@ void materialOperators(ModeSolution &out, const PeriodicTensorCache &cache) {
             out.tensors.push_back(tensorMatricesForLayer(layer, out.basis, out.wavelengthUm));
     }
 }
-} // namespace
+}
 ModeSolution solveLayerEigenmodes(const SolverState &state, std::size_t layer, Vec2 period, Complex bx,
                                   Complex by) {
     const ComputationScope scope(state.computation);
@@ -255,7 +255,7 @@ void propagateMapped(SMatrix &s, const std::vector<Complex> &gamma, Complex scal
     s.S21 = leftScaleRows(down, s.S21);
     s.S22 = leftScaleRows(down, rightScaleColumns(s.S22, up));
 }
-} // namespace
+}
 CoordinateMap::CoordinateMap(Real d, Real c, Real w, Real s)
     : period(d), center(c), width(w), strength(s) {
     requirePositive(d, "period");
@@ -339,18 +339,18 @@ Complex CoordinateMap::physical(Real x) const {
     requireFinite(x, "numerical coordinate");
     const Real c = periodic(center, period), y = periodic(x - c, period);
     if (width == 0)
-        return periodic(x, period);
+        return c - period + y;
     const auto tangent = [&](Real angle) {
         const Real t = std::tan(angle);
         const Complex a = std::sqrt(Complex{1} + iu * strength);
         return (Complex{1} + iu * strength) * (t - iu * strength / a * std::atan(t / a));
     };
     if (y > period - width / 2)
-        return periodic(c - width / 2, period) +
+        return c - width / 2 +
                width / pi * tangent((y - period + width / 2) * pi / width);
     if (y < width / 2)
-        return periodic(c + width / 2, period) + width / pi * tangent((y - width / 2) * pi / width);
-    return periodic(x, period);
+        return c + width / 2 - period + width / pi * tangent((y - width / 2) * pi / width);
+    return c - period + y;
 }
 Real CoordinateMap::numerical(Real x) const {
     requireFinite(x, "physical coordinate");
@@ -533,7 +533,7 @@ std::pair<Matrix, Matrix> mappedLongitudinalOperators(
     hz = t.liMuQZzInverse * hz;
     return {std::move(ez), std::move(hz)};
 }
-} // namespace
+}
 Matrix mappedMaxwellOperator(const TensorFourierMatrices &t, const Matrix &kx, const Matrix &ky) {
     const auto n = kx.rows();
     const auto& e = t.liEpsQ;
@@ -994,7 +994,7 @@ std::pair<std::vector<Real>, std::vector<Real>> gaussRule(int order) {
     }
     return {std::move(nodes),std::move(weights)};
 }
-} // namespace
+}
 
 MappedBalanceResult MappedFieldSolution::balance(
     const std::array<std::array<Real,2>,3>& bounds, std::array<int,3> order,
@@ -1243,7 +1243,7 @@ ResonanceAssembly assembleResonance(const ResonanceData& p,Complex k) {
     }
     return out;
 }
-} // namespace
+}
 
 ResonanceProblem::ResonanceProblem(std::vector<Layer> layers,std::vector<Real> thicknesses,
     std::vector<HarmonicIndex> orders,Vec2 period,Real referenceK0,
@@ -1580,11 +1580,11 @@ Matrix ResonanceMode::qnmFields(const std::vector<Vec3>& points) const {
     return (Complex{1}/std::sqrt(normalization().norm))*fields(points);
 }
 
-ModeSolution RcwaSolver::getLayerEigenmodes(std::size_t layer,Vec2 period,Complex bx,Complex by) const {
+ModeSolution RcwaSolver::layerEigenmodes(std::size_t layer,Vec2 period,Complex bx,Complex by) const {
     return solveLayerEigenmodes(mState,layer,period,bx,by);
 }
-ModeSolution RcwaSolver::getBlochModes(Vec2 period,Complex bx,Complex by,int branch,bool fieldData,bool derivatives) const {
+ModeSolution RcwaSolver::blochModes(Vec2 period,Complex bx,Complex by,int branch,bool fieldData,bool derivatives) const {
     return solveCellBlochModes(mState,period,bx,by,branch,fieldData,derivatives);
 }
 
-} // namespace rcwa
+}

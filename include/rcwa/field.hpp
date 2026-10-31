@@ -211,4 +211,4 @@ struct FieldGridResult {
                                                      const std::vector<Real> &weights = {},
                                                      bool quadrature = false);
 
-} // namespace rcwa
+}

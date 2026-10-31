@@ -61,7 +61,7 @@ void setResultMetadata(Result& result,
         phiDeg);
 }
 
-} // namespace
+}
 
 SParameterResult makeSParameterResult(SMatrix scattering,
                                       const StackGeometry& geometry,
@@ -99,7 +99,7 @@ SpectrumResult makeSpectrumResultImpl(int centerIdx,
     return result;
 }
 
-} // namespace
+}
 
 SpectrumResult makeSpectrumResult(const PreparedStack& stack,
                                   DiffractionResult d,
@@ -147,7 +147,7 @@ SpectrumTotalsResult makeSpectrumTotalsResultImpl(int centerIdx,
     return result;
 }
 
-} // namespace
+}
 
 SpectrumTotalsResult makeSpectrumTotalsResult(const PreparedStack& stack,
                                               DiffractionTotals d,
@@ -222,4 +222,4 @@ DirectionalThermalChannelResult makeDirectionalThermalChannelResult(
     };
 }
 
-} // namespace rcwa
+}

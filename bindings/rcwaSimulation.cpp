@@ -40,6 +40,7 @@
 #include "rcwa/pattern.hpp"
 #include "rcwa/solver.hpp"
 #include "rcwa/types.hpp"
+#include "rcwa/thermal.hpp"
 
 namespace py = pybind11;
 
@@ -66,7 +67,6 @@ using namespace rcwaPy;
 
 py::array_t<std::complex<double>> tensorToArray(const rcwa::Tensor3& tensor);
 
-// One coordinate layout for material and power-density grids.
 struct SamplingPlane {
     py::array_t<Real> u, v;
     std::vector<rcwa::Vec3> positions;
@@ -437,9 +437,7 @@ public:
     }
 
     void setRegionPolygons(py::iterable entries, bool replace) {
-        // Stage every affected region vector before committing anything. The
-        // final swaps cannot allocate; invalid late entries leave all layers
-        // and their Fourier/material caches untouched.
+        // Stage all regions before swapping so a failed import leaves layers and caches unchanged.
         std::map<std::size_t,std::vector<Region>> staged;
         for (const py::handle item:entries) {
             const auto entry=py::cast<py::dict>(item);
@@ -753,11 +751,12 @@ public:
         };
         // One material/geometry evaluation per complex frequency, shared by
         // all layer callbacks. The snapshot is independent of later edits.
-        const auto evaluate=[snapshot,models,cache,referenceWavelength](Complex k) {
+        auto callbacks=sharePython(std::move(models));
+        const auto evaluate=[snapshot,callbacks,cache,referenceWavelength](Complex k) {
             py::gil_scoped_acquire acquire;
-            if (cache->frequency && (models.empty() || *cache->frequency==k)) return;
+            if (cache->frequency && (callbacks->empty() || *cache->frequency==k)) return;
             cache->frequency.reset();
-            for (const auto& item:models) {
+            for (const auto& item:*callbacks) {
                 auto value=py::reinterpret_borrow<py::function>(item.second)(k);
                 py::object epsilon=value,mu=py::none();
                 if (py::isinstance<py::tuple>(value)) {
@@ -805,10 +804,10 @@ public:
             port(mSuperstrateName),port(mSubstrateName),{},steps);
     }
 
-    rcwa::ModeSolution getBlochModes(std::array<Complex,2> bloch,py::object wavelength,int branch) const {
+    rcwa::ModeSolution blochModes(std::array<Complex,2> bloch,py::object wavelength,int branch) const {
         const Real w=optionalReal(wavelength,mWavelengthUm);
         auto solver=makeSolverImpl(w,mPolarization,false,true);
-        return solver.getBlochModes({mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],branch);
+        return solver.blochModes({mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],branch);
     }
     py::dict trackBands(py::object wavelengths,const std::vector<std::array<Complex,2>>& blochs,
                         int branch,bool track,bool unwrap,Real degeneracyTolerance,Real minimumOverlap,const std::string& axis) const {
@@ -835,7 +834,7 @@ public:
             for(std::size_t point=0;point<(alongW?ws.size():blochs.size());++point) {
                 const auto w=alongW?point:line,k=alongW?line:point;
                 auto solver=makeSolverImpl(ws[w],mPolarization,false,true);
-                auto mode=solver.getBlochModes({mPeriodXUm,mPeriodYUm},blochs[k][0],blochs[k][1],branch,false);
+                auto mode=solver.blochModes({mPeriodXUm,mPeriodYUm},blochs[k][0],blochs[k][1],branch,false);
                 auto frame=rcwa::trackBandFrame(mode,options,previous?&*previous:nullptr);
                 for(std::size_t c=0;c<count;++c) {
                     v(w,k,c)=frame.kz[c]*ws[w]/rcwa::twoPi;o(w,k,c)=frame.overlaps[c];r(w,k,c)=frame.residuals[c];q(w,k,c)=frame.resolved[c];
@@ -852,7 +851,7 @@ public:
     }
     py::dict groupVelocity(std::array<Complex,2> bloch,py::object wavelength,Real step,Real tolerance) const {
         const Real w=optionalReal(wavelength,mWavelengthUm);auto solver=makeSolverImpl(w,mPolarization,false,true);
-        auto center=solver.getBlochModes({mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],0,false,true);
+        auto center=solver.blochModes({mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],0,false,true);
         rcwa::GroupVelocityResult result;
         {
             py::gil_scoped_release release;
@@ -860,13 +859,13 @@ public:
         }
         py::dict out;out["dispersion_velocity_over_c"]=matrixToArray(result.dispersionVelocityOverC);out["group_velocity_over_c"]=matrixToArray(result.groupVelocityOverC);out["kz_derivatives"]=matrixToArray(result.kzDerivatives);out["estimated_error"]=result.estimatedError;out["derivative_valid"]=result.derivativeValid;out["propagating"]=result.propagating;out["status"]=result.status;out["effective_indices"]=center.effectiveIndices;out["mode_vectors"]=matrixToArray(result.modeVectors);out["wavelength_um"]=w;out["bloch_vector"]=bloch;return out;
     }
-    rcwa::ModeSolution getLayerEigenmodes(const std::string& layer,std::array<Complex,2> bloch,py::object wavelength) const {
+    rcwa::ModeSolution layerEigenmodes(const std::string& layer,std::array<Complex,2> bloch,py::object wavelength) const {
         const Real w=optionalReal(wavelength,mWavelengthUm);
         std::size_t index=0;
         while(index<mLayers.size() && mLayers[index].name!=layer) ++index;
         if(index==mLayers.size()) throw std::invalid_argument("unknown layer");
         auto solver=makeSolverImpl(w,mPolarization,false,true);
-        return solver.getLayerEigenmodes(index,{mPeriodXUm,mPeriodYUm},bloch[0],bloch[1]);
+        return solver.layerEigenmodes(index,{mPeriodXUm,mPeriodYUm},bloch[0],bloch[1]);
     }
     void setHarmonicRanges(std::array<int,2> x, std::array<int,2> y) {
         const rcwa::HarmonicRanges ranges{x[0],x[1],y[0],y[1]};
@@ -1582,6 +1581,10 @@ public:
         return diffractionMuellerList(rows);
     }
 
+    rcwa::ThermalBody thermalBody(std::array<Real,2> shift) const {
+        return {makeSolverImpl(mWavelengthUm,mPolarization,true,true).state(),{shift[0],shift[1]}};
+    }
+
     py::list getDiffractionJones(py::object wavelength, std::optional<bool> fromBottom,
                                  std::array<int,2> incidentOrder) const {
         auto solver = makeAnalysisSolver(optionalReal(wavelength, mWavelengthUm));
@@ -1741,7 +1744,6 @@ public:
         return layerAbsorptionList(values, names);
     }
 
-
     py::array forwardReverseSpectrum(const std::vector<Real>& wavelengths,
         const std::vector<std::string>& polarizations, const std::vector<Real>& angles,
         Real phi, int workers) const {
@@ -1874,11 +1876,7 @@ private:
             if (d.contains("Host")) source.host=requireMaterial(d["Host"].cast<std::string>());
             if (d.contains("FourierTransform")) {
                 if (!PyCallable_Check(d["FourierTransform"].ptr())) throw std::invalid_argument("FourierTransform must be callable");
-                // A shared owner avoids Python refcount operations when native source copies
-                // are made with the GIL released. Destruction also reacquires the GIL.
-                auto fn=std::shared_ptr<py::object>(new py::object(d["FourierTransform"]),[](py::object* p) {
-                    py::gil_scoped_acquire acquire;delete p;
-                });
+                auto fn=sharePython(py::object(d["FourierTransform"]));
                 source.fourierTransform=[fn](const std::vector<std::array<Complex,2>>& q) {
                     py::gil_scoped_acquire acquire;
                     py::array_t<Complex> values({static_cast<py::ssize_t>(q.size()),py::ssize_t{2}});
@@ -2181,7 +2179,6 @@ private:
         }
         return complexClose(pAmplitude / sAmplitude, handedPhase);
     }
-
 
     void addFieldStructureMetadata(py::dict& out) const {
         py::tuple layerNames(mLayers.size());
@@ -2681,7 +2678,7 @@ Simulation newSimulation(py::object lattice, py::object orders) {
     return Simulation(std::move(lattice), std::move(orders));
 }
 
-} // namespace
+}
 
 void bindRcwaCpp(py::module_& m) {
     bindRcwaSparse(m);
@@ -2859,8 +2856,10 @@ void bindRcwaCpp(py::module_& m) {
         .def("prepareResonance", &Simulation::prepareResonance,
              py::arg("ReferenceWavelength")=py::none(),py::kw_only(),
              py::arg("MaterialModels")=py::dict(),py::arg("Subdivisions")=1)
-        .def("blochModes", &Simulation::getBlochModes, py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none(), py::arg("Branch")=0)
-        .def("layerEigenmodes", &Simulation::getLayerEigenmodes, py::arg("Layer"), py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none())
+        .def("blochModes", &Simulation::blochModes, py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none(), py::arg("Branch")=0)
+        .def("thermalBody", &Simulation::thermalBody, py::arg("Shift")=std::array<Real,2>{},
+             "Snapshot this existing electromagnetic model for thermal exchange; coordinates remain global +z.")
+        .def("layerEigenmodes", &Simulation::layerEigenmodes, py::arg("Layer"), py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none())
         .def("bandStructure", &Simulation::trackBands, py::arg("Wavelengths"), py::arg("BlochVectors"), py::arg("Branch")=0, py::arg("Track")=true, py::arg("Unwrap")=true, py::arg("DegeneracyTolerance")=1e-7, py::arg("MinimumOverlap")=.5, py::arg("TrackingAxis")="Wavelength")
         .def("groupVelocity", &Simulation::groupVelocity, py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none(), py::arg("RelativeStep")=1e-4, py::arg("Tolerance")=1e-4)
         .def("setHarmonicRanges", &Simulation::setHarmonicRanges, py::arg("X"), py::arg("Y")=std::array<int,2>{0,0})
@@ -3002,7 +3001,7 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Polarizations") = py::none(),
              py::arg("Phi") = 0.0,
              py::arg("Workers") = 1)
-        .def("spectrumAndDirectionalThermalChannelsForAngles",
+        .def("spectrumAndThermalForAngles",
              &Simulation::getSpectrumAndDirectionalThermalChannelsForAngles,
              py::arg("Wavelengths"),
              py::arg("Angles"),
@@ -3016,14 +3015,14 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Polarizations") = py::none(),
              py::arg("Phi") = 0.0,
              py::arg("Workers") = 1)
-        .def("spectrumForAnglePolarizationPairs",
+        .def("spectrumForPairs",
              &Simulation::getSpectrumForAnglePolarizationPairs,
              py::arg("Wavelengths"),
              py::arg("Angles"),
              py::arg("Polarizations"),
              py::arg("Phi") = 0.0,
              py::arg("Workers") = 1)
-        .def("diffractionOrdersForAnglePolarizationPairs",
+        .def("diffractionOrdersForPairs",
              &Simulation::getDiffractionOrdersForAnglePolarizationPairs,
              py::arg("Wavelengths"),
              py::arg("Angles"),

@@ -40,4 +40,4 @@ void validateMirrorTensors(const TensorFourierMatrices& tensors,const DiagonalOp
 [[nodiscard]] Eigensystem mirrorEigensystem(const Matrix& op,
     const DiagonalOperator& kx,const DiagonalOperator& ky,Real wavelength,
     const SymmetryOptions& options);
-} // namespace rcwa
+}

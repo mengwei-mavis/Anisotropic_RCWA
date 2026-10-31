@@ -251,17 +251,6 @@ bool isBlackPhosphorusMaterialModel(const std::string& model);
 bool isMagnetoDrudeMaterialModel(const std::string& model);
 bool isLorentzDrudeMaterialModel(const std::string& model);
 
-GrapheneModelParameters defaultGrapheneModelParameters(const std::string& model);
-DrudeModelParameters defaultDrudeModelParameters(const std::string& model);
-PhononPolaritonModelParameters defaultPhononPolaritonModelParameters(
-    const std::string& model);
-YigModelParameters defaultYigModelParameters(const std::string& model);
-WsmModelParameters defaultWsmModelParameters(const std::string& model);
-BlackPhosphorusModelParameters defaultBlackPhosphorusModelParameters(
-    const std::string& model);
-MagnetoDrudeModelParameters defaultMagnetoDrudeModelParameters(const std::string& model);
-LorentzDrudeModelParameters defaultLorentzDrudeModelParameters(
-    const std::string& model);
 
 Material builtinMaterialModel(const std::string& name, const std::string& model);
 Material builtinMaterialModel(const std::string& name,
@@ -320,4 +309,4 @@ struct CatalogMaterial {
                                                              const std::vector<Real> &wavelengths,
                                                              std::array<int, 2> numerator = {0, 2},
                                                              std::array<int, 2> denominator = {0, 0});
-} // namespace rcwa
+}

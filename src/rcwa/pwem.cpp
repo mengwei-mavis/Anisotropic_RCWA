@@ -72,7 +72,7 @@ Matrix convolution(const std::vector<Complex>& coefficients,
     const std::size_t count = basis.size();
     Matrix result(count, count);
     for (std::size_t r = 0; r < count; ++r) {
-        // All diagonal differences are zero. Peel them out of the hot loop.
+
         result(r, r) = Complex{coefficients[0].real(), 0};
         for (std::size_t c = r + 1; c < count; ++c) {
             std::size_t index = 0;
@@ -162,7 +162,7 @@ Matrix tensorConvolution(const std::vector<Real>& samples, const std::vector<int
     return result;
 }
 
-} // namespace
+}
 
 PwemPolarization parsePwemPolarization(std::string_view name) {
     if (name == "TE") return PwemPolarization::TE;
@@ -448,7 +448,7 @@ PwemBerry PwemCrystal::berryCurvature(const std::array<Real, 4>& bounds,
     PwemBerry result;
     result.flux.resize(checkedProduct(mesh[0], mesh[1], "Berry flux"));
     result.minimumGap = std::numeric_limits<Real>::infinity();
-    // Retain two rows, rather than all eigenstates on the 2-D mesh.
+
     const auto rowSize = checkedProduct(mesh[1] + 1, count, "Berry states");
     std::vector<Complex> previous(rowSize), current(rowSize);
     std::vector<Complex> horizontal(mesh[1] + 1), vertical(mesh[1]), previousVertical(mesh[1]);
@@ -515,4 +515,4 @@ PwemBands PwemCrystal::solvePath(const std::vector<Real>& reducedK,
     return result;
 }
 
-} // namespace rcwa
+}

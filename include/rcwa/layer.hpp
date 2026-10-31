@@ -83,6 +83,10 @@ struct TransverseSymmetryTransform {
                                       std::size_t row,
                                       std::size_t column);
 [[nodiscard]] Matrix materializeModeMatrix(const LayerModes& modes);
+// Convert a physical tangential s/p state to an existing exterior modal column.
+[[nodiscard]] Complex physicalChannelScale(const LayerModes& modes,
+    std::size_t harmonicCount, std::size_t harmonic, std::size_t column,
+    const std::array<Complex, 4>& target);
 [[nodiscard]] const std::vector<Complex>& propagationPhase(const LayerModes& modes);
 [[nodiscard]] Matrix propagationMatrixBlock(const LayerModes& modes,
                                                std::size_t offset,
@@ -179,4 +183,4 @@ void annotateTensorFourierMetadata(TensorFourierMatrices& tensors,
     const Tensor3& eps,
     const Tensor3& mu) noexcept;
 
-} // namespace rcwa
+}

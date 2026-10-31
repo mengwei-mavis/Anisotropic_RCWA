@@ -12,6 +12,8 @@
 
 ## 目录
 
+- [热储库与多体建模](thermal_api.md#热储库与多体建模)
+
 - [Python 导入约定](#python-导入约定)
 - [Python Stack Setup](#python-stack-setup)
 - [Python Materials](#python-materials)
@@ -109,7 +111,7 @@ prepared 快照保持独立，新快照可正常保存、恢复和扫描厚度�
 实现参考 GitHub [varRCWA 的 GDSIISampler](https://github.com/Columbia-Computational-X-Lab/varRCWA/blob/91c58f62aaee2cf872540e745672d3b210141f8d/src/core/GDSIISampler.cpp)
 中以 gdstk 读取并转为微米几何的方式。没有使用 S4 或本机其他项目作为参考。
 回归生成真实二进制 GDS，标准层级与路径另与独立 KLayout 读取结果做几何异或比较。
-KLayout 不支持的绝对变换使用解析坐标校验。运行 `ctest --test-dir build -L gds --output-on-failure`；
+KLayout 不支持的绝对变换使用解析坐标校验。运行 `ctest --test-dir build -L python --output-on-failure`；
 安装 `klayout` 可启用独立读取器对照，CI 安装并运行该检查。
 
 ### 衍射 Mueller 矩阵与部分偏振
@@ -146,7 +148,7 @@ unpolarized_efficiency = rows[0]["Mueller"][0, 0]
 [Jones/Stokes 约定](https://github.com/usnistgov/SCATMECH/blob/6c4975888d439948cea359f695b73f904ce08b60/code/mueller.h)。
 本项目使用行主序 `[ss,sp,ps,pp]`，转换直接由 `C_out=J C_in J†` 推导，未照搬其内部存储顺序。
 MATLAB 对照采用 [MatRCWA Source](https://github.com/insaliujia/MatRCWA/blob/21657c5c1e9a9cf9ceaae82e5b1cfe212fd27253/RCWA/Source.m)
-的相干 TE/TM 合成；该实现本身不提供部分偏振接口。本轮参考来自 GitHub，不读取本机参考项目。
+的相干 TE/TM 合成；该实现本身不提供部分偏振接口。
 
 公开函数和对象方法统一使用小驼峰命名，类名使用大驼峰。支持顶层导入和按职责导入，
 两者指向同一个函数对象：
@@ -663,9 +665,9 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `diffractionOrders(Wavelengths, Polarizations=None, Workers=1)` | 逐衍射级次功率；每个光谱行展开为 `N` 行。 |
 | `spectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 角度主序、波长次序、偏振末序。 |
 | `diffractionOrdersForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 与上一接口相同的求解顺序，再按级次展开。 |
-| `spectrumForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 请求主序、波长次序；`Polarizations` 可为单字符串或与 `Angles` 等长。 |
-| `diffractionOrdersForAnglePolarizationPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 配对请求的逐级次版本。 |
-| `spectrumAndDirectionalThermalChannelsForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 返回 `(spectrum, thermal)`，共享一次准备和完整散射级联。 |
+| `spectrumForPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 请求主序、波长次序；`Polarizations` 可为单字符串或与 `Angles` 等长。 |
+| `diffractionOrdersForPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` | 配对请求的逐级次版本。 |
+| `spectrumAndThermalForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0, Workers=1)` | 返回 `(spectrum, thermal)`，共享一次准备和完整散射级联。 |
 | `findAbsorptivityPeak(WavelengthBracket, Polarization, Theta=None, Phi=None, GridPoints=65, Refinements=5, Workers=1)` | 返回峰值字典；全区间逐级加密，边界最大值按边界采样点返回。 |
 | `S(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素，返回原有结构化数组。 |
 | `diffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices; FromBottom=None requests both incidence ports with one prepared stack. |

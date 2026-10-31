@@ -98,7 +98,7 @@ struct Reader {
 void rejected() {
     if (auto s = computationOptions().statistics) ++s->cacheRejected;
 }
-} // namespace
+}
 ModalCache::ModalCache(const TensorFourierMatrices* t, const Tensor3* eps, const Tensor3* mu,
                        const DiagonalOperator& kx, const DiagonalOperator& ky, Real wavelength,
                        Real thickness)
@@ -130,9 +130,7 @@ ModalCache::ModalCache(const TensorFourierMatrices* t, const Tensor3* eps, const
     }
     put(key, std::uint8_t(t != nullptr));
     if (t) {
-        // Many tensor blocks are identical (especially zero off-diagonals).
-        // Exact dictionary references keep keys small without hash-only reuse
-        // or lossy compression of small Fourier coefficients.
+        // Deduplicate tensor blocks by exact comparison; small Fourier coefficients must survive unchanged.
         std::array<const Matrix*, 38> unique{};
         std::size_t uniqueCount = 0;
         const auto inputMatrix = [&](const Matrix& a) {
@@ -286,9 +284,7 @@ void ModalCache::save(const LayerModes& modes) const {
         if (!output) throw std::runtime_error("cache write failed");
 #ifdef _WIN32
         {
-            // Windows replacements may take mutually exclusive handles on
-            // the destination. Serialize only publication, not computation,
-            // serialization or the temporary-file writes.
+            // Serialize Windows publication because replacement handles can exclude each other.
             static std::mutex publicationMutex;
             const std::lock_guard lock(publicationMutex);
             if (!MoveFileExW(temporary.c_str(), path.c_str(),
@@ -307,4 +303,4 @@ void ModalCache::save(const LayerModes& modes) const {
         }
     }
 }
-} // namespace rcwa
+}

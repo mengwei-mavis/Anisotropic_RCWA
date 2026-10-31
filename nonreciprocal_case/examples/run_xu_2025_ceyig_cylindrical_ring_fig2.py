@@ -141,7 +141,7 @@ def rows_for_channel(
 def solve_fig2_spectra() -> dict[str, dict[str, np.ndarray]]:
     simulation = build_simulation()
     _, thermal_rows = (
-        simulation.spectrumAndDirectionalThermalChannelsForAngles(
+        simulation.spectrumAndThermalForAngles(
             wavelengths_um,
             angles_deg,
             polarizations,

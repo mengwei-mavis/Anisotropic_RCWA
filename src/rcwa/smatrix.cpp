@@ -20,7 +20,6 @@ namespace rcwa {
 
 namespace {
 
-
 void setModeBlock(Matrix& target,
                     std::size_t row,
                     std::size_t col,
@@ -622,10 +621,8 @@ std::optional<LocalSMatrix> localInterfaceFromBerremanBasisChange(
         return std::nullopt;
     }
 
-    // C = W_right^{-1} W_left is the complete coupled 4x4 Berreman basis
-    // change.  Partitioning it into forward/backward 2x2 port blocks is a
-    // Schur elimination of that one 4x4 TMM interface; it does not separate
-    // TE and TM, and every block may contain cross-polarization coupling.
+    // Partition the coupled Berreman basis change W_right^-1 W_left into 2x2 port blocks.
+    // Each block can mix TE and TM.
     const auto& leftValues = left.uniformBlocks[harmonic].values;
     std::array<Complex, 16> basisChange{};
     for (std::size_t row = 0; row < 4; ++row) {
@@ -660,7 +657,7 @@ std::optional<LocalSMatrix> localInterfaceFromBerremanBasisChange(
         const Block2 S22 = multiplyBlock(C12, inverseC22);
         return LocalSMatrix{S11, S12, S21, S22};
     } catch (const std::runtime_error&) {
-        // Fall through to the pivoted full 4x4 continuity solve below.
+
         return std::nullopt;
     }
 }
@@ -668,10 +665,7 @@ std::optional<LocalSMatrix> localInterfaceFromBerremanBasisChange(
 LocalSMatrix localInterfaceSmatrix(const LayerModes& left,
                                      const LayerModes& right,
     std::size_t harmonic) {
-    // At an exact Rayleigh cutoff, forward and backward plane-wave columns
-    // coalesce.  An interface between identical modal bases is nevertheless
-    // exactly transparent; bypassing the singular amplitude representation
-    // gives the continuous limiting S-matrix without adding artificial loss.
+    // Identical modal bases remain transparent at Rayleigh cutoff despite singular amplitude columns.
     if (localModeBasesEquivalent(left, right, harmonic)) {
         return identityLocalSmatrix();
     }
@@ -1221,8 +1215,7 @@ TopDirectionalThermalChannels computeTopDirectionalThermalChannelsImpl(
     out.emissivity.resize(block);
     out.incidentScattering.resize(block);
     out.outgoingScattering.resize(block);
-    // Each port weight depends only on its modal column, not on the pair of
-    // incident/outgoing channels. Reuse it across powers and coherences.
+
     std::vector<Real> topWeights(2*block),bottomWeights(2*block);
     for (std::size_t i=0;i<2*block;++i) {
         topWeights[i]=radiativePortWeight(media.front(),i);
@@ -1531,10 +1524,7 @@ template <bool IncludeOrders>
         polarizations,
         static_cast<std::size_t>(centerIdx),
         N + static_cast<std::size_t>(centerIdx));
-    // A nearly defective modal basis can make an otherwise valid S block
-    // overflow during interface elimination.  Re-solve only the requested
-    // incident columns with the same continuity equations; this is a
-    // conditioning guard, not a second stack algorithm.
+    // If interface elimination overflows, solve the requested columns using full continuity equations.
     if (requiresStackAmplitudeSolve(S)) {
         PreparedStack direct;
         direct.media = media;
@@ -1590,7 +1580,7 @@ template <bool IncludeOrders>
         weights);
 }
 
-} // namespace
+}
 
 bool requiresStackAmplitudeSolve(const SMatrix& smatrix) {
     for (const Matrix* block : {&smatrix.S11, &smatrix.S21}) {
@@ -1944,7 +1934,7 @@ void equilibrateConstraints(std::initializer_list<Matrix*> blocks) {
     }
 }
 
-} // namespace
+}
 
 SMatrix translateSMatrix(SMatrix scattering,
     const std::vector<HarmonicIndex>& orders, Vec2 shiftUm, Vec2 periodUm) {
@@ -2017,7 +2007,7 @@ SMatrix gMatrixToSMatrix(const GMatrix& gmatrix) {
     const std::size_t n3 = gmatrix.n3;
     const std::size_t n4 = gmatrix.n4;
     const std::size_t rows = gmatrix.G1.rows();
-    // Group outgoing amplitudes on the left and incoming on the right.
+
     Matrix left(rows, n3 + n4);
     left.setBlock(0, 0, gmatrix.G2.block(0, 0, rows, n3));
     left.setBlock(
@@ -2390,7 +2380,7 @@ Matrix interpolateTable(const std::vector<Real> &x, const Matrix &v, const std::
     }
     return out;
 }
-} // namespace
+}
 Matrix interpolateScattering(const std::vector<Real> &x, const Matrix &table,
                              const std::vector<Real> &points, std::size_t rows, std::size_t columns,
                              const std::string &method, const std::string &representation,
@@ -2767,7 +2757,7 @@ StackAmplitudes StackAmplitudeSolver::solve(Polarization pol) const {
         pol));
 }
 
-} // namespace
+}
 
 StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
                                        const Matrix& inc) {
@@ -2872,7 +2862,7 @@ Real clampThermalDeficit(Real value) {
     return value;
 }
 
-} // namespace
+}
 
 std::array<ThermalChannelPower, 4> projectThermalChannels(
     const TopDirectionalThermalChannels& channel, std::size_t harmonicCount,
@@ -2933,4 +2923,4 @@ std::array<ThermalChannelPower, 4> projectThermalChannels(
              {rcpAbsorptivity, rcpEmissivity, 1-rcpAbsorptivity, 1-rcpEmissivity}}};
 }
 
-} // namespace rcwa
+}

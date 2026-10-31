@@ -73,4 +73,4 @@ struct GroupVelocityResult {
 [[nodiscard]] GroupVelocityResult cellGroupVelocity(const SolverState& state,
     Vec2 period,Complex bx,Complex by,const ModeSolution& center,
     const GroupVelocityOptions& options={});
-} // namespace rcwa
+}

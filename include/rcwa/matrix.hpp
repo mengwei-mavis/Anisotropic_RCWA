@@ -142,7 +142,7 @@ private:
     std::uint64_t mState{};
 };
 
-} // namespace detail
+}
 
 // Exact O(N) storage for diagonal Fourier-space operators such as Kx, Ky,
 // and modal propagation factors.  RCWA convolution, modal, and scattering
@@ -279,4 +279,4 @@ struct GeneralizedEigensystem {
 
 std::ostream &operator<<(std::ostream &os, const Matrix &m);
 
-} // namespace rcwa
+}

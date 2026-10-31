@@ -387,4 +387,4 @@ void bindPreparedStack(py::module_& m) {
         }, py::arg("ThicknessProfiles"), py::arg("Polarizations") = py::none(), py::arg("Workers") = 1);
 }
 
-} // namespace rcwaPy
+}

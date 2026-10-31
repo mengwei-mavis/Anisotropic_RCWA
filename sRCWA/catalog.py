@@ -8,6 +8,8 @@ import numpy as np
 from . import _backend
 from .runtime import configPath
 
+__all__ = ["CatalogMaterial", "TabulatedCatalogMaterial", "materialCatalog", "catalogMaterial"]
+
 
 # Provenance of the sampled nodes; evaluation does not depend on the source program.
 _SOURCE = "local material catalog tables"
@@ -58,7 +60,10 @@ class CatalogMaterial:
     _native: object
 
     def __getattr__(self, key):
-        return getattr(self._native, key)
+        value = getattr(self._native, key)
+        if callable(value):
+            raise AttributeError(f"{type(self).__name__} has no attribute {key!r}")
+        return value
 
     def _evaluate(self, name, values, *, complex_input=False):
         array = np.asarray(values)

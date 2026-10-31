@@ -253,6 +253,8 @@ TM 通过 ε/μ 对偶，F=Hy。`top/bottom=(epsilon,mu)` 为外部标量介质�
 倾斜与坐标映射联用会拒绝；截止或增益导致方向无法可靠划分时也会报错。
 `CoordinateMap` 的 center 是物理无穷远的数值像，width 是实映射区间长度，strength 对应
 复映射强度。`physical/numerical` 提供坐标正反变换；材料几何应在数值坐标中指定。
+令 `c = center mod period`，实映射的未拉伸物理区间为
+`[c-period+width/2, c-width/2]`；数值坐标按周期归约，物理坐标保留正负两侧的无穷延伸。
 
 二维矢量映射复用现有 Li Fourier 块：
 

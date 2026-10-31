@@ -25,7 +25,6 @@
 
 namespace rcwa {
 
-// Geometry owns the allocation path from user layer specs to modal stack data.
 namespace {
 void validateAdaptiveGratingControls(Real fillStepTolerance,
                                         int minSlices,
@@ -87,7 +86,7 @@ Real fillAtValidatedProfile(const std::vector<FillFactorProfilePoint>& fillProfi
     if (zFraction >= fillProfile.back().zFraction) {
         return fillProfile.back().fillFactor;
     }
-    // Validated strict ordering and the endpoint cases above guarantee a bracket.
+
     const auto upper = std::lower_bound(fillProfile.begin() + 1, fillProfile.end(), zFraction,
         [](const FillFactorProfilePoint& point, Real z) { return point.zFraction < z; });
     const auto& lower = *(upper - 1);
@@ -96,86 +95,62 @@ Real fillAtValidatedProfile(const std::vector<FillFactorProfilePoint>& fillProfi
 }
 
 std::vector<int> profileSegmentSliceCounts(
-    const std::vector<FillFactorProfilePoint>& fillProfile,
-    Real fillStepTolerance,
+    const std::vector<FillFactorProfilePoint>& profile,
+    Real tolerance,
     int minSlices,
     int maxSlices) {
-    validateFillProfile(fillProfile);
-    validateAdaptiveGratingControls(
-        fillStepTolerance,
-        minSlices,
-        maxSlices,
-        "adaptive profiled grating");
+    validateFillProfile(profile);
+    validateAdaptiveGratingControls(tolerance, minSlices, maxSlices, "adaptive profiled grating");
 
-    const std::size_t segmentCount = fillProfile.size() - 1;
-    if (segmentCount > static_cast<std::size_t>(maxSlices)) {
+    const std::size_t n = profile.size() - 1;
+    if (n > static_cast<std::size_t>(maxSlices)) {
         throw std::invalid_argument(
             "adaptive profiled grating max_slices must cover all profile segments");
     }
 
-    std::vector<int> desired(segmentCount, 1);
-    int desiredTotal = 0;
-    for (std::size_t i = 0; i < segmentCount; ++i) {
-        const Real fillDelta =
-            std::abs(fillProfile[i + 1].fillFactor - fillProfile[i].fillFactor);
-        const Real rawSlices = std::ceil(fillDelta / fillStepTolerance);
-        desired[i] = std::max(
-            1,
-            rawSlices > static_cast<Real>(maxSlices)
-                ? maxSlices
-                : static_cast<int>(rawSlices));
-        desiredTotal += desired[i];
+    std::vector<int> desired(n, 1);
+    int total = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const Real delta = std::abs(profile[i + 1].fillFactor - profile[i].fillFactor);
+        const Real slices = std::ceil(delta / tolerance);
+        desired[i] = slices > static_cast<Real>(maxSlices)
+            ? maxSlices : std::max(1, static_cast<int>(slices));
+        total += desired[i];
     }
 
-    const int mandatory = static_cast<int>(segmentCount);
-    const int targetTotal = std::max(
-        mandatory,
-        std::min(std::max(desiredTotal, minSlices), maxSlices));
-    if (targetTotal == desiredTotal) {
+    const int mandatory = static_cast<int>(n);
+    const int target = std::max(mandatory, std::clamp(total, minSlices, maxSlices));
+    if (target >= total) {
+        for (int extra = 0; extra < target - total; ++extra) {
+            ++desired[static_cast<std::size_t>(extra) % n];
+        }
         return desired;
     }
 
-    if (targetTotal > desiredTotal) {
-        std::vector<int> counts = desired;
-        for (int extra = 0; extra < targetTotal - desiredTotal; ++extra) {
-            counts[static_cast<std::size_t>(extra) % segmentCount] += 1;
-        }
-        return counts;
-    }
+    std::vector<int> counts(n, 1);
+    const int budget = target - mandatory;
+    const int weight = total - mandatory;
+    if (budget == 0) return counts;
 
-    std::vector<int> counts(segmentCount, 1);
-    const int extraBudget = targetTotal - mandatory;
-    // Here desiredTotal > targetTotal >= mandatory, so weightSum is positive.
-    const int weightSum = desiredTotal - mandatory;
-    if (extraBudget == 0) {
-        return counts;
-    }
-
-    std::vector<Real> remainders(segmentCount, Real{0.0});
+    std::vector<Real> remainders(n, Real{0.0});
     int assigned = 0;
-    for (std::size_t i = 0; i < segmentCount; ++i) {
-        const Real exactExtra =
-            static_cast<Real>(extraBudget) * static_cast<Real>(desired[i] - 1) /
-            static_cast<Real>(weightSum);
-        const int wholeExtra = static_cast<int>(std::floor(exactExtra));
-        counts[i] += wholeExtra;
-        assigned += wholeExtra;
-        remainders[i] = exactExtra - static_cast<Real>(wholeExtra);
+    for (std::size_t i = 0; i < n; ++i) {
+        const Real extra = static_cast<Real>(budget) * static_cast<Real>(desired[i] - 1) /
+            static_cast<Real>(weight);
+        const int whole = static_cast<int>(std::floor(extra));
+        counts[i] += whole;
+        assigned += whole;
+        remainders[i] = extra - static_cast<Real>(whole);
     }
-    for (int left = extraBudget - assigned; left > 0; --left) {
-        std::size_t best = 0;
-        for (std::size_t i = 1; i < segmentCount; ++i) {
-            if (remainders[i] > remainders[best]) {
-                best = i;
-            }
-        }
-        counts[best] += 1;
-        remainders[best] = Real{-1.0};
+    for (int left = budget - assigned; left > 0; --left) {
+        const auto best = std::max_element(remainders.begin(), remainders.end());
+        ++counts[static_cast<std::size_t>(best - remainders.begin())];
+        *best = Real{-1.0};
     }
     return counts;
 }
 
-} // namespace
+}
 
 int adaptiveTaperedGratingSliceCount(Real topFillFactor,
                                          Real bottomFillFactor,
@@ -1138,7 +1113,7 @@ StackGeometry makeStackGeometry(int harmonicCount,
     return geometry;
 }
 
-} // namespace
+}
 
 StackBuilder::StackBuilder(int harmonicCount,
                            int orderX,
@@ -1557,4 +1532,4 @@ PreparedStack prepareStackFromState(const SolverState& s) {
         s.phiDeg);
 }
 
-} // namespace rcwa
+}
