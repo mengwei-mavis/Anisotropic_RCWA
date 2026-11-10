@@ -226,7 +226,6 @@ public:
                        const std::filesystem::path& path,
                        std::string wavelengthUnit,
                        std::string extrapolation) {
-        wavelengthUnit = lowercase(std::move(wavelengthUnit));
         Real wavelengthScaleToUm{};
         if (wavelengthUnit == "um") {
             wavelengthScaleToUm = Real{1};
@@ -238,7 +237,6 @@ public:
             throw std::invalid_argument("WavelengthUnit must be 'um', 'nm', or 'm'");
         }
 
-        extrapolation = lowercase(std::move(extrapolation));
         rcwa::MaterialExtrapolation extrapolationMode;
         if (extrapolation == "error") {
             extrapolationMode = rcwa::MaterialExtrapolation::Error;
@@ -351,7 +349,6 @@ public:
             throw std::invalid_argument(
                 "conductor layers use AddConductorAperture, not SetRegionSegments");
         }
-        axis = lowercase(std::move(axis));
         const bool alongX = axis == "x";
         if (!alongX && axis != "y") {
             throw std::invalid_argument("Axis must be X or Y");
@@ -2014,7 +2011,7 @@ private:
         out.options.components = fieldComponentsFromObject(std::move(components));
         out.options.periodXUm = mPeriodXUm;
         out.options.periodYUm = mPeriodYUm;
-        if (!plane.is_none() && lowercase(plane.cast<std::string>()) != "auto") {
+        if (!plane.is_none() && plane.cast<std::string>() != "auto") {
             out.options.plane = parseFieldPlane(plane.cast<std::string>());
         }
         if (!bounds.is_none()) {

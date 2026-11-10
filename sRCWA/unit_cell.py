@@ -146,7 +146,7 @@ class UnitCell2D(_UnitCell):
         Number of samples along a1 and a2, independent of Fourier orders.
     sampling : {"center", "node"}
         Fractional samples are (i+0.5)/N-0.5 or i/N-0.5. Use "node" to
-        reproduce the legacy Zao circle benchmark's sampling exactly.
+        evaluate the material on periodic grid nodes instead of cell centers.
 
     Supply Cartesian lattice vectors as rows to the constructor.
     add_* methods return this cell. sample() returns float64 epsilon[N1,N2];

@@ -6,6 +6,63 @@
 
 除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。下文的原生示例使用 `rcwa` 命名空间；材料构造的完整细节见本文 [Materials](#materials)。
 
+## Native differentiable constitutive scattering
+
+`solver.hpp` now exposes `DifferentiableScattering`, `DifferentiableLayer` and
+`ScatteringGradient`. `fourier.hpp` defines `ConstitutiveGrid`: y-major `6x6`
+complex cells and normalized x/y partition boundaries. The constitutive order
+is `[D/eps0,cB] = [[epsilon,xi],[zeta,mu]] [E,Z0H]`.
+
+```cpp
+rcwa::DifferentiableLayer layer;
+layer.thicknessUm = 0.3;
+rcwa::Matrix c = rcwa::Matrix::identity(6);
+for (std::size_t i = 0; i < 3; ++i) {
+    c(i,i) = 2.25;
+    c(i,i+3) = rcwa::iu * 0.08;
+    c(i+3,i) = -rcwa::iu * 0.08;
+}
+layer.constitutive.cells = {c};
+rcwa::DifferentiableScattering result({layer}, {0.7,0.7}, 0, 0, 1.55);
+const auto power = result.power({1,0});
+const auto gradient = result.powerGradient({1,0}, 0, 1); // dT
+```
+
+Constructor arguments are `(layers, periodUm, orderX, orderY, wavelengthUm,
+incidentNormalized={}, topIndex=1, bottomIndex=1, liOrder=YThenX,
+minimumDoublings=0)`. `powerGradient(incident,rWeight,tWeight,fromBottom=false)`
+returns the gradient of `rWeight*R+tWeight*T`; use `(-1,-1)` for absorptivity.
+`vjp(SMatrix cotangent)` differentiates arbitrary real functions of the four
+complex S blocks. Empty cotangent blocks are zero. Cell gradients use
+`df=Re sum(conj(g)*dC)`; boundary/thickness gradients are real. A copied result
+shares an immutable forward graph and supports independent repeated pullbacks.
+
+`powerObjective(incidents, weights, fromBottom)` accepts K incident vectors,
+K real `{R,T,A}` weight triples and K side flags. It returns
+`DifferentiablePowerObjective {value, powers, gradient}` with one reverse traversal
+of the weighted sum. An axis with one partition in every layer conserves its
+harmonic index: uniform and aligned lamellar stacks automatically use independent
+graphs for these harmonic blocks. Shared material, boundary and thickness gradients
+are summed; `doublings()` reports each layer's maximum over blocks. Equal-valued
+independent cells are never merged. The full S matrices retain the original order.
+
+This entry uses existing CPU/MKL kernels. Its analytic reverse rules live in
+`matrix.cpp`, coupled Li transforms in `fourier.cpp`, joint longitudinal
+elimination in `layer.cpp`, short-interval scattering and doubling in
+`smatrix.cpp`, and orchestration/power objectives in `solver.cpp`. No finite
+differences or eigenderivatives are used in production. Input scope, fixed
+variables, port conventions and singularity handling are documented in
+[the Python/native workflow](workflow_api.md#原生自动微分与磁电耦合).
+
+`detail::MatrixTape::principalPivot(a, indices)` implements the signed principal
+pivot transform for arbitrary distinct indices of a square complex matrix, with
+an analytic pullback. The selected principal block must be invertible; an empty
+index set is the identity and selecting all indices gives the inverse. Li
+factorization uses this general primitive to avoid retaining intermediate graphs.
+Double-precision propagation uses a square-norm bound with a rounding guard and
+solves the rational scattering equations directly; these optimizations do not
+depend on material names, particular geometries or selected objective functions.
+
 ## 目录
 
 逐级偏振强度新增 `RcwaSolver::solveDiffractionMueller(fromBottom=false, incidentOrder={})`
@@ -745,6 +802,13 @@ Berry 的 `bounds={u_min,u_max,v_min,v_max}`，`mesh={Nu,Nv}` 计小网格而非
 `rcwa/prepared.hpp`）。也可用 `PreparedStackSolver(const SolverState&)` 构造。
 它持有不可变共享数据，可独立于原 solver 生存并用于并发读取。
 
+底层 `ThicknessScatteringPlan::tryEvaluateSelected(thicknesses, topIn, bottomIn, topOut, bottomOut)`
+返回 `std::optional<SMatrix>`，四个块按给定端口列表排列。各列表可为空或乱序，
+索引须互异且在范围内。只投影外部端口，内部连接保留全部模式；全均匀堆栈按独立谐波求值。
+检测到需完整条件数处理的大系数时返回 `nullopt`，调用者使用 `evaluate` 及既有振幅处理。
+镜像与导体路径复用原完整算法后投影，不保证获得相同加速。
+`PreparedStackSolver::solveSpectrum/solveSpectrumBatch` 自动使用该接口，保留原偏振及逐阶功率输出。
+
 准备阶段将冻结状态移入快照；更换厚度不会重复复制已拥有的图案或采样材料数组。
 `layerWithThickness(LayerSpec layer, Real thicknessUm)` 按值接收层：传左值保留原层，
 传 `std::move(layer)` 复用其数据。预计算 Fourier 层在厚度不变时保持共享，
@@ -951,6 +1015,11 @@ incident 和 outgoing。圆偏振投影保留 TE/TM 相干项；`results` 接收
 | `integrateThermalAdaptive(evaluate, edges, absoluteTolerance, relativeTolerance, maxIntervals=256)` | `evaluate(x)` 返回固定长度实向量；返回 `ThermalIntegral` 的积分 `value`、估计误差 `error`、区间/求值数及 `converged` |
 
 `ThermalTransmission` 的 `total/te/tm` 为连续扁平数组，顺序为 `[gap profile][wavelength][k point][source][receiver]`；`balanceResidual` 顺序为 `[gap profile][wavelength][k point]`。坐标字段为 `wavelengthsUm`、`wavevectorsUmInv`、`gapsUm`、`reservoirs`。`total` 是完整通道和；`te/tm` 为接收侧投影，偏振耦合时不代表独立非负通道。源与接收端相同的条目置零。
+
+`samplePreparedFieldResponse(state, stack, cache, points, top, bottom)` 将 `top/bottom` 的每列视为
+一个同时存在上下入射的独立场景，返回每点的 `6×K` 场响应及局部 ε/μ 张量。
+底层模态、纵向分量和 Li 恢复支持多列运算；精确相等的深度共享一次重建，
+仅保留当前深度的中间响应并按原点顺序输出。`ThermalPoint::bodyExcess` 复用该通用接口。
 
 波矢积分结果顺序为 `[gap profile][wavelength][source][receiver]`；调用频率积分时每次传入一组 gap 的 `[frequency][source][receiver]` 核。`ThermalExchange::directed` 按 `[source][receiver]` 给出 W/m²；`net` 为每储库净吸热 W/m²；`photonsNet` 为净光子通量 m^-2 s^-1；`conductance` 按 `[receiver][temperature source]` 给出 W/(m² K)。
 

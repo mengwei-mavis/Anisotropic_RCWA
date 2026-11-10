@@ -27,6 +27,7 @@ mappedBalance = _backend.mappedBalance
 ResonanceProblem = _backend.ResonanceProblem
 ResonanceMode = _backend.ResonanceMode
 uniformFourier = _backend.uniformFourier
+DifferentiableRCWA = _backend.DifferentiableRCWA
 jonesToMueller = _backend.jonesToMueller
 from .catalog import CatalogMaterial, TabulatedCatalogMaterial, materialCatalog, catalogMaterial
 from .modes import ResonanceBands, resonanceBands, CoordinateMap, conv1D, invOp, invS, cascade, sToG, gToS, cascadeG, translateS, translateG, mapK, maxwell, MappedModes, mapModes, MappedStack, MappedFieldSolution
@@ -43,6 +44,7 @@ from .thermal import (
 )
 
 __all__ = [
+    "DifferentiableRCWA",
     "ThermalSystem", "ThermalSpectrum", "ThermalQuadrature", "ThermalModel", "planckEnergy", "planckTemperatureDerivative", "thermalFrequencyGrid",
     "__version__", "new", "Simulation", "PreparedStack", "ModeSolution",
     "SparseMatrix", "PerfectBoundary", "PEC", "PMC", "wavelengthGrid",

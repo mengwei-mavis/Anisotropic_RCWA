@@ -64,6 +64,24 @@ enum class LiOrder { YThenX, XThenY, Auto };
 // V10 order: modal ez, hz, my, mx, ey, ex; field ez, hz, ex, hx, ey, hy.
 using LiOperatorOrders = std::array<LiOrder, 12>;
 
+// Dimensionless constitutive law with h=Z0 H: [D/eps0; c B] = C [E; h],
+// C=[[epsilon,xi],[zeta,mu]]. Cells are y-major, each a complex 6x6 matrix.
+// Exact rectangular partitions cover [-.5,.5] on each lattice axis.
+struct ConstitutiveGrid {
+    std::vector<Real> x{Real{-.5},Real{.5}}, y{Real{-.5},Real{.5}};
+    std::vector<Matrix> cells;
+};
+
+namespace detail {
+struct ConstitutiveInputs {
+    std::vector<MatrixTape::Id> cells, x, y;
+};
+// Joint electric/magnetic normal pivots preserve magnetoelectric coupling.
+[[nodiscard]] MatrixTape::Id differentiableConstitutiveFourier(
+    MatrixTape& tape, const ConstitutiveGrid& grid, int orderX, int orderY,
+    LiOrder order, ConstitutiveInputs& inputs);
+}
+
 struct FourierConvergenceOptions {
     bool polarizationDecomposition{false};
     PolarizationBasis polarizationBasis{PolarizationBasis::VectorField};
@@ -72,7 +90,7 @@ struct FourierConvergenceOptions {
     int lanczosPower{1};
     Real lanczosWidth{1.0};
     int resolution{8};
-    // Legacy exact-disk option for contained disjoint circles. Native ellipses,
+    // Exact-disk formulation for contained disjoint circles. Native ellipses,
     // rings and polygons prefer exact direct coefficients via preferAnalytic;
     // their default ordered-Li blocks still require geometric convergence.
     bool analyticCircularGeometry{false};

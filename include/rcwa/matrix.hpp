@@ -8,6 +8,7 @@
 #include <vector>
 #include <atomic>
 #include <memory>
+#include <functional>
 
 #include "rcwa/types.hpp"
 
@@ -206,6 +207,40 @@ void multiplyAccumulate(Matrix& target,
 [[nodiscard]] Matrix inverse(const Matrix& A);
 // Scaling/squaring with the order-13 Pade approximant; no modal inverse.
 [[nodiscard]] Matrix matrixExponential(const Matrix& A);
+
+namespace detail {
+
+// Complex reverse mode: df = Re tr(gradient^H dvalue), for real objectives.
+// Internal graph nodes are immutable; each backward call owns its adjoints.
+class MatrixTape {
+public:
+    using Id = std::size_t;
+    using Pullback = std::function<void(const Matrix&, const MatrixTape&, std::vector<Matrix>&)>;
+    Id input(Matrix value, bool differentiable = true);
+    Id record(Matrix value, bool differentiable, Pullback pullback);
+    const Matrix& value(Id id) const { return mNodes.at(id).value; }
+    bool tracked(Id id) const { return mNodes.at(id).tracked; }
+    Id add(Id a, Id b, Complex bScale = 1);
+    Id scale(Id a, Complex factor);
+    Id product(Id a, Id b);
+    Id scalarProduct(Id a, Id scalar);
+    Id solve(Id a, Id b);
+    // Signed principal pivot transform on a square matrix; selected variables
+    // exchange roles with their responses. No symmetry or Hermiticity assumed.
+    Id principalPivot(Id a, std::vector<std::size_t> indices);
+    Id select(Id a, std::vector<std::size_t> rows, std::vector<std::size_t> columns);
+    Id assemble(const std::vector<Id>& blocks, std::size_t blockRows, std::size_t blockColumns);
+    Id kronecker(Id a, Id b);
+    Id kroneckerSum(const std::vector<Id>& left, const std::vector<Id>& right);
+    Id linearCombination(const std::vector<Id>& inputs, const std::vector<Complex>& coefficients);
+    std::vector<Matrix> backward(const std::vector<std::pair<Id, Matrix>>& seeds) const;
+    void accumulate(std::vector<Matrix>& gradients, Id id, Matrix contribution) const;
+private:
+    struct Node { Matrix value; bool tracked{}; Pullback pullback; };
+    std::vector<Node> mNodes;
+};
+
+}
 
 struct LuPanel {
     Matrix factors;

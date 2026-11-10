@@ -42,6 +42,117 @@
 
 namespace rcwa {
 
+namespace detail {
+namespace {
+
+using Id=MatrixTape::Id;
+
+std::vector<std::size_t> constitutiveIndices(std::size_t h,const std::vector<int>& components) {
+    std::vector<std::size_t> indices;
+    for(auto c:components) for(std::size_t i=0;i<h;++i) indices.push_back(c*h+i);
+    return indices;
+}
+
+// Swap the two normal field components with their normal fluxes. This signed
+// Schur transform is an involution, valid for nonsymmetric complex C as well.
+Id normalConstitutiveTransform(MatrixTape& t,Id c,int axis) {
+    const auto h=t.value(c).rows()/6;
+    return t.principalPivot(c,constitutiveIndices(h,{axis,axis+3}));
+}
+
+Id intervalConvolution(MatrixTape& t,Id left,Id right,int order) {
+    const auto count=std::size_t(2*order+1);
+    const Real a=t.value(left)(0,0).real(),b=t.value(right)(0,0).real();
+    Matrix weights(count,count),da(count,count),db(count,count);
+    for(std::size_t r=0;r<count;++r) for(std::size_t c=0;c<count;++c) {
+        const int m=static_cast<int>(r)-static_cast<int>(c);
+        const Real argument=pi*m*(b-a);
+        const Real sinc=m==0 ? Real{1} : std::sin(argument)/argument;
+        weights(r,c)=(b-a)*sinc*std::exp(-iu*(pi*m*(a+b)));
+        da(r,c)=-std::exp(-iu*(twoPi*m*a));
+        db(r,c)= std::exp(-iu*(twoPi*m*b));
+    }
+    return t.record(std::move(weights),t.tracked(left)||t.tracked(right),
+        [left,right,da=std::move(da),db=std::move(db)](const Matrix& g,const MatrixTape& tape,std::vector<Matrix>& out) {
+            Real ga{},gb{};
+            for(std::size_t i=0;i<g.size();++i) {
+                ga+=std::real(std::conj(da.data()[i])*g.data()[i]);
+                gb+=std::real(std::conj(db.data()[i])*g.data()[i]);
+            }
+            tape.accumulate(out,left,Matrix(1,1,ga));tape.accumulate(out,right,Matrix(1,1,gb));
+        });
+}
+
+Id fourierConstitutiveSum(MatrixTape& t,const std::vector<Id>& cells,const std::vector<Id>& weights) {
+    return t.kroneckerSum(cells,weights);
+}
+
+}
+
+MatrixTape::Id differentiableConstitutiveFourier(MatrixTape& tape,const ConstitutiveGrid& grid,
+    int orderX,int orderY,LiOrder order,ConstitutiveInputs& inputs) {
+    if(orderX<0 || orderY<0 || orderX>1024 || orderY>1024)
+        throw std::invalid_argument("differentiable Fourier orders must be in [0,1024]");
+    if(order!=LiOrder::YThenX && order!=LiOrder::XThenY)
+        throw std::invalid_argument("full constitutive Li factorization requires YThenX or XThenY");
+    for(const auto* axis:{&grid.x,&grid.y}) {
+        if(axis->size()<2 || axis->front()!=Real{-.5} || axis->back()!=Real{.5})
+            throw std::invalid_argument("constitutive grid must span [-.5,.5]");
+        for(std::size_t i=1;i<axis->size();++i)
+            if(!std::isfinite((*axis)[i]) || !((*axis)[i]>(*axis)[i-1]))
+                throw std::invalid_argument("constitutive boundaries must be finite and increasing");
+    }
+    const auto sx=grid.x.size()-1,sy=grid.y.size()-1;
+    if(grid.cells.size()!=checkedProduct(sx,sy,"constitutive grid"))
+        throw std::invalid_argument("constitutive cell count must match the grid");
+    inputs={};
+    for(const auto& cell:grid.cells) {
+        if(cell.rows()!=6 || cell.cols()!=6) throw std::invalid_argument("constitutive cells must be 6x6");
+        inputs.cells.push_back(tape.input(cell));
+    }
+    const auto boundaries=[&](const std::vector<Real>& axis,std::vector<Id>& ids,int harmonicOrder) {
+        for(std::size_t i=0;i<axis.size();++i)
+            ids.push_back(tape.input(Matrix(1,1,axis[i]),i>0 && i+1<axis.size()));
+        std::vector<Id> weights;
+        for(std::size_t i=1;i<axis.size();++i) weights.push_back(intervalConvolution(tape,ids[i-1],ids[i],harmonicOrder));
+        return weights;
+    };
+    const auto wx=boundaries(grid.x,inputs.x,orderX),wy=boundaries(grid.y,inputs.y,orderY);
+    if(sx==1 && sy==1) {
+        // There is no transverse material interface: the paired normal-flux
+        // transforms cancel exactly. Retain the original cell's full gradient.
+        const auto h=checkedProduct(std::size_t(2*orderX+1),std::size_t(2*orderY+1),"constitutive harmonics");
+        if(h==1) return inputs.cells[0];
+        return tape.kronecker(inputs.cells[0],tape.input(Matrix::identity(h),false));
+    }
+    const bool yFirst=order==LiOrder::YThenX;
+    const int innerAxis=yFirst?1:0,outerAxis=1-innerAxis;
+    const auto ni=yFirst?sy:sx,no=yFirst?sx:sy;
+    std::vector<Id> outer;
+    for(std::size_t o=0;o<no;++o) {
+        std::vector<Id> inner;
+        for(std::size_t i=0;i<ni;++i) {
+            const auto cell=inputs.cells[yFirst?i*sx+o:o*sx+i];
+            inner.push_back(normalConstitutiveTransform(tape,cell,innerAxis));
+        }
+        auto recovered=normalConstitutiveTransform(tape,
+            fourierConstitutiveSum(tape,inner,yFirst?wy:wx),innerAxis);
+        outer.push_back(normalConstitutiveTransform(tape,recovered,outerAxis));
+    }
+    auto result=normalConstitutiveTransform(tape,
+        fourierConstitutiveSum(tape,outer,yFirst?wx:wy),outerAxis);
+    if(!yFirst) {
+        const auto nx=std::size_t(2*orderX+1),ny=std::size_t(2*orderY+1);
+        std::vector<std::size_t> permutation;
+        for(std::size_t c=0;c<6;++c) for(std::size_t y=0;y<ny;++y) for(std::size_t x=0;x<nx;++x)
+            permutation.push_back(c*nx*ny+x*ny+y);
+        result=tape.select(result,permutation,permutation);
+    }
+    return result;
+}
+
+}
+
 void validateMaterialGrid(const PiecewiseMaterialGrid& grid) {
     for (const auto* axis : {&grid.x,&grid.y}) {
         if (axis->size()<2 || axis->front()!=Real{-.5} || axis->back()!=Real{.5})

@@ -8651,6 +8651,11 @@ TEST_CASE("sampled 2D anisotropic patterned layers solve through full tensor rou
     solver.addPeriodicLayer2d(sampled);
     const auto multilayer = solver.solveSpectrumOnly();
     REQUIRE(multilayer.conservation == Catch::Approx(1.0).margin(1e-6));
+    const auto preparedSpectrum=solver.prepareStackSolver().solveSpectrum(
+        {sampled.thicknessUm,Real{.05},sampled.thicknessUm},{Polarization::TE});
+    REQUIRE(preparedSpectrum[0].conservation == Catch::Approx(1.0).margin(1e-6));
+    REQUIRE(preparedSpectrum[0].rTotal == Catch::Approx(multilayer.rTotal).margin(1e-6));
+    REQUIRE(preparedSpectrum[0].tTotal == Catch::Approx(multilayer.tTotal).margin(1e-6));
 }
 
 TEST_CASE("tensor pattern metadata distinguishes strict Li applicability from convergence routes") {

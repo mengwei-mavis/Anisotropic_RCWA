@@ -56,6 +56,11 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python �
 | `RCWA_ENABLE_WARNINGS` | 顶层 `ON`，子项目 `OFF` | 对本项目的库和绑定启用编译器告警，不影响第三方依赖。 |
 | `RCWA_CONFIG_FILE` | 根目录 `config.json` | 指定 Python/CMake 共用的完整配置文件；也可使用同名环境变量。 |
 
+扩展加载优先使用明确的 `paths.rcwa_extension_dir`；该项为空时，已安装 wheel 使用包内扩展，
+源码安装使用明确的 `paths.rcwa_build_dir/python`。不扫描 `build-*`、不按时间戳挑选其他构建，
+指定扩展缺失或进程中已加载不同路径的扩展直接报错。`buildDir()` 在未配置源码构建目录时
+报错。`RCWA_BLAS_THREADS` 的无效值直接报错，不静默采用配置默认值。
+
 ## Python prepared stack API
 
 `sim.prepareStack(Wavelength=None, Theta=None, Phi=None)` 返回独立的 `PreparedStack`
@@ -157,6 +162,11 @@ Fourier 算子或本征模；可继续改厚度、重组纹理/外端口、求�
 `incidentSpectrum/diffractionAmplitudes/observables/observablesBatch`
 以及场、功率、吸收接口保留准备时的复 s/p、非零入射阶和底部入射。
 `fieldGrid(Polarization='TE')` 仅替换 s/p，保留方向和级次。
+
+准备后的 `spectrum/spectrumBatch` 在普通层级联时只计算零阶 s/p 入射列及有功率贡献的外部输出，
+内部连接仍保留全部倏逝模；有损衬底使用实际功率权重选择输出。全均匀堆栈只级联被请求的独立谐波。
+镜像扇区和理想导体继续使用各自的求解路径；遇到异常大系数时使用完整 S 及既有直接振幅求解。
+该优化自动生效，完整 S、任意入射和热通道接口保留各自所需的通道。
 `withProfile/withModules` 继续继承配置激励。
 
 ```python
@@ -444,8 +454,8 @@ LU 所需最小 panel 也放不下时会报 `RuntimeError`。
 产生 `(point, ndarray)` 二元组。检查点不会返回 Python 对象数组，因为存储始终使用
 `allow_pickle=False`。
 
-旧版 checkpoint 的内部标识仍可读取；迁移时需显式提供与创建时一致的 `solver_id`。
-默认 `fingerprint()` 会随代码和二进制变更，不保证跨版本复用缓存。
+checkpoint 只读取当前格式和标识，旧标识直接报错，不迁移、不回退。
+默认 `fingerprint()` 随代码和二进制变更；配置、格式和求解器身份必须完全一致才能复用。
 
 配置和点键必须可用 JSON 编码，且不能包含 NaN/Infinity。结果必须可用
 `np.save(..., allow_pickle=False)` 编码；对象数组不可存储。
@@ -867,3 +877,160 @@ Simulation.computationInfo() 固定返回下表全部 30 个键。
 | `automatic_symmetry` | `bool` | 当前开关 |
 | `mirror_x_um` | `float 或 None` | 显式镜像坐标；未设置时 None |
 | `mirror_y_um` | `float 或 None` | 显式镜像坐标；未设置时 None |
+
+## 原生自动微分与磁电耦合
+
+`sRCWA.DifferentiableRCWA` 在 C++ 内进行反向自动微分，支持有限层的完整复数
+ε、μ、ξ、ζ 张量。Python 仅传递输入和梯度，不需要 PyTorch/JAX。
+使用 `exp(-iωt)`、`h=Z0 H` 以及无量纲本构约定：
+
+```text
+[D/ε0]   [ ε   ξ ] [E]
+[ c B] = [ ζ   μ ] [h]
+```
+
+`constitutive` 的行、列均按 `x,y,z` 电分量后接 `x,y,z` 磁分量排列。
+ξ 与 ζ 是独立输入；不会自动施加转置、共轭或互易约束。互易材料满足
+`ε.T=ε, μ.T=μ, ξ.T=-ζ`；例如此时间约定下的 Pasteur 手性材料可以取
+`ξ=1j*kappa*I, ζ=-1j*kappa*I`。被动性应检查完整本构矩阵的
+`(C-C.conj().T)/(2j)` 半正定，而不能仅检查 ε、μ。
+
+```python
+import numpy as np
+import sRCWA
+
+C = np.eye(6, dtype=complex)
+C[:3, :3] *= 2.25
+C[:3, 3:] = 0.08j * np.eye(3)   # xi
+C[3:, :3] = -0.08j * np.eye(3)  # zeta
+result = sRCWA.DifferentiableRCWA(
+    [{"constitutive": C, "thickness_um": 0.3}],
+    Wavelength=1.55, Lattice=(0.7, 0.7), Orders=(0, 0),
+)
+print(result.power())
+gradient = result.powerGradient("T")
+print("dT/d thickness:", gradient["thickness_um"][0])
+gC = gradient["layers"][0]["constitutive"][0, 0]
+print("dT/d Re(xi_xy):", gC[0, 4].real)
+print("dT/d Im(xi_xy):", gC[0, 4].imag)
+```
+
+构造签名：
+
+```python
+DifferentiableRCWA(Layers, Wavelength, Lattice=(1,1), Orders=(0,0),
+                  BlochVector=(0,0), TopIndex=1, BottomIndex=1,
+                  LiOrder="YThenX", MinimumDoublings=0)
+```
+
+`Layers` 是由上至下的字典列表，各层包含 `constitutive` 和 `thickness_um`。
+均匀材料接受 `(6,6)`，周期分区接受 `(Ny,Nx,6,6)`；可指定
+`x_boundaries` / `y_boundaries`，分别是长度 `Nx+1` / `Ny+1` 的严格递增数组，
+端点固定为 `-0.5,0.5`。默认使用等宽分区。边界是晶格周期的比例，层厚和波长是微米。
+`BlochVector` 是固定的 `(kx/k0,ky/k0)`，不是入射角。
+
+算法在每个矩形分区内联合处理 `(D_n,B_n)` 与 `(E_n,h_n)`，采用完整 `2x2`
+磁电法向枢轴的有序 Li 分解；`LiOrder` 支持 `YThenX` 和 `XThenY`。
+随后联合消去 `Ez,hz`。双精度有限层使用短步 `[13/13]` Padé 近似，
+缩放依据 `min(||G||₁, sqrt(||G²||₁ + δ))`，其中 `δ` 是平方乘积的舍入误差上界；
+将这一界缩至不超过 4，减少非正规生成矩阵的过度缩放。短步直接求 S 矩阵后反复倍增。
+单精度使用范数不超过
+0.25 的十二阶 Taylor 展开。不会对有限层进行本征分解，也不会构造整个厚层的传输矩阵。
+这不是论文 BCM 四阶边界递推的逐式移植。
+
+Fourier 组装将 Kronecker 求和打包成 BLAS 矩阵收缩，在一个反向节点内完成，
+不逐个保存完整乘积和部分和；反向通过两个共轭收缩恢复分区梯度。
+固定旋度、波矢和端口算子的精确稀疏乘法在前向和反向都保留稀疏结构；
+不会根据设计变量的当前零值删去其导数，也不按数值阈值丢弃小耦合。
+双精度将 Padé 的奇偶多项式 `U,V` 与端口基底 `W` 组合，直接求解
+`(V W J - U W) X = V W J + U W`，其中 `J=diag(I,-I)`，
+从 `X` 的四个块恢复散射矩阵，省去中间传输矩阵及其端口逆变换。
+单精度保留逐项累加顺序，避免共振附近的舍入误差放大。
+Li 法向变换使用通用的可微主元变换节点，支持任意主元索引和非对称复矩阵，
+不保存多个选择、乘积和重组节点；材料单元及边界仍是独立设计变量。
+反向矩阵乘法直接使用 BLAS 共轭转置标志并累加到梯度，减少临时数组。
+这些优化保持本构、端口和梯度定义不变；收益随谐波数、分区数和机器而变化。
+
+稠密线性求解节点保存不可变 LU 因子，反向用同一因子求解共轭转置系统，
+多次或并发反传使用独立右端项工作区；对角系统保留直接除法路径。
+空栈的恒等连接和相同外介质之间的固定端口转换不再进入级联图。
+这不会跳过零厚度的物理层，其厚度梯度仍参与反传。
+
+| 接口 | 返回及语义 |
+| --- | --- |
+| `result.S` | `S11,S12,S21,S22` 四个 `(2H,2H)` 复数组副本；前 H 个通道为 s，后 H 个为 p |
+| `result.orders` | y 为外循环、x 为内循环的 `(m,n)` 列表，`H=(2NxOrder+1)(2NyOrder+1)` |
+| `result.doublings` | 各有限层实际采用的散射倍增次数 |
+| `result.power(Incident=None, FromBottom=False)` | 所有传播级次的总 `R,T,A`；`A=1-R-T` |
+| `result.powerGradient(Objective="T", Incident=None, FromBottom=False)` | 实目标 `R`、`T` 或 `A` 对所有有限层参数的反向梯度 |
+| `result.powerObjective(Incidents, Weights, FromBottom=None)` | 多个入射场景的加权 R/T/A 总目标；返回 `value,powers,gradient`，只执行一次反传 |
+| `result.vjp(Cotangents)` | 任意实目标对 S 的余切反传；字典可以省略不需要的 S 块 |
+
+默认入射是零级 s 偏振；指定 `Incident` 时传入长度 `2H` 的复振幅，支持相干偏振和
+多传播级次激励。`FromBottom=True` 从底部入射；输入中非零倏逝波和零入射功率会报错。
+端口 s/p 电振幅在传播通道对应单位电场，功率计算含每个通道的纵向通量权重。
+
+梯度字典含 `thickness_um`（每层一个实数）和 `layers`（每层一个字典）。
+每层 `constitutive` 始终是 `(Ny,Nx,6,6)` 复梯度，`x_boundaries/y_boundaries`
+是实梯度，固定外端点的梯度为零。复梯度约定为
+`df = Re sum(conj(g) * dC)`，所以 `g.real/g.imag` 分别对应实部/虚部导数。
+例如目标 `abs(result.S["S21"][i,j])**2` 的反传种子是仅 `(i,j)` 处非零、
+值为 `2*result.S["S21"][i,j]` 的 `S21` 数组。
+若一个设计参数同时影响 ξ 与 ζ，必须按链式法则收缩两个块的梯度。
+每次反传都使用独立的梯度工作区，同一个结果可以多次反传；构造时保存了输入快照。
+
+### 迭代优化接口的性能路径
+
+如果所有有限层在某一横向轴上都只有一个分区，求解器自动按该轴的守恒谐波拆成独立问题。
+例如 `(1,Nx,6,6)` 的一维 x 光栅保留 `Orders=(Mx,My)` 时，拆成 `2*My+1` 个
+大小为 `4*(2*Mx+1)` 的 Maxwell 问题；均匀层可与这些光栅混合，两个 Li 顺序均适用。
+整栈均匀时进一步拆成独立的 4x4 问题。完整二维图案仍使用耦合路径。
+
+仍返回完整 S 矩阵，跨独立组的元素精确为零；反向只访问种子涉及的组，并将共享材料、
+移动分区边界和层厚梯度相加。`doublings` 返回每层各组的最大倍增次数。
+相同数值的多个独立分区不会被合并，保留全部分区设计自由度。
+
+对多个偏振/入射条件的实数加权总目标，使用 `powerObjective` 代替逐次反传再相加：
+
+```python
+# 在同一波长、Bloch 波矢及结构下，平均零级 s/p 的透射率。
+orders = np.asarray(result.orders)
+H = len(orders)
+center = np.flatnonzero(np.all(orders == 0, axis=1))[0]
+incidents = np.zeros((2, 2*H), complex)
+incidents[0, center] = 1
+incidents[1, H+center] = 1
+objective = result.powerObjective(
+    Incidents=incidents,
+    Weights=[[0, 0.5, 0], [0, 0.5, 0]],  # 每行是 R、T、A 的实权重
+)
+print(objective["value"], objective["gradient"]["thickness_um"])
+```
+
+`Incidents` 形状为 `(K,2H)`，`Weights` 为 `(K,3)`，K 必须为正；可选
+`FromBottom` 是 K 个布尔值，默认全为 False。每行是一个独立场景，行内各通道相干，
+各场景的目标不相干相加。不同波长、不同 Bloch 波矢或不同结构需要分别构造结果。
+`powers` 给出 K 个 R/T/A 字典，`gradient` 的格式与 `powerGradient` 相同。
+接口合并的是目标梯度；若需要各场景独立的 Jacobian，仍需分别反传。
+全零余切被跳过，但任何非零余切（无论多小）都会保留。
+
+本接口的限制：
+
+- 上下半空间使用各向同性、非磁、正实折射率；有限层支持一般复数磁电耦合。
+- 当前求导变量是有限层本构矩阵、层厚和内部矩形分区边界。波长、晶格、Bloch 波矢、
+  外介质和谐波阶数固定；色散或光轴旋转参数可在外部对本构梯度应用链式法则。
+- 不改变 `Simulation.setMaterial` 的材料契约；普通近场、热辐射、PEC/PMC、模态和
+  PWEM 接口尚未接入这个磁电耦合后端。
+- 使用现有 CPU/MKL 计算，保存反向图会增加内存，不使用 GPU，也不是 PyTorch 的自动计算图。
+  大网格、高阶和优化前需实际测量内存与耗时。
+- 精确外端口 Rayleigh 截止、奇异法向本构枢轴或奇异散射线性系统会报错。
+  不添加人工损耗或本征梯度展宽。改变 `MinimumDoublings` 可检查纵向传播误差；
+  仍需独立检查 Fourier 阶数和几何分区收敛。
+
+原生回归包含手性介质解析旋光、零磁电耦合极限、联合界面连续性、全部 36 个复分量的
+实虚梯度、周期分区边界梯度、两侧入射以及厚倏逝层的稳定性。
+
+可运行示例：
+`python nonreciprocal_case/examples/run_differentiable_bianisotropic_design.py`。
+它用原生 `vjp` 联合优化磁电耦合参数和层厚，先用中心差分验证参数链式梯度，
+再执行 100 步优化；图片保存到配置的 `nonreciprocal_case/images/`。

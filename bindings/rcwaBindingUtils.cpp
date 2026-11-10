@@ -2,7 +2,6 @@
 #include "rcwaBindingUtils.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <complex>
 #include <initializer_list>
@@ -20,7 +19,6 @@ namespace rcwaPy {
 
 using rcwa::Polarization;
 
-std::string lowercase(std::string text);
 
 namespace {
 
@@ -268,8 +266,7 @@ rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
         indexValues[static_cast<std::size_t>(i)] = Complex{nView(i), kView(i)};
     }
 
-    const std::string extrapolation = lowercase(
-        getOr(dict, "extrapolation", std::string{"error"}));
+    const std::string extrapolation = getOr(dict, "extrapolation", std::string{"error"});
     rcwa::MaterialExtrapolation extrapolationMode;
     if (extrapolation == "error") {
         extrapolationMode = rcwa::MaterialExtrapolation::Error;
@@ -287,13 +284,6 @@ rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
         extrapolationMode);
 }
 
-}
-
-std::string lowercase(std::string text) {
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return text;
 }
 
 int normalizedWorkerCount(int requested, std::size_t jobCount) {
@@ -412,20 +402,20 @@ bool materialsIdenticalAtReferenceWavelength(const rcwa::Material& a,
 }
 
 rcwa::Polarization parsePolarization(std::string_view text) {
-    const std::string value = lowercase(std::string{text});
-    if (value == "te") {
+    const auto value = text;
+    if (value == "TE") {
         return rcwa::Polarization::TE;
     }
-    if (value == "tm") {
+    if (value == "TM") {
         return rcwa::Polarization::TM;
     }
-    if (value == "both") {
+    if (value == "Both") {
         return rcwa::Polarization::Both;
     }
-    if (value == "lcp") {
+    if (value == "LCP") {
         return rcwa::Polarization::LCP;
     }
-    if (value == "rcp") {
+    if (value == "RCP") {
         return rcwa::Polarization::RCP;
     }
     throw std::invalid_argument("polarization must be TE, TM, Both, LCP, or RCP");
@@ -461,7 +451,7 @@ rcwa::FieldComponent parseFieldComponent(std::string_view text) {
 }
 
 rcwa::FieldPlane parseFieldPlane(std::string_view text) {
-    const std::string value = lowercase(std::string{text});
+    const auto value = text;
     if (value == "xy") return rcwa::FieldPlane::XY;
     if (value == "xz") return rcwa::FieldPlane::XZ;
     if (value == "yz") return rcwa::FieldPlane::YZ;

@@ -737,13 +737,14 @@ lapack_int lapackGetrs(int matrixLayout,
                         lapack_int lda,
                         const lapack_int* ipiv,
                         LapackComplex* b,
-                        lapack_int ldb) {
+                        lapack_int ldb,
+                        char transpose = 'N') {
 #ifdef RCWA_SINGLE_PRECISION
     return LAPACKE_cgetrs(
-        matrixLayout, 'N', n, nrhs, a, lda, ipiv, b, ldb);
+        matrixLayout, transpose, n, nrhs, a, lda, ipiv, b, ldb);
 #else
     return LAPACKE_zgetrs(
-        matrixLayout, 'N', n, nrhs, a, lda, ipiv, b, ldb);
+        matrixLayout, transpose, n, nrhs, a, lda, ipiv, b, ldb);
 #endif
 }
 
@@ -1190,6 +1191,45 @@ bool isDiagonalMatrix(const Matrix& matrix) {
     }
     return true;
 }
+
+// Immutable column-major factors owned by an autodiff solve node. The forward
+// solve and every reverse solve share LU, but use separate RHS workspaces.
+class AdjointLu {
+public:
+    explicit AdjointLu(const Matrix& matrix)
+        : mAllocation(matrix.size()) {
+        if(matrix.empty() || matrix.rows()!=matrix.cols() ||
+            matrix.rows()>static_cast<std::size_t>(std::numeric_limits<lapack_int>::max()))
+            throw std::invalid_argument("autodiff LU requires a supported nonempty square matrix");
+        mSize=static_cast<lapack_int>(matrix.rows());
+        copyToColMajorLapack(matrix,mFactors);
+        mPivots.resize(matrix.rows());
+        const auto info=lapackGetrf(LAPACK_COL_MAJOR,mSize,mSize,mFactors.data(),mSize,mPivots.data());
+        if(info<0) throw std::runtime_error("autodiff getrf received an invalid argument");
+        if(info>0) throw std::runtime_error("linear solve failed: matrix is singular");
+    }
+
+    Matrix solve(const Matrix& rhs,bool conjugateTranspose=false) const {
+        if(rhs.rows()!=static_cast<std::size_t>(mSize) ||
+            rhs.cols()>static_cast<std::size_t>(std::numeric_limits<lapack_int>::max()))
+            throw std::invalid_argument("autodiff solve has incompatible right-hand side");
+        if(rhs.cols()==0) return Matrix(rhs.rows(),0);
+        if(!allFinite(rhs)) throw std::runtime_error("autodiff solve has non-finite right-hand side");
+        auto& scratch=linearSolveWorkspace.b;
+        copyToColMajorLapack(rhs,scratch);
+        const auto info=lapackGetrs(LAPACK_COL_MAJOR,mSize,static_cast<lapack_int>(rhs.cols()),
+            mFactors.data(),mSize,mPivots.data(),scratch.data(),mSize,conjugateTranspose?'C':'N');
+        if(info!=0) throw std::runtime_error("autodiff getrs failed");
+        auto result=fromColMajorLapack(scratch,rhs.rows(),rhs.cols());
+        if(!allFinite(result)) throw std::runtime_error("linear solve failed: non-finite result");
+        return result;
+    }
+private:
+    MatrixAllocation mAllocation;
+    lapack_int mSize{};
+    std::vector<LapackComplex> mFactors;
+    std::vector<lapack_int> mPivots;
+};
 
 Matrix solveDiagonal(const Matrix& matrix, const Matrix& rhs) {
     Matrix solution = rhs;
@@ -1662,6 +1702,343 @@ GeneralizedEigensystem generalizedEig(const Matrix& a,const Matrix& b,bool leftV
         out.beta.emplace_back(lapackReal(beta[i]),lapackImag(beta[i]));
     }
     return out;
+}
+
+namespace detail {
+
+namespace {
+
+// Accumulate op(A) op(B) without materializing conjugate transposes or a
+// temporary product. The destination must not alias either operand.
+void accumulateProduct(Matrix& target,const Matrix& a,const Matrix& b,
+    bool adjointA,bool adjointB,Complex alpha=1) {
+    const auto rows=adjointA?a.cols():a.rows(),inner=adjointA?a.rows():a.cols();
+    const auto columns=adjointB?b.rows():b.cols(),rhsRows=adjointB?b.cols():b.rows();
+    if(inner!=rhsRows) throw std::invalid_argument("adjoint product shape mismatch");
+    const bool empty=target.empty();
+    if(empty) target.reset(rows,columns);
+    else if(target.rows()!=rows || target.cols()!=columns)
+        throw std::logic_error("autodiff adjoint shape mismatch");
+    if(!rows || !columns || !inner || alpha==Complex{}) return;
+    for(auto size:{rows,columns,inner,a.cols(),b.cols()})
+        if(size>static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
+    const Complex beta=empty?Complex{}:Complex{1};
+    const auto left=adjointA?CblasConjTrans:CblasNoTrans;
+    const auto right=adjointB?CblasConjTrans:CblasNoTrans;
+#ifdef RCWA_SINGLE_PRECISION
+    cblas_cgemm(
+#else
+    cblas_zgemm(
+#endif
+        CblasRowMajor,left,right,static_cast<int>(rows),static_cast<int>(columns),
+        static_cast<int>(inner),&alpha,a.data().data(),static_cast<int>(a.cols()),
+        b.data().data(),static_cast<int>(b.cols()),&beta,target.data().data(),static_cast<int>(columns));
+}
+
+Matrix indexedBlock(const Matrix& source,const std::vector<std::size_t>& rows,
+    const std::vector<std::size_t>& columns) {
+    Matrix result(rows.size(),columns.size());
+    for(std::size_t i=0;i<rows.size();++i) for(std::size_t j=0;j<columns.size();++j)
+        result(i,j)=source(rows[i],columns[j]);
+    return result;
+}
+
+Matrix indexedAssembly(const std::array<const Matrix*,4>& blocks,
+    const std::vector<std::size_t>& first,const std::vector<std::size_t>& second) {
+    const auto size=first.size()+second.size();Matrix result(size,size);
+    for(std::size_t i=0;i<2;++i) for(std::size_t j=0;j<2;++j) {
+        const auto& rows=i?second:first;const auto& columns=j?second:first;
+        for(std::size_t r=0;r<rows.size();++r) for(std::size_t c=0;c<columns.size();++c)
+            result(rows[r],columns[c])=(*blocks[2*i+j])(r,c);
+    }
+    return result;
+}
+
+}
+
+MatrixTape::Id MatrixTape::input(Matrix value, bool differentiable) {
+    for (auto v : value.data()) requireFinite(v, "autodiff input");
+    if (value.empty()) throw std::invalid_argument("autodiff input must be nonempty");
+    return record(std::move(value), differentiable, {});
+}
+
+MatrixTape::Id MatrixTape::record(Matrix value, bool differentiable, Pullback pullback) {
+    for (auto v : value.data()) requireFinite(v, "autodiff operation");
+    mNodes.push_back({std::move(value), differentiable, differentiable ? std::move(pullback) : Pullback{}});
+    return mNodes.size() - 1;
+}
+
+void MatrixTape::accumulate(std::vector<Matrix>& gradients, Id id, Matrix contribution) const {
+    if (!tracked(id)) return;
+    auto& target = gradients.at(id);
+    if (target.empty()) target = std::move(contribution);
+    else {
+        if (target.rows()!=contribution.rows() || target.cols()!=contribution.cols())
+            throw std::logic_error("autodiff adjoint shape mismatch");
+        for (std::size_t i=0;i<target.size();++i) target.data()[i]+=contribution.data()[i];
+    }
+}
+
+MatrixTape::Id MatrixTape::add(Id a, Id b, Complex bScale) {
+    return record(value(a)+bScale*value(b), tracked(a)||tracked(b),
+        [=](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            t.accumulate(out,a,g); t.accumulate(out,b,std::conj(bScale)*g);
+        });
+}
+
+MatrixTape::Id MatrixTape::scale(Id a, Complex factor) {
+    return record(factor*value(a),tracked(a),
+        [=](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            t.accumulate(out,a,std::conj(factor)*g);
+        });
+}
+
+MatrixTape::Id MatrixTape::product(Id a, Id b) {
+    if(value(a).cols()!=value(b).rows()) throw std::invalid_argument("autodiff product shape mismatch");
+    // Curl permutations, wavevector diagonals and exterior-port bases have a
+    // fixed number of exact nonzeros per harmonic. Their adjoints remain sparse.
+    // Only constants qualify: zeros of a design variable must retain derivatives.
+    if(!tracked(a) || !tracked(b)) {
+        const bool onLeft=!tracked(a);const Id constant=onLeft?a:b,variable=onLeft?b:a;
+        const auto& c=value(constant);
+        struct Entry {std::size_t row,column;Complex value;};
+        std::vector<Entry> entries;
+        const auto limit=4*std::max(c.rows(),c.cols());
+        for(std::size_t r=0;r<c.rows() && entries.size()<=limit;++r)
+            for(std::size_t j=0;j<c.cols();++j) if(c(r,j)!=Complex{}) {
+                entries.push_back({r,j,c(r,j)});if(entries.size()>limit) break;
+            }
+        if(entries.size()<=limit && c.size()>4*entries.size()) {
+            const auto& x=value(variable);Matrix output(value(a).rows(),value(b).cols());
+            for(const auto& e:entries) {
+                if(onLeft) {
+                    auto* target=output.data().data()+e.row*output.cols();
+                    const auto* source=x.data().data()+e.column*x.cols();
+                    for(std::size_t j=0;j<x.cols();++j) target[j]+=e.value*source[j];
+                } else {
+                    for(std::size_t i=0;i<x.rows();++i) output(i,e.column)+=x(i,e.row)*e.value;
+                }
+            }
+            return record(std::move(output),tracked(variable),
+                [variable,onLeft,entries=std::move(entries)](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+                    Matrix gradient(t.value(variable).rows(),t.value(variable).cols());
+                    for(const auto& e:entries) {
+                        if(onLeft) {
+                            auto* target=gradient.data().data()+e.column*gradient.cols();
+                            const auto* source=g.data().data()+e.row*g.cols();
+                            for(std::size_t j=0;j<g.cols();++j) target[j]+=std::conj(e.value)*source[j];
+                        } else {
+                            for(std::size_t i=0;i<g.rows();++i) gradient(i,e.row)+=g(i,e.column)*std::conj(e.value);
+                        }
+                    }
+                    t.accumulate(out,variable,std::move(gradient));
+                });
+        }
+    }
+    return record(value(a)*value(b),tracked(a)||tracked(b),
+        [=](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            if(t.tracked(a)) accumulateProduct(out[a],g,t.value(b),false,true);
+            if(t.tracked(b)) accumulateProduct(out[b],t.value(a),g,true,false);
+        });
+}
+
+MatrixTape::Id MatrixTape::scalarProduct(Id a, Id scalar) {
+    if(value(scalar).rows()!=1 || value(scalar).cols()!=1)
+        throw std::invalid_argument("autodiff scalar must be 1x1");
+    return record(value(scalar)(0,0)*value(a),tracked(a)||tracked(scalar),
+        [=](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            t.accumulate(out,a,std::conj(t.value(scalar)(0,0))*g);
+            if(t.tracked(scalar)) {
+                Complex v{};
+                for(std::size_t i=0;i<g.size();++i) v+=std::conj(t.value(a).data()[i])*g.data()[i];
+                t.accumulate(out,scalar,Matrix(1,1,v));
+            }
+        });
+}
+
+MatrixTape::Id MatrixTape::solve(Id a, Id b) {
+    if(value(a).rows()!=value(a).cols() || value(a).rows()!=value(b).rows())
+        throw std::invalid_argument("autodiff solve expects a square matrix and compatible right-hand side");
+    const auto result=mNodes.size();
+    const bool active=tracked(a)||tracked(b);
+    // Retain the inexpensive diagonal path; a dense factor would waste memory.
+    std::shared_ptr<const AdjointLu> factors;
+    if(active && !isDiagonalMatrix(value(a))) factors=std::make_shared<AdjointLu>(value(a));
+    auto solution=factors?factors->solve(value(b)):solveLinear(value(a),value(b));
+    return record(std::move(solution),active,
+        [a,b,result,factors=std::move(factors)](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            auto rhs=factors?factors->solve(g,true):solveLinear(adjoint(t.value(a)),g);
+            if(t.tracked(a)) accumulateProduct(out[a],rhs,t.value(result),false,true,-1);
+            t.accumulate(out,b,std::move(rhs));
+        });
+}
+
+MatrixTape::Id MatrixTape::select(Id a,std::vector<std::size_t> rows,std::vector<std::size_t> columns) {
+    Matrix selected(rows.size(),columns.size());
+    for(std::size_t i=0;i<rows.size();++i) for(std::size_t j=0;j<columns.size();++j)
+        selected(i,j)=value(a)(rows[i],columns[j]);
+    return record(std::move(selected),tracked(a),
+        [a,rows=std::move(rows),columns=std::move(columns)](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            Matrix full(t.value(a).rows(),t.value(a).cols());
+            for(std::size_t i=0;i<rows.size();++i) for(std::size_t j=0;j<columns.size();++j)
+                full(rows[i],columns[j])+=g(i,j);
+            t.accumulate(out,a,std::move(full));
+        });
+}
+
+MatrixTape::Id MatrixTape::principalPivot(Id a,std::vector<std::size_t> indices) {
+    const auto& source=value(a);const auto n=source.rows();
+    if(!n || source.cols()!=n) throw std::invalid_argument("principal pivot requires a nonempty square matrix");
+    std::vector<bool> selected(n);
+    for(auto i:indices) {
+        if(i>=n || selected[i]) throw std::invalid_argument("principal pivot indices must be distinct and in range");
+        selected[i]=true;
+    }
+    if(indices.empty()) return a;
+    std::vector<std::size_t> rest;
+    for(std::size_t i=0;i<n;++i) if(!selected[i]) rest.push_back(i);
+    const auto p=inverse(indexedBlock(source,indices,indices));
+    const auto left=indexedBlock(source,rest,indices);
+    const auto q=-(p*indexedBlock(source,indices,rest)),r=left*p;
+    const auto s=indexedBlock(source,rest,rest)+left*q;
+    const auto result=mNodes.size();
+    auto transformed=indexedAssembly({&p,&q,&r,&s},indices,rest);
+    return record(std::move(transformed),tracked(a),
+        [a,result,indices=std::move(indices),rest=std::move(rest)]
+        (const Matrix& g,const MatrixTape& tape,std::vector<Matrix>& out) {
+            const auto& transformed=tape.value(result);
+            const auto p=indexedBlock(transformed,indices,indices),q=indexedBlock(transformed,indices,rest);
+            const auto r=indexedBlock(transformed,rest,indices);
+            const auto gp=indexedBlock(g,indices,indices),gq=indexedBlock(g,indices,rest);
+            const auto gr=indexedBlock(g,rest,indices),gs=indexedBlock(g,rest,rest);
+            // dF = [-P,0;-R,I] dA [P,Q;0,I]. Contract the two factors
+            // in blocks, avoiding a graph of copied selections and assemblies.
+            Matrix upper,lower,nn,nt;
+            accumulateProduct(upper,gp,p,false,true);
+            accumulateProduct(upper,gq,q,false,true);
+            accumulateProduct(lower,gr,p,false,true);
+            accumulateProduct(lower,gs,q,false,true);
+            accumulateProduct(nn,p,upper,true,false,-1);
+            accumulateProduct(nn,r,lower,true,false,-1);
+            accumulateProduct(nt,p,gq,true,false,-1);
+            accumulateProduct(nt,r,gs,true,false,-1);
+            tape.accumulate(out,a,indexedAssembly({&nn,&nt,&lower,&gs},indices,rest));
+        });
+}
+
+MatrixTape::Id MatrixTape::assemble(const std::vector<Id>& blocks,std::size_t nr,std::size_t nc) {
+    if(!nr || !nc || blocks.size()!=checkedProduct(nr,nc,"autodiff blocks"))
+        throw std::invalid_argument("invalid autodiff block assembly");
+    std::vector<std::size_t> rows(nr+1),cols(nc+1);
+    for(std::size_t i=0;i<nr;++i) rows[i+1]=rows[i]+value(blocks[i*nc]).rows();
+    for(std::size_t j=0;j<nc;++j) cols[j+1]=cols[j]+value(blocks[j]).cols();
+    Matrix assembled(rows.back(),cols.back()); bool active=false;
+    for(std::size_t i=0;i<nr;++i) for(std::size_t j=0;j<nc;++j) {
+        const auto id=blocks[i*nc+j]; const auto& block=value(id);
+        if(block.rows()!=rows[i+1]-rows[i] || block.cols()!=cols[j+1]-cols[j])
+            throw std::invalid_argument("inconsistent autodiff block sizes");
+        assembled.setBlock(rows[i],cols[j],block); active=active||tracked(id);
+    }
+    return record(std::move(assembled),active,[blocks,rows,cols,nr,nc](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+        for(std::size_t i=0;i<nr;++i) for(std::size_t j=0;j<nc;++j) if(t.tracked(blocks[i*nc+j]))
+            t.accumulate(out,blocks[i*nc+j],g.block(rows[i],cols[j],rows[i+1]-rows[i],cols[j+1]-cols[j]));
+    });
+}
+
+MatrixTape::Id MatrixTape::linearCombination(const std::vector<Id>& inputs,
+    const std::vector<Complex>& coefficients) {
+    if(inputs.empty() || inputs.size()!=coefficients.size())
+        throw std::invalid_argument("invalid autodiff linear combination");
+    Matrix result(value(inputs[0]).rows(),value(inputs[0]).cols());
+    bool active=false;
+    for(std::size_t k=0;k<inputs.size();++k) {
+        const auto& v=value(inputs[k]);
+        if(v.rows()!=result.rows() || v.cols()!=result.cols())
+            throw std::invalid_argument("autodiff linear combination shape mismatch");
+        requireFinite(coefficients[k],"autodiff coefficient");
+        active=active||tracked(inputs[k]);
+        for(std::size_t i=0;i<result.size();++i) result.data()[i]+=coefficients[k]*v.data()[i];
+    }
+    return record(std::move(result),active,
+        [inputs,coefficients](const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            for(std::size_t k=0;k<inputs.size();++k) if(t.tracked(inputs[k]))
+                t.accumulate(out,inputs[k],std::conj(coefficients[k])*g);
+        });
+}
+
+MatrixTape::Id MatrixTape::kronecker(Id a,Id b) {
+    return kroneckerSum({a},{b});
+}
+
+MatrixTape::Id MatrixTape::kroneckerSum(const std::vector<Id>& left,const std::vector<Id>& right) {
+    if(left.empty() || left.size()!=right.size())
+        throw std::invalid_argument("invalid autodiff Kronecker sum");
+    const auto xr=value(left[0]).rows(),xc=value(left[0]).cols();
+    const auto yr=value(right[0]).rows(),yc=value(right[0]).cols();
+    const auto xs=checkedProduct(xr,xc,"Kronecker left size"),ys=checkedProduct(yr,yc,"Kronecker right size");
+    const auto count=left.size();
+    // sum_k X_k (x) Y_k is a rank-count product after a fixed index shuffle.
+    // Pack partitions as the contraction dimension, so both forward and reverse
+    // use BLAS rather than count passes through the large output matrix.
+    Matrix x(xs,count),y(count,ys);bool active=false,trackLeft=false,trackRight=false;
+    for(std::size_t k=0;k<count;++k) {
+        const auto& a=value(left[k]);const auto& b=value(right[k]);
+        if(a.rows()!=xr || a.cols()!=xc || b.rows()!=yr || b.cols()!=yc)
+            throw std::invalid_argument("autodiff Kronecker sum shape mismatch");
+        trackLeft=trackLeft||tracked(left[k]);trackRight=trackRight||tracked(right[k]);
+        for(std::size_t i=0;i<xs;++i) x.data()[i*count+k]=a.data()[i];
+        std::copy(b.data().begin(),b.data().end(),y.data().begin()+k*ys);
+    }
+    active=trackLeft||trackRight;
+    const auto packed=x*y;
+    Matrix result(checkedProduct(xr,yr,"Kronecker rows"),checkedProduct(xc,yc,"Kronecker columns"));
+    for(std::size_t i=0;i<xr;++i) for(std::size_t j=0;j<xc;++j) for(std::size_t r=0;r<yr;++r)
+        std::copy_n(packed.data().data()+(i*xc+j)*ys+r*yc,yc,
+            result.data().data()+(i*yr+r)*result.cols()+j*yc);
+    return record(std::move(result),active,
+        [left,right,x=std::move(x),y=std::move(y),xr,xc,yr,yc,trackLeft,trackRight]
+        (const Matrix& g,const MatrixTape& t,std::vector<Matrix>& out) {
+            Matrix packedGradient(x.rows(),y.cols());
+            for(std::size_t i=0;i<xr;++i) for(std::size_t j=0;j<xc;++j) for(std::size_t r=0;r<yr;++r)
+                std::copy_n(g.data().data()+(i*yr+r)*g.cols()+j*yc,yc,
+                    packedGradient.data().data()+(i*xc+j)*y.cols()+r*yc);
+            if(trackLeft) {
+                Matrix gx;accumulateProduct(gx,packedGradient,y,false,true);
+                for(std::size_t k=0;k<left.size();++k) if(t.tracked(left[k])) {
+                    Matrix contribution(xr,xc);
+                    for(std::size_t i=0;i<contribution.size();++i) contribution.data()[i]=gx.data()[i*left.size()+k];
+                    t.accumulate(out,left[k],std::move(contribution));
+                }
+            }
+            if(trackRight) {
+                Matrix gy;accumulateProduct(gy,x,packedGradient,true,false);
+                for(std::size_t k=0;k<right.size();++k) if(t.tracked(right[k])) {
+                    Matrix contribution(yr,yc);
+                    std::copy_n(gy.data().data()+k*contribution.size(),contribution.size(),contribution.data().data());
+                    t.accumulate(out,right[k],std::move(contribution));
+                }
+            }
+        });
+}
+
+std::vector<Matrix> MatrixTape::backward(const std::vector<std::pair<Id,Matrix>>& seeds) const {
+    std::vector<Matrix> gradients(mNodes.size());
+    for(const auto& [id,seed]:seeds) {
+        if(seed.rows()!=value(id).rows() || seed.cols()!=value(id).cols())
+            throw std::invalid_argument("autodiff seed has incorrect shape");
+        for(auto v:seed.data()) requireFinite(v,"autodiff seed");
+        if(!isZeroMatrix(seed)) accumulate(gradients,id,seed);
+    }
+    for(std::size_t i=mNodes.size();i-->0;) if(!gradients[i].empty() && mNodes[i].pullback) {
+        // Structural zeros arise when selecting blocks or requesting only R/T.
+        // Do not differentiate a zero cotangent through expensive dense kernels.
+        if(!isZeroMatrix(gradients[i])) mNodes[i].pullback(gradients[i],*this,gradients);
+        gradients[i]=Matrix{};
+    }
+    return gradients;
+}
+
 }
 
 std::ostream& operator<<(std::ostream& os, const Matrix& m) {

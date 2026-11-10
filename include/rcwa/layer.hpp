@@ -16,6 +16,12 @@ struct SMatrix;
 struct ConductorModalData;
 struct MirrorPortData;
 
+namespace detail {
+// Schur-eliminate Ez/Hz jointly from the full Fourier constitutive operator.
+[[nodiscard]] MatrixTape::Id differentiableMaxwellOperator(MatrixTape& tape,
+    MatrixTape::Id constitutive,const DiagonalOperator& kx,const DiagonalOperator& ky);
+}
+
 enum class LayerComputationKind {
     // Every homogeneous layer is solved by the same per-harmonic 4x4
     // Berreman transfer formulation.  Scalar media use an exact analytic

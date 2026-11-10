@@ -422,7 +422,7 @@ face_flux（x-/x+/y-/y+/z-/z+）、intervals 与 sources。
 材料恢复算子常驻，不是进程总内存上限。普通仿真用 `setFieldMemory(BudgetBytes=0,
 Directory="", BlockSize=128)` 配置同一求解器，computationInfo 增加 disk_field_solves/
 disk_field_bypasses。秩亏理想导体约束仍使用驻留秩揭示求解并计入 bypass。
-Prepared 归档含场预算时写 v3，否则保留 v2；读取兼容 v1/v2/v3，临时目录不跨进程保存。
+Prepared 归档只写入和读取当前 v3 格式，其他版本直接报错；临时目录不跨进程保存。
 原生映射栈、面源和内存策略见 [C++ 映射与 Bloch 模态](cpp_api.md#映射与-bloch-模态)。
 
 ## Asymmetric Fourier ranges and Bloch eigenmodes

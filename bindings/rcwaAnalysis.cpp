@@ -5,6 +5,7 @@
 #include "rcwa/material.hpp"
 #include "rcwa/smatrix.hpp"
 #include "rcwa/physics.hpp"
+#include "rcwa/solver.hpp"
 
 #include "rcwa/computation.hpp"
 #include "rcwa/spectrum.hpp"
@@ -73,6 +74,121 @@ py::array_t<rcwa::Complex> catalogValues(
 }
 
 void bindRcwaAnalysis(py::module_ &module) {
+    const auto incidentAmplitudes=[](const rcwa::DifferentiableScattering& result,py::object incident) {
+        if(!incident.is_none()) return incident.cast<std::vector<rcwa::Complex>>();
+        std::vector<rcwa::Complex> values(2*result.orders().size());
+        for(std::size_t i=0;i<result.orders().size();++i)
+            if(result.orders()[i].m==0 && result.orders()[i].n==0) values[i]=1;
+        return values;
+    };
+    const auto gradientDictionary=[](const rcwa::ScatteringGradient& gradient) {
+        py::dict out;py::list layers;
+        for(const auto& grid:gradient.constitutive) {
+            py::array_t<rcwa::Complex> values({static_cast<py::ssize_t>(grid.y.size()-1),
+                static_cast<py::ssize_t>(grid.x.size()-1),py::ssize_t{6},py::ssize_t{6}});
+            for(std::size_t i=0;i<grid.cells.size();++i)
+                std::copy(grid.cells[i].data().begin(),grid.cells[i].data().end(),values.mutable_data()+36*i);
+            py::dict layer;layer["constitutive"]=std::move(values);
+            layer["x_boundaries"]=grid.x;layer["y_boundaries"]=grid.y;layers.append(std::move(layer));
+        }
+        out["layers"]=std::move(layers);out["thickness_um"]=gradient.thicknessUm;return out;
+    };
+    py::class_<rcwa::DifferentiableScattering>(module,"DifferentiableRCWA")
+        .def(py::init([](py::list definitions,rcwa::Real wavelength,std::array<rcwa::Real,2> period,
+            std::array<int,2> orders,std::array<rcwa::Real,2> bloch,rcwa::Real top,rcwa::Real bottom,
+            const std::string& liOrder,int doublings) {
+            std::vector<rcwa::DifferentiableLayer> layers;
+            for(auto definition:definitions) {
+                const auto layer=py::cast<py::dict>(definition);
+                for(auto item:layer) {
+                    const auto key=py::cast<std::string>(item.first);
+                    if(key!="constitutive" && key!="thickness_um" && key!="x_boundaries" && key!="y_boundaries")
+                        throw std::invalid_argument("unknown differentiable layer key: "+key);
+                }
+                rcwa::DifferentiableLayer native;
+                native.thicknessUm=py::cast<rcwa::Real>(layer["thickness_um"]);
+                auto array=ComplexArray::ensure(layer["constitutive"]);
+                if(!array || (array.ndim()!=2 && array.ndim()!=4) ||
+                    array.shape(array.ndim()-2)!=6 || array.shape(array.ndim()-1)!=6)
+                    throw std::invalid_argument("constitutive must have shape (6,6) or (Ny,Nx,6,6)");
+                const auto ny=array.ndim()==2?1:array.shape(0),nx=array.ndim()==2?1:array.shape(1);
+                if(nx<1 || ny<1) throw std::invalid_argument("constitutive grid must be nonempty");
+                native.constitutive.x.resize(nx+1);native.constitutive.y.resize(ny+1);
+                for(py::ssize_t i=0;i<=nx;++i) native.constitutive.x[i]=rcwa::Real(i)/nx-rcwa::Real{.5};
+                for(py::ssize_t i=0;i<=ny;++i) native.constitutive.y[i]=rcwa::Real(i)/ny-rcwa::Real{.5};
+                if(layer.contains("x_boundaries")) native.constitutive.x=py::cast<std::vector<rcwa::Real>>(layer["x_boundaries"]);
+                if(layer.contains("y_boundaries")) native.constitutive.y=py::cast<std::vector<rcwa::Real>>(layer["y_boundaries"]);
+                if(native.constitutive.x.size()!=std::size_t(nx+1) || native.constitutive.y.size()!=std::size_t(ny+1))
+                    throw std::invalid_argument("boundary counts must match constitutive grid axes");
+                for(py::ssize_t i=0;i<nx*ny;++i)
+                    native.constitutive.cells.emplace_back(6,6,std::vector<rcwa::Complex>(array.data()+36*i,array.data()+36*(i+1)));
+                layers.push_back(std::move(native));
+            }
+            rcwa::LiOrder order;
+            if(liOrder=="YThenX") order=rcwa::LiOrder::YThenX;
+            else if(liOrder=="XThenY") order=rcwa::LiOrder::XThenY;
+            else throw std::invalid_argument("LiOrder must be YThenX or XThenY");
+            py::gil_scoped_release release;
+            return rcwa::DifferentiableScattering(layers,{period[0],period[1]},orders[0],orders[1],wavelength,
+                {bloch[0],bloch[1]},top,bottom,order,doublings);
+        }),py::arg("Layers"),py::arg("Wavelength"),py::arg("Lattice")=std::array<rcwa::Real,2>{1,1},
+            py::arg("Orders")=std::array<int,2>{0,0},py::arg("BlochVector")=std::array<rcwa::Real,2>{0,0},
+            py::arg("TopIndex")=1,py::arg("BottomIndex")=1,py::arg("LiOrder")="YThenX",py::arg("MinimumDoublings")=0)
+        .def_property_readonly("S",[](const rcwa::DifferentiableScattering& result) {
+            const auto& s=result.scattering();py::dict out;
+            out["S11"]=toArray(s.S11);out["S12"]=toArray(s.S12);out["S21"]=toArray(s.S21);out["S22"]=toArray(s.S22);
+            return out;
+        })
+        .def_property_readonly("orders",[](const rcwa::DifferentiableScattering& result) {
+            std::vector<std::array<int,2>> orders;
+            for(auto order:result.orders()) orders.push_back({order.m,order.n});
+            return orders;
+        })
+        .def_property_readonly("doublings",&rcwa::DifferentiableScattering::doublings)
+        .def("vjp",[gradientDictionary](const rcwa::DifferentiableScattering& result,py::dict seeds) {
+            rcwa::SMatrix seed;
+            for(auto item:seeds) {
+                const auto name=py::cast<std::string>(item.first);auto value=ComplexArray::ensure(item.second);
+                if(!value) throw std::invalid_argument("S cotangents must be complex matrices");
+                if(name=="S11") seed.S11=toMatrix(value);else if(name=="S12") seed.S12=toMatrix(value);
+                else if(name=="S21") seed.S21=toMatrix(value);else if(name=="S22") seed.S22=toMatrix(value);
+                else throw std::invalid_argument("unknown S cotangent: "+name);
+            }
+            rcwa::ScatteringGradient gradient;
+            {py::gil_scoped_release release;gradient=result.vjp(seed);}
+            return gradientDictionary(gradient);
+        },py::arg("Cotangents"))
+        .def("power",[incidentAmplitudes](const rcwa::DifferentiableScattering& result,py::object incident,bool bottom) {
+            const auto amplitudes=incidentAmplitudes(result,incident);rcwa::DifferentiablePower p;
+            {py::gil_scoped_release release;p=result.power(amplitudes,bottom);}
+            py::dict out;out["R"]=p.R;out["T"]=p.T;out["A"]=p.A;return out;
+        },py::arg("Incident")=py::none(),py::arg("FromBottom")=false)
+        .def("powerGradient",[incidentAmplitudes,gradientDictionary](const rcwa::DifferentiableScattering& result,
+            const std::string& objective,py::object incident,bool bottom) {
+            rcwa::Real r{},t{};
+            if(objective=="R") r=1;else if(objective=="T") t=1;else if(objective=="A") r=t=-1;
+            else throw std::invalid_argument("Objective must be R, T or A");
+            const auto amplitudes=incidentAmplitudes(result,incident);rcwa::ScatteringGradient gradient;
+            {py::gil_scoped_release release;gradient=result.powerGradient(amplitudes,r,t,bottom);}
+            return gradientDictionary(gradient);
+        },py::arg("Objective")="T",py::arg("Incident")=py::none(),py::arg("FromBottom")=false)
+        .def("powerObjective",[gradientDictionary](const rcwa::DifferentiableScattering& result,
+            const std::vector<std::vector<rcwa::Complex>>& incidents,
+            const std::vector<std::array<rcwa::Real,3>>& weights,py::object sides) {
+            std::vector<bool> fromBottom;
+            if(sides.is_none()) fromBottom.resize(incidents.size(),false);
+            else fromBottom=sides.cast<std::vector<bool>>();
+            rcwa::DifferentiablePowerObjective objective;
+            {py::gil_scoped_release release;objective=result.powerObjective(incidents,weights,fromBottom);}
+            py::dict out;out["value"]=objective.value;out["gradient"]=gradientDictionary(objective.gradient);
+            py::list powers;
+            for(const auto& p:objective.powers) {
+                py::dict value;value["R"]=p.R;value["T"]=p.T;value["A"]=p.A;powers.append(std::move(value));
+            }
+            out["powers"]=std::move(powers);return out;
+        },py::arg("Incidents"),py::arg("Weights"),py::arg("FromBottom")=py::none(),
+           "Weighted sum of R/T/A over independent incident scenarios with one native reverse traversal.");
+
     module.def("planarSurfacePlasmon", [](rcwa::Complex metalEpsilon,
         rcwa::Complex dielectricEpsilon, rcwa::Real wavelength, rcwa::Complex ky) {
         const auto r = rcwa::planarSurfacePlasmon(metalEpsilon, dielectricEpsilon, wavelength, ky);

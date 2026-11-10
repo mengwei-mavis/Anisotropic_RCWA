@@ -3057,6 +3057,37 @@ static LayerModes computeAnisotropicTensorPeriodicModesImpl(
     return modesFromStateMatrix(A, Kx, Ky, thicknessUm, wavelengthUm);
 }
 
+detail::MatrixTape::Id detail::differentiableMaxwellOperator(MatrixTape& tape,
+    MatrixTape::Id constitutive,const DiagonalOperator& kx,const DiagonalOperator& ky) {
+    const auto h=kx.size();
+    if(!h || ky.size()!=h || tape.value(constitutive).rows()!=6*h || tape.value(constitutive).cols()!=6*h)
+        throw std::invalid_argument("full constitutive operator must be 6H x 6H");
+    const auto indices=[&](std::initializer_list<int> components) {
+        std::vector<std::size_t> result;
+        for(auto c:components) for(std::size_t i=0;i<h;++i) result.push_back(c*h+i);
+        return result;
+    };
+    const auto z=indices({2,5}),t=indices({0,1,3,4});
+    const auto czz=tape.select(constitutive,z,z),czt=tape.select(constitutive,z,t);
+    const auto ctz=tape.select(constitutive,t,z),ctt=tape.select(constitutive,t,t);
+    Matrix longitudinalCurl(2*h,4*h),transverseWavevector(4*h,2*h),transverseCurl(4*h,4*h);
+    for(std::size_t i=0;i<h;++i) {
+        // Dz=Ky Hx-Kx Hy; Bz=Kx Ey-Ky Ex.
+        longitudinalCurl(i,2*h+i)=ky[i];longitudinalCurl(i,3*h+i)=-kx[i];
+        longitudinalCurl(h+i,i)=-ky[i];longitudinalCurl(h+i,h+i)=kx[i];
+        transverseWavevector(i,i)=kx[i];transverseWavevector(h+i,i)=ky[i];
+        transverseWavevector(2*h+i,h+i)=kx[i];transverseWavevector(3*h+i,h+i)=ky[i];
+        transverseCurl(i,3*h+i)=1;transverseCurl(h+i,2*h+i)=-1;
+        transverseCurl(2*h+i,h+i)=-1;transverseCurl(3*h+i,i)=1;
+    }
+    const auto l=tape.input(std::move(longitudinalCurl),false);
+    const auto k=tape.input(std::move(transverseWavevector),false);
+    const auto r=tape.input(std::move(transverseCurl),false);
+    const auto longitudinal=tape.solve(czz,tape.add(l,czt,-1));
+    return tape.add(tape.product(r,ctt),
+        tape.product(tape.add(k,tape.product(r,ctz)),longitudinal));
+}
+
 Matrix berremanStateMatrix(const Tensor3& eps,
                            const Tensor3& mu,
                            Complex kx,

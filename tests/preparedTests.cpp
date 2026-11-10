@@ -12,6 +12,7 @@
 #include "rcwa/solver.hpp"
 #include "rcwa/sparse.hpp"
 #include "rcwa/modal_cache.hpp"
+#include "rcwa/engine.hpp"
 
 using namespace rcwa;
 
@@ -601,6 +602,46 @@ TEST_CASE("prepared profiles match full mixed-stack solves and concurrent batche
                 }
             }
         }
+    }
+}
+
+TEST_CASE("prepared port selection preserves arbitrary exterior channels and internal modes", "[prepared][selected-ports]") {
+    const Real tolerance=sizeof(Real)==sizeof(float)?Real{3e-4}:Real{2e-10};
+    const std::vector<Real> heights{.1,.2,.3,.13,.4,.2};
+    for (int route=0;route<4;++route) {
+        // This fixture's mirror basis uses double-precision projection tolerances.
+        // Mirror selection is checked in the double build; float checks dense and uniform routes.
+        if (sizeof(Real)==sizeof(float) && route==2) continue;
+        auto solver=mixedStack(heights,route==1,route==2);
+        if (route==3) {
+            solver.clearLayers();
+            for (std::size_t i=0;i<heights.size();++i)
+                solver.addUniformLayer(Material::constant("film",Complex{Real{1.8}+Real{.1}*i,Real{.04}}),heights[i]);
+        }
+        const auto stack=StackEngine(solver.state()).prepare();
+        const ThicknessScatteringPlan plan(stack.media,solver.state().wavelengthUm);
+        const auto n=2*stack.basis.size();
+        const std::vector<std::size_t> topIn{n-1,0,2},bottomIn{1,n-2};
+        const std::vector<std::size_t> topOut{2,0},bottomOut{n-1,1,0};
+        for (const auto& profile:{heights,std::vector<Real>(heights.size(),0),std::vector<Real>(heights.size(),3)}) {
+            for (bool bottom:{false,true}) {
+                const auto inputs=bottom?bottomIn:std::vector<std::size_t>{};
+                const auto actual=plan.tryEvaluateSelected(profile,topIn,inputs,topOut,bottomOut);
+                REQUIRE(actual.has_value());
+                const auto expected=selectScatteringPorts(plan.evaluate(profile),topIn,inputs,topOut,bottomOut);
+                REQUIRE(maxAbs(actual->S11-expected.S11)<tolerance);
+                REQUIRE(maxAbs(actual->S12-expected.S12)<tolerance);
+                REQUIRE(maxAbs(actual->S21-expected.S21)<tolerance);
+                REQUIRE(maxAbs(actual->S22-expected.S22)<tolerance);
+            }
+        }
+        const auto empty=plan.tryEvaluateSelected(heights,{},{},{},{});
+        REQUIRE(empty.has_value());REQUIRE(empty->S11.rows()==0);REQUIRE(empty->S22.cols()==0);
+        REQUIRE_THROWS_AS(plan.tryEvaluateSelected(heights,{0,0},{},{0},{0}),std::invalid_argument);
+        REQUIRE_THROWS_AS(plan.tryEvaluateSelected(heights,{n},{},{0},{0}),std::invalid_argument);
+        REQUIRE_THROWS_AS(plan.tryEvaluateSelected({},topIn,bottomIn,topOut,bottomOut),std::invalid_argument);
+        auto invalid=heights;invalid[0]=-1;
+        REQUIRE_THROWS_AS(plan.tryEvaluateSelected(invalid,topIn,bottomIn,topOut,bottomOut),std::invalid_argument);
     }
 }
 

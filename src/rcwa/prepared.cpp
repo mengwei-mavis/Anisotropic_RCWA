@@ -360,6 +360,7 @@ struct PreparedStackSolver::Data {
     std::size_t modalBasisBuilds;
     ThicknessScatteringPlan plan;
     std::vector<LayerModes> media;
+    std::vector<std::size_t> spectrumInputs,spectrumTopOutputs,spectrumBottomOutputs;
     SolverState state;
     DiagonalOperator kx, ky;
     PeriodicTensorCache cache;
@@ -383,6 +384,13 @@ struct PreparedStackSolver::Data {
         ports.totalHarmonics = geometry.totalHarmonics;
         ports.centerIdx = geometry.centerIdx;
         ports.media = {media.front(), media.back()};
+        const auto n=std::size_t(geometry.totalHarmonics),center=std::size_t(geometry.centerIdx);
+        spectrumInputs={center,n+center};
+        for (std::size_t c=0;c<2*n;++c) {
+            const bool zeroOrder=c==center || c==n+center;
+            if (zeroOrder || propagatingFluxWeight(media.front(),2*n+c)>0) spectrumTopOutputs.push_back(c);
+            if (zeroOrder || propagatingFluxWeight(media.back(),c)>0) spectrumBottomOutputs.push_back(c);
+        }
     }
 
     void validateThermal() const {
@@ -402,6 +410,20 @@ struct PreparedStackSolver::Data {
         return makeDirectionalThermalChannelResult(
             projectThermalChannels(channels, geometry.totalHarmonics, geometry.centerIdx),
             ports, wavelengthUm, thetaDeg, phiDeg);
+    }
+
+    SMatrix spectrumScattering(const std::vector<Real>& heights) const {
+        auto selected=plan.tryEvaluateSelected(heights,spectrumInputs,{},spectrumTopOutputs,spectrumBottomOutputs);
+        if (!selected) return plan.evaluate(heights);
+        const auto n=2*std::size_t(geometry.totalHarmonics);
+        SMatrix result{Matrix(n,n),Matrix(n,n),Matrix(n,n),Matrix(n,n)};
+        const auto restore=[&](Matrix& target,const Matrix& source,const std::vector<std::size_t>& outputs) {
+            for (std::size_t r=0;r<outputs.size();++r) for (std::size_t c=0;c<spectrumInputs.size();++c)
+                target(outputs[r],spectrumInputs[c])=source(r,c);
+        };
+        restore(result.S11,selected->S11,spectrumTopOutputs);
+        restore(result.S21,selected->S21,spectrumBottomOutputs);
+        return result;
     }
 
     SolverState stateFor(const std::vector<Real>& heights) const {
@@ -839,7 +861,7 @@ std::vector<SpectrumResult> PreparedStackSolver::solveSpectrum(
     const std::vector<Real>& thicknessesUm, const std::vector<Polarization>& polarizations) const {
     const auto& data = *mData;
     const ComputationScope scope(data.computation);
-    const auto s = data.plan.evaluate(thicknessesUm);
+    const auto s = data.spectrumScattering(thicknessesUm);
     // Preserve the existing conditioning fallback. Only that exceptional
     // branch needs a copy of interior eigenvectors with updated phases.
     std::vector<LayerModes> fallback;

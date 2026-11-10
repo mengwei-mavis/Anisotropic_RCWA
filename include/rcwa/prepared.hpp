@@ -44,6 +44,8 @@ struct PreparedFieldResponse {
     std::vector<Matrix> fields;
     std::vector<std::pair<Tensor3,Tensor3>> materials;
 };
+// Columns are independent simultaneous incident fields. Reuses propagation at
+// repeated exact depths and retains the caller's point/column order.
 [[nodiscard]] PreparedFieldResponse samplePreparedFieldResponse(const SolverState& state,
     const PreparedStack& stack, const PeriodicTensorCache& cache,
     const std::vector<Vec3>& points, const Matrix& top, const Matrix& bottom);

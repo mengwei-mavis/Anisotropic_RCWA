@@ -18,6 +18,143 @@
 
 namespace rcwa {
 
+namespace detail {
+
+DifferentiableSBlocks differentiableTransferToScattering(MatrixTape& tape,MatrixTape::Id transfer) {
+    const auto n=tape.value(transfer).rows()/2;
+    if(!n || tape.value(transfer).rows()!=2*n || tape.value(transfer).cols()!=2*n)
+        throw std::invalid_argument("transfer matrix must have even square shape");
+    std::vector<std::size_t> first(n),second(n);
+    for(std::size_t i=0;i<n;++i) {first[i]=i;second[i]=n+i;}
+    const auto a=tape.select(transfer,first,first),b=tape.select(transfer,first,second);
+    const auto c=tape.select(transfer,second,first),d=tape.select(transfer,second,second);
+    const auto identity=tape.input(Matrix::identity(n),false);
+    // Share the forward and adjoint factorization for both right-hand sides.
+    const auto solved=tape.solve(d,tape.assemble({identity,c},1,2));
+    const auto di=tape.select(solved,first,first),dc=tape.select(solved,first,second);
+    return {tape.scale(dc,-1),di,tape.add(a,tape.product(b,dc),-1),tape.product(b,di)};
+}
+
+DifferentiableSBlocks differentiableCascade(MatrixTape& t,
+    const DifferentiableSBlocks& a,const DifferentiableSBlocks& b) {
+    const auto n=t.value(a[0]).rows();
+    const auto identity=t.input(Matrix::identity(n),false);
+    const auto denominator=t.add(identity,t.product(b[0],a[3]),-1);
+    const auto rhs=t.assemble({t.product(b[0],a[2]),b[1]},1,2);
+    const auto solved=t.solve(denominator,rhs);
+    std::vector<std::size_t> first(n),second(n);
+    for(std::size_t i=0;i<n;++i) {first[i]=i;second[i]=n+i;}
+    const auto x=t.select(solved,first,first),y=t.select(solved,first,second);
+    return {t.add(a[0],t.product(a[1],x)),t.product(a[1],y),
+        t.product(b[2],t.add(a[2],t.product(a[3],x))),
+        t.add(b[3],t.product(b[2],t.product(a[3],y)))};
+}
+
+DifferentiableSBlocks differentiableLayerScattering(MatrixTape& t,MatrixTape::Id state,
+    MatrixTape::Id thickness,Real wavelength,const Matrix& ports,int minimumDoublings,int& usedDoublings) {
+    requirePositive(wavelength,"wavelength");
+    if(minimumDoublings<0 || minimumDoublings>40)
+        throw std::invalid_argument("minimum doublings must be in [0,40]");
+    const auto& a=t.value(state);
+    const auto stateSize=a.rows(); // Tape growth invalidates references to nodes.
+    if(!stateSize || stateSize%2 || a.cols()!=stateSize || ports.rows()!=stateSize || ports.cols()!=stateSize)
+        throw std::invalid_argument("layer state and ports require matching nonempty even square shapes");
+    Real norm{};std::vector<Real> columnNorms(stateSize);
+    for(std::size_t j=0;j<a.cols();++j) {
+        Real column{};for(std::size_t i=0;i<a.rows();++i) column+=std::abs(a(i,j));
+        columnNorms[j]=column;norm=std::max(norm,column);
+    }
+    const Real extent=norm*std::abs(t.value(thickness)(0,0))*twoPi/wavelength;
+    requireFinite(extent,"propagation norm");
+    // Double uses [13/13] Pade below its backward-error threshold (5.37).
+    // Use 4 rather than 5.37 to retain margin in the backward-error bound.
+    constexpr Real shortStepNorm=sizeof(Real)==sizeof(float)?Real{.25}:Real{4};
+    Real required=extent>shortStepNorm ? std::ceil(std::log2(extent/shortStepNorm)) : Real{0};
+    if(required>40) throw std::invalid_argument("propagation requires more than 40 scattering doublings");
+    MatrixTape::Id unscaled{},squared{};
+    if constexpr(sizeof(Real)!=sizeof(float)) {
+        unscaled=t.scale(t.scalarProduct(state,thickness),iu*(twoPi/wavelength));
+        squared=t.product(unscaled,unscaled);
+        Real squareNorm{};
+        const auto& square=t.value(squared);
+        for(std::size_t j=0;j<square.cols();++j) {
+            Real column{};for(std::size_t i=0;i<square.rows();++i) column+=std::abs(square(i,j));
+            squareNorm=std::max(squareNorm,column);
+        }
+        // Bound rounding in G^2 by gamma * || |G| |G| ||_1. The latter needs
+        // only weighted column sums, not another dense product. Normalize by
+        // ||state||_1 to avoid overflowing for large states with tiny thickness.
+        Real absoluteSquareRatio{};
+        if(norm>0) {
+            const auto& stateValue=t.value(state);
+            for(std::size_t j=0;j<stateSize;++j) {
+                Real column{};
+                for(std::size_t i=0;i<stateSize;++i)
+                    column+=(columnNorms[i]/norm)*(std::abs(stateValue(i,j))/norm);
+                absoluteSquareRatio=std::max(absoluteSquareRatio,column);
+            }
+        }
+        const Real roundoff=Real{8}*stateSize*std::numeric_limits<Real>::epsilon();
+        squareNorm+=(roundoff/(1-roundoff))*absoluteSquareRatio*extent*extent;
+        // The [13/13] Pade backward-error series is G times a series in G^2.
+        // Submultiplicativity bounds it using sqrt(||G^2||_1), which can be
+        // much smaller than ||G||_1 for nonnormal generators. Reuse this square
+        // in the polynomial; powers-of-two scaling introduces no extra product.
+        const Real bound=std::min(extent,std::sqrt(squareNorm));
+        required=bound>shortStepNorm ? std::ceil(std::log2(bound/shortStepNorm)) : Real{0};
+    }
+    usedDoublings=std::max(minimumDoublings,static_cast<int>(required));
+    const auto generator=sizeof(Real)==sizeof(float)
+        ?t.scale(t.scalarProduct(state,thickness),iu*std::ldexp(twoPi/wavelength,-usedDoublings))
+        :t.scale(unscaled,std::ldexp(Real{1},-usedDoublings));
+    const auto identity=t.input(Matrix::identity(stateSize),false);
+    // Only this bounded short transfer is formed; thick evanescent layers use S doubling.
+    DifferentiableSBlocks result;
+    if constexpr(sizeof(Real)==sizeof(float)) {
+        // Preserve float accumulation order: regrouping the polynomial can
+        // amplify roundoff in resonance-sensitive thickness derivatives.
+        auto term=identity,exponential=identity;
+        for(int k=1;k<=12;++k) {
+            term=t.scale(t.product(term,generator),Real{1}/k);
+            exponential=t.add(exponential,term);
+        }
+        const auto basis=t.input(ports,false);
+        result=differentiableTransferToScattering(t,t.solve(basis,t.product(exponential,basis)));
+    } else {
+        // Normalize Pade coefficients by b0 to keep intermediate norms modest.
+        constexpr std::array<Real,14> b{
+            64764752532480000.,32382376266240000.,7771770303897600.,
+            1187353796428800.,129060195264000.,10559470521600.,670442572800.,
+            33522128640.,1323241920.,40840800.,960960.,16380.,182.,1.};
+        const auto g2=t.scale(squared,std::ldexp(Real{1},-2*usedDoublings));
+        const auto g4=t.product(g2,g2),g6=t.product(g4,g2);
+        const auto oddHigh=t.linearCombination({g6,g4,g2},{b[13]/b[0],b[11]/b[0],b[9]/b[0]});
+        const auto oddLow=t.linearCombination({g6,g4,g2,identity},{b[7]/b[0],b[5]/b[0],b[3]/b[0],b[1]/b[0]});
+        const auto evenHigh=t.linearCombination({g6,g4,g2},{b[12]/b[0],b[10]/b[0],b[8]/b[0]});
+        const auto evenLow=t.linearCombination({g6,g4,g2,identity},{b[6]/b[0],b[4]/b[0],b[2]/b[0],1});
+        const auto u=t.product(generator,t.add(t.product(g6,oddHigh),oddLow));
+        const auto v=t.add(t.product(g6,evenHigh),evenLow);
+        // (V-U) F_bottom=(V+U) F_top. In port coordinates the unknowns
+        // are [a_bottom,b_top] and the inputs are [a_top,b_bottom]. With
+        // J=diag(I,-I), solve (V W J-U W) X=(V W J+U W) directly. This
+        // eliminates both the intermediate transfer solve and W^-1 conversion.
+        std::vector<Complex> signs(stateSize,1);
+        const auto n=stateSize/2;
+        std::fill(signs.begin()+n,signs.end(),Complex{-1});
+        const auto even=t.product(v,t.input(rightScaleColumns(ports,signs),false));
+        const auto odd=t.product(u,t.input(ports,false));
+        const auto solved=t.solve(t.add(even,odd,-1),t.add(even,odd));
+        std::vector<std::size_t> first(n),second(n);
+        for(std::size_t i=0;i<n;++i) {first[i]=i;second[i]=n+i;}
+        result={t.select(solved,second,first),t.select(solved,second,second),
+            t.select(solved,first,first),t.select(solved,first,second)};
+    }
+    for(int i=0;i<usedDoublings;++i) result=differentiableCascade(t,result,result);
+    return result;
+}
+
+}
+
 namespace {
 
 void setModeBlock(Matrix& target,
@@ -1762,10 +1899,40 @@ SMatrix ThicknessScatteringPlan::evaluate(const std::vector<Real>& thicknessesUm
 }
 
 SMatrix ThicknessScatteringPlan::evaluateComplex(const std::vector<Complex>& thicknessesUm) const {
+    return std::move(*evaluateImpl(thicknessesUm,nullptr));
+}
+
+std::optional<SMatrix> ThicknessScatteringPlan::tryEvaluateSelected(const std::vector<Real>& thicknessesUm,
+    const std::vector<std::size_t>& topIn,const std::vector<std::size_t>& bottomIn,
+    const std::vector<std::size_t>& topOut,const std::vector<std::size_t>& bottomOut) const {
+    std::vector<Complex> heights;
+    heights.reserve(thicknessesUm.size());
+    for (const auto h:thicknessesUm) {
+        if (!std::isfinite(h) || h<0) throw std::invalid_argument("thickness must be finite and nonnegative");
+        heights.emplace_back(h);
+    }
+    const std::array<const std::vector<std::size_t>*,4> selection{&topIn,&bottomIn,&topOut,&bottomOut};
+    for (const auto* indices:selection) {
+        std::vector<bool> used(2*mData->harmonics);
+        for (const auto i:*indices) {
+            if (i>=used.size() || used[i]) throw std::invalid_argument("port indices must be distinct and in range");
+            used[i]=true;
+        }
+    }
+    return evaluateImpl(heights,&selection);
+}
+
+std::optional<SMatrix> ThicknessScatteringPlan::evaluateImpl(const std::vector<Complex>& thicknessesUm,
+    const std::array<const std::vector<std::size_t>*,4>* selection) const {
     const auto& data = *mData;
     if (thicknessesUm.size() != layerCount()) {
         throw std::invalid_argument("thickness vector must match the prepared finite-layer count");
     }
+    const auto project=[&](SMatrix result) -> std::optional<SMatrix> {
+        if (!selection) return result;
+        if (requiresStackAmplitudeSolve(result)) return std::nullopt;
+        return selectScatteringPorts(result,*(*selection)[0],*(*selection)[1],*(*selection)[2],*(*selection)[3]);
+    };
     if (!data.conductorMedia.empty()) {
         auto media = data.conductorMedia;
         for (std::size_t i=0;i<thicknessesUm.size();++i) {
@@ -1784,7 +1951,7 @@ SMatrix ThicknessScatteringPlan::evaluateComplex(const std::vector<Complex>& thi
             else appendModalPropagation(result,media[i]);
             result = fullStarProduct(result,data.interfaces[i].dense,true);
         }
-        return result;
+        return project(std::move(result));
     }
     auto propagation = data.propagation; // gamma only, no dense eigenvector copies
     for (std::size_t i = 0; i < propagation.size(); ++i) {
@@ -1792,18 +1959,60 @@ SMatrix ThicknessScatteringPlan::evaluateComplex(const std::vector<Complex>& thi
         for (auto& gamma : propagation[i].gamma) gamma *= thicknessesUm[i];
         updateLayerPropagation(propagation[i], Real{1}, data.wavelengthUm);
     }
-    if (data.mirror) return data.mirror->evaluate(propagation).scattering;
+    if (data.mirror) return project(data.mirror->evaluate(propagation).scattering);
+    if (selection && std::all_of(data.interfaces.begin(),data.interfaces.end(),
+            [](const auto& interface) {return !interface.local.empty();})) {
+        const auto& ti=*(*selection)[0];const auto& bi=*(*selection)[1];
+        const auto& to=*(*selection)[2];const auto& bo=*(*selection)[3];
+        SMatrix selected{Matrix(to.size(),ti.size()),Matrix(to.size(),bi.size()),
+            Matrix(bo.size(),ti.size()),Matrix(bo.size(),bi.size())};
+        const auto n=data.harmonics;
+        std::vector<bool> active(n);
+        for (auto c:ti) active[c%n]=true;
+        for (auto c:bi) active[c%n]=true;
+        for (std::size_t h=0;h<n;++h) if (active[h]) {
+            auto local=data.interfaces.front().local[h];
+            for (std::size_t i=1;i<data.interfaces.size();++i) {
+                local=localStarProduct(local,localPropagationSmatrix(propagation[i-1],h,n));
+                local=localStarProduct(local,data.interfaces[i].local[h]);
+            }
+            for (const auto* block:{&local.S11,&local.S12,&local.S21,&local.S22})
+                for (auto value:*block) if (!isFinite(value) || std::abs(value)>Real{1e8}) return std::nullopt;
+            const auto store=[&](Matrix& target,const Block2& block,const auto& rows,const auto& columns) {
+                for (std::size_t r=0;r<rows.size();++r) if (rows[r]%n==h)
+                    for (std::size_t c=0;c<columns.size();++c) if (columns[c]%n==h)
+                        target(r,c)=block[2*(rows[r]/n)+columns[c]/n];
+            };
+            store(selected.S11,local.S11,to,ti);store(selected.S12,local.S12,to,bi);
+            store(selected.S21,local.S21,bo,ti);store(selected.S22,local.S22,bo,bi);
+        }
+        return selected;
+    }
     SMatrix result;
-    bool initialized = false;
-    const auto append = [&](const SMatrix& next) {
-        result = initialized ? fullStarProduct(result, next) : next;
+    bool initialized = false,unstable=false;
+    std::vector<std::size_t> all;
+    if (selection) for (std::size_t i=0;i<2*data.harmonics;++i) all.push_back(i);
+    const auto append = [&](const SMatrix& next,bool terminal) {
+        if (unstable) return;
+        if (!selection) {
+            result = initialized ? fullStarProduct(result,next) : next;
+        } else {
+            if (requiresStackAmplitudeSolve(next)) {unstable=true;return;}
+            if (initialized && !terminal) result=cascadePortBlocks(result,next,false);
+            else {
+                auto projected=selectScatteringPorts(next,initialized?all:*(*selection)[0],
+                    terminal?*(*selection)[1]:all,initialized?all:*(*selection)[2],terminal?*(*selection)[3]:all);
+                result=initialized?cascadePortBlocks(result,projected,false):std::move(projected);
+            }
+            unstable=requiresStackAmplitudeSolve(result);
+        }
         initialized = true;
     };
     const std::size_t N = data.harmonics;
     for (std::size_t pos = 0; pos < data.interfaces.size();) {
         if (data.interfaces[pos].local.empty()) {
-            if (pos != 0) appendModalPropagation(result, propagation[pos - 1]);
-            append(data.interfaces[pos].dense);
+            if (pos != 0 && !unstable) appendModalPropagation(result, propagation[pos - 1]);
+            append(data.interfaces[pos].dense,pos+1==data.interfaces.size());
             ++pos;
             continue;
         }
@@ -1825,9 +2034,10 @@ SMatrix ThicknessScatteringPlan::evaluateComplex(const std::vector<Complex>& thi
             setGlobalBlock(segment.S21, local.S21, h, N);
             setGlobalBlock(segment.S22, local.S22, h, N);
         }
-        append(segment);
+        append(segment,end==data.interfaces.size());
         pos = end;
     }
+    if (unstable) return std::nullopt;
     return result;
 }
 

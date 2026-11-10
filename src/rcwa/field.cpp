@@ -565,7 +565,7 @@ FieldComponentMask requestedFieldComponents(
 
 void prepareHarmonicRecovery(FieldHarmonicState& out, const FieldLayerOperators& ops,
                              std::size_t harmonicCount) {
-
+    const auto columns=out.Ex.cols();
     if (ops.tensorOuter>=0) {
         // Undo the outer transform in inner-axis Fourier space first. The
         // final pointwise inversion of D_inner/B_inner happens after synthesis.
@@ -575,19 +575,20 @@ void prepareHarmonicRecovery(FieldHarmonicState& out, const FieldLayerOperators&
         for (int magnetic = 0; magnetic < 2; ++magnetic) {
             const auto& row = magnetic ? ops.normalMu : ops.normalEps;
             const auto count = ops.orders.size();
-            Matrix flux(count,1);
+            Matrix flux(count,columns);
             for (int c = 0; c < 3; ++c)
                 if (!detail::isZeroMatrix(row[c])) multiplyAccumulate(flux,row[c],*fields[magnetic][c]);
             if (!ops.retainedToEnvelope.empty()) for (auto* field : fields[magnetic]) {
-                Matrix lifted(count,1);
+                Matrix lifted(count,columns);
                 for (std::size_t h = 0; h < harmonicCount; ++h)
-                    lifted(ops.retainedToEnvelope[h],0) = (*field)(h,0);
+                    for (std::size_t col=0;col<columns;++col)
+                        lifted(ops.retainedToEnvelope[h],col) = (*field)(h,col);
                 *field = std::move(lifted);
             }
             auto input = fields[magnetic];
             input[outer] = &flux;
             for (const auto& strip : ops.tensorStrips[magnetic]) {
-                std::array<Matrix,2> result{Matrix(count,1),Matrix(count,1)};
+                std::array<Matrix,2> result{Matrix(count,columns),Matrix(count,columns)};
                 const std::array<const std::array<Matrix,3>*,2> rows{&strip.outerField,&strip.innerFlux};
                 for (int output = 0; output < 2; ++output) for (int component = 0; component < 3; ++component) {
                     const auto& block = (*rows[output])[component];
@@ -596,7 +597,8 @@ void prepareHarmonicRecovery(FieldHarmonicState& out, const FieldLayerOperators&
                         for (const auto r : group) for (const auto c : group) {
                             const auto i = (inner == 0 ? ops.orders[r].m : ops.orders[r].n)-low;
                             const auto j = (inner == 0 ? ops.orders[c].m : ops.orders[c].n)-low;
-                            result[output](r,0) += block(i,j)*(*input[component])(c,0);
+                            for (std::size_t col=0;col<columns;++col)
+                                result[output](r,col) += block(i,j)*(*input[component])(c,col);
                         }
                     }
                 }
@@ -610,11 +612,12 @@ void prepareHarmonicRecovery(FieldHarmonicState& out, const FieldLayerOperators&
             const int axis = component % 2;
             const int low = ops.stripFirstOrder[axis];
             for (const auto& op : ops.strips[component]) {
-                Matrix coefficients(harmonicCount, 1);
+                Matrix coefficients(harmonicCount, columns);
                 for (const auto& group : ops.groups[axis]) {
                     for (const auto r : group) for (const auto c : group) {
                         const auto j = (axis == 0 ? ops.orders[c].m : ops.orders[c].n) - low;
-                        coefficients(r, 0) += op(r, j) * (*input[component])(c, 0);
+                        for (std::size_t col=0;col<columns;++col)
+                            coefficients(r, col) += op(r, j) * (*input[component])(c, col);
                     }
                 }
                 out.strips[component].push_back(std::move(coefficients));
@@ -623,7 +626,7 @@ void prepareHarmonicRecovery(FieldHarmonicState& out, const FieldLayerOperators&
     } else if (ops.normal>=0) {
         const std::array<Matrix*,3> electric{&out.Ex,&out.Ey,&out.Ez};
         const std::array<Matrix*,3> magnetic{&out.Hx,&out.Hy,&out.Hz};
-        Matrix d(harmonicCount,1), b(harmonicCount,1);
+        Matrix d(harmonicCount,columns), b(harmonicCount,columns);
         for (int c=0; c<3; ++c) {
             if (!detail::isZeroMatrix(ops.normalEps[c])) multiplyAccumulate(d,ops.normalEps[c],*electric[c]);
             if (!detail::isZeroMatrix(ops.normalMu[c])) multiplyAccumulate(b,ops.normalMu[c],*magnetic[c]);
@@ -639,28 +642,29 @@ FieldHarmonicState harmonicFieldComponents(const Matrix& state,
                                              const std::vector<Complex>& ky,
                                              std::size_t harmonicCount,
                                              const FieldComponentMask& mask) {
+    const auto columns=state.cols();
     FieldHarmonicState out{
-        state.block(0, 0, harmonicCount, 1),
-        state.block(harmonicCount, 0, harmonicCount, 1),
-        Matrix(harmonicCount, 1),
-        state.block(2 * harmonicCount, 0, harmonicCount, 1),
-        state.block(3 * harmonicCount, 0, harmonicCount, 1),
-        Matrix(harmonicCount, 1),
+        state.block(0, 0, harmonicCount, columns),
+        state.block(harmonicCount, 0, harmonicCount, columns),
+        Matrix(harmonicCount, columns),
+        state.block(2 * harmonicCount, 0, harmonicCount, columns),
+        state.block(3 * harmonicCount, 0, harmonicCount, columns),
+        Matrix(harmonicCount, columns),
     };
 
     if (mask.ez || ops.normal>=0 || ops.tensorOuter>=0) {
-        Matrix rhs(harmonicCount, 1);
-        for (std::size_t h = 0; h < harmonicCount; ++h) {
-            rhs(h, 0) = ky[h] * out.Hx(h, 0) - kx[h] * out.Hy(h, 0);
+        Matrix rhs(harmonicCount, columns);
+        for (std::size_t h = 0; h < harmonicCount; ++h) for (std::size_t col=0;col<columns;++col) {
+            rhs(h, col) = ky[h] * out.Hx(h, col) - kx[h] * out.Hy(h, col);
         }
         if (!ops.E31.empty()) multiplyAccumulate(rhs, ops.E31, out.Ex, {-1, 0});
         if (!ops.E32.empty()) multiplyAccumulate(rhs, ops.E32, out.Ey, {-1, 0});
         out.Ez = ops.invE33 * rhs;
     }
     if (mask.hz || ops.normal>=0 || ops.tensorOuter>=0) {
-        Matrix rhs(harmonicCount, 1);
-        for (std::size_t h = 0; h < harmonicCount; ++h) {
-            rhs(h, 0) = kx[h] * out.Ey(h, 0) - ky[h] * out.Ex(h, 0);
+        Matrix rhs(harmonicCount, columns);
+        for (std::size_t h = 0; h < harmonicCount; ++h) for (std::size_t col=0;col<columns;++col) {
+            rhs(h, col) = kx[h] * out.Ey(h, col) - ky[h] * out.Ex(h, col);
         }
         if (!ops.M31.empty()) multiplyAccumulate(rhs, ops.M31, out.Hx, {-1, 0});
         if (!ops.M32.empty()) multiplyAccumulate(rhs, ops.M32, out.Hy, {-1, 0});
@@ -808,24 +812,26 @@ Matrix modalStateCoefficients(const LayerModes& modes,
                               const Matrix& modalAmplitudes) {
     const std::size_t harmonicCount = layerHarmonicCount(modes);
     const std::size_t stateSize = 4 * harmonicCount;
-    if (modalAmplitudes.rows() != stateSize || modalAmplitudes.cols() != 1) {
+    if (modalAmplitudes.rows() != stateSize || !modalAmplitudes.cols()) {
         throw std::invalid_argument(
-            "modal field amplitudes must contain one value per mode");
+            "modal field amplitudes must have one row per mode and nonempty columns");
     }
     if (!hasCompactUniformModes(modes)) {
         return modes.W * modalAmplitudes;
     }
 
-    Matrix state(stateSize, 1);
+    Matrix state(stateSize, modalAmplitudes.cols());
     for (std::size_t harmonic = 0; harmonic < harmonicCount; ++harmonic) {
         const auto& block = modes.uniformBlocks[harmonic].values;
         for (std::size_t component = 0; component < 4; ++component) {
-            Complex value{};
-            for (std::size_t localColumn = 0; localColumn < 4; ++localColumn) {
-                value += block[component * 4 + localColumn] *
-                         modalAmplitudes(localColumn * harmonicCount + harmonic, 0);
+            for (std::size_t col=0;col<modalAmplitudes.cols();++col) {
+                Complex value{};
+                for (std::size_t localColumn = 0; localColumn < 4; ++localColumn) {
+                    value += block[component * 4 + localColumn] *
+                             modalAmplitudes(localColumn * harmonicCount + harmonic, col);
+                }
+                state(component * harmonicCount + harmonic, col) = value;
             }
-            state(component * harmonicCount + harmonic, 0) = value;
         }
     }
     return state;
@@ -956,20 +962,9 @@ SpatialPhaseCache buildSpatialPhaseCache(const FieldPlaneRequest& request,
     return cache;
 }
 
-template<class Phase>
-FieldValue synthesizeFieldValue(const FieldHarmonicState& state, std::size_t count, Phase&& phaseAt,
-    const FieldComponentMask& mask, const FieldLayerOperators* ops, Real x, Real y) {
-    FieldValue out;
-    const auto fields = fieldComponentsAt(state, ops, x, y);
-    const bool coupled=ops && (ops->normal>=0 || ops->tensorOuter>=0);
-    const auto add = [&](std::size_t h, Complex phase) {
-        if (mask.ex || coupled) out.Ex += (*fields[0])(h, 0) * phase;
-        if (mask.ey || coupled) out.Ey += (*fields[1])(h, 0) * phase;
-        if (mask.ez || coupled) out.Ez += (*fields[2])(h, 0) * phase;
-        if (mask.hx || coupled) out.Hx += (*fields[3])(h, 0) * phase;
-        if (mask.hy || coupled) out.Hy += (*fields[4])(h, 0) * phase;
-        if (mask.hz || coupled) out.Hz += (*fields[5])(h, 0) * phase;
-    };
+template<class Phase,class Consume>
+void visitFieldPhases(std::size_t count,Phase&& phaseAt,const FieldLayerOperators* ops,
+    Real x,Real y,Consume&& add) {
     if (ops && !ops->retainedToEnvelope.empty()) {
         // Generate envelope phases from one retained Bloch phase. Integer-order
         // increments have unit magnitude, including for complex Bloch waves.
@@ -987,7 +982,41 @@ FieldValue synthesizeFieldValue(const FieldHarmonicState& state, std::size_t cou
     } else {
         for (std::size_t h = 0; h < count; ++h) add(h,phaseAt(h));
     }
+}
+
+template<class Phase>
+FieldValue synthesizeFieldValue(const FieldHarmonicState& state, std::size_t count, Phase&& phaseAt,
+    const FieldComponentMask& mask, const FieldLayerOperators* ops, Real x, Real y) {
+    FieldValue out;
+    const auto fields = fieldComponentsAt(state, ops, x, y);
+    const bool coupled=ops && (ops->normal>=0 || ops->tensorOuter>=0);
+    visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h,Complex phase) {
+        if (mask.ex || coupled) out.Ex += (*fields[0])(h, 0) * phase;
+        if (mask.ey || coupled) out.Ey += (*fields[1])(h, 0) * phase;
+        if (mask.ez || coupled) out.Ez += (*fields[2])(h, 0) * phase;
+        if (mask.hx || coupled) out.Hx += (*fields[3])(h, 0) * phase;
+        if (mask.hy || coupled) out.Hy += (*fields[4])(h, 0) * phase;
+        if (mask.hz || coupled) out.Hz += (*fields[5])(h, 0) * phase;
+    });
     return out;
+}
+
+template<class Phase>
+Matrix synthesizeFieldResponse(const FieldHarmonicState& state,std::size_t count,Phase&& phaseAt,
+    const FieldLayerOperators& ops,Real x,Real y) {
+    const auto fields=fieldComponentsAt(state,&ops,x,y);
+    Matrix phases(1,fields[0]->rows());
+    visitFieldPhases(count,phaseAt,&ops,x,y,[&](std::size_t h,Complex phase) {phases(0,h)=phase;});
+    Matrix response(6,fields[0]->cols());
+    for (std::size_t component=0;component<fields.size();++component)
+        response.setBlock(component,0,phases*(*fields[component]));
+    for (std::size_t col=0;col<response.cols();++col) {
+        const auto value=recoverLocalField({response(0,col),response(1,col),response(2,col),
+            response(3,col),response(4,col),response(5,col)},ops,x,y);
+        const std::array<Complex,6> components{value.Ex,value.Ey,value.Ez,value.Hx,value.Hy,value.Hz};
+        for (std::size_t component=0;component<components.size();++component) response(component,col)=components[component];
+    }
+    return response;
 }
 
 FieldValue accumulateFieldValueAt(const FieldHarmonicState& state, const SpatialPhaseCache& phases,
@@ -3185,6 +3214,14 @@ PreparedFieldResponse samplePreparedFieldResponse(const SolverState& s, const Pr
         if (modes.conductor) throw std::invalid_argument("field response does not support ideal conductor apertures");
     PreparedFieldResponse result;
     if (points.empty()) return result;
+    // Group exact depths, retaining caller order in the output. Only one
+    // depth's harmonic response is resident, including for unstructured clouds.
+    std::map<Real,std::vector<std::size_t>> depthPoints;
+    for (std::size_t i=0;i<points.size();++i) {
+        requireFinite(points[i].x,"point_x");requireFinite(points[i].y,"point_y");requireFinite(points[i].z,"point_z");
+        depthPoints[points[i].z].push_back(i);
+    }
+    result.fields.resize(points.size());result.materials.resize(points.size());
     const auto amplitudes = solveStackAmplitudes(stack,top,bottom,{});
     const auto thickness = finiteLayerThicknesses(s.layers);
     const auto layers = buildFieldLayerOperators(s.layers,stack.basis,s.wavelengthUm,
@@ -3192,28 +3229,22 @@ PreparedFieldResponse samplePreparedFieldResponse(const SolverState& s, const Pr
     const auto upper = buildFieldLayerOperators(UniformLayer{s.superstrate,0},stack.basis,s.wavelengthUm,nullptr);
     const auto lower = buildFieldLayerOperators(UniformLayer{s.substrate,0},stack.basis,s.wavelengthUm,nullptr);
     const FieldComponentMask mask{true,true,true,true,true,true};
-    for (auto point : points) {
-        requireFinite(point.x,"point_x"); requireFinite(point.y,"point_y"); requireFinite(point.z,"point_z");
-        const auto depth = locateGlobalDepth(thickness,point.z);
+    const PointPhaseCache phaseCache(points,stack,s.wavelengthUm);
+    for (const auto& [z,indices] : depthPoints) {
+        const auto depth = locateGlobalDepth(thickness,z);
         const auto& ops = operatorsForDepth(layers,depth,upper,lower);
         const LayerModes* modes;
         const Matrix *down, *up;
         Real upperZ = depth.zLocalUm, lowerZ = depth.zLocalUm;
-        const Material* material;
         if (depth.region == LocatedRegion::Superstrate) {
             modes = &stack.media.front(); down = &top; up = &amplitudes.reflected;
-            material = &s.superstrate;
         } else if (depth.region == LocatedRegion::Substrate) {
             modes = &stack.media.back(); down = &amplitudes.transmitted; up = &bottom;
-            material = &s.substrate;
         } else {
             const auto layer = depth.layerIndex;
             modes = &stack.media[layer+1]; down = &amplitudes.layerDownTop[layer]; up = &amplitudes.layerUpBottom[layer];
             lowerZ -= thickness[layer];
-            material = materialAt(s.layers[layer],point.x,point.y);
         }
-        if (!material) throw std::invalid_argument("field response requires local material geometry");
-        result.materials.emplace_back(material->epsilonTensor(s.wavelengthUm),material->muTensor(s.wavelengthUm));
         Matrix modal(2*channels,top.cols());
         for (std::size_t mode = 0; mode < channels; ++mode) {
             const auto forward = boundedExp(iu*twoPi/s.wavelengthUm*modes->gamma[mode]*upperZ);
@@ -3223,19 +3254,22 @@ PreparedFieldResponse samplePreparedFieldResponse(const SolverState& s, const Pr
                 modal(channels+mode,col) = (*up)(mode,col)*backward;
             }
         }
-        Matrix response(6,top.cols());
-        for (std::size_t col = 0; col < top.cols(); ++col) {
-            const auto state = modalStateCoefficients(*modes,modal.block(0,col,2*channels,1));
-            const auto harmonics = harmonicFieldComponents(state,ops,
-                stack.Kx.values(),stack.Ky.values(),n,mask);
-            auto value = synthesizeFieldValue(harmonics,n,[&](std::size_t h) {
-                return std::exp(iu*twoPi/s.wavelengthUm*(stack.Kx[h]*point.x+stack.Ky[h]*point.y));
-            },mask,&ops,point.x,point.y);
-            value = recoverLocalField(value,ops,point.x,point.y);
-            const std::array<Complex,6> components{value.Ex,value.Ey,value.Ez,value.Hx,value.Hy,value.Hz};
-            for (std::size_t row = 0; row < 6; ++row) response(row,col) = components[row];
+        const auto state = modalStateCoefficients(*modes,modal);
+        const auto harmonics = harmonicFieldComponents(state,ops,
+            stack.Kx.values(),stack.Ky.values(),n,mask);
+        std::vector<Complex> phases(n);
+        for (const auto index:indices) {
+            const auto point=points[index];
+            const auto* material=depth.region==LocatedRegion::Superstrate?&s.superstrate:
+                depth.region==LocatedRegion::Substrate?&s.substrate:materialAt(s.layers[depth.layerIndex],point.x,point.y);
+            if (!material) throw std::invalid_argument("field response requires local material geometry");
+            result.materials[index]=material->tensors(s.wavelengthUm);
+            for (std::size_t h=0;h<n;++h)
+                phases[h]=phaseCache.active()?phaseCache.phases.phase(phaseCache.xIndex[index],phaseCache.yIndex[index],h):
+                    std::exp(iu*twoPi/s.wavelengthUm*(stack.Kx[h]*point.x+stack.Ky[h]*point.y));
+            result.fields[index]=synthesizeFieldResponse(harmonics,n,
+                [&](std::size_t h) {return phases[h];},ops,point.x,point.y);
         }
-        result.fields.push_back(std::move(response));
     }
     return result;
 }

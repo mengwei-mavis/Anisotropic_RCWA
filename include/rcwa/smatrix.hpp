@@ -12,6 +12,17 @@
 
 namespace rcwa {
 
+namespace detail {
+using DifferentiableSBlocks=std::array<MatrixTape::Id,4>; // S11,S12,S21,S22
+[[nodiscard]] DifferentiableSBlocks differentiableTransferToScattering(MatrixTape& tape,MatrixTape::Id transfer);
+[[nodiscard]] DifferentiableSBlocks differentiableCascade(MatrixTape& tape,
+    const DifferentiableSBlocks& upper,const DifferentiableSBlocks& lower);
+// ports is a nonsingular reference basis, with forward columns followed by backward columns.
+[[nodiscard]] DifferentiableSBlocks differentiableLayerScattering(MatrixTape& tape,
+    MatrixTape::Id state,MatrixTape::Id thickness,Real wavelength,const Matrix& ports,
+    int minimumDoublings,int& usedDoublings);
+}
+
 struct SMatrix {
     Matrix S11;
     Matrix S12;
@@ -42,11 +53,18 @@ public:
     [[nodiscard]] SMatrix evaluate(const std::vector<Real>& thicknessesUm) const;
     // Analytic continuation in layer thickness with fixed modal branches.
     [[nodiscard]] SMatrix evaluateComplex(const std::vector<Complex>& thicknessesUm) const;
+    // Exact exterior projection; all interior modes remain connected. Returns
+    // nullopt when large coefficients require the full conditioning path.
+    [[nodiscard]] std::optional<SMatrix> tryEvaluateSelected(const std::vector<Real>& thicknessesUm,
+        const std::vector<std::size_t>& topIn,const std::vector<std::size_t>& bottomIn,
+        const std::vector<std::size_t>& topOut,const std::vector<std::size_t>& bottomOut) const;
     [[nodiscard]] TruncatedScattering evaluateTruncated(const std::vector<Real>& thicknessesUm,
                                                         Real cutoff) const;
     [[nodiscard]] std::size_t layerCount() const noexcept;
 
 private:
+    [[nodiscard]] std::optional<SMatrix> evaluateImpl(const std::vector<Complex>& thicknessesUm,
+        const std::array<const std::vector<std::size_t>*,4>* selection) const;
     struct Data;
     std::shared_ptr<const Data> mData;
 };

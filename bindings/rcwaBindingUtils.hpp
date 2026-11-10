@@ -28,7 +28,6 @@ std::shared_ptr<T> sharePython(T value) {
     });
 }
 
-std::string lowercase(std::string text);
 int normalizedWorkerCount(int requested, std::size_t jobCount);
 
 std::vector<rcwa::Real> realVectorFromObject(

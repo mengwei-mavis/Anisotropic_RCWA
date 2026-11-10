@@ -545,7 +545,7 @@ Fourier 变换。`AnalyticCircularGeometry=True` 保留原有圆形层的闭式�
 原生椭圆、圆环、圆角矩形、胶囊形和多边形默认优先解析直接卷积，重叠或跨单胞边界时保守回退。
 解析直接卷积不代表 Li 分解脱离采样；可检查 `analytic_direct_convolution` 和
 `factorization_uses_sampled_geometry`。`PolarizationBasis`
-可取 `VectorField`/`VL`、`Normal`/`NV` 或 `Jones`。
+可取 `VectorField`、`Normal` 或 `Jones`，大小写固定，无缩写别名。
 
 `LiOrder` 指定 ε、μ 的分解顺序：
 

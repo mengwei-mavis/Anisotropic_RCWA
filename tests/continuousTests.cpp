@@ -6,8 +6,57 @@
 #include "rcwa/spectrum.hpp"
 #include "rcwa/smatrix.hpp"
 #include "rcwa/solver.hpp"
+#include "rcwa/engine.hpp"
 
 using namespace rcwa;
+
+TEST_CASE("Batched field responses preserve channels depths and local tensor recovery", "[continuous][field-response]") {
+    for (int geometry=0;geometry<3;++geometry)
+    for (auto reconstruction:{FieldReconstruction::Fourier,FieldReconstruction::Continuous})
+    for (auto order:{LiOrder::YThenX,LiOrder::XThenY}) {
+        CAPTURE(geometry,static_cast<int>(reconstruction),static_cast<int>(order));
+        RcwaSolver solver;solver.setWavelength(1.37);solver.setPeriod({1.2,1.1});
+        solver.setIncidence(13,21);solver.setHarmonicCount(9,LatticeTruncation::Circular);
+        solver.setFieldReconstruction(reconstruction);
+        FourierConvergenceOptions options;options.liOrder=order;solver.setFourierConvergenceOptions(options);
+        Tensor3 epsilon=Tensor3::diagonal({2.5,.12},{2.8,.15},{2.3,.09});
+        epsilon(0,1)={.12,.03};epsilon(1,0)={-.04,.02};epsilon(2,0)={.06,-.02};
+        const auto material=Material::anisotropic("tensor",epsilon,Tensor3::isotropic({1.1,.01}));
+        if (geometry==0) solver.addUniformLayer(material,.31);
+        else {
+            PatternedLayer2D layer;layer.periodXUm=1.2;layer.periodYUm=1.1;layer.thicknessUm=.31;
+            layer.background=Material::constant("background",{1.7,.04});
+            layer.regions.push_back(PatternRegion::rectangle(material,{.03,-.04},0,{.23,geometry==1?Real{.6}:Real{.19}}));
+            solver.addPatternedLayer2d(layer);
+        }
+        solver.addUniformLayer(Material::constant("film",{2.1,.08}),.12);
+        const auto& state=solver.state();const StackEngine engine(state);
+        const auto cache=engine.builder().makePeriodicTensorCache(state.wavelengthUm);
+        const auto stack=engine.prepare(state.wavelengthUm,state.thetaDeg,state.phiDeg,&cache);
+        const auto n=2*stack.basis.size();Matrix top(n,3),bottom(n,3);
+        for (std::size_t i=0;i<n;++i) for (std::size_t col=0;col<3;++col) {
+            top(i,col)={Real{.07}*std::sin(Real(i+col+1)),Real{.03}*std::cos(Real(2*i+col))};
+            bottom(i,col)={Real{.04}*std::cos(Real(i+col)),Real{.02}*std::sin(Real(i+2*col))};
+        }
+        const std::vector<Vec3> points{{.1,.03,.17},{-.4,.3,-.05},{.4,-.3,.17},
+            {.02,-.01,.37},{-.2,.1,.48},{.1,.03,.17},{.3,.2,0},{.2,.3,.31}};
+        const auto batch=samplePreparedFieldResponse(state,stack,cache,points,top,bottom);
+        REQUIRE(batch.fields.size()==points.size());
+        for (std::size_t p=0;p<points.size();++p) for (std::size_t col=0;col<3;++col) {
+            const auto single=samplePreparedFieldResponse(state,stack,cache,{points[p]},
+                top.block(0,col,n,1),bottom.block(0,col,n,1));
+            const Real tolerance=sizeof(Real)==sizeof(float)?Real{3e-4}:Real{2e-10};
+            REQUIRE(maxAbs(batch.fields[p].block(0,col,6,1)-single.fields[0])<
+                tolerance*std::max(Real{1},maxAbs(single.fields[0])));
+            REQUIRE(batch.materials[p].first.v==single.materials[0].first.v);
+            REQUIRE(batch.materials[p].second.v==single.materials[0].second.v);
+        }
+        REQUIRE(maxAbs(batch.fields[0]-batch.fields[5])==0);
+        REQUIRE(samplePreparedFieldResponse(state,stack,cache,{},top,bottom).fields.empty());
+        REQUIRE_THROWS_AS(samplePreparedFieldResponse(state,stack,cache,
+            {{0,0,std::numeric_limits<Real>::quiet_NaN()}},top,bottom),std::invalid_argument);
+    }
+}
 
 TEST_CASE("asymmetric continuous fields match independent V10 complex fields", "[continuous][reticolo]") {
     for (const auto order : {LiOrder::YThenX,LiOrder::XThenY,LiOrder::Auto}) {

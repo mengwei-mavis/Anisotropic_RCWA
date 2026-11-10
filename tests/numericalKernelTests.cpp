@@ -5,6 +5,7 @@
 #include "rcwa/material.hpp"
 #include "rcwa/physics.hpp"
 #include "rcwa/li_factorization.hpp"
+#include "rcwa/solver.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -394,6 +395,537 @@ TEST_CASE("Alloy dispersion retains the configured arithmetic precision", "[kern
     REQUIRE(isFinite(epsilon));
     REQUIRE(std::abs(epsilon.imag()) < tolerance);
     REQUIRE(std::abs(epsilon.real() - Real{10.401021892675245}) < tolerance * Real{11});
+}
+
+Matrix coupledConstitutive() {
+    Matrix c(6,6);
+    for(std::size_t i=0;i<6;++i) for(std::size_t j=0;j<6;++j)
+        c(i,j)=i==j ? Complex{Real(i<3?2.5:1.2)+Real{.06}*i,Real{.03}}
+                    : Complex{Real{.013}*Real(int((3*i+j)%5)-2),Real{.011}*Real(int((i+2*j)%7)-3)};
+    return c;
+}
+
+TEST_CASE("Autodiff LU reuses pivoted factors for complex adjoint solves", "[kernels][autodiff]") {
+    Matrix a(3,3),b(3,2),da(3,3),db(3,2),seed(3,2);
+    for(std::size_t i=0;i<a.size();++i) {
+        a.data()[i]={Real{.17}*Real(i+1),Real{.09}*Real(int(i%3)-1)};
+        da.data()[i]={Real{-.04}*Real(i+1),Real{.03}};
+    }
+    a(0,0)=Real{.01};a(1,1)+=2;a(2,2)+=3; // Force a nontrivial row pivot.
+    for(std::size_t i=0;i<b.size();++i) {
+        b.data()[i]={Real{.13}*Real(i+1),Real{-.1}};
+        db.data()[i]={Real{-.07},Real{.02}*Real(i)};
+        seed.data()[i]={Real{.08}*Real(i+1),Real{.05}};
+    }
+    detail::MatrixTape tape;const auto x=tape.input(a),y=tape.input(b),z=tape.solve(x,y);
+    const auto result=solveLinear(a,b);REQUIRE(maxAbs(tape.value(z)-result)<tolerance*10);
+    const auto gradients=tape.backward({{z,seed}});
+    Real actual{};
+    for(std::size_t i=0;i<da.size();++i) actual+=std::real(std::conj(gradients[x].data()[i])*da.data()[i]);
+    for(std::size_t i=0;i<db.size();++i) actual+=std::real(std::conj(gradients[y].data()[i])*db.data()[i]);
+    // Differentiate A X=B independently: dX=A^-1(dB-dA X).
+    const auto derivative=solveLinear(a,db-da*result);Real expected{};
+    for(std::size_t i=0;i<seed.size();++i) expected+=std::real(std::conj(seed.data()[i])*derivative.data()[i]);
+    REQUIRE(std::abs(actual-expected)<tolerance*30);
+    auto copy=tape;
+    const auto again=copy.backward({{z,seed}});
+    REQUIRE(maxAbs(again[x]-gradients[x])<tolerance);
+    const auto rectangular=tape.input(Matrix(3,2,1));
+    REQUIRE_THROWS_AS(tape.solve(rectangular,y),std::invalid_argument);
+    const auto singular=tape.input(Matrix(3,3,1));
+    REQUIRE_THROWS_AS(tape.solve(singular,y),std::runtime_error);
+}
+
+TEST_CASE("Adjoint products accumulate rectangular and shared complex operands", "[kernels][autodiff]") {
+    for(const auto dimensions:{std::array<std::size_t,3>{1,3,5},{7,2,4},{3,5,1}}) {
+        const auto [m,k,n]=dimensions;
+        Matrix a(m,k),b(k,n),seed(m,n);
+        for(std::size_t i=0;i<a.size();++i) a.data()[i]={Real(i+1)/13,Real(i%3)/7};
+        for(std::size_t i=0;i<b.size();++i) b.data()[i]={Real(i+1)/17,-Real(i%4)/11};
+        for(std::size_t i=0;i<seed.size();++i) seed.data()[i]={Real(i%5)/19,Real(i+1)/23};
+        detail::MatrixTape tape;const auto x=tape.input(a),y=tape.input(b),z=tape.product(x,y);
+        const Complex factor{Real{.7},Real{-.2}};
+        const auto output=tape.add(z,tape.scale(z,factor));
+        const auto gradients=tape.backward({{output,seed}});
+        const auto effective=std::conj(Complex{1}+factor)*seed;
+        REQUIRE(maxAbs(gradients[x]-effective*adjoint(b))<tolerance*20);
+        REQUIRE(maxAbs(gradients[y]-adjoint(a)*effective)<tolerance*20);
+    }
+    Matrix a(5,5),seed(5,5);
+    for(std::size_t i=0;i<a.size();++i) {
+        a.data()[i]={Real(i+1)/31,Real(i%3)/11};
+        seed.data()[i]={Real(i%7)/17,-Real(i+1)/37};
+    }
+    detail::MatrixTape tape;const auto x=tape.input(a),squared=tape.product(x,x);
+    const auto expected=seed*adjoint(a)+adjoint(a)*seed;
+    REQUIRE(maxAbs(tape.backward({{squared,seed}})[x]-expected)<tolerance*20);
+}
+
+TEST_CASE("Direct rational scattering preserves general port transforms and derivatives", "[kernels][autodiff]") {
+    for(const std::size_t n:{2,3,6}) for(const Real thickness:{Real{0},Real{.13},Real{.71}}) {
+        Matrix state(2*n,2*n),direction(2*n,2*n),ports=Matrix::identity(2*n);
+        std::array<Matrix,4> seeds{Matrix(n,n),Matrix(n,n),Matrix(n,n),Matrix(n,n)};
+        for(std::size_t i=0;i<state.size();++i) {
+            state.data()[i]={Real{.15}*std::sin(Real(i)),Real{.11}*std::cos(Real(i+1))};
+            direction.data()[i]={Real{.07}*std::cos(Real(i)),Real{.09}*std::sin(Real(i+1))};
+            ports.data()[i]+=Complex{Real{.06}*std::sin(Real(i+2)),Real{.04}*std::cos(Real(i))};
+        }
+        for(std::size_t b=0;b<4;++b) for(std::size_t i=0;i<n*n;++i)
+            seeds[b].data()[i]={Real{.1}*std::sin(Real(i+b)),Real{.13}*std::cos(Real(i+2*b))};
+        const Real wavelength=Real{1.27};
+        const auto reference=[&](const Matrix& a,Real d) {
+            const auto transfer=solveLinear(ports,matrixExponential(iu*(twoPi*d/wavelength)*a)*ports);
+            const auto aa=transfer.block(0,0,n,n),bb=transfer.block(0,n,n,n);
+            const auto cc=transfer.block(n,0,n,n),dd=transfer.block(n,n,n,n);
+            const auto di=inverse(dd),dc=solveLinear(dd,cc);
+            return std::array<Matrix,4>{-dc,di,aa-bb*dc,bb*di};
+        };
+        detail::MatrixTape tape;const auto a=tape.input(state),d=tape.input(Matrix(1,1,thickness));int steps{};
+        const auto outputs=detail::differentiableLayerScattering(tape,a,d,wavelength,ports,0,steps);
+        const auto expected=reference(state,thickness);
+        std::vector<std::pair<detail::MatrixTape::Id,Matrix>> cotangents;
+        for(std::size_t b=0;b<4;++b) {
+            REQUIRE(maxAbs(tape.value(outputs[b])-expected[b])<tolerance*100);
+            cotangents.emplace_back(outputs[b],seeds[b]);
+        }
+        const auto gradients=tape.backward(cotangents);
+        Real analytic=Real{.21}*gradients[d](0,0).real();
+        for(std::size_t i=0;i<state.size();++i)
+            analytic+=std::real(std::conj(gradients[a].data()[i])*direction.data()[i]);
+        const Real step=sizeof(Real)==sizeof(float)?Real{.002}:Real{1e-4};
+        const auto plus=reference(state+step*direction,thickness+Real{.21}*step);
+        const auto minus=reference(state-step*direction,thickness-Real{.21}*step);
+        const auto halfPlus=reference(state+(step/2)*direction,thickness+Real{.21}*step/2);
+        const auto halfMinus=reference(state-(step/2)*direction,thickness-Real{.21}*step/2);
+        Real numerical{},fine{};
+        for(std::size_t b=0;b<4;++b) for(std::size_t i=0;i<n*n;++i)
+            numerical+=std::real(std::conj(seeds[b].data()[i])*(plus[b].data()[i]-minus[b].data()[i]))/(2*step);
+        for(std::size_t b=0;b<4;++b) for(std::size_t i=0;i<n*n;++i)
+            fine+=std::real(std::conj(seeds[b].data()[i])*(halfPlus[b].data()[i]-halfMinus[b].data()[i]))/step;
+        numerical=(4*fine-numerical)/3;
+        CAPTURE(n,thickness,analytic,numerical);
+        // Relative tolerance accounts for subtraction error near port resonances.
+        const Real derivativeTolerance=sizeof(Real)==sizeof(float)?Real{5e-4}:Real{2e-8};
+        REQUIRE(std::abs(analytic-numerical)<derivativeTolerance*std::max(Real{1},std::abs(analytic)));
+    }
+}
+
+TEST_CASE("Power-norm propagation agrees with refined nonnormal scattering", "[kernels][autodiff]") {
+    if constexpr(sizeof(Real)==sizeof(float)) SKIP("Power-norm Pade scaling uses double precision");
+    for(const std::size_t n:{2,6}) for(const Real strength:{Real{1},Real{20},Real{200},Real{1000}}) {
+        Matrix state(2*n,2*n);
+        for(std::size_t i=0;i<n;++i) {
+            state(i,i)=Real{.2};state(n+i,n+i)=Real{-.2};
+            state(i,n+i)=strength*Complex{Real{.3},Real{.1}};
+            state(n+i,i)=Real{.02}/strength;
+        }
+        const Real wavelength=Real{1.17},thickness=Real{.31};
+        const auto evaluate=[&](int minimum,Matrix& scattering,Matrix& gradient,Real& thicknessGradient) {
+            detail::MatrixTape tape;const auto a=tape.input(state),d=tape.input(Matrix(1,1,thickness));int steps{};
+            const auto s=detail::differentiableLayerScattering(tape,a,d,wavelength,Matrix::identity(2*n),minimum,steps);
+            scattering=tape.value(s[3]);
+            const auto g=tape.backward({{s[2],Matrix::identity(n)}});
+            gradient=g[a];thicknessGradient=g[d](0,0).real();return steps;
+        };
+        const int conservative=std::max(0,static_cast<int>(std::ceil(std::log2((strength+1)*twoPi*thickness/wavelength/4))));
+        Matrix actual,expected,ga,ge;Real da{},de{};
+        const int steps=evaluate(0,actual,ga,da);
+        evaluate(conservative+2,expected,ge,de);
+        REQUIRE(maxAbs(actual-expected)<tolerance*2000*std::max(Real{1},maxAbs(expected)));
+        REQUIRE(maxAbs(ga-ge)<tolerance*2000*std::max(Real{1},maxAbs(ge)));
+        REQUIRE(std::abs(da-de)<tolerance*2000*std::max(Real{1},std::abs(de)));
+        if(strength>=20) REQUIRE(steps<conservative);
+    }
+}
+
+TEST_CASE("Principal pivot exchanges arbitrary complex variables and preserves pullbacks", "[kernels][autodiff]") {
+    for(const std::size_t n:{3,7}) {
+        Matrix a(n,n),direction(n,n),seed(n,n),input(n,2);
+        for(std::size_t i=0;i<a.size();++i) {
+            a.data()[i]={Real{.13}*std::sin(Real(i+1)),Real{.07}*std::cos(Real(i))};
+            direction.data()[i]={Real{.04}*std::cos(Real(i+2)),Real{.03}*std::sin(Real(i+3))};
+            seed.data()[i]={Real{.12}*std::cos(Real(i)),Real{.09}*std::sin(Real(i+1))};
+        }
+        for(std::size_t i=0;i<n;++i) a(i,i)+=2;
+        for(std::size_t i=0;i<input.size();++i) input.data()[i]={Real(i+1)/11,-Real(i%3)/7};
+        std::vector<std::size_t> all;
+        for(std::size_t i=n;i-->0;) all.push_back(i);
+        for(const auto& indices:{std::vector<std::size_t>{},std::vector<std::size_t>{2,0},all}) {
+            detail::MatrixTape tape;const auto x=tape.input(a),y=tape.principalPivot(x,indices);
+            const auto response=a*input;auto exchangedInput=input,exchangedResponse=response;
+            for(auto i:indices) for(std::size_t j=0;j<input.cols();++j) {
+                exchangedInput(i,j)=response(i,j);exchangedResponse(i,j)=input(i,j);
+            }
+            REQUIRE(maxAbs(tape.value(y)*exchangedInput-exchangedResponse)<tolerance*30);
+            REQUIRE(maxAbs(tape.value(tape.principalPivot(y,indices))-a)<tolerance*30);
+            const auto g=tape.backward({{y,seed}});Real analytic{};
+            for(std::size_t i=0;i<a.size();++i) analytic+=std::real(std::conj(g[x].data()[i])*direction.data()[i]);
+            const auto objective=[&](Real delta) {
+                detail::MatrixTape reference;
+                const auto result=reference.principalPivot(reference.input(a+delta*direction),indices);
+                Real value{};
+                for(std::size_t i=0;i<a.size();++i) value+=std::real(std::conj(seed.data()[i])*reference.value(result).data()[i]);
+                return value;
+            };
+            const Real step=sizeof(Real)==sizeof(float)?Real{.003}:Real{1e-5};
+            REQUIRE(std::abs(analytic-(objective(step)-objective(-step))/(2*step))<
+                (sizeof(Real)==sizeof(float)?Real{.001}:Real{2e-9}));
+            REQUIRE_THROWS_AS(tape.principalPivot(x,{0,0}),std::invalid_argument);
+            REQUIRE_THROWS_AS(tape.principalPivot(x,{n}),std::invalid_argument);
+        }
+    }
+}
+
+TEST_CASE("Fused autodiff assembly preserves complex repeated-input pullbacks", "[kernels][autodiff]") {
+    detail::MatrixTape tape;
+    Matrix a(2,3),b(3,2),direction(2,3),seed(6,6);
+    for(std::size_t i=0;i<a.size();++i) {
+        a.data()[i]={Real{.1}*Real(i+1),Real{-.07}*Real(i)};
+        direction.data()[i]={Real{.03}*Real(i+1),Real{.02}};
+        b.data()[i]={Real{-.2}*Real(i+1),Real{.04}};
+    }
+    for(std::size_t i=0;i<seed.size();++i) seed.data()[i]={Real{.01}*Real(i+1),Real{-.05}};
+    const auto x=tape.input(a),y=tape.input(b,false);
+    const Complex first{Real{.3},Real{.4}},second{Real{-.1},Real{.2}};
+    const auto sum=tape.kroneckerSum({x,x},{y,y});
+    const auto result=tape.linearCombination({sum,sum},{first,second});
+    Matrix expected(6,6);Real directional{};
+    for(std::size_t i=0;i<2;++i) for(std::size_t j=0;j<3;++j)
+        for(std::size_t r=0;r<3;++r) for(std::size_t c=0;c<2;++c) {
+            const auto factor=Real{2}*(first+second)*b(r,c);
+            expected(i*3+r,j*2+c)=factor*a(i,j);
+            directional+=std::real(std::conj(seed(i*3+r,j*2+c))*factor*direction(i,j));
+        }
+    REQUIRE(maxAbs(tape.value(result)-expected)<tolerance);
+    const auto gradients=tape.backward({{result,seed}});
+    Real actual{};
+    for(std::size_t i=0;i<a.size();++i) actual+=std::real(std::conj(gradients[x].data()[i])*direction.data()[i]);
+    REQUIRE(std::abs(actual-directional)<tolerance*10);
+    REQUIRE(gradients[y].empty());
+    REQUIRE_THROWS_AS(tape.kroneckerSum({x},{x,y}),std::invalid_argument);
+    REQUIRE_THROWS_AS(tape.linearCombination({x,y},{1,1}),std::invalid_argument);
+}
+
+Real realPairing(const Matrix& a,const Matrix& b) {
+    Real result{};
+    for(std::size_t i=0;i<a.size();++i) result+=std::real(std::conj(a.data()[i])*b.data()[i]);
+    return result;
+}
+
+TEST_CASE("Packed Kronecker contractions retain both complex gradients and shared operands", "[kernels][autodiff]") {
+    Matrix x(2,3),y(3,2),dx(2,3),dy(3,2),seed(6,6);
+    for(std::size_t i=0;i<6;++i) {
+        x.data()[i]={Real{.17}*Real(i+1),Real{-.03}*Real(i)};
+        y.data()[i]={Real{-.09}*Real(i),Real{.11}*Real(i+1)};
+        dx.data()[i]={Real{.02}*Real(i+1),Real{.04}};
+        dy.data()[i]={Real{-.06},Real{.03}*Real(i+1)};
+    }
+    for(std::size_t i=0;i<seed.size();++i) seed.data()[i]={Real{.015}*Real(i),Real{-.021}*Real(i+1)};
+    for(int count:{1,3,9}) {
+        detail::MatrixTape tape;
+        const auto a=tape.input(x),b=tape.input(y);
+        std::vector<detail::MatrixTape::Id> left(count,a),right(count,b);
+        const auto c=tape.kroneckerSum(left,right);
+        Matrix expected(6,6),derivative(6,6);
+        for(std::size_t i=0;i<2;++i) for(std::size_t j=0;j<3;++j)
+            for(std::size_t r=0;r<3;++r) for(std::size_t s=0;s<2;++s) {
+                expected(i*3+r,j*2+s)=Real(count)*x(i,j)*y(r,s);
+                derivative(i*3+r,j*2+s)=Real(count)*(dx(i,j)*y(r,s)+x(i,j)*dy(r,s));
+            }
+        REQUIRE(maxAbs(tape.value(c)-expected)<tolerance*10);
+        const auto g=tape.backward({{c,seed}});
+        REQUIRE(std::abs(realPairing(g[a],dx)+realPairing(g[b],dy)-realPairing(seed,derivative))<tolerance*100);
+    }
+}
+
+TEST_CASE("Fixed sparse autodiff products preserve complex adjoints and zero design entries", "[kernels][autodiff]") {
+    for(bool onLeft:{false,true}) {
+        Matrix fixed(8,8),variable(8,8),direction(8,8),seed(8,8);
+        for(std::size_t i=0;i<8;++i) {
+            fixed(i,(i+3)%8)={Real{.4},Real{.2}};
+            fixed(i,i)={Real{-.1},Real{.3}};
+        }
+        fixed(0,7)={Real{1e-20},Real{-2e-20}}; // Not a numerical sparsification threshold.
+        for(std::size_t i=0;i<64;++i) {
+            variable.data()[i]=i%3?Complex{Real{.02}*Real(i),Real{-.1}}:Complex{};
+            direction.data()[i]={Real{-.03}*Real(i),Real{.08}};
+            seed.data()[i]={Real{.01}*Real(i),Real{.04}};
+        }
+        detail::MatrixTape tape;const auto c=tape.input(fixed,false),x=tape.input(variable);
+        const auto result=onLeft?tape.product(c,x):tape.product(x,c);
+        const auto expected=onLeft?fixed*variable:variable*fixed;
+        REQUIRE(maxAbs(tape.value(result)-expected)<tolerance*10);
+        const auto g=tape.backward({{result,seed}});
+        const auto derivative=onLeft?fixed*direction:direction*fixed;
+        REQUIRE(std::abs(realPairing(g[x],direction)-realPairing(seed,derivative))<tolerance*100);
+        REQUIRE(g[c].empty());
+        REQUIRE(std::abs(g[x](0,0))>0); // Zero-valued variable still has a derivative.
+    }
+}
+
+TEST_CASE("Differentiable full constitutive slab reduces to existing anisotropic solver", "[kernels][autodiff]") {
+    const auto c=coupledConstitutive();
+    Tensor3 eps,mu;Matrix uncoupled(6,6);
+    for(std::size_t i=0;i<3;++i) for(std::size_t j=0;j<3;++j) {
+        eps(i,j)=uncoupled(i,j)=c(i,j);mu(i,j)=uncoupled(i+3,j+3)=c(i+3,j+3);
+    }
+    const Real theta=23,phi=31,wavelength=Real{1.37};
+    const Vec2 k{std::sin(degToRad(theta))*std::cos(degToRad(phi)),std::sin(degToRad(theta))*std::sin(degToRad(phi))};
+    DifferentiableLayer layer;layer.constitutive.cells={uncoupled};layer.thicknessUm=Real{.31};
+    DifferentiableScattering actual({layer},{1,1},0,0,wavelength,k,1,Real{1.4});
+    RcwaSolver reference;reference.setWavelength(wavelength);reference.setIncidence(theta,phi);
+    reference.setSuperstrate(Material::air());reference.setSubstrate(Material::constant("substrate",Real{1.4}*Real{1.4}));
+    reference.addUniformLayer(Material::anisotropic("full tensor",eps,mu),layer.thicknessUm);
+    for(auto pol:{Polarization::TE,Polarization::TM}) {
+        reference.setPolarization(pol);const auto expected=reference.solveSpectrumOnly();
+        const auto result=actual.power(pol==Polarization::TE?std::vector<Complex>{1,0}:std::vector<Complex>{0,1});
+        REQUIRE(std::abs(result.R-expected.rTotal)<tolerance*30);
+        REQUIRE(std::abs(result.T-expected.tTotal)<tolerance*30);
+    }
+}
+
+TEST_CASE("Lamellar harmonic blocks preserve coupled scattering and shared gradients", "[kernels][autodiff]") {
+    const auto c=coupledConstitutive();
+    for(bool alongX:{false,true}) for(auto order:{LiOrder::YThenX,LiOrder::XThenY}) {
+        DifferentiableLayer layer;layer.thicknessUm=Real{.17};
+        layer.constitutive.cells={c,Real{1.13}*c};
+        (alongX?layer.constitutive.x:layer.constitutive.y)={Real{-.5},Real{.12},Real{.5}};
+        auto dense=layer;
+        (alongX?dense.constitutive.y:dense.constitutive.x)={Real{-.5},Real{-.19},Real{.5}};
+        dense.constitutive.cells=alongX?std::vector<Matrix>{c,Real{1.13}*c,c,Real{1.13}*c}:
+            std::vector<Matrix>{c,c,Real{1.13}*c,Real{1.13}*c};
+        const Vec2 period{Real{1.7},Real{1.9}},bloch{Real{.11},Real{-.07}};
+        DifferentiableScattering fast({layer},period,1,1,Real{1.31},bloch,1,Real{1.4},order);
+        DifferentiableScattering reference({dense},period,1,1,Real{1.31},bloch,1,Real{1.4},order);
+        const auto& s=fast.scattering();const auto& r=reference.scattering();
+        REQUIRE(maxAbs(s.S11-r.S11)<tolerance*500);
+        REQUIRE(maxAbs(s.S12-r.S12)<tolerance*500);
+        REQUIRE(maxAbs(s.S21-r.S21)<tolerance*500);
+        REQUIRE(maxAbs(s.S22-r.S22)<tolerance*500);
+        SMatrix seed;seed.S21=Matrix(18,18);
+        for(std::size_t i=0;i<seed.S21.size();++i)
+            seed.S21.data()[i]=Complex{std::sin(Real(i)),std::cos(Real(i))};
+        const auto a=fast.vjp(seed),b=reference.vjp(seed);
+        REQUIRE(std::abs(a.thicknessUm[0]-b.thicknessUm[0])<tolerance*1000);
+        for(std::size_t cell=0;cell<2;++cell) {
+            const auto expected=alongX?b.constitutive[0].cells[cell]+b.constitutive[0].cells[cell+2]:
+                b.constitutive[0].cells[2*cell]+b.constitutive[0].cells[2*cell+1];
+            REQUIRE(maxAbs(a.constitutive[0].cells[cell]-expected)<tolerance*1000);
+        }
+        const auto& actualBoundary=alongX?a.constitutive[0].x:a.constitutive[0].y;
+        const auto& expectedBoundary=alongX?b.constitutive[0].x:b.constitutive[0].y;
+        REQUIRE(std::abs(actualBoundary[1]-expectedBoundary[1])<tolerance*1000);
+    }
+}
+
+TEST_CASE("Differentiable chiral slab has analytic rotation and coupling gradient", "[kernels][autodiff]") {
+    const Real kappa=Real{.17},h=Real{.43},wavelength=Real{1.13},angle=twoPi*kappa*h/wavelength;
+    auto c=Matrix::identity(6);
+    for(std::size_t i=0;i<3;++i) {c(i,i+3)=iu*kappa;c(i+3,i)=-iu*kappa;}
+    DifferentiableLayer layer;layer.constitutive.cells={c};layer.thicknessUm=h;
+    DifferentiableScattering result({layer},{1,1},0,0,wavelength);
+    const auto p=result.power({1,0});
+    REQUIRE(std::abs(p.R)<tolerance*10);REQUIRE(std::abs(p.T-1)<tolerance*10);
+    const auto phase=std::exp(iu*(twoPi*h/wavelength));const auto& t=result.scattering().S21;
+    REQUIRE(std::abs(t(0,0)+t(1,1)-Real{2}*phase*std::cos(angle))<tolerance*20);
+    REQUIRE(std::abs(t(0,1)*t(0,1)-phase*phase*(std::sin(angle)*std::sin(angle)))<tolerance*20);
+    SMatrix seed;seed.S21=Matrix::identity(2);const auto g=result.vjp(seed);
+    Real dk{};
+    for(std::size_t i=0;i<3;++i) dk+=g.constitutive[0].cells[0](i,i+3).imag()-g.constitutive[0].cells[0](i+3,i).imag();
+    const Real expected=std::real(-Real{2}*phase*std::sin(angle)*(twoPi*h/wavelength));
+    REQUIRE(std::abs(dk-expected)<tolerance*100);
+    // A second pullback uses a fresh adjoint workspace, without consuming the graph.
+    REQUIRE(std::abs(result.vjp(seed).thicknessUm[0]-g.thicknessUm[0])<tolerance);
+}
+
+TEST_CASE("Bounded rational propagation agrees with refined scattering and gradients", "[kernels][autodiff]") {
+    if constexpr(sizeof(Real)==sizeof(float)) {
+        SKIP("Rational propagation is double precision; float retains the tested Taylor kernel");
+    }
+    auto c=coupledConstitutive();
+    // Strong off-diagonal coupling and lossy modes exercise a nonnormal state.
+    c(0,4)+=Real{.45};c(4,0)-=Real{.23};c(1,3)+=iu*Real{.31};
+    for(const Real thickness:{Real{0},Real{.017},Real{.24},Real{2.7}}) {
+        DifferentiableLayer layer;layer.constitutive.cells={c};layer.thicknessUm=thickness;
+        DifferentiableScattering result({layer},{1,1},0,0,Real{1.13},{Real{.21},Real{-.16}},1,Real{1.4});
+        const auto steps=result.doublings()[0];
+        DifferentiableScattering reference({layer},{1,1},0,0,Real{1.13},{Real{.21},Real{-.16}},1,Real{1.4},LiOrder::YThenX,steps+4);
+        const auto& s=result.scattering();const auto& r=reference.scattering();
+        REQUIRE(maxAbs(s.S11-r.S11)<tolerance*200);
+        REQUIRE(maxAbs(s.S21-r.S21)<tolerance*200);
+        const auto g=result.powerGradient({Complex{.7,.2},Complex{.3,-.4}},Real{.2},Real{.8});
+        const auto q=reference.powerGradient({Complex{.7,.2},Complex{.3,-.4}},Real{.2},Real{.8});
+        REQUIRE(std::abs(g.thicknessUm[0]-q.thicknessUm[0])<tolerance*500);
+        REQUIRE(maxAbs(g.constitutive[0].cells[0]-q.constitutive[0].cells[0])<tolerance*500);
+    }
+}
+
+TEST_CASE("Joint electric magnetic Li factorization reduces to uncoupled tensor Li", "[kernels][autodiff]") {
+    ConstitutiveGrid grid;grid.x={Real{-.5},Real{-.12},Real{.5}};grid.y={Real{-.5},Real{.17},Real{.5}};
+    std::vector<Tensor3> eps,mu;
+    for(int cell=0;cell<4;++cell) {
+        auto c=coupledConstitutive();Tensor3 e,m;
+        for(std::size_t i=0;i<3;++i) for(std::size_t j=0;j<3;++j) {
+            c(i,j)*=Real{1}+Real{.2}*cell;c(i+3,j+3)*=Real{1}+Real{.1}*cell;
+            e(i,j)=c(i,j);m(i,j)=c(i+3,j+3);c(i,j+3)=c(i+3,j)=0;
+        }
+        eps.push_back(e);mu.push_back(m);grid.cells.push_back(std::move(c));
+    }
+    const auto basis=makeHarmonicBasisOrders(1,1,LatticeTruncation::Parallelogramic);
+    for(auto order:{LiOrder::YThenX,LiOrder::XThenY}) {
+        detail::MatrixTape tape;detail::ConstitutiveInputs inputs;
+        const auto node=detail::differentiableConstitutiveFourier(tape,grid,1,1,order,inputs);
+        const auto e=detail::liFactorizeTensor2dReticoloCells(eps,grid.x,grid.y,basis,"eps",order);
+        const auto m=detail::liFactorizeTensor2dReticoloCells(mu,grid.x,grid.y,basis,"mu",order);
+        // Existing basis can have a different ordering: compare by harmonic labels.
+        for(std::size_t i=0;i<3;++i) for(std::size_t j=0;j<3;++j)
+            for(std::size_t r=0;r<basis.size();++r) for(std::size_t c=0;c<basis.size();++c) {
+                const auto rr=(basis.orders[r].n+1)*3+basis.orders[r].m+1;
+                const auto cc=(basis.orders[c].n+1)*3+basis.orders[c].m+1;
+                REQUIRE(std::abs(tape.value(node)(i*9+rr,j*9+cc)-e.q[i][j](r,c))<tolerance*20);
+                REQUIRE(std::abs(tape.value(node)((i+3)*9+rr,(j+3)*9+cc)-m.q[i][j](r,c))<tolerance*20);
+            }
+    }
+}
+
+TEST_CASE("Full constitutive state satisfies all six Maxwell curl equations", "[kernels][autodiff]") {
+    const auto c=coupledConstitutive();detail::MatrixTape tape;
+    const Real x=Real{.23},y=Real{-.17};
+    const auto node=detail::differentiableMaxwellOperator(tape,tape.input(c),DiagonalOperator({x}),DiagonalOperator({y}));
+    const auto modes=eig(tape.value(node));
+    for(std::size_t mode=0;mode<4;++mode) {
+        Matrix f(6,1),z(2,2),rhs(2,1);
+        f(0,0)=modes.vectors(0,mode);f(1,0)=modes.vectors(1,mode);
+        f(3,0)=modes.vectors(2,mode);f(4,0)=modes.vectors(3,mode);
+        rhs(0,0)=y*f(3,0)-x*f(4,0);rhs(1,0)=x*f(1,0)-y*f(0,0);
+        for(int i=0;i<2;++i) {
+            for(int j=0;j<6;++j) rhs(i,0)-=c(2+3*i,j)*f(j,0);
+            for(int j=0;j<2;++j) z(i,j)=c(2+3*i,2+3*j);
+        }
+        const auto longitudinal=solveLinear(z,rhs);f(2,0)=longitudinal(0,0);f(5,0)=longitudinal(1,0);
+        const auto flux=c*f;const auto k=modes.values[mode];
+        REQUIRE(std::abs(y*f(2,0)-k*f(1,0)-flux(3,0))<tolerance*20);
+        REQUIRE(std::abs(k*f(0,0)-x*f(2,0)-flux(4,0))<tolerance*20);
+        REQUIRE(std::abs(x*f(1,0)-y*f(0,0)-flux(5,0))<tolerance*20);
+        REQUIRE(std::abs(y*f(5,0)-k*f(4,0)+flux(0,0))<tolerance*20);
+        REQUIRE(std::abs(k*f(3,0)-x*f(5,0)+flux(1,0))<tolerance*20);
+        REQUIRE(std::abs(x*f(4,0)-y*f(3,0)+flux(2,0))<tolerance*20);
+    }
+}
+
+TEST_CASE("Native reverse mode differentiates every complex constitutive component and thickness", "[kernels][autodiff]") {
+    DifferentiableLayer layer;layer.constitutive.cells={coupledConstitutive()};layer.thicknessUm=Real{.27};
+    const auto evaluate=[](const DifferentiableLayer& value) {
+        return DifferentiableScattering({value},{1,1},0,0,Real{1.21},{Real{.21},Real{-.13}},1,Real{1.3});
+    };
+    SMatrix seed;seed.S11=Matrix(2,2);seed.S21=Matrix(2,2);
+    for(std::size_t i=0;i<4;++i) {seed.S11.data()[i]={Real{.1}*(i+1),Real{-.07}};seed.S21.data()[i]={Real{-.13},Real{.08}*(i+1)};}
+    const auto objective=[&](const DifferentiableLayer& value) {
+        const auto solution=evaluate(value);const auto& s=solution.scattering();
+        return realPairing(seed.S11,s.S11)+realPairing(seed.S21,s.S21);
+    };
+    const auto g=evaluate(layer).vjp(seed);
+    const Real step=sizeof(Real)==sizeof(float)?Real{.002}:Real{.000002};
+    const Real error=sizeof(Real)==sizeof(float)?Real{.003}:Real{.0000001};
+    for(std::size_t i=0;i<36;++i) for(bool imaginary:{false,true}) {
+        auto plus=layer,minus=layer;const Complex delta=imaginary?iu*step:Complex{step};
+        plus.constitutive.cells[0].data()[i]+=delta;minus.constitutive.cells[0].data()[i]-=delta;
+        const Real fd=(objective(plus)-objective(minus))/(2*step);
+        const auto value=g.constitutive[0].cells[0].data()[i];
+        REQUIRE(std::abs(fd-(imaginary?value.imag():value.real()))<error);
+    }
+    auto plus=layer,minus=layer;plus.thicknessUm+=step;minus.thicknessUm-=step;
+    REQUIRE(std::abs((objective(plus)-objective(minus))/(2*step)-g.thicknessUm[0])<error*5);
+}
+
+TEST_CASE("Magnetoelectric Li blocks enforce joint normal flux continuity", "[kernels][autodiff]") {
+    const Real cut=Real{-.13};
+    const auto left=coupledConstitutive(),right=Real{1.4}*coupledConstitutive()+Real{.15}*Matrix::identity(6);
+    for(int axis:{0,1}) {
+        ConstitutiveGrid grid;grid.cells={left,right};
+        (axis==0?grid.x:grid.y)={Real{-.5},cut,Real{.5}};
+        detail::MatrixTape tape;detail::ConstitutiveInputs inputs;
+        const auto node=detail::differentiableConstitutiveFourier(tape,grid,axis==0?2:0,axis==1?2:0,LiOrder::YThenX,inputs);
+        const auto fields=[&](const Matrix& c) {
+            Matrix f(6,1),normal(2,2),rhs(2,1);
+            for(int i=0;i<6;++i) if(i!=axis && i!=axis+3) f(i,0)={Real{.13}*(i+1),Real{-.09}};
+            for(int i=0;i<2;++i) {
+                const int row=axis+3*i;rhs(i,0)=Complex{Real{.3}*(i+1),Real{.2}};
+                for(int j=0;j<6;++j) rhs(i,0)-=c(row,j)*f(j,0);
+                for(int j=0;j<2;++j) normal(i,j)=c(row,axis+3*j);
+            }
+            const auto fn=solveLinear(normal,rhs);f(axis,0)=fn(0,0);f(axis+3,0)=fn(1,0);
+            return std::pair{f,c*f};
+        };
+        const auto [fl,gl]=fields(left);const auto [fr,gr]=fields(right);
+        Matrix f(30,1),g(30,1);
+        for(int m=-2;m<=2;++m) {
+            const Complex weight=m==0?Complex{cut+Real{.5}}:
+                (std::exp(-iu*(twoPi*m*cut))-std::exp(iu*(pi*m)))/(-iu*(twoPi*m));
+            for(int c=0;c<6;++c) {
+                f(c*5+m+2,0)=weight*(fl(c,0)-fr(c,0))+(m==0?fr(c,0):Complex{});
+                g(c*5+m+2,0)=weight*(gl(c,0)-gr(c,0))+(m==0?gr(c,0):Complex{});
+            }
+        }
+        REQUIRE(maxAbs(tape.value(node)*f-g)<tolerance*30);
+    }
+}
+
+TEST_CASE("Patterned bianisotropic power gradients include cells and movable boundaries", "[kernels][autodiff]") {
+    DifferentiableLayer layer;layer.thicknessUm=Real{.18};
+    layer.constitutive.x={Real{-.5},Real{-.13},Real{.5}};layer.constitutive.y={Real{-.5},Real{.08},Real{.5}};
+    for(int cell=0;cell<4;++cell) layer.constitutive.cells.push_back((Real{1}+Real{.08}*cell)*coupledConstitutive());
+    const auto evaluate=[](const DifferentiableLayer& l,LiOrder order) {
+        return DifferentiableScattering({l,l},{Real{.7},Real{.8}},1,1,Real{1.21},{Real{.11},Real{.07}},1,Real{1.2},order);
+    };
+    std::vector<Complex> incident(18);incident[4]=Complex{.7,.2};incident[13]=Complex{.3,-.4};
+    const Real defaultStep=sizeof(Real)==sizeof(float)?Real{.003}:Real{.000003};
+    const Real error=sizeof(Real)==sizeof(float)?Real{.004}:Real{.000002};
+    for(auto order:{LiOrder::YThenX,LiOrder::XThenY}) for(bool bottom:{false,true}) {
+        const auto result=evaluate(layer,order);const auto g=result.powerGradient(incident,Real{.3},Real{.7},bottom);
+        const auto objective=[&](const DifferentiableLayer& l) {const auto p=evaluate(l,order).power(incident,bottom);return Real{.3}*p.R+Real{.7}*p.T;};
+        for(int variable=0;variable<4;++variable) {
+            const Real step=variable==3 && sizeof(Real)==sizeof(float)?Real{.001}:defaultStep;
+            auto plus=layer,minus=layer;Real analytic{};
+            if(variable<2) {
+                auto& a=variable?plus.constitutive.y:plus.constitutive.x;
+                auto& b=variable?minus.constitutive.y:minus.constitutive.x;a[1]+=step;b[1]-=step;
+                for(const auto& v:g.constitutive) analytic+=(variable?v.y:v.x)[1];
+            } else if(variable==2) {
+                plus.constitutive.cells[2](1,5)+=iu*step;minus.constitutive.cells[2](1,5)-=iu*step;
+                for(const auto& v:g.constitutive) analytic+=v.cells[2](1,5).imag();
+            } else {
+                plus.thicknessUm+=step;minus.thicknessUm-=step;analytic=g.thicknessUm[0]+g.thicknessUm[1];
+            }
+            Real finiteDifference=(objective(plus)-objective(minus))/(2*step);
+            if(variable==3 && sizeof(Real)==sizeof(float)) {
+                // Thickness is resonance-sensitive: cancel the O(h^2) bias
+                // without making float subtraction dominated by roundoff.
+                plus.thicknessUm=layer.thicknessUm+step/2;
+                minus.thicknessUm=layer.thicknessUm-step/2;
+                const Real fine=(objective(plus)-objective(minus))/step;
+                finiteDifference=(4*fine-finiteDifference)/3;
+            }
+            CAPTURE(variable,bottom,static_cast<int>(order),finiteDifference,analytic);
+            REQUIRE(std::abs(finiteDifference-analytic)<error);
+        }
+        REQUIRE(g.constitutive[0].x.front()==0);REQUIRE(g.constitutive[0].y.back()==0);
+    }
+}
+
+TEST_CASE("Differentiable scattering stays finite for thick evanescent stacks and validates inputs", "[kernels][autodiff]") {
+    DifferentiableLayer layer;layer.constitutive.cells={coupledConstitutive()};layer.thicknessUm=100;
+    DifferentiableScattering result({layer},{Real{.6},Real{.7}},1,1,Real{1.31});
+    std::vector<Complex> incident(18);incident[4]=1;
+    const auto power=result.power(incident);const auto gradient=result.powerGradient(incident,1,0);
+    REQUIRE(std::isfinite(power.R));REQUIRE(std::isfinite(power.T));REQUIRE(std::isfinite(gradient.thicknessUm[0]));
+    REQUIRE(result.doublings()[0]>0); // Thick layer must use scattering composition.
+    auto more=DifferentiableScattering({layer},{Real{.6},Real{.7}},1,1,Real{1.31},{},1,1,LiOrder::YThenX,result.doublings()[0]+2);
+    REQUIRE(std::abs(more.power(incident).R-power.R)<tolerance*200);
+    incident[0]=1;REQUIRE_THROWS_AS(result.power(incident),std::invalid_argument);
+    REQUIRE_THROWS_AS(DifferentiableScattering({layer},{1,1},1,1,1),std::invalid_argument);
+    layer.constitutive.cells[0](2,2)=std::numeric_limits<Real>::quiet_NaN();
+    REQUIRE_THROWS_AS(DifferentiableScattering({layer},{1,1},0,0,1),std::invalid_argument);
 }
 
 } // namespace

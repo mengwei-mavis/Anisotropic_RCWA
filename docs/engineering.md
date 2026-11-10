@@ -59,6 +59,8 @@ ctest --preset release
 | `rcwaTests` | 散射、场、材料、导体、激励、冻结栈与模态 |
 | `rcwaKernelTests` | 数值内核与 PWEM |
 | `rcwaGdsTests` | Python GDS 导入 |
+| `rcwaDifferentiableTests` | 完整磁电耦合自动微分的 Python 输入、快照和复数梯度契约 |
+| `rcwaContractTests` | 当前唯一参数拼写、配置键和扩展加载路径；拒绝别名与静默回退 |
 
 关闭 Python 绑定后只注册两个原生目标。测试固定 BLAS/OMP 单线程。
 Python GDS 回归需要 `pip install '.[test]'` 中的依赖。

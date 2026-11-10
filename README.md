@@ -12,6 +12,7 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 - **求解与输出：** Li Fourier 分解和稳定散射矩阵级联；支持 TE/TM/圆偏振、波长与角度扫描、逐级次效率、S 参数、Jones 振幅、近场、局部功率与分层吸收。
 - **近场热辐射：** 多体热交换、热流与热导、两点热场关联、介质内部净热沉积；`ThermalModel` 联立温度相关光学响应、导热和热容，求稳态与瞬态温度。见 [热辐射 API](docs/thermal_api.md)及[文献依据](docs/thermal_references.md)。
 - **高级计算：** 相干光束与内部电/磁流、固定纹理的厚度扫描、Bloch 模态与能带、复频谐振及受限 QNM 归一化、磁盘缓存和部分求解工作区的内存预算。
+- **原生自动微分：** `DifferentiableRCWA` 支持完整 ε/μ/ξ/ζ 磁电耦合有限层，通过 C++ 反向传播计算 S 矩阵或 R/T/A 对材料、层厚、矩形分区边界的梯度；使用 CPU/MKL，外介质限于正实各向同性折射率。见[使用方法与限制](docs/workflow_api.md#原生自动微分与磁电耦合)。
 - **GDSII 导入：** `readGDS` 检查和展开版图，`Simulation.GDS` 将指定 layer/datatype 原子映射到已有材料层；支持层级、阵列、路径、单位转换和裁剪。需安装可选依赖 `pip install 'sRCWA[gds]'`，详见 [GDSII 导入](docs/simulation_api.md#gdsii-导入)。
 
 ## 适用边界
@@ -41,7 +42,6 @@ PWEM 中 TE 求 Hz、TM 求 Ez，`vector` 求全矢量 H；建模、能带和 Be
 诊断结果输出到终端。材料输入使用 `config.json` 中的 `rcwa_materials_dir`。
 近场热交换示例还可导出 NPZ/CSV 数据，具体开关在脚本顶部。
 图像路径设置为 `rcwa_images_dir` 和 `rcwa_isotropic_images_dir`，分别对应非互易和各向同性图片目录。
-旧的 `rcwa_instance_dir` 配置也指向 `isotropic_case/images/`。
 
 ## 安装
 
@@ -60,7 +60,7 @@ Windows 源码安装使用本机已有的 Python、CMake、支持 C++20 的编�
 项目的外部路径统一维护在根目录 `config.json`，Python、CMake、示例和 wheel 打包脚本共用此文件：
 
 - `paths`：MKL、oneAPI 编译器运行库、MinGW、Python、扩展、材料表、公共数据及结果输出目录。
-- `search_paths`：本机 oneAPI / FFTW 搜索目录与候选构建目录。当前 FFTW 使用本地源码，因此 `fftw_roots` 为空。
+- `search_paths`：本机 oneAPI / FFTW 搜索目录。当前 FFTW 使用本地源码，因此 `fftw_roots` 为空。扩展只从配置指定的目录加载，不扫描其他构建目录。
 - `paths.fetchcontent_source_dir_fftw3` / `paths.fetchcontent_source_dir_catch2`：已下载的本地源码，当前分别为 `build/_deps/fftw3-src` 和 `build/_deps/catch2-src`。依赖缺失时直接报错，不自动下载。
 - `runtime`：BLAS 线程数与 MKL 线程层默认值。
 

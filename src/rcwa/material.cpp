@@ -2,7 +2,6 @@
 #include "rcwa/physics.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <memory>
@@ -682,55 +681,48 @@ enum class MaterialModelKind {
     Unknown,
 };
 
-std::string lowercase(std::string text) {
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return text;
-}
-
 MaterialModelKind materialModelKindFromKey(const std::string& key) {
-    if (key == "air") {
+    if (key == "Air") {
         return MaterialModelKind::Air;
     }
-    if (key == "si") {
+    if (key == "Si") {
         return MaterialModelKind::Silicon;
     }
-    if (key == "ge") {
+    if (key == "Ge") {
         return MaterialModelKind::Germanium;
     }
-    if (key == "graphenekubo") {
+    if (key == "GrapheneKubo") {
         return MaterialModelKind::GrapheneKubo;
     }
-    if (key == "drude") {
+    if (key == "Drude") {
         return MaterialModelKind::Drude;
     }
-    if (key == "phononpolariton") {
+    if (key == "PhononPolariton") {
         return MaterialModelKind::PhononPolariton;
     }
-    if (key == "yig") {
+    if (key == "YIG") {
         return MaterialModelKind::Yig;
     }
-    if (key == "wsm") {
+    if (key == "WSM") {
         return MaterialModelKind::Wsm;
     }
-    if (key == "bp") {
+    if (key == "BP") {
         return MaterialModelKind::BlackPhosphorusDrude;
     }
-    if (key == "magnetodrude") {
+    if (key == "MagnetoDrude") {
         return MaterialModelKind::MagnetoDrude;
     }
-    if (key == "lorentzdrude") {
+    if (key == "LorentzDrude") {
         return MaterialModelKind::LorentzDrude;
     }
-    if (key == "mos2") {
+    if (key == "MoS2") {
         return MaterialModelKind::MoS2;
     }
     return MaterialModelKind::Unknown;
 }
 
 MaterialModelKind materialModelKind(const std::string& model) {
-    return materialModelKindFromKey(lowercase(model));
+    return materialModelKindFromKey(model);
 }
 
 Real dawsonFunction(Real x) {

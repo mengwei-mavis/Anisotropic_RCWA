@@ -13,6 +13,56 @@
 
 namespace rcwa {
 
+struct DifferentiableLayer {
+    ConstitutiveGrid constitutive;
+    Real thicknessUm{};
+};
+
+struct ScatteringGradient {
+    // Each cell gradient obeys df=Re tr(g^H dC). Real/imaginary parts are the
+    // derivatives with respect to the corresponding real/imaginary inputs.
+    std::vector<ConstitutiveGrid> constitutive;
+    std::vector<Real> thicknessUm;
+};
+
+struct DifferentiablePower {
+    Real R{},T{},A{};
+};
+
+struct DifferentiablePowerObjective {
+    Real value{};
+    std::vector<DifferentiablePower> powers;
+    ScatteringGradient gradient;
+};
+
+// Native reverse-mode graph for complete epsilon/xi/zeta/mu tensors. Exterior
+// media are isotropic, positive and lossless. Wavelength, lattice, incidence,
+// exterior indices and harmonic orders are fixed during differentiation.
+class DifferentiableScattering {
+public:
+    DifferentiableScattering(const std::vector<DifferentiableLayer>& layers,
+        Vec2 periodUm, int orderX,int orderY,Real wavelengthUm,
+        Vec2 incidentNormalized = {},Real topIndex = 1,Real bottomIndex = 1,
+        LiOrder liOrder = LiOrder::YThenX,int minimumDoublings = 0);
+    [[nodiscard]] const SMatrix& scattering() const;
+    [[nodiscard]] const std::vector<HarmonicIndex>& orders() const;
+    [[nodiscard]] const std::vector<int>& doublings() const;
+    [[nodiscard]] ScatteringGradient vjp(const SMatrix& cotangent) const;
+    [[nodiscard]] DifferentiablePower power(const std::vector<Complex>& incident,
+                                           bool fromBottom = false) const;
+    [[nodiscard]] ScatteringGradient powerGradient(const std::vector<Complex>& incident,
+        Real reflectionWeight,Real transmissionWeight, bool fromBottom = false) const;
+    // Sum real weighted R/T/A objectives over incoherent incident scenarios;
+    // all share one forward result and one reverse traversal.
+    [[nodiscard]] DifferentiablePowerObjective powerObjective(
+        const std::vector<std::vector<Complex>>& incidents,
+        const std::vector<std::array<Real,3>>& weights,
+        const std::vector<bool>& fromBottom) const;
+private:
+    struct Data;
+    std::shared_ptr<const Data> mData;
+};
+
 // Configuration shared by solver, spectrum and field calculations.
 struct SolverState {
     Real wavelengthUm{0.633};

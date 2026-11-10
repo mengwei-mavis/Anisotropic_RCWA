@@ -33,7 +33,7 @@ rows = sim.spectrum(
 `spectrum(Wavelengths, Polarizations=None, Workers=1)` returns a NumPy
 structured array. `Wavelengths` must be one-dimensional. `Polarizations` may be
 `None`, a string, or a sequence containing `"TE"`, `"TM"`, `"Both"`, `"LCP"`,
-or `"RCP"`. `None` uses the legacy polarization label inferred from
+or `"RCP"`. Names are case-sensitive. `None` uses the polarization label inferred from
 `setExcitationPlanewave`; the initial default is `["TE"]`. This API and the
 named polarization/angle scans evaluate top, zero-order illumination. They
 do not preserve an arbitrary complex s/p vector, `Order`, or `FromBottom`.

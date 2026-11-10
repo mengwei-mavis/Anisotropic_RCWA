@@ -50,7 +50,8 @@ def configPath(name: str) -> Path | None:
     if name != name.lower():
         raise ValueError("RCWA configuration keys must use lowercase names")
     override = os.environ.get(name.upper())
-    value = override or configValue("paths", name)
+    configured = configValue("paths", name)
+    value = override if override is not None else configured
     if value is None or value == "":
         return None
     if not isinstance(value, str):
@@ -65,9 +66,6 @@ def configPaths(name: str) -> list[Path]:
         raise ValueError(f"RCWA search_paths.{name} must be a list of strings in {CONFIG_FILE}")
     return [_resolve_path(value, CONFIG_FILE.parent) for value in values]
 
-
-ROOT = PACKAGE_DIR.parent
-DEFAULT_BUILD_DIR = configPaths("build_dirs")[0]
 
 _DLL_DIRECTORY_HANDLES: list[object] = []
 _DLL_DIRECTORY_PATHS: set[str] = set()
@@ -93,6 +91,7 @@ _REQUIRED_SIMULATION_METHODS = (
     "fieldGrid",
 )
 _REQUIRED_MODULE_FUNCTIONS = (
+    "DifferentiableRCWA",
     "resonanceBands",
     "reciprocalPath",
     "materialModelTensors",
@@ -103,20 +102,14 @@ _REQUIRED_MODULE_FUNCTIONS = (
     "evolveThermalTemperatures",
     "integrateThermalAdaptive",
 )
-_API_SOURCE_ROOTS = (
-    ROOT / "bindings",
-    ROOT / "include" / "rcwa",
-    ROOT / "src" / "rcwa",
-)
-_API_SOURCE_PATHS = (
-    ROOT / "CMakeLists.txt",
-    ROOT / "pyproject.toml",
-)
 
 
 def loadBackend():
     """Import the compiled extension and prepare native runtime search paths."""
     path = extDir()
+    binary = _extension_file(path)
+    if binary is None:
+        raise RuntimeError(f"rcwa_cpp extension is missing from configured directory {path}; build rcwa_cpp first")
     _apply_runtime_environment(_runtime_dirs(path))
     if path.exists() and str(path) not in sys.path:
         sys.path.insert(0, str(path))
@@ -129,6 +122,8 @@ def loadBackend():
             "run `python -m pip install -e .` from the project root, or configure "
             "paths.rcwa_build_dir / paths.rcwa_extension_dir in config.json."
         ) from exc
+    if Path(module.__file__).resolve() != binary.resolve():
+        raise RuntimeError(f"rcwa_cpp was loaded from {module.__file__}, expected {binary}; restart with the configured build")
     _check_api(module)
     return module
 
@@ -137,64 +132,24 @@ def extDir() -> Path:
     path = configPath("rcwa_extension_dir")
     if path is not None:
         return path
-    if _extension_mtime(PACKAGE_DIR) is not None:
+    if _extension_file(PACKAGE_DIR) is not None:
         return PACKAGE_DIR
     return buildDir() / "python"
 
 
 def buildDir() -> Path:
     path = configPath("rcwa_build_dir")
-    if path is not None:
-        return path
-
-    builds = []
-    for path in _build_candidates():
-        mtime = _extension_mtime(path / "python")
-        if mtime is not None:
-            builds.append((path, mtime))
-    if not builds:
-        return DEFAULT_BUILD_DIR
-
-    source_mtime = _source_mtime()
-    for path, mtime in builds:
-        if mtime >= source_mtime:
-            return path
-    return max(builds, key=lambda item: item[1])[0]
+    if path is None:
+        raise ValueError("paths.rcwa_build_dir is not configured; installed wheels do not define a source build directory")
+    return path
 
 
-def _build_candidates() -> list[Path]:
-    preferred = configPaths("build_dirs")
-    discovered = sorted(
-        (path for path in ROOT.glob("build-*") if path.is_dir()),
-        key=lambda path: path.name.casefold(),
-    )
-    candidates: list[Path] = []
-    seen: set[str] = set()
-    for path in [*preferred, *discovered]:
-        key = _path_key(path)
-        if key not in seen:
-            candidates.append(path)
-            seen.add(key)
-    return candidates
-
-
-def _extension_mtime(path: Path) -> float | None:
+def _extension_file(path: Path) -> Path | None:
     for suffix in EXTENSION_SUFFIXES:
         binary = path / ("rcwa_cpp" + suffix)
         if binary.is_file():
-            return binary.stat().st_mtime
+            return binary
     return None
-
-
-def _source_mtime() -> float:
-    existing = [path for path in _API_SOURCE_PATHS if path.exists()]
-    for root in _API_SOURCE_ROOTS:
-        if root.exists():
-            existing.extend(root.rglob("*.cpp"))
-            existing.extend(root.rglob("*.hpp"))
-    if not existing:
-        return 0.0
-    return max(path.stat().st_mtime for path in existing)
 
 
 def _check_api(module: object) -> None:
@@ -217,7 +172,7 @@ def _check_api(module: object) -> None:
     )
     raise RuntimeError(
         f"Loaded stale rcwa_cpp extension from {module_file}; missing {missing_text}. "
-        "Rebuild target rcwa_cpp, or unset RCWA_BUILD_DIR so the package can select a newer build."
+        "Rebuild target rcwa_cpp in the configured build directory."
     )
 
 
@@ -247,10 +202,9 @@ def _command_environment(runtime_dirs: list[Path]) -> dict[str, str]:
                 prepended.append(str(path))
                 seen.add(key)
         env["PATH"] = os.pathsep.join(prepended + existing_parts)
-    try:
-        blas_threads = int(env.get("RCWA_BLAS_THREADS", configValue("runtime", "blas_threads")))
-    except (TypeError, ValueError):
-        blas_threads = int(configValue("runtime", "blas_threads"))
+    blas_threads = int(env.get("RCWA_BLAS_THREADS", configValue("runtime", "blas_threads")))
+    if blas_threads < 0:
+        raise ValueError("RCWA_BLAS_THREADS must be a nonnegative integer")
     if blas_threads > 0:
         env["MKL_NUM_THREADS"] = str(blas_threads)
         env["OMP_NUM_THREADS"] = str(blas_threads)
