@@ -17,7 +17,7 @@
 
 `sRCWA.ThermalSystem` 在现有 Maxwell / RCWA / Berreman / S 矩阵求解器上计算热源关联与能量交换。支持静态、局域、线性、被动的平面张量及共格周期结构，包括偏振转换、多衍射通道、多个等温物体、透明薄膜与外部环境。采用项目的 `exp(-iωt)` 和全局 `+z` 自上而下约定。
 
-物体散射复用 `StackEngine`、`StackBuilder`、`computeStackSmatrix`、`translateSMatrix`；并行复用 `runIndexedJobs`；误差扫描复用 `sRCWA.converge`。已有远场 `directionalThermalChannels` 保持原接口，近场模块不另建材料或 Maxwell 求解器。
+物体散射复用 `StackEngine`、`StackBuilder`、`computeStackSmatrix`、`translateSMatrix`；并行复用 `runIndexedJobs`；误差扫描复用 `sRCWA.spectrum.converge`。已有远场 `directionalThermalChannels` 保持原接口，近场模块不另建材料或 Maxwell 求解器。
 
 所有物体按全局 `+z` 顺序排列。相邻物体之间的端口必须是真空；各物体的晶轴、磁场和非对角张量都按同一全局坐标定义。程序不会隐式镜像上侧物体，也不会自动反转张量。
 
@@ -97,13 +97,13 @@ layer_system = sRCWA.ThermalSystem(Bodies=groups, Gaps=[0.0, 0.0])
 权重约定：`ThermalQuadrature.weights` 积分 `dkx*dky`，单位 um^-2，**不包含 `(2π)^-2`**；`OmegaWeights` 积分 `dω`，单位 rad/s，**不包含 `(2π)^-1`**。原生积分统一加入这些因子和 um→m 的面积单位转换。
 
 ```python
-omega, omega_weights = sRCWA.thermalFrequencyGrid(
+omega, omega_weights = sRCWA.thermal.thermalFrequencyGrid(
     OmegaEdges=[1e12, 5e13, 1e14, 3e14, 1e15], Order=24,
 )
 wavelengths = 2*np.pi*299_792_458.0e6/omega
 
 def quadrature(wavelength):
-    return sRCWA.ThermalQuadrature.radial(
+    return sRCWA.thermal.ThermalQuadrature.radial(
         Wavelength=wavelength,
         KMax=100.0,
         RadialOrder=40,
@@ -308,6 +308,6 @@ equilibrium = spectrum.equilibrium(
 这是固定光学核的稳态入口，与 `ThermalModel` 共用 C++ Newton 实现。
 需要温度相关材料或瞬态时使用上面的 `ThermalModel`；热容和导热参数由应用提供。
 
-收敛直接使用已有 `sRCWA.converge(Evaluate, Levels, ...)`：`Evaluate(level)` 返回具名热流/谱等数组。分别增加频率节点、k 截断和分辨率、方位角/BZ、Fourier 阶数与几何切片。改变 Fourier 阶数须重建系统。热模块不新增重复的收敛入口。报告的变化是观测收敛，不是严格误差界。
+收敛直接使用已有 `sRCWA.spectrum.converge(Evaluate, Levels, ...)`：`Evaluate(level)` 返回具名热流/谱等数组。分别增加频率节点、k 截断和分辨率、方位角/BZ、Fourier 阶数与几何切片。改变 Fourier 阶数须重建系统。热模块不新增重复的收敛入口。报告的变化是观测收敛，不是严格误差界。
 
 固定网格积分不保证高 k 尾部或窄共振已收敛；`adaptiveHeatFlux.converged` 只表示指定积分域内的误差估计满足要求。`balance_residual` 检查等温功率平衡，不能替代截断和积分收敛。

@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sRCWA
-from sRCWA import solveFr, summarizeFr
+from sRCWA.spectrum import solveFr, summarizeFr
 
 
 # Liu et al., Fig. 1, Eqs. (1)-(4), and Section 3.
@@ -219,7 +219,7 @@ def print_material_check() -> None:
     )
     gamma = np.empty(len(material_wavelengths_um), dtype=float)
     for index, wavelength_um in enumerate(material_wavelengths_um):
-        epsilon = sRCWA.tensors(
+        epsilon = sRCWA.catalog.tensors(
             "WSM",
             float(wavelength_um),
             wsm_parameters,

@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sRCWA
-from sRCWA import plotFr, solveFr, summarizeFr
+from sRCWA.spectrum import plotFr, solveFr, summarizeFr
 
 
 # Wu and Qing, Section 3 and Fig. 1. All dimensions are in micrometres.

@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sRCWA
-from sRCWA import solveFr, summarizeFr
+from sRCWA.spectrum import solveFr, summarizeFr
 
 
 # Peng and Wang, Fig. 1 and Fig. 2. The DOI abstract explicitly gives

@@ -1474,6 +1474,29 @@ public:
         return directionalThermalChannelArray(results, channels);
     }
 
+    py::tuple getFields(Real x, Real y, Real z) const {
+        rcwa::requireFinite(x, "field x");
+        rcwa::requireFinite(y, "field y");
+        rcwa::requireFinite(z, "field z");
+        FieldPlaneRequest request;
+        request.uMinUm = request.uMaxUm = x;
+        request.vMinUm = request.vMaxUm = y;
+        request.fixedUm = z;
+        request.components = {FieldComponent::Ex, FieldComponent::Ey, FieldComponent::Ez,
+                              FieldComponent::Hx, FieldComponent::Hy, FieldComponent::Hz};
+        auto solver = makeSolver(mWavelengthUm, mPolarization);
+        const auto excitation = mExcitation;
+        FieldGridResult result;
+        {
+            py::gil_scoped_release release;
+            result = solver.solveFieldGrid(request, excitation);
+        }
+        py::array_t<Complex> electric(3), magnetic(3);
+        std::copy_n(result.values.begin(), 3, electric.mutable_data());
+        std::copy_n(result.values.begin() + 3, 3, magnetic.mutable_data());
+        return py::make_tuple(std::move(electric), std::move(magnetic));
+    }
+
     py::dict getFieldGridAutomatic(py::object wavelength,
                                    py::object components,
                                    py::object plane,
@@ -3062,6 +3085,12 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("Plane")=py::str("auto"), py::arg("Bounds")=py::none(),
              py::arg("Points")=py::none(), py::arg("fixed_um")=py::none(), py::arg("Workers")=0,
              py::arg("SamplePoints")=py::none())
+         .def("fields", &Simulation::getFields,
+             py::arg("x"), py::arg("y"), py::arg("z"),
+             "Return (E, H) at global coordinates (x, y, z) in micrometers. "
+             "Each vector is a complex NumPy array of shape (3,) in Cartesian order. "
+             "Uses the current wavelength, full plane-wave excitation and field reconstruction. "
+             "H uses the same normalized magnetic-field scale as fieldGrid.")
          .def("fieldGrid",
              &Simulation::getFieldGridAutomatic,
              py::arg("Wavelength") = py::none(),

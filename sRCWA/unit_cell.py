@@ -12,6 +12,14 @@ from itertools import product
 import numpy as np
 
 
+def _save_figure(figure, output, dpi):
+    """Save optional preview/band figures without importing a plotting backend."""
+    if output is not None:
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        figure.savefig(output, dpi=dpi)
+
+
 def _real(value, name):
     if np.ndim(value) != 0 or np.iscomplexobj(value):
         raise ValueError(f"{name} must be a real scalar")
@@ -89,22 +97,115 @@ class _Region:
     direction: tuple = (0.0, 0.0, 1.0)
 
 
+def _rounded_triangle_mask(x, y, edges, radius):
+    """Fillet = eroded triangle + a disk of radius r."""
+    shape = np.broadcast(x, y).shape
+    inside = np.ones(shape, dtype=bool)
+    distance = np.full(shape, np.inf)
+    for start, end in edges:
+        edge = end - start
+        dx, dy = x - start[0], y - start[1]
+        inside &= edge[0]*dy - edge[1]*dx >= 0
+        t = np.clip((dx*edge[0] + dy*edge[1])/np.dot(edge, edge), 0, 1)
+        distance = np.minimum(distance, np.hypot(dx - t*edge[0], dy - t*edge[1]))
+    return inside | (distance <= radius)
+
+
+def _shape_2d(region):
+    """Prepare Cartesian bounds and a sampler returning mask/local coordinates."""
+    if region.kind == "ring":
+        inner, outer = region.size
+
+        def sample(x, y):
+            squared = x*x + y*y
+            return (squared >= inner**2) & (squared < outer**2), x, y
+
+        return np.full(2, outer), sample
+
+    cosine, sine = np.cos(np.deg2rad(region.angle)), np.sin(np.deg2rad(region.angle))
+    if region.kind == "triangle":
+        side, radius = region.size
+        extent = np.full(2, side/np.sqrt(3))
+        if radius == side/(2*np.sqrt(3)):
+            # At the maximal fillet radius only the disk remains.
+            def contains(x, y):
+                return x*x + y*y <= radius**2
+        else:
+            angles = np.deg2rad([90, 210, 330])
+            vertices = (side/np.sqrt(3) - 2*radius)*np.c_[np.cos(angles), np.sin(angles)]
+            edges = tuple(zip(vertices, np.roll(vertices, -1, axis=0)))
+
+            def contains(x, y):
+                return _rounded_triangle_mask(x, y, edges, radius)
+    else:
+        width, height = np.array(region.size)/2
+        extent = np.array([width*abs(cosine) + height*abs(sine),
+                           width*abs(sine) + height*abs(cosine)])
+
+        def contains(x, y):
+            return (x >= -width) & (x < width) & (y >= -height) & (y < height)
+
+    def sample(x, y):
+        local_x, local_y = cosine*x + sine*y, -sine*x + cosine*y
+        return contains(local_x, local_y), local_x, local_y
+
+    return extent, sample
+
+
+def _shape_3d(region, lattice, resolution):
+    """Prepare bounds and membership once per region, before periodic traversal."""
+    if region.kind == "box":
+        extent = np.array(region.size)/2
+        # Preserve half-open face assignment across periodic images.
+        tolerance = 32*np.finfo(float).eps*(extent + np.sum(np.abs(lattice), axis=0))
+
+        def contains(physical):
+            mask = np.ones(resolution, dtype=bool)
+            for value, half, tol in zip(physical, extent, tolerance):
+                mask &= (value >= -half - tol) & (value < half - tol)
+            return mask
+
+    elif region.kind == "cylinder":
+        direction = np.array(region.direction)
+        radius, length = region.size
+        extent = length/2*np.abs(direction) + radius*np.sqrt(np.maximum(0, 1-direction**2))
+        tolerance = 32*np.finfo(float).eps*(length+np.sum(np.abs(lattice)))
+
+        def contains(physical):
+            axial = sum(value*d for value, d in zip(physical, direction))
+            radial_squared = sum((value-axial*d)**2 for value, d in zip(physical, direction))
+            return ((radial_squared < radius**2) & (axial >= -length/2-tolerance)
+                    & (axial < length/2-tolerance))
+
+    else:
+        extent = np.full(3, region.size[0])
+
+        def contains(physical):
+            return sum(value*value for value in physical) < region.size[0]**2
+
+    return extent, contains
+
+
+def _lattice_basis(lattice_vectors, dimension):
+    lattice = np.asarray(lattice_vectors)
+    if (lattice.shape != (dimension, dimension) or np.iscomplexobj(lattice)
+            or not np.isfinite(lattice).all()):
+        raise ValueError(f"lattice_vectors must be a finite real {dimension}x{dimension} matrix")
+    lattice = np.array(lattice, dtype=float, copy=True)
+    lengths = np.hypot.reduce(lattice, axis=1)
+    if not np.isfinite(lengths).all() or np.any(lengths <= 0):
+        raise ValueError("lattice vectors must have positive finite lengths")
+    if abs(np.linalg.det(lattice / lengths[:, None])) <= 128 * np.finfo(float).eps:
+        raise ValueError("lattice vectors must be linearly independent")
+    inverse = np.linalg.inv(lattice)
+    if not np.isfinite(inverse).all():
+        raise ValueError("inverse lattice must be finite")
+    return lattice, inverse
+
+
 class _UnitCell:
     def __init__(self, lattice_vectors, resolution, background, dimension):
-        lattice = np.asarray(lattice_vectors)
-        if (lattice.shape != (dimension, dimension) or np.iscomplexobj(lattice)
-                or not np.isfinite(lattice).all()):
-            raise ValueError(f"lattice_vectors must be a finite real {dimension}x{dimension} matrix")
-        lattice = np.array(lattice, dtype=float, copy=True)
-        lengths = np.hypot.reduce(lattice, axis=1)
-        if not np.isfinite(lengths).all() or np.any(lengths <= 0):
-            raise ValueError("lattice vectors must have positive finite lengths")
-        if abs(np.linalg.det(lattice / lengths[:, None])) <= 128 * np.finfo(float).eps:
-            raise ValueError("lattice vectors must be linearly independent")
-        self._lattice = lattice
-        self._inverse = np.linalg.inv(lattice)
-        if not np.isfinite(self._inverse).all():
-            raise ValueError("inverse lattice must be finite")
+        self._lattice, self._inverse = _lattice_basis(lattice_vectors, dimension)
         sizes = (resolution,) * dimension if np.isscalar(resolution) else tuple(resolution)
         if len(sizes) != dimension:
             raise ValueError(f"resolution must be an integer or {dimension} integers")
@@ -123,6 +224,16 @@ class _UnitCell:
     def resolution(self):
         return self._resolution
 
+    def _periodic_images(self, center, extent, lower, upper):
+        center = np.asarray(center) @ self._inverse
+        center -= np.floor(center + .5)
+        # Bound every intersecting image, including large shapes and skew cells
+        # that need copies beyond the nearest neighbors.
+        reach = extent @ np.abs(self._inverse)
+        first = np.ceil(lower - center - reach).astype(int)
+        last = np.floor(upper - center + reach).astype(int)
+        return center, product(*(range(a, b + 1) for a, b in zip(first, last)))
+
     def pwem(self, *, orders=3, normalization_length=None):
         """Sample once and prepare the native PWEM solver.
 
@@ -135,6 +246,8 @@ class _UnitCell:
 
 class UnitCell2D(_UnitCell):
     """A centered periodic cell with real positive scalar relative epsilon.
+
+    Describes epsilon(x,y), uniform along z, with no layer or thickness.
 
     Parameters
     ----------
@@ -149,7 +262,8 @@ class UnitCell2D(_UnitCell):
         evaluate the material on periodic grid nodes instead of cell centers.
 
     Supply Cartesian lattice vectors as rows to the constructor.
-    add_* methods return this cell. sample() returns float64 epsilon[N1,N2];
+    addCircle/addRing/addRectangle/addTriangle return this cell.
+    sample() returns float64 epsilon[N1,N2];
     pwem() returns PWEM; plot() returns a matplotlib Axes. No eigensolver
     is implemented here: pwem() prepares the existing native C++ solver.
     """
@@ -161,17 +275,17 @@ class UnitCell2D(_UnitCell):
             raise ValueError("sampling must be center or node")
         self._sampling = sampling
 
-    def add_circle(self, *, radius, epsilon, center=(0.0, 0.0)):
+    def addCircle(self, *, radius, epsilon, center=(0.0, 0.0)):
         """Paint a periodic disk; radius and Cartesian center use physical units.
 
         Returns this UnitCell2D. Set epsilon=1 to cut air holes in a dielectric.
         epsilon may also be a callable epsilon(x,y); x,y are 1-D arrays of
         physical Cartesian offsets from each periodic image's center.
         """
-        return self.add_ring(inner_radius=0, outer_radius=radius,
+        return self.addRing(inner_radius=0, outer_radius=radius,
                              epsilon=epsilon, center=center)
 
-    def add_ring(self, *, inner_radius, outer_radius, epsilon, center=(0.0, 0.0)):
+    def addRing(self, *, inner_radius, outer_radius, epsilon, center=(0.0, 0.0)):
         """Paint inner_radius <= distance < outer_radius; return this cell.
 
         The interior hole keeps the material already there. Periodic copies
@@ -187,7 +301,7 @@ class UnitCell2D(_UnitCell):
                                      _pair(center, "center"), (inner, outer)))
         return self
 
-    def add_rectangle(self, *, size, epsilon, center=(0.0, 0.0), angle=0.0):
+    def addRectangle(self, *, size, epsilon, center=(0.0, 0.0), angle=0.0):
         """Paint a rectangle; size=(full width,full height), angle in degrees CCW.
 
         Center and size use physical units. Rotation is about the rectangle
@@ -203,7 +317,7 @@ class UnitCell2D(_UnitCell):
                                      _pair(center, "center"), (width, height), angle % 360))
         return self
 
-    def add_triangle(self, *, side, epsilon, corner_radius=0.0, center=(0.0, 0.0), angle=0.0):
+    def addTriangle(self, *, side, epsilon, corner_radius=0.0, center=(0.0, 0.0), angle=0.0):
         """Paint an equilateral triangle with optional inward circular fillets.
 
         side is the edge length BEFORE rounding; corner_radius is between
@@ -235,56 +349,14 @@ class UnitCell2D(_UnitCell):
         lower = np.array([a[0] for a in axes])
         upper = np.array([a[-1] for a in axes])
         for region in self._regions:
-            center = np.asarray(region.center) @ self._inverse
-            center -= np.floor(center + 0.5)
-            cosine, sine = np.cos(np.deg2rad(region.angle)), np.sin(np.deg2rad(region.angle))
-            if region.kind == "ring":
-                extent = np.full(2, region.size[1])
-            elif region.kind == "triangle":
-                side, radius = region.size
-                extent = np.full(2, side/np.sqrt(3))
-                angles = np.deg2rad([90, 210, 330])
-                vertices = (side/np.sqrt(3)-2*radius)*np.c_[np.cos(angles), np.sin(angles)]
-            else:
-                width, height = np.array(region.size) / 2
-                extent = np.array([width * abs(cosine) + height * abs(sine),
-                                   width * abs(sine) + height * abs(cosine)])
-            # Transform a conservative Cartesian bounding box to fractional
-            # coordinates. Enumerate every intersecting image, not just 3x3:
-            # large shapes and highly skewed cells may require farther copies.
-            reach = extent @ np.abs(self._inverse)
-            first = np.ceil(lower - center - reach).astype(int)
-            last = np.floor(upper - center + reach).astype(int)
-            for i in range(first[0], last[0] + 1):
-                for j in range(first[1], last[1] + 1):
-                    du, dv = u - center[0] - i, v - center[1] - j
-                    x = du * self._lattice[0, 0] + dv * self._lattice[1, 0]
-                    y = du * self._lattice[0, 1] + dv * self._lattice[1, 1]
-                    if region.kind == "ring":
-                        squared = x*x + y*y
-                        mask = (squared >= region.size[0]**2) & (squared < region.size[1]**2)
-                        local_x, local_y = x, y
-                    else:
-                        local_x, local_y = cosine*x + sine*y, -sine*x + cosine*y
-                        if region.kind == "triangle":
-                            # Fillet = eroded triangle + a disk of radius r.
-                            # At the maximal fillet radius only the disk remains.
-                            if radius == side/(2*np.sqrt(3)):
-                                mask = local_x**2 + local_y**2 <= radius**2
-                            else:
-                                inside = np.ones(self._resolution, dtype=bool)
-                                distance = np.full(self._resolution, np.inf)
-                                for start, end in zip(vertices, np.roll(vertices, -1, axis=0)):
-                                    edge = end-start
-                                    dx, dy = local_x-start[0], local_y-start[1]
-                                    inside &= edge[0]*dy-edge[1]*dx >= 0
-                                    t = np.clip((dx*edge[0]+dy*edge[1])/np.dot(edge, edge), 0, 1)
-                                    distance = np.minimum(distance, np.hypot(dx-t*edge[0], dy-t*edge[1]))
-                                mask = inside | (distance <= radius)
-                        else:
-                            mask = ((local_x >= -width) & (local_x < width)
-                                    & (local_y >= -height) & (local_y < height))
-                    _paint_profile(result, mask, region.epsilon, local_x, local_y)
+            extent, sample = _shape_2d(region)
+            center, images = self._periodic_images(region.center, extent, lower, upper)
+            for i, j in images:
+                du, dv = u - center[0] - i, v - center[1] - j
+                x = du * self._lattice[0, 0] + dv * self._lattice[1, 0]
+                y = du * self._lattice[0, 1] + dv * self._lattice[1, 1]
+                mask, local_x, local_y = sample(x, y)
+                _paint_profile(result, mask, region.epsilon, local_x, local_y)
         return result
 
     def plot(self, ax=None, *, colorbar=True, output=None, figsize=(5.5, 5.0),
@@ -309,10 +381,7 @@ class UnitCell2D(_UnitCell):
         ax.set(xlabel="x (lattice length unit)", ylabel="y (lattice length unit)",
                title=title)
         ax.set_aspect("equal")
-        if output is not None:
-            output = Path(output)
-            output.parent.mkdir(parents=True, exist_ok=True)
-            ax.figure.savefig(output, dpi=dpi)
+        _save_figure(ax.figure, output, dpi)
         return ax
 
 
@@ -337,7 +406,7 @@ class UnitCell3D(_UnitCell):
             raise ValueError(f"{name} must be a finite real (x,y,z) triple")
         return tuple(float(v) for v in values)
 
-    def add_box(self, *, size, epsilon, center=(0.0, 0.0, 0.0)):
+    def addBox(self, *, size, epsilon, center=(0.0, 0.0, 0.0)):
         """Add an axis-aligned periodic box; size is full (Lx,Ly,Lz).
 
         Bounds include the negative faces and exclude the positive faces.
@@ -348,13 +417,13 @@ class UnitCell3D(_UnitCell):
                                      self._triple(center, "center"), size))
         return self
 
-    def add_sphere(self, *, radius, epsilon, center=(0.0, 0.0, 0.0)):
+    def addSphere(self, *, radius, epsilon, center=(0.0, 0.0, 0.0)):
         """Add a periodically repeated sphere; return this cell."""
         self._regions.append(_Region("sphere", _material(epsilon),
                                      self._triple(center, "center"), (_positive(radius, "radius"),)))
         return self
 
-    def add_cylinder(self, *, radius, length, epsilon, center=(0.0, 0.0, 0.0),
+    def addCylinder(self, *, radius, length, epsilon, center=(0.0, 0.0, 0.0),
                      direction=(0.0, 0.0, 1.0)):
         """Add a finite circular cylinder, repeated by lattice translations.
 
@@ -391,49 +460,20 @@ class UnitCell3D(_UnitCell):
         shape = self._resolution + ((3, 3) if tensor else ())
         result = np.empty(shape, dtype=float)
         result[...] = _tensor(self._background) if tensor else self._background
+        components = [tuple((i, self._lattice[i, j]) for i in range(3)
+                            if self._lattice[i, j] != 0) for j in range(3)]
         for region in self._regions:
-            center = np.asarray(region.center) @ self._inverse
-            center -= np.floor(center + .5)
-            extent = np.array(region.size) / 2 if region.kind == "box" else np.full(3, region.size[0])
-            if region.kind == "cylinder":
-                direction = np.array(region.direction)
-                radius, length = region.size
-                extent = length/2*np.abs(direction) + radius*np.sqrt(np.maximum(0, 1-direction**2))
-            reach = extent @ np.abs(self._inverse)
-            first = np.ceil(lower - center - reach).astype(int)
-            last = np.floor(upper - center + reach).astype(int)
-            for shift in product(*(range(a, b + 1) for a, b in zip(first, last))):
+            epsilon = _tensor(region.epsilon) if tensor else region.epsilon
+            extent, contains = _shape_3d(region, self._lattice, self._resolution)
+            center, images = self._periodic_images(region.center, extent, lower, upper)
+            for shift in images:
                 delta = [u - c - s for u, c, s in zip(coordinates, center, shift)]
-                physical = [sum(delta[i] * self._lattice[i, j] for i in range(3)
-                                if self._lattice[i, j] != 0) for j in range(3)]
-                if region.kind == "sphere":
-                    mask = sum(v*v for v in physical) < region.size[0]**2
-                elif region.kind == "cylinder":
-                    axial = sum(v*d for v, d in zip(physical, direction))
-                    radial_squared = sum((v-axial*d)**2 for v, d in zip(physical, direction))
-                    tolerance = 32*np.finfo(float).eps*(length+np.sum(np.abs(self._lattice)))
-                    mask = ((radial_squared < radius**2) & (axial >= -length/2-tolerance)
-                            & (axial < length/2-tolerance))
-                else:
-                    mask = np.ones(self._resolution, dtype=bool)
-                    for axis, (v, half) in enumerate(zip(physical, extent)):
-                        # A sample exactly on a face must get the same half-open
-                        # assignment through every equivalent periodic image.
-                        tolerance = 32 * np.finfo(float).eps * (
-                            half + np.sum(np.abs(self._lattice[:, axis])))
-                        mask &= (v >= -half - tolerance) & (v < half - tolerance)
-                result[mask] = _tensor(region.epsilon) if tensor else region.epsilon
+                physical = [sum(delta[i] * value for i, value in column) for column in components]
+                mask = contains(physical)
+                result[mask] = epsilon
         return result
 
-    def plot(self, ax=None, *, resolution=24, output=None, figsize=(7, 5.5), dpi=180,
-             title="Periodic dielectric cell", color="#d95f35", **kwargs):
-        """Return Axes3D with a voxel preview of non-background regions.
-
-        Preview sampling is separate from solve resolution. Sizes/coordinates
-        are Cartesian, including for oblique cells. output saves the figure;
-        kwargs go to Axes3D.voxels. The figure remains open for editing.
-        """
-        import matplotlib.pyplot as plt
+    def _preview(self, resolution):
         preview = UnitCell3D(self._lattice, background=self._background, resolution=resolution)
         preview._regions = self._regions.copy()
         samples = preview.sample()
@@ -444,6 +484,18 @@ class UnitCell3D(_UnitCell):
         axes = [np.arange(n + 1) / n - .5 for n in preview.resolution]
         fractions = np.meshgrid(*axes, indexing="ij", sparse=True)
         coordinates = [sum(fractions[i] * self._lattice[i, j] for i in range(3)) for j in range(3)]
+        return coordinates, filled
+
+    def plot(self, ax=None, *, resolution=24, output=None, figsize=(7, 5.5), dpi=180,
+             title="Periodic dielectric cell", color="#d95f35", **kwargs):
+        """Return Axes3D with a voxel preview of non-background regions.
+
+        Preview sampling is separate from solve resolution. Sizes/coordinates
+        are Cartesian, including for oblique cells. output saves the figure;
+        kwargs go to Axes3D.voxels. The figure remains open for editing.
+        """
+        import matplotlib.pyplot as plt
+        coordinates, filled = self._preview(resolution)
         if ax is None:
             figure = plt.figure(figsize=figsize, constrained_layout=True)
             ax = figure.add_subplot(projection="3d")
@@ -451,10 +503,7 @@ class UnitCell3D(_UnitCell):
         extents = [np.ptp(v) for v in coordinates]
         ax.set_box_aspect(extents)
         ax.set(xlabel="x", ylabel="y", zlabel="z", title=title)
-        if output is not None:
-            output = Path(output)
-            output.parent.mkdir(parents=True, exist_ok=True)
-            ax.figure.savefig(output, dpi=dpi)
+        _save_figure(ax.figure, output, dpi)
         return ax
 
 

@@ -91,8 +91,8 @@ def build_simulation(f: float, th: float, tp: float, upper: bool = False) -> obj
     return simulation
 
 
-def quadrature(wavelength_um: float) -> sRCWA.ThermalQuadrature:
-    return sRCWA.ThermalQuadrature.radial(
+def quadrature(wavelength_um: float) -> sRCWA.thermal.ThermalQuadrature:
+    return sRCWA.thermal.ThermalQuadrature.radial(
         Wavelength=wavelength_um,
         KMax=k_max_um_inv,
         RadialOrder=radial_order,

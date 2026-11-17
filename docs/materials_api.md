@@ -263,7 +263,7 @@ inas_parameters = {
 ag_parameters = {"eps_inf": 3.4, "wp_rad_s": 1.39e16, "gamma_rad_s": 2.7e13}
 sim.setMaterialModel("InAs", "MagnetoDrude", inas_parameters)
 sim.setMaterialModel("Ag", "Drude", ag_parameters)
-inas_tensors = sRCWA.tensors("MagnetoDrude", 10.0, inas_parameters)
+inas_tensors = sRCWA.catalog.tensors("MagnetoDrude", 10.0, inas_parameters)
 ```
 
 `setMaterialModel`、`tensors`、
@@ -376,18 +376,21 @@ metadata 包含原始参考说明、来源文件/版本、单个三列表的 SHA
 保留的 Johnson 引文和导出来源信息可在 `metadata()` 中查看；它们不代表对实验条件重新审定。
 
 ```python
-material = sRCWA.catalogMaterial("Ag-Johnson")
+material = sRCWA.catalog.catalogMaterial("Ag-Johnson")
 print(material.index(0.6))
 print(material.metadata())
 material.install(sim, name="Ag")  # 表格材料默认保留全部原始节点。
 
-silica = sRCWA.catalogMaterial("SiO2-Malitson")
+silica = sRCWA.catalog.catalogMaterial("SiO2-Malitson")
 silica.install(sim, name="SiO2", wavelengths=np.linspace(0.4, 1.0, 101))
 ```
 
 解析材料的 `epsilonK0` 接口用于复频模型；QNM 求解与归一化的定义和限制见[复频率谐振](spectrum_api.md#复频率谐振)。
 
 ## PML 材料
+
+PML（完美匹配层）通过复坐标拉伸吸收波；`PerfectBoundary` 的 PEC/PMC 则施加
+理想导体边界条件。两者是不同物理模型，PML 不使用 `PerfectBoundary` 枚举。
 
 `setPMLMaterial(Name, BaseMaterial, StretchX=1+0j, StretchY=1+0j, StretchZ=1+0j)`
 registers a coordinate-stretched copy of an existing material. For
@@ -422,7 +425,7 @@ passivity checks, and anisotropic PML material is not a lossless incident port.
 有效范围始终以微米填写。
 
 ```python
-from sRCWA import MaterialProvenance
+from sRCWA.workflow import MaterialProvenance
 
 # material.nk 为已有的 wavelength/n/k 三列数据，范围与文献由调用者填写。
 material = MaterialProvenance.capture(

@@ -26,6 +26,38 @@ FFTW 调用集中在 `fourier.cpp`，稠密 LAPACK/BLAS 在 `matrix.cpp`，
 公共参数解析放在 `rcwaBindingUtils`，工作区选项由
 `validateComputationOptions` 检查。
 
+Python 前端入口负责组织调用，输入规范化和独立处理阶段放在模块私有函数中：
+
+- `__init__.py`：维护公开入口表，首次访问时导入所属模块并缓存原对象；不初始化数值后端。
+- `runtime.py`：配置、路径与原生扩展加载。专业模块调用 `loadBackend()`，不反向依赖包顶层的后端变量。
+- `simulation.py`：RCWA 建模、冻结栈、自动微分与理想导体边界；PML 由材料建模接口处理。
+- `workflow.py`：检查点、材料来源与磁盘/稀疏矩阵；`spectrum.py` 和 `analysis.py` 分别负责光谱后处理、场投影与复根分析。
+- `gds.py`：`_ImportOptions` 规范化几何选项；快照读取、解码、单元选择、层级遍历和几何输出分别处理。层级遍历保留源文件顺序与资源限制。
+- `unit_cell.py`：`_shape_2d` 准备形状边界和局部坐标采样器；`UnitCell2D.sample()` 遍历周期副本并应用材料。形状准备不调用用户的材料函数。
+- 单胞预览和 PWEM 绘图共用 `unit_cell.py` 内的私有 `_save_figure`；不依赖额外绘图辅助文件。Matplotlib 在绘图方法内导入。
+- `modes.py`：`_resonance_inputs` 校验扫描输入，`_resonance_problem` 准备或复用问题对象，`resonanceBands()` 调用后端并包装结果。
+
+### 前端数据与执行边界
+
+入口可以按顺序组织准备、计算和结果装配，但每个阶段应有明确的数据契约。
+重构以减少隐式依赖为目标，不用函数行数衡量可维护性，也不为简单转发增加封装。
+
+- 输入准备函数只校验和规范化数据，不创建求解器。多字段结果使用具名数据结构，
+  如 `_CrystalInputs`、`_ResonanceInputs`，避免调用方依赖六七个返回值的位置。
+- 求解器创建、数值求解和用户回调必须在执行流程中可见。名称为结果装配的函数
+  只处理已求得的数据；例如热演化先逐时刻采样功率，再传给 `_evolution_result`，
+  装配过程中不再调用光学模型或功率回调。
+- 数组轴、单位和扁平向量布局只定义一次。`_HeatFluxLayout` 统一热积分向量的
+  打包与解包，顺序为源/接收热库矩阵的行主序元素，再接各热库净功率。
+- 私有函数及其参数使用 `snake_case`。已有公开关键字保持当前拼写；公开参数
+  改名属于接口迁移，不与内部重构混在一起，也不增加静默大小写转换。
+- 数据结构留在所属模块，只承载所需字段。跨模块确有重复行为时再提取公共工具，
+  避免引入通用执行框架或依赖隐式可变状态的结果转换器。
+- PWEM 的周期长度输入在入口转成晶格矩阵，传给后端时统一使用这一表示，
+  不额外保存两套原生构造参数。二维和三维几何共享周期副本范围计算，保留各自的形状采样。
+- 运行环境先计算并校验待更新项，再写入环境变量；不复制整个进程环境。
+  依赖目录只在发现阶段筛选，PATH 和 DLL 注册按规范化路径去重。
+
 ## 修改代码
 
 局部辅助函数放在匿名命名空间。跨模块确实需要同一运算时再提取公共函数。
@@ -45,7 +77,7 @@ FFTW 计划按形状和执行方式缓存，规划时加锁，执行使用线程
 
 先在 `config.json` 设置本机依赖路径。Windows 开发使用 MinGW-w64、MKL、
 FFTW3、Catch2，以及 Python 环境中的 NumPy 和 pybind11。
-GDS 测试还使用 gdstk，部分交叉验证使用 KLayout。
+GDSII 导入功能另需可选依赖 gdstk。
 
 ```powershell
 . ./tools/build_wheel.ps1 -EnvironmentOnly
@@ -58,12 +90,9 @@ ctest --preset release
 | --- | --- |
 | `rcwaTests` | 散射、场、材料、导体、激励、冻结栈与模态 |
 | `rcwaKernelTests` | 数值内核与 PWEM |
-| `rcwaGdsTests` | Python GDS 导入 |
-| `rcwaDifferentiableTests` | 完整磁电耦合自动微分的 Python 输入、快照和复数梯度契约 |
-| `rcwaContractTests` | 当前唯一参数拼写、配置键和扩展加载路径；拒绝别名与静默回退 |
 
-关闭 Python 绑定后只注册两个原生目标。测试固定 BLAS/OMP 单线程。
-Python GDS 回归需要 `pip install '.[test]'` 中的依赖。
+当前只注册以上两个原生目标；已经删除的 Python 测试文件不注册到 CTest，
+避免发现零个测试却报告通过。测试固定 BLAS/OMP 单线程。
 启用测试构建时，Python 扩展同时启用 GIL 引用计数检查。
 
 只运行原生测试：

@@ -1,5 +1,7 @@
 """Calls to the public native field-projection and resonance algorithms."""
-from . import _backend
+from .runtime import loadBackend as _load_backend
+
+_backend = _load_backend()
 
 __all__ = [
     "projModes", "projField", "overlap", "srcResponse", "feedback",

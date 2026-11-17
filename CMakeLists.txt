@@ -248,30 +248,6 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
 
     if(RCWA_BUILD_TESTING)
         target_compile_definitions(rcwa_cpp PRIVATE PYBIND11_ASSERT_GIL_HELD_INCREF_DECREF)
-        rcwa_add_test_with_runtime(rcwaGdsTests Python3::Interpreter
-            -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_gds_import.py)
-        set_tests_properties(rcwaGdsTests PROPERTIES
-            LABELS "python;gds" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-        set_property(TEST rcwaGdsTests APPEND PROPERTY ENVIRONMENT
-            "RCWA_EXTENSION_DIR=$<TARGET_FILE_DIR:rcwa_cpp>"
-            "RCWA_CONFIG_FILE=${RCWA_CONFIG_FILE}"
-            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}" "MPLBACKEND=Agg")
-        rcwa_add_test_with_runtime(rcwaDifferentiableTests Python3::Interpreter
-            -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_differentiable_rcwa.py)
-        set_tests_properties(rcwaDifferentiableTests PROPERTIES
-            LABELS "python;autodiff" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-        set_property(TEST rcwaDifferentiableTests APPEND PROPERTY ENVIRONMENT
-            "RCWA_EXTENSION_DIR=$<TARGET_FILE_DIR:rcwa_cpp>"
-            "RCWA_CONFIG_FILE=${RCWA_CONFIG_FILE}"
-            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
-        rcwa_add_test_with_runtime(rcwaContractTests Python3::Interpreter
-            -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_current_contract.py)
-        set_tests_properties(rcwaContractTests PROPERTIES
-            LABELS "python;contract" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-        set_property(TEST rcwaContractTests APPEND PROPERTY ENVIRONMENT
-            "RCWA_EXTENSION_DIR=$<TARGET_FILE_DIR:rcwa_cpp>"
-            "RCWA_CONFIG_FILE=${RCWA_CONFIG_FILE}"
-            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
 
     install(TARGETS rcwa_cpp

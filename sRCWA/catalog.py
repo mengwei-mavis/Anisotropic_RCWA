@@ -5,10 +5,17 @@ from pathlib import Path
 
 import numpy as np
 
-from . import _backend
-from .runtime import configPath
+from .runtime import configPath, loadBackend as _load_backend
 
-__all__ = ["CatalogMaterial", "TabulatedCatalogMaterial", "materialCatalog", "catalogMaterial"]
+_backend = _load_backend()
+
+tensors = _backend.materialModelTensors
+tensorsBatch = _backend.materialModelTensorsBatch
+epsRatio = _backend.materialTensorComponentRatio
+bigEps = _backend.bismuthIronGarnetEpsilonTensor
+
+__all__ = ["CatalogMaterial", "TabulatedCatalogMaterial", "materialCatalog", "catalogMaterial",
+           "tensors", "tensorsBatch", "epsRatio", "bigEps"]
 
 
 # Provenance of the sampled nodes; evaluation does not depend on the source program.

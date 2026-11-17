@@ -17,20 +17,55 @@
 公开 Python 函数和方法采用小驼峰命名，类名采用大驼峰；关键字参数大小写以对应绑定签名为准。Python 稳定入口为 `sRCWA.new()` 返回的 `Simulation`；原生入口见 [C++ API](cpp_api.md)。
 
 查询和计算接口直接使用 `spectrum()`、`fieldGrid()`、`bandStructure()`、
-`resonanceBands()` 等名称，不加 `get` 前缀。模态场使用 `mode.fields(...)`，
+`resonanceBands()` 等名称，不加 `get` 前缀。单点受激场使用 `sim.fields(x,y,z)` 返回 `(E,H)`；
+模态场使用 `mode.fields(...)`，
 共振能带中的场快照使用 `bands.mode(Point=..., Band=...)`。
-PWEM 和单胞建模沿用下划线参数与方法名，例如 `num_bands`、`add_circle()`；
-圆、球几何统一由 `UnitCell2D/3D` 构造。
+单胞几何使用 `addCircle()`、`addRectangle()`、`addSphere()` 等小驼峰方法名，
+不提供旧下划线方法名的兼容别名。单胞关键字参数仍使用 `size`、`epsilon` 等原有拼写；
+PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等现有名称。
+`UnitCell2D` 描述无厚度、沿 z 均匀的二维周期介电分布；`UnitCell3D` 描述三维周期体晶体。
+它们与 `Simulation` 的有限层建模独立：`setRegionRectangle()` 定义已有层内的二维截面，
+厚度由该层指定，不能用它替代二维 PWEM 单胞。
 
 ## 单一功能入口
 
-每项能力由一个业务模块或方法负责；顶层 `sRCWA` 仅重导出同一对象。
+每项能力由一个业务模块或方法负责。顶层保留 `new/Simulation`、`PEC/PMC/PerfectBoundary`、
+`DifferentiableRCWA`、`PWEM`、`UnitCell2D/UnitCell3D`、`ThermalSystem/ThermalModel`、
+版本号、下表中的模块入口，以及原有运行环境/路径工具：
+`CONFIG_FILE/configPath/configPaths/configValue/setupEnv/buildDir/loadBackend/extDir/timer`。
+例如 `sRCWA.configPath("rcwa_images_dir")` 保持原写法，路径值仍由 `config.json` 决定。
+
+包入口按需导入：`import sRCWA` 只读取运行配置，不加载 C++ 扩展、NumPy 或绘图库，
+也不改动线程和 DLL 搜索环境。首次使用 `new()` 或其他原生求解功能时，所属模块通过
+`runtime.loadBackend()` 加载扩展。二维/三维单胞的构造、采样与预览可独立于原生扩展使用。
+专业模块从 `runtime` 获取后端，不依赖包顶层初始化时创建的 `_backend` 对象。
+
+| 模块入口 | 职责和代表名称 |
+| --- | --- |
+| `sRCWA.simulation` | `Simulation`、`PreparedStack`、`wavelengthGrid`、`DifferentiableRCWA`、PEC/PMC 理想导体边界 |
+| `sRCWA.catalog` | `catalogMaterial`、`materialCatalog`、`tensors`、`bigEps` |
+| `sRCWA.spectrum` | `converge`、`peak`、`solveFr`、`plotFr`、`jonesToMueller` |
+| `sRCWA.analysis` | `root`、`zerosPoles`、`projField`、`overlap`、`feedback` |
+| `sRCWA.modes` | `resonanceBands`、`ResonanceProblem`、`ModeSolution`、坐标映射与 S/G 运算 |
+| `sRCWA.workflow` | `ScanCheckpoint`、`MaterialProvenance`、`DiskWorkspace`、`SparseMatrix` |
+| `sRCWA.pwem` / `sRCWA.unit_cell` | PWEM 求解与结果、独立周期单胞几何 |
+| `sRCWA.gds` | `readGDS`、`GDSLayout`、`GDSPolygon` |
+| `sRCWA.thermal` | 热库、积分、温度模型、`ThermalQuadrature`、`ThermalSpectrum` |
+| `sRCWA.runtime` | 配置和运行环境；与顶层运行工具重导出同一对象 |
+
+专业工具直接从所属模块导入；例如 `from sRCWA.spectrum import converge`。
+顶层不再重导出这些专业工具，没有重定向或兼容别名。
+
+`PerfectBoundary` 表示理想导体边界：`PEC` 要求切向电场为零，`PMC` 要求切向磁场为零。
+它不是完美匹配层（PML）。PML 是 `sim.setPMLMaterial(...)` 注册的坐标拉伸材料，
+需要通过 `addLayer` 或区域方法显式放入结构；见[材料 API](materials_api.md#pml-材料)。
+
 以下重复入口及其专用实现已删除，不提供兼容别名：
 
 | 已删除入口 | 使用方式 |
 | --- | --- |
-| `Simulation.resonanceBands` | `sRCWA.resonanceBands(simulation, Seeds, ...)`，首参也可为 `ResonanceProblem`。 |
-| `analysis.peak`、`analysis.PeakMetrics` | `sRCWA.spectrum.peak`、`sRCWA.spectrum.PeakMetrics`；顶层重导出同一对象。 |
+| `Simulation.resonanceBands` | `sRCWA.modes.resonanceBands(simulation, Seeds, ...)`，首参也可为 `ResonanceProblem`。 |
+| `analysis.peak`、`analysis.PeakMetrics` | `sRCWA.spectrum.peak`、`sRCWA.spectrum.PeakMetrics`。 |
 | `Simulation.fieldPlane` | `Simulation.fieldGrid`；复场位于 `values[C,V,U]`。 |
 | `Simulation.excitedFields` | `Simulation.excitedFieldGrid(..., SamplePoints=points, Components=("Ex","Ey","Ez","Hx","Hy","Hz"))`；`values[:, :, 0].T` 为 `(P,6)`。 |
 | `Simulation.sParametersAnalyticContinuationAtGamma` | `Simulation.sParametersAnalyticContinuation(Wavelength, BlochWavevector=(0,0))`。 |
@@ -83,7 +118,7 @@ Python 接口及其行为。总索引仅负责导航，跨语言查阅使用链�
 | [PWEM](pwem_api.md#前端调用返回值逐项表) | 单胞、实频能带、Berry、绘图 |
 | [Workflow](workflow_api.md#前端调用返回值逐项表) | PreparedStack、运行时、检查点、磁盘、稀疏矩阵 |
 
-这里的公开模块是 `sRCWA` 及 `analysis/spectrum/modes/workflow/runtime/pwem/unit_cell/catalog`；内部 `_backend` 辅助入口不作为独立的前端 API。`__version__: str`、`CONFIG_FILE: pathlib.Path` 是常量；`PEC/PMC` 是 `PerfectBoundary` 枚举成员，公开属性为 `name: str` 和 `value: int`。`ModeSolution/MappedModes/MappedFieldSolution/RootResult/PeakMetrics/ResonanceMode/DiskMatrix` 由工厂或求解方法返回，不应直接调用构造器。
+公开模块以上述入口表为准；内部 `_backend` 辅助入口不作为独立的前端 API。`__version__: str`、`CONFIG_FILE: pathlib.Path` 是常量；`PEC/PMC` 是 `PerfectBoundary` 枚举成员，公开属性为 `name: str` 和 `value: int`。`ModeSolution/MappedModes/MappedFieldSolution/RootResult/PeakMetrics/ResonanceMode/DiskMatrix` 由工厂或求解方法返回，不应直接调用构造器。
 
 | 任务 | 对应章节 |
 | --- | --- |

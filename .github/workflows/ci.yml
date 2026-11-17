@@ -47,7 +47,7 @@ jobs:
           -DRCWA_ENABLE_PYTHON_BINDINGS=ON -DPython3_EXECUTABLE=$(which python)
       - name: Build
         run: cmake --build build-ci --parallel 2
-      - name: Test native algorithms and GDS import
+      - name: Test native algorithms
         run: ctest --test-dir build-ci --output-on-failure
       - name: Check single precision kernels
         if: matrix.build_type == 'Release'

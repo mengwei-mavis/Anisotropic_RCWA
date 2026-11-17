@@ -11,13 +11,17 @@ from collections.abc import Callable
 
 import numpy as np
 
-from . import _backend
+from .runtime import loadBackend as _load_backend
 
-__all__ = ["ThermalSystem", "ThermalSpectrum", "ThermalQuadrature", "ThermalModel", "planckEnergy",
+_backend = _load_backend()
+
+__all__ = ["ThermalSystem", "ThermalSpectrum", "ThermalQuadrature", "ThermalModel", "ThermalBody", "ThermalTransmission", "planckEnergy",
            "planckTemperatureDerivative", "thermalFrequencyGrid"]
 
 planckEnergy = _backend.planckEnergy
 planckTemperatureDerivative = _backend.planckTemperatureDerivative
+ThermalBody = _backend.ThermalBody
+ThermalTransmission = _backend.ThermalTransmission
 _c = 299_792_458.0
 _hbar = 1.054571817e-34
 
@@ -26,6 +30,33 @@ def _poynting(correlation):
     c = correlation
     return .5*np.real(np.column_stack((c[:, 1, 5]-c[:, 2, 4],
                                       c[:, 2, 3]-c[:, 0, 5], c[:, 0, 4]-c[:, 1, 3])))
+
+
+def _spectral_exchange(omega, kernels, temperatures):
+    energy = np.array([[planckEnergy(w, t) for t in temperatures] for w in omega])
+    directed = energy[:, :, None] * kernels / (2*np.pi)
+    # Native integration handles small delta-T without subtracting nearly
+    # equal large unidirectional powers. Keep this path for the net spectrum.
+    net = np.array([
+        _backend.integrateThermalExchange([w], [1.], kernel[None], temperatures)["net_W_m2"]
+        for w, kernel in zip(omega, kernels)
+    ])
+    return directed, net
+
+
+def _thermostat_power(net_power, fixed):
+    power = np.zeros_like(net_power)
+    power[..., fixed] = -net_power[..., fixed]
+    return power
+
+
+def _evolution_result(result, power_samples, reservoirs, fixed):
+    """Assemble sampled data without invoking solvers or user callbacks."""
+    for key in ("net_W_m2", "radiative_W_m2", "conductive_W_m2", "external_W_m2"):
+        result[key] = np.array([sample[key] for sample in power_samples])
+    result["reservoirs"] = reservoirs
+    result["thermostat_W_m2"] = _thermostat_power(result["net_W_m2"], fixed)
+    return result
 
 
 def _gauss(edges, order):
@@ -38,6 +69,21 @@ def _gauss(edges, order):
     half = np.diff(edges) / 2
     return ((edges[:-1, None] + half[:, None] * (x + 1)).ravel(),
             (half[:, None] * w).ravel())
+
+
+def _frequency_weights(omega, weights):
+    if weights is not None:
+        return np.asarray(weights, dtype=float)
+    if len(omega) < 2:
+        raise ValueError("a single frequency requires an explicit integration weight")
+    order = np.argsort(omega)
+    delta = np.diff(omega[order])
+    if np.any(delta <= 0):
+        raise ValueError("frequency samples must be distinct")
+    weights = np.zeros(len(omega))
+    weights[order[:-1]] += delta/2
+    weights[order[1:]] += delta/2
+    return weights
 
 
 def thermalFrequencyGrid(OmegaEdges, Order=16):
@@ -127,20 +173,14 @@ class ThermalSpectrum:
         temperatures = np.asarray(Temperatures, dtype=float)
         if temperatures.shape != (len(self.reservoirs),):
             raise ValueError("one temperature is required for every body and environment reservoir")
-        energy = np.array([[planckEnergy(w, t) for t in temperatures] for w in self.omega_rad_s])
-        directed = energy[:, :, None] * self.kernel_per_m2 / (2*np.pi)
-        # Native integration of single frequency nodes also handles small ΔT
-        # without subtracting nearly equal large unidirectional powers.
-        net = np.array([
-            _backend.integrateThermalExchange([w], [1.], k[None], temperatures)["net_W_m2"]
-            for w, k in zip(self.omega_rad_s, self.kernel_per_m2)
-        ])
-        jacobian = self.omega_rad_s / np.asarray(self.wavelengths_um)
+        omega = self.omega_rad_s
+        directed, net = _spectral_exchange(omega, self.kernel_per_m2, temperatures)
+        jacobian = omega / np.asarray(self.wavelengths_um)
         return {
             "directed_per_rad_s": directed,
             "net_per_rad_s": net,
             "net_per_um": net * jacobian[:, None],
-            "net_photons_per_rad_s": net / (_hbar*self.omega_rad_s[:, None]),
+            "net_photons_per_rad_s": net / (_hbar*omega[:, None]),
         }
 
     def integrate(self, Temperatures, OmegaWeights=None):
@@ -151,18 +191,7 @@ class ThermalSpectrum:
         conductance is the frozen-optics derivative, not dε/dT feedback.
         """
         omega = self.omega_rad_s
-        if OmegaWeights is None:
-            if len(omega) < 2:
-                raise ValueError("a single frequency requires an explicit integration weight")
-            order = np.argsort(omega)
-            delta = np.diff(omega[order])
-            if np.any(delta <= 0):
-                raise ValueError("frequency samples must be distinct")
-            weights = np.zeros(len(omega))
-            weights[order[:-1]] += delta/2
-            weights[order[1:]] += delta/2
-        else:
-            weights = np.asarray(OmegaWeights, dtype=float)
+        weights = _frequency_weights(omega, OmegaWeights)
         result = _backend.integrateThermalExchange(omega, weights, self.kernel_per_m2, Temperatures)
         result["reservoirs"] = self.reservoirs
         result["frequency_range_rad_s"] = (float(omega.min()), float(omega.max()))
@@ -237,31 +266,35 @@ class ThermalSystem:
     def transmission(self, Wavelengths, KParallel, GapProfiles=(), Workers=1):
         return self._native.transmission(Wavelengths, KParallel, GapProfiles, Workers)
 
+    def _variable_quadrature(self, wavelengths, quadrature, workers):
+        kernels = []
+        labels = None
+        for wavelength in wavelengths:
+            rule = quadrature(float(wavelength))
+            if not isinstance(rule, ThermalQuadrature):
+                raise TypeError("Quadrature must return ThermalQuadrature")
+            scan = self.transmission([wavelength], rule.points, Workers=workers)
+            kernels.append(scan.integrateWavevectors(rule.weights)[0, 0])
+            if labels is not None and labels != tuple(scan.reservoirs):
+                raise ValueError("reservoir topology changed across frequencies")
+            labels = tuple(scan.reservoirs)
+        kernels = np.asarray(kernels)
+        return kernels, labels
+
     def spectrum(self, Wavelengths, Quadrature: ThermalQuadrature | Callable,
                  Workers=1) -> ThermalSpectrum:
         """Integrate k using explicit weights or a wavelength-dependent rule."""
         wavelengths = np.asarray(Wavelengths, dtype=float)
+        if not len(wavelengths):
+            raise ValueError("Wavelengths must not be empty")
         if isinstance(Quadrature, ThermalQuadrature):
             scan = self.transmission(wavelengths, Quadrature.points, Workers=Workers)
             kernels = scan.integrateWavevectors(Quadrature.weights)[0]
             labels = tuple(scan.reservoirs)
         else:
-            kernels = []
-            labels = None
-            for wavelength in wavelengths:
-                rule = Quadrature(float(wavelength))
-                if not isinstance(rule, ThermalQuadrature):
-                    raise TypeError("Quadrature must return ThermalQuadrature")
-                scan = self.transmission([wavelength], rule.points, Workers=Workers)
-                kernels.append(scan.integrateWavevectors(rule.weights)[0, 0])
-                if labels is not None and labels != tuple(scan.reservoirs):
-                    raise ValueError("reservoir topology changed across frequencies")
-                labels = tuple(scan.reservoirs)
-            kernels = np.asarray(kernels)
-        if not len(wavelengths):
-            raise ValueError("Wavelengths must not be empty")
+            kernels, labels = self._variable_quadrature(wavelengths, Quadrature, Workers)
         balance = np.max(np.abs(kernels.sum(axis=1)-kernels.sum(axis=2)), axis=1)
-        return ThermalSpectrum(wavelengths.copy(), kernels, labels, balance)
+        return ThermalSpectrum(wavelengths, kernels, labels, balance)
 
     def heatFlux(self, Wavelengths, Quadrature, Temperatures, OmegaWeights=None, Workers=1):
         return self.spectrum(Wavelengths, Quadrature, Workers).integrate(Temperatures, OmegaWeights)
@@ -276,70 +309,117 @@ class ThermalSystem:
         """
         if not self._native.planar:
             raise ValueError("adaptiveHeatFlux requires uniform planar bodies with one harmonic")
-        edges = np.asarray(OmegaEdges, dtype=float)
-        temperatures = np.asarray(Temperatures, dtype=float)
-        if (edges.ndim != 1 or len(edges) < 2 or not np.all(np.isfinite(edges))
-                or np.any(edges < 0) or np.any(np.diff(edges) <= 0)):
-            raise ValueError("OmegaEdges must be finite, nonnegative and strictly increasing")
-        if (temperatures.ndim != 1 or not len(temperatures) or np.any(temperatures < 0)
-                or not np.all(np.isfinite(temperatures))):
-            raise ValueError("Temperatures must be a nonempty finite nonnegative vector")
-        if not np.isfinite(KMax) or KMax <= 0:
-            raise ValueError("KMax must be finite and positive")
-        breaks = np.asarray(KBreaks, dtype=float)
-        if breaks.ndim != 1 or not np.all(np.isfinite(breaks)) or np.any((breaks <= 0) | (breaks >= KMax)):
-            raise ValueError("KBreaks must lie strictly between zero and KMax")
-        if not isinstance(AzimuthPoints, (int, np.integer)) or AzimuthPoints < 1:
-            raise ValueError("AzimuthPoints must be a positive integer")
-        if (not np.isfinite(AbsoluteTolerance) or AbsoluteTolerance <= 0
-                or not np.isfinite(RelativeTolerance) or RelativeTolerance < 0):
-            raise ValueError("invalid heat flux tolerances")
-        angles = (np.arange(AzimuthPoints)+.5)*2*np.pi/AzimuthPoints
-        directions = np.column_stack((np.cos(angles), np.sin(angles)))
-        count = len(temperatures)
-        size = count*count+count
-        labels = None
-        radial_ok = True
-        evaluations = 0
+        scan = _AdaptiveHeatFlux(self, Temperatures, OmegaEdges, KMax, KBreaks,
+                                 AzimuthPoints, AbsoluteTolerance, RelativeTolerance,
+                                 MaxIntervals, Workers)
+        return scan.integrate()
 
-        def frequency(omega):
-            nonlocal labels, radial_ok, evaluations
-            wavelength = 2*np.pi*_c*1e6/omega
-            light_line = 2*np.pi/wavelength
-            intervals = np.unique([0., KMax, *breaks, *([light_line] if light_line < KMax else [])])
 
-            def radial(radius):
-                nonlocal labels, evaluations
-                scan = self.transmission([wavelength], radius*directions, Workers=Workers)
-                current = tuple(scan.reservoirs)
-                if len(current) != count or (labels is not None and current != labels):
-                    raise ValueError("thermal reservoir topology must remain fixed")
-                labels = current
-                evaluations += AzimuthPoints
-                kernel = scan.total[0, 0].sum(axis=0)*radius*1e12/(2*np.pi*AzimuthPoints)
-                heat = _backend.integrateThermalExchange([omega], [1.], kernel[None], temperatures)
-                return np.r_[heat["directed_W_m2"].ravel(), heat["net_W_m2"]]
+def _adaptive_domain(temperatures, edges, k_max, breaks, azimuth_points, absolute, relative):
+    edges = np.asarray(edges, dtype=float)
+    temperatures = np.asarray(temperatures, dtype=float)
+    if (edges.ndim != 1 or len(edges) < 2 or not np.all(np.isfinite(edges))
+            or np.any(edges < 0) or np.any(np.diff(edges) <= 0)):
+        raise ValueError("OmegaEdges must be finite, nonnegative and strictly increasing")
+    if (temperatures.ndim != 1 or not len(temperatures) or np.any(temperatures < 0)
+            or not np.all(np.isfinite(temperatures))):
+        raise ValueError("Temperatures must be a nonempty finite nonnegative vector")
+    if not np.isfinite(k_max) or k_max <= 0:
+        raise ValueError("KMax must be finite and positive")
+    breaks = np.asarray(breaks, dtype=float)
+    if breaks.ndim != 1 or not np.all(np.isfinite(breaks)) or np.any((breaks <= 0) | (breaks >= k_max)):
+        raise ValueError("KBreaks must lie strictly between zero and KMax")
+    if not isinstance(azimuth_points, (int, np.integer)) or azimuth_points < 1:
+        raise ValueError("AzimuthPoints must be a positive integer")
+    if (not np.isfinite(absolute) or absolute <= 0
+            or not np.isfinite(relative) or relative < 0):
+        raise ValueError("invalid heat flux tolerances")
+    return temperatures, edges, breaks
 
-            integral = _backend.integrateThermalAdaptive(
-                radial, intervals, AbsoluteTolerance/(edges[-1]-edges[0])/4,
-                RelativeTolerance/4, MaxIntervals)
-            radial_ok = radial_ok and integral["converged"]
-            return np.r_[integral["value"], integral["error"]]
 
+@dataclass(frozen=True)
+class _HeatFluxLayout:
+    """Integrator vector: row-major [source, receiver] powers, then net powers."""
+
+    count: int
+
+    @property
+    def directed_size(self):
+        return self.count*self.count
+
+    @property
+    def size(self):
+        return self.directed_size+self.count
+
+    def pack(self, heat):
+        return np.r_[heat["directed_W_m2"].ravel(), heat["net_W_m2"]]
+
+    def split(self, values):
+        return (values[:self.directed_size].reshape(self.count, self.count),
+                values[self.directed_size:])
+
+
+class _AdaptiveHeatFlux:
+    """Per-call integration state; no optical or quadrature cache survives a scan."""
+
+    def __init__(self, system, temperatures, edges, k_max, breaks, azimuth_points,
+                 absolute, relative, max_intervals, workers):
+        self.temperatures, self.edges, self.breaks = _adaptive_domain(
+            temperatures, edges, k_max, breaks, azimuth_points, absolute, relative)
+        self.layout = _HeatFluxLayout(len(self.temperatures))
+        self.system, self.workers = system, workers
+        self.k_max, self.azimuth_points = k_max, azimuth_points
+        self.absolute, self.relative, self.max_intervals = absolute, relative, max_intervals
+        angles = (np.arange(azimuth_points)+.5)*2*np.pi/azimuth_points
+        self.directions = np.column_stack((np.cos(angles), np.sin(angles)))
+        self.labels = None
+        self.radial_ok = True
+        self.evaluations = 0
+
+    def radial(self, omega, wavelength, radius):
+        scan = self.system.transmission([wavelength], radius*self.directions, Workers=self.workers)
+        current = tuple(scan.reservoirs)
+        if len(current) != len(self.temperatures) or (self.labels is not None and current != self.labels):
+            raise ValueError("thermal reservoir topology must remain fixed")
+        self.labels = current
+        self.evaluations += self.azimuth_points
+        kernel = scan.total[0, 0].sum(axis=0)*radius*1e12/(2*np.pi*self.azimuth_points)
+        heat = _backend.integrateThermalExchange([omega], [1.], kernel[None], self.temperatures)
+        return self.layout.pack(heat)
+
+    def frequency(self, omega):
+        wavelength = 2*np.pi*_c*1e6/omega
+        light_line = 2*np.pi/wavelength
+        intervals = np.unique([0., self.k_max, *self.breaks,
+                               *([light_line] if light_line < self.k_max else [])])
         integral = _backend.integrateThermalAdaptive(
-            frequency, edges, AbsoluteTolerance/2, RelativeTolerance/2, MaxIntervals)
+            lambda radius: self.radial(omega, wavelength, radius), intervals,
+            self.absolute/(self.edges[-1]-self.edges[0])/4,
+            self.relative/4, self.max_intervals)
+        self.radial_ok = self.radial_ok and integral["converged"]
+        return np.r_[integral["value"], integral["error"]]
+
+    def integrate(self):
+        integral = _backend.integrateThermalAdaptive(
+            self.frequency, self.edges, self.absolute/2, self.relative/2, self.max_intervals)
+        return self.result(integral)
+
+    def result(self, integral):
+        size = self.layout.size
         values = integral["value"][:size]
         errors = integral["error"][:size]+integral["value"][size:]+integral["error"][size:]
+        directed, net = self.layout.split(values)
+        directed_error, net_error = self.layout.split(errors)
         return {
-            "directed_W_m2": values[:count*count].reshape(count, count),
-            "net_W_m2": values[count*count:],
-            "directed_error_W_m2": errors[:count*count].reshape(count, count),
-            "net_error_W_m2": errors[count*count:],
-            "converged": bool(radial_ok and integral["converged"] and np.all(
-                errors <= AbsoluteTolerance+RelativeTolerance*np.abs(values))),
-            "reservoirs": labels, "evaluations": evaluations,
-            "frequency_range_rad_s": (float(edges[0]), float(edges[-1])),
-            "k_max_um_inv": float(KMax), "azimuth_points": int(AzimuthPoints),
+            "directed_W_m2": directed,
+            "net_W_m2": net,
+            "directed_error_W_m2": directed_error,
+            "net_error_W_m2": net_error,
+            "converged": bool(self.radial_ok and integral["converged"] and np.all(
+                errors <= self.absolute+self.relative*np.abs(values))),
+            "reservoirs": self.labels, "evaluations": self.evaluations,
+            "frequency_range_rad_s": (float(self.edges[0]), float(self.edges[-1])),
+            "k_max_um_inv": float(self.k_max), "azimuth_points": int(self.azimuth_points),
         }
 
 
@@ -371,24 +451,32 @@ class ThermalModel:
             raise ValueError(f"thermal property must be finite with shape {shape}")
         return data
 
-    def power(self, Temperatures, Time=0.):
-        temperatures = np.array(Temperatures, dtype=float, copy=True)
-        if (temperatures.ndim != 1 or not len(temperatures) or np.any(temperatures < 0)
-                or not np.all(np.isfinite(temperatures)) or not np.isfinite(Time)):
-            raise ValueError("temperatures must be finite and nonnegative; time must be finite")
+    def _optical_spectrum(self, temperatures):
         spectrum = self._spectrum(temperatures.copy()) if callable(self._spectrum) else self._spectrum
         if not isinstance(spectrum, ThermalSpectrum):
             raise TypeError("Spectrum builder must return ThermalSpectrum")
         if self._reservoirs is not None and spectrum.reservoirs != self._reservoirs:
             raise ValueError("reservoir names and ordering must remain fixed during thermal solves")
         self._reservoirs = spectrum.reservoirs
-        radiation = spectrum.integrate(temperatures, self._weights)
+        return spectrum
+
+    def _conductive_power(self, temperatures, time):
         count = len(temperatures)
-        links = self._value(self._conductance, Time, temperatures, (count, count), 0.)
+        links = self._value(self._conductance, time, temperatures, (count, count), 0.)
         if (np.any(links < 0) or np.any(np.diag(links) != 0)
                 or not np.allclose(links, links.T, rtol=1e-12, atol=0)):
             raise ValueError("Conductance must be symmetric, nonnegative and have a zero diagonal")
-        conduction = np.sum(links*(temperatures[None, :]-temperatures[:, None]), axis=1)
+        return np.sum(links*(temperatures[None, :]-temperatures[:, None]), axis=1)
+
+    def power(self, Temperatures, Time=0.):
+        temperatures = np.array(Temperatures, dtype=float, copy=True)
+        if (temperatures.ndim != 1 or not len(temperatures) or np.any(temperatures < 0)
+                or not np.all(np.isfinite(temperatures)) or not np.isfinite(Time)):
+            raise ValueError("temperatures must be finite and nonnegative; time must be finite")
+        spectrum = self._optical_spectrum(temperatures)
+        radiation = spectrum.integrate(temperatures, self._weights)
+        count = len(temperatures)
+        conduction = self._conductive_power(temperatures, Time)
         external = self._value(self._external, Time, temperatures, (count,), 0.)
         return {
             "net_W_m2": radiation["net_W_m2"]+conduction+external,
@@ -405,9 +493,7 @@ class ThermalModel:
             Temperatures, fixed, Time, Tolerance, MaxIterations)
         heat = self.power(result["temperatures_K"], Time)
         result.update(heat)
-        thermostat = np.zeros(len(result["temperatures_K"]))
-        thermostat[fixed] = -result["net_W_m2"][fixed]
-        result["thermostat_W_m2"] = thermostat
+        result["thermostat_W_m2"] = _thermostat_power(result["net_W_m2"], fixed)
         return result
 
     def evolve(self, Temperatures, Times, Fixed=(), *, AbsoluteTolerance=1e-3,
@@ -417,20 +503,17 @@ class ThermalModel:
             raise ValueError("HeatCapacity is required for transient temperatures")
         fixed = list(Fixed)
 
-        def rate(time, temperatures):
-            temperatures = np.asarray(temperatures, dtype=float)
-            capacity = self._value(self._capacity, time, temperatures, temperatures.shape, 0.)
-            if np.any(capacity <= 0):
-                raise ValueError("HeatCapacity must be strictly positive for every reservoir")
-            return self.power(temperatures, time)["net_W_m2"]/capacity
-
         result = _backend.evolveThermalTemperatures(
-            rate, Temperatures, fixed, Times, AbsoluteTolerance, RelativeTolerance, MaxStep, MaxSteps)
-        samples = [self.power(t, time) for time, t in zip(result["times_s"], result["temperatures_K"])]
-        for key in ("net_W_m2", "radiative_W_m2", "conductive_W_m2", "external_W_m2"):
-            result[key] = np.array([sample[key] for sample in samples])
-        result["reservoirs"] = self._reservoirs
-        thermostat = np.zeros_like(result["net_W_m2"])
-        thermostat[:, fixed] = -result["net_W_m2"][:, fixed]
-        result["thermostat_W_m2"] = thermostat
-        return result
+            self._temperature_rate, Temperatures, fixed, Times, AbsoluteTolerance, RelativeTolerance, MaxStep, MaxSteps)
+        power_samples = [
+            self.power(temperatures, time)
+            for time, temperatures in zip(result["times_s"], result["temperatures_K"])
+        ]
+        return _evolution_result(result, power_samples, self._reservoirs, fixed)
+
+    def _temperature_rate(self, time, temperatures):
+        temperatures = np.asarray(temperatures, dtype=float)
+        capacity = self._value(self._capacity, time, temperatures, temperatures.shape, 0.)
+        if np.any(capacity <= 0):
+            raise ValueError("HeatCapacity must be strictly positive for every reservoir")
+        return self.power(temperatures, time)["net_W_m2"]/capacity

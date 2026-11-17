@@ -307,6 +307,9 @@ different media.
 `diffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
 and `sParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
 terminate the bottom interface with `sRCWA.PerfectBoundary.PEC` or `.PMC`.
+PEC enforces zero tangential electric field; PMC enforces zero tangential
+magnetic field. These are ideal conductor terminations, not perfectly matched
+layers (PML). Use `setPMLMaterial` for coordinate-stretched absorbing material.
 `Boundary` is an enum, not the string used by `addConductorLayer`.
 The methods return the ordinary spectrum, diffraction or S-parameter dtype;
 the spectrum has one row, uses the current named polarization, and has zero T.
@@ -450,7 +453,7 @@ solveFr(
 典型调用如下：
 
 ```python
-from sRCWA import solveFr
+from sRCWA.spectrum import solveFr
 
 rows = solveFr(
     rcwa=sRCWA,
@@ -510,13 +513,14 @@ rows = solveFr(
 
 ## 通用收敛扫描
 
-`sRCWA.converge(evaluate, levels, *, atol=1e-4, rtol=1e-3, stable_steps=2, stop_on_convergence=True)`
+`sRCWA.spectrum.converge(evaluate, levels, *, atol=1e-4, rtol=1e-3, stable_steps=2, stop_on_convergence=True)`
 按输入顺序加密设置；`evaluate(level)` 返回非空的命名数值字典，各项可以是实/复标量或数组。
 不同级别必须保持名称、形状及物理采样点一致。例如在同一波长/位置上比较 R/T/A、六分量场、
 峰位、Q 或耗散残差，不能把随谐波阶数改变长度的模态系数直接作为固定观测量。
 
 ```python
-from sRCWA import new, converge
+from sRCWA import new
+from sRCWA.spectrum import converge
 
 def evaluate(order):
     sim = new(Lattice=1., Orders=(order, 0))
@@ -656,15 +660,15 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 `solve` 仍要求简单极点；简并模态不能调用简单极点 residue 或 QNM normalization。
 `problem.matrix(k0)` 暴露出射矩阵；单点极点使用 `solve` / `solveModes`。
 沿面内 Bloch 路径的复频扫描使用
-[`sRCWA.resonanceBands(simulation, Seeds, Path=...)`](modes_api.md#开放超表面复频能带)，复用这里的出射求根并进行模式匹配；
-首参也可传入 `ResonanceProblem`： `sRCWA.resonanceBands(problem, Seeds, Path=...)`，走同一实现。
+[`sRCWA.modes.resonanceBands(simulation, Seeds, Path=...)`](modes_api.md#开放超表面复频能带)，复用这里的出射求根并进行模式匹配；
+首参也可传入 `ResonanceProblem`： `sRCWA.modes.resonanceBands(problem, Seeds, Path=...)`，走同一实现。
 初值指定的分支扫描不保证自动找齐所有极点。
 内部使用 13 阶 Padé 分段传播及驻留稠密匹配；subdivisions 必须固定，厚强衰减层需加密分段
 并检查条件性，不宣称整个复频平面无支路/溢出或已提供一般曲线 QNM 归一化。
 
 ```python
 import numpy as np
-from sRCWA import ResonanceProblem, uniformFourier
+from sRCWA.modes import ResonanceProblem, uniformFourier
 
 problem = ResonanceProblem(
     [lambda k0: uniformFourier(np.diag([4., 4.41, 4.]))], [.5], reference_k0=6.)

@@ -11,7 +11,11 @@ import operator
 
 import numpy as np
 
-from . import _backend
+from .unit_cell import _save_figure
+
+from .runtime import loadBackend as _load_backend
+
+_backend = _load_backend()
 
 
 def _tuple(value, dimension, name, integer=False):
@@ -110,6 +114,40 @@ class BandResult:
         return tuple(PathGap(int(i), float(lower[i]), float(upper[i]))
                      for i in np.flatnonzero(upper > lower))
 
+    def _plot_axis(self, x_axis):
+        if x_axis == "distance":
+            x, xlabel = self.distances, "Bloch path"
+        elif x_axis == "segments":
+            x = np.interp(np.arange(len(self.kpoints)), self.vertex_indices,
+                          np.arange(len(self.vertex_indices)))
+            xlabel = "Bloch path"
+        elif x_axis in ("kx", "ky", "kz"):
+            component = ("kx", "ky", "kz").index(x_axis)
+            if component >= self.kpoints.shape[1]:
+                raise ValueError(f"{x_axis} is unavailable for this crystal dimension")
+            x = self.normalized_kpoints[:, component]
+            xlabel = rf"$k_{'xyz'[component]}a/(2\pi)$"
+        else:
+            raise ValueError("x_axis must be distance, segments, kx, ky or kz")
+        return x, xlabel
+
+    def _plot_data(self, num_bands, frequency_unit, length_unit, gap_after, x_axis):
+        count = self.k0.shape[1] if num_bands is None else operator.index(num_bands)
+        if not 1 <= count <= self.k0.shape[1]:
+            raise ValueError("num_bands must be within the calculated band count")
+        frequencies = self.frequencies(frequency_unit, length_unit=length_unit)
+        gap = None
+        if gap_after is not None:
+            gap_after = operator.index(gap_after)
+            if not 1 <= gap_after < count:
+                raise ValueError("gap_after must lie between two displayed bands")
+            lower = frequencies[:, gap_after - 1].max()
+            upper = frequencies[:, gap_after].min()
+            if upper > lower:
+                gap = (lower, upper)
+        x, xlabel = self._plot_axis(x_axis)
+        return frequencies[:, :count], x, xlabel, gap
+
     def plot(self, ax=None, *, num_bands=None, x_axis="distance", ylim=None, title=None,
              label=None, output=None, figsize=(7.0, 5.5), dpi=240,
              frequency_unit="normalized", length_unit=None, gap_after=None, **kwargs):
@@ -127,44 +165,22 @@ class BandResult:
         a sampled path gap between bands N and N+1 (N is a positive count).
         This is not a certification of a gap over the entire Brillouin zone.
         """
-        from pathlib import Path
         import matplotlib.pyplot as plt
-        count = self.k0.shape[1] if num_bands is None else operator.index(num_bands)
-        if not 1 <= count <= self.k0.shape[1]:
-            raise ValueError("num_bands must be within the calculated band count")
-        frequencies = self.frequencies(frequency_unit, length_unit=length_unit)
-        if gap_after is not None:
-            gap_after = operator.index(gap_after)
-            if not 1 <= gap_after < count:
-                raise ValueError("gap_after must lie between two displayed bands")
-        if x_axis == "distance":
-            x, xlabel = self.distances, "Bloch path"
-        elif x_axis == "segments":
-            x = np.interp(np.arange(len(self.kpoints)), self.vertex_indices,
-                          np.arange(len(self.vertex_indices)))
-            xlabel = "Bloch path"
-        elif x_axis in ("kx", "ky", "kz"):
-            component = ("kx", "ky", "kz").index(x_axis)
-            if component >= self.kpoints.shape[1]:
-                raise ValueError(f"{x_axis} is unavailable for this crystal dimension")
-            x = self.normalized_kpoints[:, component]
-            xlabel = rf"$k_{'xyz'[component]}a/(2\pi)$"
-        else:
-            raise ValueError("x_axis must be distance, segments, kx, ky or kz")
+        frequencies, x, xlabel, gap = self._plot_data(
+            num_bands, frequency_unit, length_unit, gap_after, x_axis)
         if ax is None:
             _, ax = plt.subplots(figsize=figsize, constrained_layout=True)
-        lines = ax.plot(x, frequencies[:, :count], **kwargs)
-        if gap_after is not None:
-            for gap in self.path_gaps(frequency_unit=frequency_unit, length_unit=length_unit):
-                if gap.band == gap_after - 1:
-                    ax.axhspan(gap.lower, gap.upper, color="0.8", alpha=.7)
+        lines = ax.plot(x, frequencies, **kwargs)
+        if gap is not None:
+            ax.axhspan(*gap, color="0.8", alpha=.7)
         if x_axis in ("distance", "segments"):
             ticks = x[self.vertex_indices]
             ax.set_xticks(ticks, self.labels)
             for position in ticks[1:-1]:
                 ax.axvline(position, color="0.8", linewidth=.6)
-        if np.min(x) < np.max(x):
-            ax.set_xlim(np.min(x), np.max(x))
+        xmin, xmax = np.min(x), np.max(x)
+        if xmin < xmax:
+            ax.set_xlim(xmin, xmax)
         ylabel = r"$\omega a/(2\pi c_0)=a/\lambda$" if frequency_unit == "normalized" else f"Frequency ({frequency_unit})"
         ax.set(xlabel=xlabel, ylabel=ylabel)
         if ylim is not None:
@@ -174,10 +190,7 @@ class BandResult:
         if label is not None:
             lines[0].set_label(label)
             ax.legend(frameon=False, markerscale=3)
-        if output is not None:
-            output = Path(output)
-            output.parent.mkdir(parents=True, exist_ok=True)
-            ax.figure.savefig(output, dpi=dpi)
+        _save_figure(ax.figure, output, dpi)
         return ax
 
 
@@ -225,7 +238,6 @@ class BerryResult:
         points optionally maps labels to fractional reciprocal coordinates.
         kwargs go to pcolormesh. output saves only the figure.
         """
-        from pathlib import Path
         import matplotlib.pyplot as plt
         curvature = self.curvature
         if clim is None:
@@ -245,10 +257,7 @@ class BerryResult:
         ax.set(aspect="equal", xlabel=r"$k_x a/(2\pi)$", ylabel=r"$k_y a/(2\pi)$")
         if title is not None:
             ax.set_title(title)
-        if output is not None:
-            output = Path(output)
-            output.parent.mkdir(parents=True, exist_ok=True)
-            ax.figure.savefig(output, dpi=dpi)
+        _save_figure(ax.figure, output, dpi)
         return ax
 
 
@@ -263,6 +272,59 @@ def reciprocal_path(vertices, points_per_segment=20, *, reciprocal_vectors=None)
         [] if reciprocal_vectors is None else reciprocal_vectors)
 
 
+@dataclass(frozen=True)
+class _CrystalInputs:
+    """Validated crystal data with one canonical lattice representation."""
+
+    epsilon: np.ndarray
+    periods: tuple
+    lattice_vectors: np.ndarray
+    orders: tuple
+    normalization_length: float
+
+
+def _crystal_inputs(epsilon, periods, orders, normalization_length, lattice_vectors):
+    epsilon = np.asarray(epsilon)
+    tensor = epsilon.ndim == 5 and epsilon.shape[-2:] == (3, 3)
+    if not tensor and epsilon.ndim not in (1, 2, 3):
+        raise ValueError("epsilon needs a scalar grid or (N1,N2,N3,3,3) tensor grid")
+    dimension = 3 if tensor else epsilon.ndim
+    if np.iscomplexobj(epsilon) and np.any(epsilon.imag != 0):
+        raise ValueError("PWE requires real, lossless epsilon")
+    if lattice_vectors is None:
+        if periods is None:
+            raise ValueError("provide periods or lattice_vectors")
+        periods = _periods(periods, dimension)
+        lattice_vectors = np.diag(periods)
+    else:
+        lattice = np.asarray(lattice_vectors)
+        if (periods is not None or lattice.shape != (dimension, dimension)
+                or np.iscomplexobj(lattice) or not np.isfinite(lattice).all()):
+            raise ValueError("lattice_vectors needs a real finite DxD matrix matching epsilon and no periods")
+        lattice_vectors = np.array(lattice, dtype=float, copy=True)
+        periods = _periods(np.linalg.norm(lattice, axis=1), dimension)
+    orders = _tuple(orders, dimension, "orders", integer=True)
+    normalization_length = float(
+        periods[0] if normalization_length is None else normalization_length)
+    if not np.isfinite(normalization_length) or normalization_length <= 0:
+        raise ValueError("normalization_length must be positive and finite")
+    return _CrystalInputs(
+        epsilon=np.asarray(epsilon.real, dtype=float), periods=periods,
+        lattice_vectors=lattice_vectors, orders=orders,
+        normalization_length=normalization_length)
+
+
+def _berry_inputs(dimension, band, mesh, k_bounds):
+    sizes = _tuple(mesh, 2, "mesh", integer=True)
+    index = operator.index(band)
+    bounds = np.asarray(k_bounds)
+    if (dimension != 2 or min(sizes) < 1 or index < 0
+            or bounds.shape != (2, 2) or np.iscomplexobj(bounds)
+            or not np.isfinite(bounds).all() or np.any(bounds[:, 1] <= bounds[:, 0])):
+        raise ValueError("berry needs a 2-D cell, positive mesh, nonnegative band and increasing real (2,2) k_bounds")
+    return sizes, index, bounds
+
+
 class PWEM:
     """Prepare native C++ Fourier operators once; solve real Bloch k points.
 
@@ -273,34 +335,14 @@ class PWEM:
 
     def __init__(self, epsilon, periods=None, orders=3, normalization_length=None,
                  *, lattice_vectors=None):
-        epsilon = np.asarray(epsilon)
-        tensor = epsilon.ndim == 5 and epsilon.shape[-2:] == (3, 3)
-        if not tensor and epsilon.ndim not in (1, 2, 3):
-            raise ValueError("epsilon needs a scalar grid or (N1,N2,N3,3,3) tensor grid")
-        dimension = 3 if tensor else epsilon.ndim
-        if np.iscomplexobj(epsilon) and np.any(epsilon.imag != 0):
-            raise ValueError("PWE requires real, lossless epsilon")
-        if lattice_vectors is None:
-            if periods is None:
-                raise ValueError("provide periods or lattice_vectors")
-            self.periods = _periods(periods, dimension)
-            self.lattice_vectors = np.diag(self.periods)
-            native_periods, native_lattice = self.periods, []
-        else:
-            lattice = np.asarray(lattice_vectors)
-            if (periods is not None or lattice.shape != (dimension, dimension)
-                    or np.iscomplexobj(lattice) or not np.isfinite(lattice).all()):
-                raise ValueError("lattice_vectors needs a real finite DxD matrix matching epsilon and no periods")
-            self.lattice_vectors = np.array(lattice, dtype=float, copy=True)
-            self.periods = _periods(np.linalg.norm(lattice, axis=1), dimension)
-            native_periods, native_lattice = [], self.lattice_vectors.tolist()
-        self.orders = _tuple(orders, dimension, "orders", integer=True)
-        self.normalization_length = float(
-            self.periods[0] if normalization_length is None else normalization_length)
-        if not np.isfinite(self.normalization_length) or self.normalization_length <= 0:
-            raise ValueError("normalization_length must be positive and finite")
+        inputs = _crystal_inputs(
+            epsilon, periods, orders, normalization_length, lattice_vectors)
+        self.periods = inputs.periods
+        self.lattice_vectors = inputs.lattice_vectors
+        self.orders = inputs.orders
+        self.normalization_length = inputs.normalization_length
         self._native = _backend.PwemCrystal(
-            np.asarray(epsilon.real, dtype=float), native_periods, self.orders, native_lattice)
+            inputs.epsilon, (), inputs.orders, inputs.lattice_vectors.tolist())
         self.reciprocal_vectors = 2 * np.pi * np.linalg.inv(self.lattice_vectors).T
 
     @property
@@ -375,18 +417,22 @@ class PWEM:
         at sampled nodes or vanishing overlaps raises an error. Check mesh
         and Fourier-order convergence; unsampled crossings may be missed.
         """
-        sizes = _tuple(mesh, 2, "mesh", integer=True)
-        index = operator.index(band)
-        bounds = np.asarray(k_bounds)
-        if (self.dimension != 2 or min(sizes) < 1 or index < 0
-                or bounds.shape != (2, 2) or np.iscomplexobj(bounds)
-                or not np.isfinite(bounds).all() or np.any(bounds[:, 1] <= bounds[:, 0])):
-            raise ValueError("berry needs a 2-D cell, positive mesh, nonnegative band and increasing real (2,2) k_bounds")
+        sizes, index, bounds = _berry_inputs(self.dimension, band, mesh, k_bounds)
         flux, gap = self._native.berry_curvature(bounds.ravel(), sizes, polarization, index, inverse_rule)
         axes = [np.linspace(lo, hi, n+1) for (lo, hi), n in zip(bounds, sizes)]
         points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
         return BerryResult(points, flux, self.lattice_vectors.copy(), self.normalization_length,
                            polarization, index, gap)
+
+    def _band_path(self, vertices, points_per_segment, labels):
+        points, distance, indices = reciprocal_path(
+            vertices, points_per_segment, reciprocal_vectors=self.reciprocal_vectors)
+        if points.shape[1] != self.dimension:
+            raise ValueError("path dimension must match the crystal")
+        labels = tuple(str(i) for i in range(len(indices))) if labels is None else tuple(labels)
+        if len(labels) != len(indices):
+            raise ValueError("labels must match the path vertices")
+        return points, distance, indices, labels
 
     def bands(self, vertices, *, points_per_segment=20, polarization,
               num_bands=8, labels=None, inverse_rule="fourier"):
@@ -397,13 +443,7 @@ class PWEM:
         frequencies() have shape (Nk,Nb). num_bands=None returns
         all retained bands. See BandResult for units and plotting options.
         """
-        points, distance, indices = reciprocal_path(
-            vertices, points_per_segment, reciprocal_vectors=self.reciprocal_vectors)
-        if points.shape[1] != self.dimension:
-            raise ValueError("path dimension must match the crystal")
-        labels = tuple(str(i) for i in range(len(indices))) if labels is None else tuple(labels)
-        if len(labels) != len(indices):
-            raise ValueError("labels must match the path vertices")
+        points, distance, indices, labels = self._band_path(vertices, points_per_segment, labels)
         k0 = self._native.solve_path(points, polarization, self._bands(num_bands), inverse_rule)
         return BandResult(points, k0, distance, indices, labels, self.periods,
                           self.normalization_length, polarization, self.lattice_vectors.copy())

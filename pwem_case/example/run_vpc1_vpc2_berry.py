@@ -21,7 +21,7 @@ def main():
     results = []
     for y, angle in [(a/sqrt(3), 180), (-a/sqrt(3), 0)]:
         cell = UnitCell2D(((a, 0), (a / 2, sqrt(3) * a / 2)), background=index**2, resolution=resolution)
-        cell.add_triangle(side=side, corner_radius=radius, epsilon=1, center=(0, y), angle=angle)
+        cell.addTriangle(side=side, corner_radius=radius, epsilon=1, center=(0, y), angle=angle)
         crystal = cell.pwem(orders=order)
         results.append(crystal.berry(band=band, mesh=mesh, polarization="TE"))
 

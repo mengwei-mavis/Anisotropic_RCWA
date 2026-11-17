@@ -36,7 +36,7 @@ def build_simulation(rcwa):
 
 
 if __name__ == "__main__":
-    spectrum = sRCWA.solveFr(
+    spectrum = sRCWA.spectrum.solveFr(
         rcwa=sRCWA, build_simulation=build_simulation,
         wavelengths_um=wavelengths, polarizations=("TE", "TM"),
         angles_deg=(5.0, -5.0), phi_deg=0.0, workers_per_angle=7,

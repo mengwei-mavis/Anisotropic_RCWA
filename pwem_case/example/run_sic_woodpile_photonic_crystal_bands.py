@@ -51,7 +51,7 @@ layers = [
     ((width, period, height), (period/2, 0, 1.5*height)),
 ]
 for size, center in layers:
-    cell.add_box(size=size, center=center, epsilon=epsilon)
+    cell.addBox(size=size, center=center, epsilon=epsilon)
 
 # FCC 标准路径，以下顶点是原胞倒格矢的分数坐标。
 # 立方 FCC 常规胞边长 sqrt(2)*a，坐标旋转 45 度后得到上面的柱坐标。
@@ -88,7 +88,7 @@ for size, center in layers:
     for offset in (-period, 0, period):
         position = list(center)
         position[1-direction] += offset
-        preview.add_box(size=extended_size, center=position, epsilon=epsilon)
+        preview.addBox(size=extended_size, center=position, epsilon=epsilon)
 axis = preview.plot(resolution=(36, 36, 24), output=geometry_output,
                     title="SiC woodpile: 3 x 3 cells, four layers", dpi=180,
                     edgecolor="none")

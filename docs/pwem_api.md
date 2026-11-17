@@ -6,6 +6,9 @@
 
 PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
 不依赖 RCWA 的层、入射光或厚度。不通过“厚度为 0”推断二维结构。
+`UnitCell2D.addRectangle(size=(width,height), epsilon=...)` 直接定义二维介电区域，
+没有层名或厚度参数；`Simulation.setRegionRectangle(...)` 则在已有有限层内定义截面，
+该层厚度由 `addLayer(...)` 指定。两者属于独立的建模接口。
 推荐流程只有三步：**填充单胞材料 → 创建求解器 → 计算并绘图**。
 
 - [快速开始](#快速开始)：TE、TM、Berry、1D、3D。
@@ -28,7 +31,7 @@ import matplotlib.pyplot as plt
 from sRCWA import UnitCell2D
 
 cell = UnitCell2D(((1, 0), (0, 1)), resolution=128)
-cell.add_circle(radius=.2, epsilon=8.9)
+cell.addCircle(radius=.2, epsilon=8.9)
 crystal = cell.pwem(orders=3)
 path = [(0, 0), (.5, 0), (.5, .5), (0, 0)]
 
@@ -54,7 +57,7 @@ import matplotlib.pyplot as plt
 from sRCWA import UnitCell2D
 
 cell = UnitCell2D(((.810, 0), (.810 / 2, 3**0.5 * .810 / 2)), background=3.7**2, resolution=128)
-cell.add_triangle(side=.566, corner_radius=.100, epsilon=1,
+cell.addTriangle(side=.566, corner_radius=.100, epsilon=1,
                   center=(0, .810/sqrt(3)), angle=180)
 crystal = cell.pwem(orders=3)
 berry = crystal.berry(polarization="TE", band=0, mesh=12,
@@ -70,7 +73,8 @@ plt.close(ax.figure)
 ### 一维周期层与三维体晶体
 
 ```python
-from sRCWA import PWEM, UnitCell3D, sample_1d_layers
+from sRCWA import PWEM, UnitCell3D
+from sRCWA.pwem import sample_1d_layers
 
 epsilon = sample_1d_layers(1, [0, .4, 1], [12, 1], resolution=128)
 one_d = PWEM(epsilon, periods=1, orders=5)
@@ -78,7 +82,7 @@ bands_1d = one_d.bands([(0,), (.5,)], polarization="TE", num_bands=4)
 bands_1d.plot(output="bands_1d.png")
 
 cell = UnitCell3D(((1, 0, 0), (0, 1, 0), (0, 0, 1)), resolution=24)
-cell.add_sphere(radius=.25, epsilon=12)
+cell.addSphere(radius=.25, epsilon=12)
 bands_3d = cell.pwem(orders=1).bands(
     [(0, 0, 0), (.5, 0, 0), (.5, .5, 0), (.5, .5, .5), (0, 0, 0)],
     labels=["Γ", "X", "M", "R", "Γ"], polarization="vector", num_bands=6)
@@ -110,13 +114,13 @@ bands_3d.plot(output="bands_3d.png")
 
 | 区域方法（均返回当前 cell） | 几何参数 |
 | --- | --- |
-| `add_circle(radius=..., epsilon=..., center=(0,0))` | 二维圆 |
-| `add_ring(inner_radius=..., outer_radius=..., epsilon=..., center=(0,0))` | 二维圆环 |
-| `add_rectangle(size=(width,height), epsilon=..., center=(0,0), angle=0)` | 完整宽高；angle 为逆时针度数 |
-| `add_triangle(side=..., epsilon=..., corner_radius=0, center=(0,0), angle=0)` | 等边三角形，side 为倒圆角前边长，圆角向内；angle=0 顶点朝 +y |
-| `add_box(size=(Lx,Ly,Lz), epsilon=..., center=(0,0,0))` | 三维轴对齐长方体，完整尺寸 |
-| `add_sphere(radius=..., epsilon=..., center=(0,0,0))` | 三维球 |
-| `add_cylinder(radius=..., length=..., epsilon=..., center=(0,0,0), direction=(0,0,1))` | 三维有限圆柱，完整长度；方向自动归一化 |
+| `addCircle(radius=..., epsilon=..., center=(0,0))` | 二维圆 |
+| `addRing(inner_radius=..., outer_radius=..., epsilon=..., center=(0,0))` | 二维圆环 |
+| `addRectangle(size=(width,height), epsilon=..., center=(0,0), angle=0)` | 完整宽高；angle 为逆时针度数 |
+| `addTriangle(side=..., epsilon=..., corner_radius=0, center=(0,0), angle=0)` | 等边三角形，side 为倒圆角前边长，圆角向内；angle=0 顶点朝 +y |
+| `addBox(size=(Lx,Ly,Lz), epsilon=..., center=(0,0,0))` | 三维轴对齐长方体，完整尺寸 |
+| `addSphere(radius=..., epsilon=..., center=(0,0,0))` | 三维球 |
+| `addCylinder(radius=..., length=..., epsilon=..., center=(0,0,0), direction=(0,0,1))` | 三维有限圆柱，完整长度；方向自动归一化 |
 
 `cell.sample()` 返回独立材料数组；`cell.plot(output=None, ...)` 返回 Matplotlib Axes。
 三维预览可指定 `resolution=24`，只影响预览。
@@ -125,7 +129,7 @@ bands_3d.plot(output="bands_3d.png")
 
 ### 单胞前端的完整返回值
 
-`UnitCell2D`/`UnitCell3D` 的公开只读属性为 `lattice_vectors: float64[D,D]` 和 `resolution: tuple[int,...]`。所有 `add_*` 方法返回当前单胞对象本身，不返回区域编号。它们没有公开的 `periods` 或 `background` 属性。
+`UnitCell2D`/`UnitCell3D` 的公开只读属性为 `lattice_vectors: float64[D,D]` 和 `resolution: tuple[int,...]`。上述几何添加方法返回当前单胞对象本身，不返回区域编号。方法名统一为 `addCircle`、`addRectangle` 等小驼峰形式，不提供旧下划线名称的兼容别名；参数拼写和尺寸含义保持不变。它们没有公开的 `periods` 或 `background` 属性。
 
 | 方法/属性 | 返回类型与完整内容 |
 | --- | --- |
@@ -146,7 +150,7 @@ bands_3d.plot(output="bands_3d.png")
 
 ```python
 cell = UnitCell2D(((1, 0), (1 / 2, 3**0.5 * 1 / 2)), resolution=128)
-cell.add_circle(radius=.4, epsilon=lambda x, y: 8+3*(x*x+y*y))
+cell.addCircle(radius=.4, epsilon=lambda x, y: 8+3*(x*x+y*y))
 ```
 
 这是**空间梯度**，不是随频率变化的色散。若公式使用 SI 长度而晶格使用 um，
@@ -159,7 +163,7 @@ cell.add_circle(radius=.4, epsilon=lambda x, y: 8+3*(x*x+y*y))
 
 ```python
 cell = UnitCell3D(((1, 0, 0), (0, 1, 0), (0, 0, 1)), resolution=24)
-cell.add_sphere(radius=.2, epsilon=[[4, .2, 0], [.2, 5, 0], [0, 0, 6]])
+cell.addSphere(radius=.2, epsilon=[[4, .2, 0], [.2, 5, 0], [0, 0, 6]])
 crystal = cell.pwem(orders=1)
 k0 = crystal.solve((.1, .2, .3), polarization="vector", num_bands=6)
 ```
@@ -463,17 +467,17 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | 调用 | 返回类型 | 完整字段 / 元素 |
 | --- | --- | --- |
 | `UnitCell2D(...)` | `UnitCell2D` | [单胞公开属性](#单胞公开属性) |
-| `UnitCell2D.add_circle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
-| `UnitCell2D.add_ring(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
-| `UnitCell2D.add_rectangle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
-| `UnitCell2D.add_triangle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.addCircle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.addRing(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.addRectangle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
+| `UnitCell2D.addTriangle(...)` | `UnitCell2D` | 返回 self；单胞公开属性 |
 | `UnitCell2D.sample(...)` | `float64[N1,N2]` | 完整材料网格，无字典字段 |
 | `UnitCell2D.pwem(...)` | `PWEM` | 独立快照；[PWEM 对象字段](#pwem-对象字段) |
 | `UnitCell2D.plot(...)` | `matplotlib.axes.Axes` | 返回绘图坐标轴 |
 | `UnitCell3D(...)` | `UnitCell3D` | [单胞公开属性](#单胞公开属性) |
-| `UnitCell3D.add_box(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
-| `UnitCell3D.add_sphere(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
-| `UnitCell3D.add_cylinder(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
+| `UnitCell3D.addBox(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
+| `UnitCell3D.addSphere(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
+| `UnitCell3D.addCylinder(...)` | `UnitCell3D` | 返回 self；单胞公开属性 |
 | `UnitCell3D.sample(...)` | `float64[N1,N2,N3] 或 float64[N1,N2,N3,3,3]` | 完整材料网格，无字典字段 |
 | `UnitCell3D.pwem(...)` | `PWEM` | 独立快照；[PWEM 对象字段](#pwem-对象字段) |
 | `UnitCell3D.plot(...)` | `mpl_toolkits.mplot3d.axes3d.Axes3D` | 返回绘图坐标轴 |

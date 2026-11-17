@@ -67,7 +67,7 @@ def big_tensor(wavelength_um: float, magnetization: float = 1.0) -> np.ndarray:
     """Published Eqs. (6)-(10); nm inside the empirical dispersion formulas."""
     if not 0.530 <= wavelength_um <= 15.0:
         raise ValueError("this BIG branch requires 0.530 <= wavelength_um <= 15")
-    return sRCWA.bigEps(
+    return sRCWA.catalog.bigEps(
         wavelength_um, gyration_prefactor=103.0, gyration_floor=0.0,
         magnetization_sign=magnetization,
     )

@@ -7,7 +7,7 @@ import csv
 import matplotlib
 import numpy as np
 import sRCWA
-from sRCWA import plotFr, solveFr
+from sRCWA.spectrum import plotFr, solveFr
 
 
 # Air is the incident superstrate at z < 0. Finite layers start at z = 0

@@ -39,7 +39,7 @@ dpi = 240
 # 单胞：node 采样保持与 Zao 基准一致，半径与中心均使用实际长度。
 cell = UnitCell2D(((period, 0), (0, period)), background=background, resolution=grid_size,
                          sampling="node")
-cell.add_circle(radius=radius, epsilon=epsilon)
+cell.addCircle(radius=radius, epsilon=epsilon)
 # 可选预览：cell.plot()
 
 # 能带：返回 BandResult；frequencies() 形状 (500, 49)。

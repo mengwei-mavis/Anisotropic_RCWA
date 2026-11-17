@@ -6,6 +6,10 @@
 
 仿真构造、层与图案建模、Fourier 收敛配置，以及 Python 方法签名索引。
 
+本文的 `setRegionRectangle` 等方法定义已有 RCWA 层内的二维截面，厚度由层指定。
+无厚度、沿 z 均匀的二维光子晶体使用独立的 `UnitCell2D` 单胞和 PWEM 求解器，
+例如 `cell.addRectangle(size=(width,height), epsilon=...)`；见 [PWEM API](pwem_api.md)。
+
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
 
 除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。片段中的 `sim` 为已配置的 `Simulation`，`np` 为 NumPy；省略建模的片段需接在相应示例之后。
@@ -65,7 +69,7 @@ GDSII 不定义 z 厚度、介电常数、磁导率或 RCWA 单胞周期；`Latt
 也可先检查、预览，再复用同一几何快照导入多个模型：
 
 ```python
-layout = sRCWA.readGDS("device.gds", Cell="TOP", Layers=[(1, 0)],
+layout = sRCWA.gds.readGDS("device.gds", Cell="TOP", Layers=[(1, 0)],
                        Window=(0, 0, 1, 1), Center="window")
 print(layout.cells, layout.top_cells, layout.specs, layout.bounds_um)
 layout.plot(facecolors="steelblue", edgecolors="black")
@@ -137,7 +141,7 @@ output = rows[0]["Mueller"] @ incident
 unpolarized_efficiency = rows[0]["Mueller"][0, 0]
 ```
 
-`sRCWA.jonesToMueller(Jones)` 接受有限复数 2×2 矩阵，返回实数 4×4 矩阵。
+`sRCWA.spectrum.jonesToMueller(Jones)` 接受有限复数 2×2 矩阵，返回实数 4×4 矩阵。
 若输入为功率归一化 Jones，输出就是功率 Mueller；普通电场 Jones 不自动补功率因子。
 衍射接口已使用功率 Jones。无损倏逝级返回零矩阵；有损或其他不支持功率归一化的
 出射介质返回 NaN，与 `diffractionJones` 一致。精确外部 Rayleigh 截止仍遵循已有场接口限制。
@@ -150,11 +154,15 @@ unpolarized_efficiency = rows[0]["Mueller"][0, 0]
 MATLAB 对照采用 [MatRCWA Source](https://github.com/insaliujia/MatRCWA/blob/21657c5c1e9a9cf9ceaae82e5b1cfe212fd27253/RCWA/Source.m)
 的相干 TE/TM 合成；该实现本身不提供部分偏振接口。
 
-公开函数和对象方法统一使用小驼峰命名，类名使用大驼峰。支持顶层导入和按职责导入，
-两者指向同一个函数对象：
+公开接口使用文档中的精确拼写。顶层保留常用模型、求解器和原有运行环境/路径工具，
+其他工具按职责导入：
 
 ```python
-from sRCWA import new, wavelengthGrid, solveFr, plotFr, root, bigEps
+from sRCWA import new
+from sRCWA.simulation import wavelengthGrid
+from sRCWA.spectrum import solveFr, plotFr
+from sRCWA.analysis import root
+from sRCWA.catalog import bigEps
 from sRCWA.analysis import projField, projModes, srcResponse, feedback
 from sRCWA.modes import conv1D, invOp, invS, mapK, mapModes
 ```
@@ -336,6 +344,8 @@ Ag 使用 `setMaterialModel("Ag", "Drude", ag_parameters)`。`Name` 仅为材料
 
 ## Python PML materials
 
+`PerfectBoundary.PEC/PMC` 是理想电/磁导体边界，不是 PML。
+`setPMLMaterial(...)` 创建坐标拉伸材料；厚度和区域由后续建模调用显式指定。
 坐标拉伸材料的变换、参数及用例见[材料 API：PML 材料](materials_api.md#pml-材料)。
 
 ## Python Geometry Regions
@@ -675,13 +685,14 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `sParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的解析分支，不作为功率效率。 |
 | `zeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
 | `directionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` | 完整功率归一化 S 矩阵的列/行亏损；默认返回 TE、TM。 |
+| `fields(x, y, z)` | 当前波长和完整激励下的单点复场 `(E,H)`，各为 shape `(3,)` 的 NumPy 数组；坐标使用全局 µm。见[单点复场查询](field_api.md#单点复场查询)。 |
 | `fieldGrid(Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Padding=None, Polarization=None, Theta=None, Phi=None, Workers=0)` | 返回自动推导截面与范围的紧凑复场网格，并提供分量名、坐标名和层界面键。 |
 | `incidentSpectrum(Wavelengths, Workers=1)` | 完整物理激励的功率字典，见 [Python Spectrum API](spectrum_api.md#python-spectrum-api)。 |
 | `spectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的单状态总功率，见 [Bottom perfect boundary](spectrum_api.md#bottom-perfect-boundary)。 |
 | `diffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的逐级次功率。 |
 | `sParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)` | 底部理想边界的 S 参数。 |
 | `diffractionAmplitudes(Wavelength=None)` | 各级次 Cartesian/Jones 振幅，见 [Physical order amplitudes and local power](field_api.md#physical-order-amplitudes-and-local-power)。 |
-| `powerFlux(Layer=None, zOffset=0.0)` | 未指定层时为 `[R,T]`，指定层时为局部有符号通量。 |
+| `powerFlux(Layer, zOffset=0.0)` | Layer 必填；始终为局部有符号 `[forward,backward]`。归一化 R/T 使用 `incidentSpectrum`。 |
 | `powerFluxByOrder(Layer, zOffset=0.0)` | 逐 Fourier 阶通量字典。 |
 | `powerDensity(Position, Wavelength=None)` | 单点 Poynting 与损耗字典。 |
 | `powerDensityGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格 Poynting 与损耗。 |

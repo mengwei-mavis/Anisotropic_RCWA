@@ -49,7 +49,7 @@ geometry_output = root / "pwem_case/images/triangular_inverse_radial_dielectric_
 
 
 cell = UnitCell2D(((period, 0), (period / 2, np.sqrt(3) * period / 2)), background=background, resolution=grid_size)
-cell.add_circle(radius=radius, epsilon=lambda x, y: b + profile_k/(np.hypot(x, y)*1e-6 + offset_d))
+cell.addCircle(radius=radius, epsilon=lambda x, y: b + profile_k/(np.hypot(x, y)*1e-6 + offset_d))
 crystal = cell.pwem(orders=order)
 results = {}
 # results["TM"/"TE"].frequencies(): (181,20)，omega*a/(2*pi*c)。

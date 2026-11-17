@@ -45,7 +45,7 @@ legends = {
 # 单胞：node 采样保持与 Zao 基准一致，半径与中心均使用实际长度。
 cell = UnitCell2D(((period, 0), (0, period)), background=background, resolution=grid_size,
                          sampling="node")
-cell.add_circle(radius=radius, epsilon=epsilon)
+cell.addCircle(radius=radius, epsilon=epsilon)
 cell.plot()
 
 # 能带：两种偏振共用 C++ Fourier 算子，横轴为实际倒空间累计距离。

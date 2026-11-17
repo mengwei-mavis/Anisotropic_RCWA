@@ -201,7 +201,7 @@ def print_comparison(conditions: dict[str, np.ndarray], field: dict) -> None:
     phase_pc = conditions["phase_pc"][index]
     phase_hbn = conditions["phase_hbn"][index]
     phase_total = conditions["phase_total"][index]
-    epsilon = sRCWA.tensors(
+    epsilon = sRCWA.catalog.tensors(
         "PhononPolariton",
         resonance_wavelength_um,
         hbn_parameters,

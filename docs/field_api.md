@@ -15,6 +15,7 @@
 - [真空间隙热场](#真空间隙热场)
 
 - [Field Scale](#field-scale)
+- [单点复场查询](#单点复场查询)
 - [Python Field API](#python-field-api)
 - [Physical order amplitudes and local power](#physical-order-amplitudes-and-local-power)
 - [Material sampling without a field solve](#material-sampling-without-a-field-solve)
@@ -35,6 +36,35 @@ The solver's native modal state uses normalized magnetic fields.
 
 Do not put `|E|` and `|H|` on one shared plot scale unless the magnetic field
 has been intentionally converted for that post-processing workflow.
+
+## 单点复场查询
+
+`sim.fields(x, y, z)` 在一个全局笛卡尔坐标处返回 `(E, H)`，用法对应 S4 的点场查询：
+
+```python
+import sRCWA
+
+sim = sRCWA.new()
+sim.setMaterial("Film", 4.0)
+sim.addLayer("film", 0.2, "Film")
+sim.setWavelength(1.55)
+sim.setExcitationPlanewave((20, 0), sAmplitude=1, pAmplitude=0.5j)
+E, H = sim.fields(0.1, 0.2, 0.05)
+Ex, Ey, Ez = E
+Hx, Hy, Hz = H
+```
+
+- `x/y/z` 为有限实数，单位 µm；z 沿堆栈向下，有限堆栈顶面为 z=0。
+  可查询上半空间、有限层和下半空间；界面归属与 `fieldGrid` 相同。
+- `E`、`H` 各为 shape `(3,)` 的复数 NumPy 数组，顺序为 x、y、z。
+  返回总场复振幅，包含相位；H 使用与 `fieldGrid` 相同的归一化磁场单位。
+  返回数组拥有独立存储，修改它们不会改变仿真。
+- 自动沿用当前波长、角度、完整复数 s/p 振幅、`Order`、`FromBottom`
+  和 `setFieldReconstruction` 设置，不改变这些状态。
+- 批量绘制截面用 `fieldGrid`，以便一次求解采样整个网格；相干多光束或内部电磁流
+  使用 `excitedFieldGrid(..., SamplePoints=...)`。
+
+精确 Rayleigh 截止及其他场重建限制与 `fieldGrid` 一致。
 
 ## Python Field API
 
@@ -121,8 +151,8 @@ component, `magnitude` is its absolute value. Coordinate fields such as
 
 例如单层空气/有损薄膜在 `Points=(5,5)`、`Components="Ex"` 时，
 `field["values"].shape == (1,5,5)`、`field["Ex"].shape == (5,5)`，并且
-`field["interfaces_z_um"] == [0.0, 0.18]`。同一输入的外部通量返回
-`array([0.00515638, 0.88190134])`，表示 `[R,T]`；在薄膜内部点
+`field["interfaces_z_um"] == [0.0, 0.18]`。归一化 R/T 从
+`sim.incidentSpectrum([wavelength])` 的 `R`、`T` 数组读取；在薄膜内部点
 `(0,0,0.09)` 的返回字典形如
 `{"Poynting": [0,0,0.46755146], "electric_loss": 0.13160980,
 "magnetic_loss": 0.0, "loss": 0.13160980}`。这些数值采用求解器归一化场单位，
@@ -156,8 +186,8 @@ layers = sim.layerAbsorption(Quadrature=(16,16,24))
 | 接口 | 输入 | 返回类型与形状 |
 | --- | --- | --- |
 | `diffractionAmplitudes(Wavelength=None)` | 无额外数组；使用当前复 s/p、端口和入射级次。 | `list[dict]`，每个保留级次和每一侧一项；`order` 为 `(m,n)`，`k/E/H/Jones` 为复向量，`efficiency` 为实标量。 |
-| `powerFlux(Layer=None, zOffset=0)` | `Layer` 为名称、非负整数索引或 `Superstrate/Substrate`；`zOffset` 为层内 `um`。 | `float64[2]`；外部为 `[R,T]`，层内为 `[forward,backward]`。 |
-| `powerFluxByOrder(Layer,zOffset)` | 必须指定有限层和层内位置。 | `dict`：`orders` 长度 `N` 的 `(m,n)` 列表，`forward/backward` 长度 `N` 的浮点列表，`net/incident` 浮点标量。 |
+| `powerFlux(Layer, zOffset=0)` | 必须指定有限层名/索引或 `Superstrate/Substrate`；`zOffset` 为相对该区域参考界面的 µm。 | `float64[2]`，始终为有符号 `[forward,backward]`，和为净通量；不做入射功率归一化。 |
+| `powerFluxByOrder(Layer,zOffset=0)` | 指定有限层名/索引或 `Superstrate/Substrate` 和局部位置。 | `dict`：`orders` 长度 `N` 的 `(m,n)` 列表，`forward/backward` 长度 `N` 的浮点列表，`net/incident` 浮点标量。 |
 | `powerDensity(Position)` | `Position` 为 `(x,y,z)` 三个有限实数 `um`；z 从有限层顶部起算。 | `dict`：`Poynting` 为长度 3 的 `list[float]`，`electric_loss/magnetic_loss/loss` 为标量。 |
 | `powerDensityGrid` | 与 `fieldGrid` 相同的 `Plane/Bounds/Points/fixed_um`。 | `Poynting.shape == (V,U,3)`，各损耗数组 shape `(V,U)`，另有 `u_um/v_um/plane/fixed_um`。 |
 | `layerAbsorption` | `Quadrature=(gx,gy,gz)`，每项整数 `1..256`；可选 `Subdivisions` 和 `ReturnDensity`。 | `list[dict]`，一层一项；`top_flux-bottom_flux == absorbed`，`loss_density`（若请求）为 `(nz,ny,nx)`。 |
@@ -244,17 +274,40 @@ S-matrix operation; it does not mutate the simulation or provide repeated-cell
 near fields. 原生重复与级联接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。 Nested profile descriptions, unequal external terminations and field
 reconstruction of a compressed repeated stack remain separate extensions.
 
-`powerFlux(Layer=None,zOffset=0)` returns normalized `[R,T]` for the configured
-complex s/p amplitudes, incident port, and incident order when `Layer` is
-omitted; nonzero offset requires a layer. With a finite layer name or index,
-or `"Superstrate"` / `"Substrate"`, it returns signed cell-average
-`[forward,backward]` at the local offset. Finite offsets must be within the
+`powerFlux(Layer,zOffset=0)` requires an explicit finite layer name/index or
+`"Superstrate"` / `"Substrate"`. Omitting `Layer` raises `TypeError`; passing
+`None` raises `ValueError`. It always returns signed cell-average
+`[forward,backward]` at the local offset, using the configured complex s/p
+amplitudes, incident port and order. For normalized R/T use
+`incidentSpectrum([wavelength])` and read its `R` and `T` arrays. Finite offsets must be within the
 layer. Exterior offsets are measured from their adjacent interface. The sum
 is the physical net flux along +z. Interference between the two modal groups
 is allocated symmetrically; in absorbing media neither group should be
 interpreted as an independent positive power. `powerFluxByOrder` returns
 `orders`, `forward`, `backward`, `net`, `incident`. Inside a patterned layer
 these are Fourier contributions, not independent propagating waves.
+### 局部通量与归一化 R/T
+
+下面是可独立运行的空气/玻璃界面示例。`powerFlux` 给出沿全局 +z 的有符号通量，
+反射分量为负；`incidentSpectrum` 给出相对入射功率的无量纲效率。
+
+```python
+import sRCWA
+
+sim = sRCWA.new()
+sim.setMaterial("Glass", 2.25)
+sim.setSubstrate("Glass")
+sim.setWavelength(0.8)
+sim.setExcitationPlanewave((0, 0), sAmplitude=2, pAmplitude=0)
+incident, reflected = sim.powerFlux("Superstrate")
+transmitted, incoming_bottom = sim.powerFlux("Substrate")
+efficiency = sim.incidentSpectrum([0.8])
+R, T = efficiency["R"][0], efficiency["T"][0]
+# R = 0.04, T = 0.96；通量随振幅模平方缩放，R/T 不随整体振幅缩放。
+```
+
+### 通量与损耗的补充约定
+
 Inside conductor holes `powerFlux` integrates orthogonal waveguide modes
 analytically; exact cutoff makes directional splitting undefined and raises
 an error, while net layer absorption remains available. The by-order method
@@ -871,11 +924,12 @@ independently as well, especially for sampled or curved interfaces.
 
 | 调用 | 返回类型 / shape | 完整字段表 / 含义 |
 | --- | --- | --- |
+| `Simulation.fields(x,y,z)` | `tuple[ndarray,ndarray]`；各为 `complex128[3]`（双精度构建） | E=(Ex,Ey,Ez)，H=(Hx,Hy,Hz)；[单点复场查询](#单点复场查询) |
 | `Simulation.fieldGrid(...)` | `dict` | [场网格完整字段](#场网格完整字段)，含 excitation 和结构元数据 |
 | `Simulation.excitedFieldGrid(...)` | `dict` | 场网格字段，替换角度为 None；无 excitation，新增 source_representation |
 | `Simulation.diffractionAmplitudes(...)` | `list[dict]`，2N 项 | [物理振幅字段](#物理振幅字段) |
 | `Simulation.diffractionJones(...)` | `list[dict]`，2N 项（FromBottom=None 时为 4N） | [衍射 Jones 字段](#衍射-jones-字段) |
-| `Simulation.powerFlux(...)` | `float64[2]` | 无 Layer 为 R,T；指定层为 forward,backward |
+| `Simulation.powerFlux(Layer,zOffset=0)` | `float64[2]` | Layer 必填；始终为有符号 forward,backward，和为净通量 |
 | `Simulation.powerFluxByOrder(...)` | `dict` | [逐阶通量字段](#逐阶通量字段) |
 | `Simulation.powerDensity(...)` | `dict` | [单点功率密度字段](#单点功率密度字段) |
 | `Simulation.powerDensityGrid(...)` | `dict` | [功率网格字段](#功率网格字段) |

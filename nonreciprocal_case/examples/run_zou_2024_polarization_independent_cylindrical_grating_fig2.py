@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sRCWA
-from sRCWA import plotFr, solveFr, summarizeFr
+from sRCWA.spectrum import plotFr, solveFr, summarizeFr
 
 
 # Zou et al., Fig. 1 and Table 1.

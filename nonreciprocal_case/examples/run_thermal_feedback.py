@@ -26,12 +26,12 @@ def main():
     parser.add_argument("--output", type=Path,
                         default=sRCWA.configPath("rcwa_images_dir")/"thermal_feedback.png")
     args = parser.parse_args()
-    omega, weights = sRCWA.thermalFrequencyGrid([1e13, 1e14, 3e14], Order=3)
+    omega, weights = sRCWA.thermal.thermalFrequencyGrid([1e13, 1e14, 3e14], Order=3)
     wavelengths = 2*np.pi*299792458e6/omega
 
     def spectrum(temperatures):
         return system_at(temperatures).spectrum(wavelengths,
-            lambda wavelength: sRCWA.ThermalQuadrature.radial(
+            lambda wavelength: sRCWA.thermal.ThermalQuadrature.radial(
                 wavelength, KMax=8., RadialOrder=4, AzimuthPoints=1))
 
     model = sRCWA.ThermalModel(spectrum, OmegaWeights=weights,

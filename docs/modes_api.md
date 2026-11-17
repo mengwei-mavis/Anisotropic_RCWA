@@ -24,14 +24,14 @@ Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约�
 | --- | --- |
 | `cell.pwem(...).bands(vertices, ...)` | 无损无色散周期晶体，给定实波矢求实频率 `k0=omega/c`。 |
 | `sim.bandStructure(Wavelengths, BlochVectors, ...)` | 将有限层栈沿 z 周期重复，给定频率和面内波矢求 `kz/k0`，支持复传播常数。 |
-| `sRCWA.resonanceBands(sim, Seeds, Path=..., ...)` | z 向开放的有限厚度结构，给定面内波矢求满足出射条件的复频率。 |
+| `sRCWA.modes.resonanceBands(sim, Seeds, Path=..., ...)` | z 向开放的有限厚度结构，给定面内波矢求满足出射条件的复频率。 |
 
 `sim.blochModes(...)` 计算周期层栈的单点模态，`bandStructure(...)` 调用同一求解器并跟踪路径。
 `sim.groupVelocity(...)` 在该 Bloch 问题上计算导数。`UnitCell2D/3D` 只负责几何采样，
 `PWEM.solve(...)` 和 `PWEM.bands(...)` 共享同一个 C++ 本征求解器。
 PWEM 与开放共振路径共用路径采样实现；各自的边界条件、未知量和模态匹配规则不同。
 
-`sRCWA.resonanceBands(sim, Seeds, **options)` 求有限厚度、x/y 周期、z 向开放结构的
+`sRCWA.modes.resonanceBands(sim, Seeds, **options)` 求有限厚度、x/y 周期、z 向开放结构的
 复频色散 `omega(kx,ky)`。它复用现有复频出射匹配、Li Fourier 本构块和全局一对一
 模态匹配，不需要重新描述 `Simulation` 中的层、图案和谐波基。
 沿 z 周期重复单胞的 `blochModes/bandStructure` 仍见下文；两者使用不同的边界条件。
@@ -49,7 +49,7 @@ sim.setRegionRectangle('slab', 'hole', Center=(.04, -.03),
                        Angle=0, Halfwidths=(.04, .06))
 
 # Seeds 是 k0=omega/c 的复初值，单位 rad/um；每个初值对应一条候选能带。
-bands = sRCWA.resonanceBands(sim, [6.3-1.1j, 6.-1.j],
+bands = sRCWA.modes.resonanceBands(sim, [6.3-1.1j, 6.-1.j],
                             PointsPerSegment=20, StoreModes=True,
                             Subdivisions=2)
 bands.plot(quantity='frequency_thz')
@@ -58,7 +58,7 @@ mode = bands.mode(Point=1, Band=0)
 fields = mode.fields([(0., 0., .1), (0., 0., .3)])  # (2,6): Ex,Ey,Ez,Hx,Hy,Hz
 ```
 
-统一使用 `sRCWA.resonanceBands(sim, Seeds, **options)`；首参接受 `Simulation` 或已准备的 `ResonanceProblem`。
+统一使用 `sRCWA.modes.resonanceBands(sim, Seeds, **options)`；首参接受 `Simulation` 或已准备的 `ResonanceProblem`。
 前端无需选择入射角或偏振，共振满足无入射的出射边界条件。
 
 | 参数 | 默认值与含义 |
@@ -121,7 +121,7 @@ wp, gamma, eps_inf = 9., .08, 2.
 analytic_models = {'film': lambda k0: eps_inf-wp**2/(k0*(k0+1j*gamma))}
 problem = sim.prepareResonance(ReferenceWavelength=1.,
                                MaterialModels=analytic_models, Subdivisions=2)
-bands = sRCWA.resonanceBands(problem, [6.3-1.1j],
+bands = sRCWA.modes.resonanceBands(problem, [6.3-1.1j],
                             Path=[(0,0),(.1,0)], Labels=['Γ','X'])
 ```
 
@@ -198,7 +198,7 @@ G 的本地约定为
 内部封闭共振的振幅不唯一时，外部 S 仍可能唯一。该低层接口不自动更换常规整栈求解器。
 
 ```python
-from sRCWA import sToG, cascadeG, gToS
+from sRCWA.modes import sToG, cascadeG, gToS
 
 combined = gToS(cascadeG(sToG(upper_s), sToG(lower_s)))
 ```
@@ -217,7 +217,7 @@ combined = gToS(cascadeG(sToG(upper_s), sToG(lower_s)))
 仅变换散射/约束矩阵，不生成新的几何或近场采样对象。
 
 ```python
-from sRCWA import translateS, cascade
+from sRCWA.modes import translateS, cascade
 
 orders = sim.harmonicBasis()  # 与准备时的基相同
 base = prepared.scattering()  # 默认返回完整端口的 S 矩阵字典
@@ -376,7 +376,8 @@ flux_z = real_excited.flux(points, np.full(len(points), (.8/81)**2),
 
 ```python
 import numpy as np
-from sRCWA import new, MappedStack
+from sRCWA import new
+from sRCWA.modes import MappedStack
 
 sim = new(Lattice=(1, 1), Orders=(0, 0))
 sim.addLayer('air', 0, 'Air')

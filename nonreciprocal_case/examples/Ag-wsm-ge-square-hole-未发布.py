@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sRCWA
-from sRCWA import plotFr, solveFr
+from sRCWA.spectrum import plotFr, solveFr
 
 # Air is the incident superstrate at z < 0. Finite layers start at z = 0
 # and are stacked in addLayer order toward +z.

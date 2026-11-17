@@ -23,7 +23,7 @@ def main():
     fig, axes = plt.subplots(2, 2, figsize=(10, 8), layout="constrained")
     for row, (name, y, angle) in enumerate([("VPC1", a/sqrt(3), 180), ("VPC2", -a/sqrt(3), 0)]):
         cell = UnitCell2D(((a, 0), (a / 2, sqrt(3) * a / 2)), background=index**2, resolution=resolution)
-        cell.add_triangle(side=side, corner_radius=radius, epsilon=1, center=(0, y), angle=angle)
+        cell.addTriangle(side=side, corner_radius=radius, epsilon=1, center=(0, y), angle=angle)
         crystal = cell.pwem(orders=order)
         bands = crystal.bands(path, labels=labels, num_bands=num_bands,
                               points_per_segment=points, polarization="TE")

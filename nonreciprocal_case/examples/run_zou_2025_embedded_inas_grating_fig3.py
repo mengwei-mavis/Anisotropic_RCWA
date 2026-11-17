@@ -21,11 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sRCWA
-from sRCWA import (
-    plotFr,
-    solveFr,
-    summarizeFr,
-)
+from sRCWA.spectrum import plotFr, solveFr, summarizeFr
 
 
 # Paper geometry: Fig. 1. The structure is periodic along paper x, invariant

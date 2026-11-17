@@ -1,3 +1,4 @@
+"""Spectrum post-processing, convergence checks and polarization observables."""
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
@@ -6,12 +7,55 @@ from time import perf_counter
 
 import numpy as np
 
-from . import _backend
+from .runtime import loadBackend as _load_backend
 
-__all__ = ["solveFr", "combineFr", "summarizeFr", "plotFr", "PeakMetrics", "peak", "converge"]
+_backend = _load_backend()
+
+__all__ = ["solveFr", "combineFr", "summarizeFr", "plotFr", "PeakMetrics", "peak", "converge",
+           "jonesToMueller"]
 
 PeakMetrics = _backend.PeakMetrics
 peak = _backend.measurePeak
+jonesToMueller = _backend.jonesToMueller
+
+
+def _observables(measured):
+    if not isinstance(measured, dict) or not measured:
+        raise ValueError("evaluate must return a nonempty dictionary of named numeric observables")
+    if any(not isinstance(key, str) for key in measured):
+        raise ValueError("observable names must be strings")
+    values = {key: np.array(measured[key], copy=True) for key in sorted(measured)}
+    if any(v.dtype.kind not in "biufc" or v.size == 0 for v in values.values()):
+        raise ValueError("observables must be nonempty real or complex numeric arrays")
+    return values
+
+
+class _ConvergenceSamples:
+    def __init__(self, evaluate, levels):
+        self.evaluate = evaluate
+        self.levels = list(levels)
+        self.snapshots = []
+        self.schema = None
+
+    def __call__(self, index):
+        level = deepcopy(self.levels[index])
+        start = perf_counter()
+        values = _observables(self.evaluate(deepcopy(level)))
+        layout = tuple((key, value.shape) for key, value in values.items())
+        if self.schema is not None and layout != self.schema:
+            raise ValueError("observable names and shapes must remain fixed across refinement levels")
+        self.schema = layout
+        self.snapshots.append(dict(level=level, values=values, elapsed_s=perf_counter() - start))
+        return np.concatenate([value.ravel() for value in values.values()], dtype=np.complex128)
+
+    def attach(self, result, atol, rtol, stable_steps):
+        for entry, snapshot in zip(result["history"], self.snapshots):
+            entry.update(snapshot)
+        result["level"] = self.snapshots[-1]["level"]
+        result["values"] = self.snapshots[-1]["values"]
+        result["atol"], result["rtol"] = atol, rtol
+        result["stable_steps"] = stable_steps
+        return result
 
 
 def converge(
@@ -32,39 +76,10 @@ def converge(
     This measures observed stability, not a bound on the exact Maxwell error.
     Choose increasing resolution levels and independently check conservation.
     """
-    levels = list(levels)
-    snapshots: list[dict] = []
-    schema = None
-
-    def sample(index: int) -> np.ndarray:
-        nonlocal schema
-        level = deepcopy(levels[index])
-        start = perf_counter()
-        measured = evaluate(deepcopy(level))
-        if not isinstance(measured, dict) or not measured:
-            raise ValueError("evaluate must return a nonempty dictionary of named numeric observables")
-        if any(not isinstance(key, str) for key in measured):
-            raise ValueError("observable names must be strings")
-        values = {key: np.array(measured[key], copy=True) for key in sorted(measured)}
-        if any(v.dtype.kind not in "biufc" or v.size == 0 for v in values.values()):
-            raise ValueError("observables must be nonempty real or complex numeric arrays")
-        layout = tuple((key, value.shape) for key, value in values.items())
-        if schema is not None and layout != schema:
-            raise ValueError("observable names and shapes must remain fixed across refinement levels")
-        schema = layout
-        snapshots.append(dict(level=level, values=values, elapsed_s=perf_counter() - start))
-        return np.concatenate([v.ravel() for v in values.values()], dtype=np.complex128)
-
+    samples = _ConvergenceSamples(evaluate, levels)
     result = _backend.convergenceScan(
-        sample, len(levels), atol, rtol, stable_steps, stop_on_convergence
-    )
-    for entry, snapshot in zip(result["history"], snapshots):
-        entry.update(snapshot)
-    result["level"] = snapshots[-1]["level"]
-    result["values"] = snapshots[-1]["values"]
-    result["atol"], result["rtol"] = atol, rtol
-    result["stable_steps"] = stable_steps
-    return result
+        samples, len(samples.levels), atol, rtol, stable_steps, stop_on_convergence)
+    return samples.attach(result, atol, rtol, stable_steps)
 
 
 def solveFr(

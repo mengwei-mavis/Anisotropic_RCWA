@@ -41,16 +41,13 @@ def configValue(section: str, name: str):
 
 
 def _resolve_path(value: str, base: Path) -> Path:
-    path = Path(value).expanduser()
-    return path.resolve() if path.is_absolute() else (base / path).resolve()
+    return (base / Path(value).expanduser()).resolve()
 
 
 def configPath(name: str) -> Path | None:
     """Resolve JSON paths relative to the file; environment overrides to cwd."""
-    if name != name.lower():
-        raise ValueError("RCWA configuration keys must use lowercase names")
-    override = os.environ.get(name.upper())
     configured = configValue("paths", name)
+    override = os.environ.get(name.upper())
     value = override if override is not None else configured
     if value is None or value == "":
         return None
@@ -111,9 +108,13 @@ def loadBackend():
     if binary is None:
         raise RuntimeError(f"rcwa_cpp extension is missing from configured directory {path}; build rcwa_cpp first")
     _apply_runtime_environment(_runtime_dirs(path))
-    if path.exists() and str(path) not in sys.path:
+    if str(path) not in sys.path:
         sys.path.insert(0, str(path))
     importlib.invalidate_caches()
+    return _import_backend(binary)
+
+
+def _import_backend(binary: Path):
     try:
         module = importlib.import_module("rcwa_cpp")
     except ImportError as exc:
@@ -157,7 +158,7 @@ def _check_api(module: object) -> None:
     missing = [
         method
         for method in _REQUIRED_SIMULATION_METHODS
-        if simulation is None or not hasattr(simulation, method)
+        if not hasattr(simulation, method)
     ]
     missing_functions = [
         function
@@ -181,34 +182,37 @@ def setupEnv() -> None:
 
 
 def _apply_runtime_environment(runtime_dirs: list[Path]) -> None:
-    env = _command_environment(runtime_dirs)
-    for key in ("PATH", "MKL_NUM_THREADS", "OMP_NUM_THREADS", "MKL_THREADING_LAYER"):
-        if key in env:
-            os.environ[key] = env[key]
+    os.environ.update(_runtime_environment(runtime_dirs))
     _add_dll_dirs(runtime_dirs)
 
 
-def _command_environment(runtime_dirs: list[Path]) -> dict[str, str]:
-    env = os.environ.copy()
+def _search_path(existing: str, runtime_dirs: list[Path]) -> str:
+    existing_parts = [
+        part for part in existing.split(os.pathsep) if part
+    ]
+    seen = {_path_key(part) for part in existing_parts}
+    prepended: list[str] = []
+    for path in runtime_dirs:
+        key = _path_key(path)
+        if key not in seen:
+            prepended.append(str(path))
+            seen.add(key)
+    return os.pathsep.join(prepended + existing_parts)
+
+
+def _runtime_environment(runtime_dirs: list[Path]) -> dict[str, str]:
+    """Build only the updates owned by RCWA, validating before application."""
+    env = {}
     if runtime_dirs:
-        existing_parts = [
-            part for part in env.get("PATH", "").split(os.pathsep) if part
-        ]
-        seen = {_path_key(part) for part in existing_parts}
-        prepended: list[str] = []
-        for path in runtime_dirs:
-            key = _path_key(path)
-            if key not in seen:
-                prepended.append(str(path))
-                seen.add(key)
-        env["PATH"] = os.pathsep.join(prepended + existing_parts)
-    blas_threads = int(env.get("RCWA_BLAS_THREADS", configValue("runtime", "blas_threads")))
+        env["PATH"] = _search_path(os.environ.get("PATH", ""), runtime_dirs)
+    blas_threads = int(os.environ.get("RCWA_BLAS_THREADS", configValue("runtime", "blas_threads")))
     if blas_threads < 0:
         raise ValueError("RCWA_BLAS_THREADS must be a nonnegative integer")
     if blas_threads > 0:
         env["MKL_NUM_THREADS"] = str(blas_threads)
         env["OMP_NUM_THREADS"] = str(blas_threads)
-        env.setdefault("MKL_THREADING_LAYER", configValue("runtime", "threading_layer"))
+        env["MKL_THREADING_LAYER"] = os.environ.get(
+            "MKL_THREADING_LAYER", configValue("runtime", "threading_layer"))
     return env
 
 
@@ -229,7 +233,7 @@ def _runtime_dirs(module_dir: Path | None = None) -> list[Path]:
     for path in candidates:
         if path is None or not path.is_dir():
             continue
-        key = str(path.resolve())
+        key = _path_key(path.resolve())
         if key not in seen:
             out.append(path)
             seen.add(key)
@@ -242,15 +246,8 @@ def _oneapi_bin_candidates() -> list[Path]:
     if os.environ.get("ONEAPI_ROOT"):
         roots.insert(0, Path(os.environ["ONEAPI_ROOT"]).resolve())
     for root in roots:
-        if not root.exists():
-            continue
-        for subdir in ("mkl", "compiler"):
-            parent = root / subdir
-            if parent.exists():
-                for version in sorted(parent.iterdir(), reverse=True):
-                    candidates.append(version / "bin")
-        for version in sorted(root.glob("20*"), reverse=True):
-            candidates.append(version / "bin")
+        for pattern in ("mkl/*/bin", "compiler/*/bin", "20*/bin"):
+            candidates.extend(sorted(root.glob(pattern), reverse=True))
     return candidates
 
 
@@ -263,9 +260,7 @@ def _add_dll_dirs(paths: list[Path]) -> None:
     if add_directory is None:
         return
     for path in paths:
-        if not path.exists():
-            continue
-        key = str(path.resolve())
+        key = _path_key(path.resolve())
         if key not in _DLL_DIRECTORY_PATHS:
             _DLL_DIRECTORY_HANDLES.append(add_directory(key))
             _DLL_DIRECTORY_PATHS.add(key)

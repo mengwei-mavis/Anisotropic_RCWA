@@ -133,7 +133,7 @@ s = prepared.S(profiles[1])
 ```python
 prepared.save("stack.rcwa")
 # 可在另一个进程中运行，无需原 Simulation 或材料回调。
-from sRCWA import PreparedStack
+from sRCWA.simulation import PreparedStack
 restored = PreparedStack.load("stack.rcwa")
 rows = restored.incidentSpectrum()
 ```
@@ -210,13 +210,13 @@ Jones 是本次激励的两个复振幅分量，不是完整的 2×2 Jones 矩�
 
 ## 平面表面等离激元
 
-`sRCWA.surfacePlasmon(metal_epsilon, dielectric_epsilon=1, wavelength_um=1,
+`sRCWA.analysis.surfacePlasmon(metal_epsilon, dielectric_epsilon=1, wavelength_um=1,
 ky_normalized=0)` 对应 Reticolo `retguide` 的非磁性平面 TM 表面模。
 输入为相对介电常数；Reticolo 的折射率输入需先平方。
 该接口复用后端的复平方根延拓分支。原生接口见 [C++ 公共原生扩展](cpp_api.md#公共原生扩展)。
 
 ```python
-mode = sRCWA.surfacePlasmon(-10 + .5j, 1, wavelength_um=.8)
+mode = sRCWA.analysis.surfacePlasmon(-10 + .5j, 1, wavelength_um=.8)
 print(mode['bound'], mode['beta'], mode['propagation_length_um'])
 ```
 

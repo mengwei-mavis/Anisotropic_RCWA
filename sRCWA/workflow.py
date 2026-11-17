@@ -1,15 +1,17 @@
-"""Scan checkpoints, material provenance, S interpolation and disk workspaces."""
+"""Scan checkpoints, material provenance, S interpolation and disk/sparse matrices."""
 from dataclasses import asdict, dataclass
 from io import BytesIO
 import json
 from pathlib import Path
 
 import numpy as np
-from . import _backend
+from .runtime import loadBackend as _load_backend
+
+_backend = _load_backend()
 
 __all__ = [
     "fileHash", "MaterialProvenance", "interpS",
-    "fingerprint", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace",
+    "fingerprint", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace", "SparseMatrix",
 ]
 
 
@@ -54,7 +56,6 @@ class MaterialProvenance:
 
 def fingerprint():
     """Fingerprint the loaded native binary and Python numerical helpers."""
-    from . import _backend
     files = [Path(_backend.__file__)] + sorted(Path(__file__).parent.glob("*.py"))
     return _backend.solverFingerprint(files)
 
@@ -104,4 +105,5 @@ class ScanCheckpoint:
 
 DiskMatrix = _backend.DiskMatrix
 DiskWorkspace = _backend.DiskWorkspace
+SparseMatrix = _backend.SparseMatrix
 interpS = _backend.interpolateScattering

@@ -1,65 +1,50 @@
-"""Concise public Python API backed by the native RCWA library."""
+"""Model entry points loaded on demand; specialized tools stay in their modules."""
+from importlib import import_module as _import_module
+from typing import TYPE_CHECKING as _TYPE_CHECKING
+
 from ._version import __version__
+from . import runtime
 from .runtime import CONFIG_FILE, configPath, configPaths, configValue
 from .runtime import setupEnv, buildDir, loadBackend, extDir, timer
 
-_backend = loadBackend()
-
-Simulation = _backend.Simulation
-new = _backend.new
-PreparedStack = _backend.PreparedStack
-ModeSolution = _backend.ModeSolution
-SparseMatrix = _backend.SparseMatrix
-PerfectBoundary = _backend.PerfectBoundary
-PEC = _backend.PEC
-PMC = _backend.PMC
-wavelengthGrid = _backend.wavelengthGrid
-
-from .analysis import (
-    projModes, projField, overlap, srcResponse, feedback,
-    RootResult, root, zerosPoles, winding, qFactor, qThickness, surfacePlasmon,
+_MODULES = (
+    "analysis", "catalog", "gds", "modes", "pwem", "simulation", "spectrum",
+    "thermal", "unit_cell", "workflow",
 )
-tensors = _backend.materialModelTensors
-tensorsBatch = _backend.materialModelTensorsBatch
-epsRatio = _backend.materialTensorComponentRatio
-bigEps = _backend.bismuthIronGarnetEpsilonTensor
-mappedBalance = _backend.mappedBalance
-ResonanceProblem = _backend.ResonanceProblem
-ResonanceMode = _backend.ResonanceMode
-uniformFourier = _backend.uniformFourier
-DifferentiableRCWA = _backend.DifferentiableRCWA
-jonesToMueller = _backend.jonesToMueller
-from .catalog import CatalogMaterial, TabulatedCatalogMaterial, materialCatalog, catalogMaterial
-from .modes import ResonanceBands, resonanceBands, CoordinateMap, conv1D, invOp, invS, cascade, sToG, gToS, cascadeG, translateS, translateG, mapK, maxwell, MappedModes, mapModes, MappedStack, MappedFieldSolution
-from .spectrum import solveFr, combineFr, summarizeFr, plotFr, converge, PeakMetrics, peak
-from .workflow import fileHash, fingerprint, interpS, MaterialProvenance, ScanCheckpoint, DiskMatrix, DiskWorkspace
-from .pwem import (
-    BandResult, BerryResult, PathGap, PWEM, reciprocal_path, sample_1d_layers,
-)
-from .unit_cell import UnitCell2D, UnitCell3D
-from .gds import GDSPolygon, GDSLayout, readGDS
-from .thermal import (
-    ThermalSystem, ThermalSpectrum, ThermalQuadrature, ThermalModel,
-    planckEnergy, planckTemperatureDerivative, thermalFrequencyGrid,
-)
+_ENTRY_POINTS = {
+    "new": "simulation",
+    "Simulation": "simulation",
+    "PerfectBoundary": "simulation",
+    "PEC": "simulation",
+    "PMC": "simulation",
+    "DifferentiableRCWA": "simulation",
+    "PWEM": "pwem",
+    "UnitCell2D": "unit_cell",
+    "UnitCell3D": "unit_cell",
+    "ThermalSystem": "thermal",
+    "ThermalModel": "thermal",
+}
 
-__all__ = [
-    "DifferentiableRCWA",
-    "ThermalSystem", "ThermalSpectrum", "ThermalQuadrature", "ThermalModel", "planckEnergy", "planckTemperatureDerivative", "thermalFrequencyGrid",
-    "__version__", "new", "Simulation", "PreparedStack", "ModeSolution",
-    "SparseMatrix", "PerfectBoundary", "PEC", "PMC", "wavelengthGrid",
-    "setupEnv", "buildDir", "loadBackend", "extDir", "timer", "converge",
-    "CONFIG_FILE", "configPath", "configPaths", "configValue",
-    "tensors", "tensorsBatch", "epsRatio", "bigEps",
-    "solveFr", "combineFr", "summarizeFr", "plotFr", "PeakMetrics", "peak",
-    "projModes", "projField", "overlap", "srcResponse", "feedback", "surfacePlasmon",
-    "RootResult", "root", "zerosPoles", "winding", "qFactor", "qThickness",
-    "CoordinateMap", "conv1D", "invOp", "invS", "cascade", "sToG", "gToS", "cascadeG", "translateS", "translateG", "mapK", "maxwell",
-    "MappedModes", "mapModes", "MappedStack", "MappedFieldSolution", "fileHash", "fingerprint", "interpS",
-    "mappedBalance", "jonesToMueller",
-    "ResonanceBands", "resonanceBands", "ResonanceProblem", "ResonanceMode", "uniformFourier", "CatalogMaterial", "materialCatalog", "catalogMaterial",
-    "TabulatedCatalogMaterial",
-    "MaterialProvenance", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace",
-    "BandResult", "BerryResult", "PathGap", "PWEM", "UnitCell2D", "UnitCell3D", "reciprocal_path", "sample_1d_layers",
-    "GDSPolygon", "GDSLayout", "readGDS",
-]
+if _TYPE_CHECKING:
+    from . import analysis, catalog, gds, modes, pwem, simulation, spectrum, thermal, unit_cell, workflow
+    from .simulation import Simulation, new, PerfectBoundary, PEC, PMC, DifferentiableRCWA
+    from .pwem import PWEM
+    from .unit_cell import UnitCell2D, UnitCell3D
+    from .thermal import ThermalSystem, ThermalModel
+
+__all__ = ["__version__", "runtime", *_ENTRY_POINTS, *_MODULES, *runtime.__all__]
+
+
+def __getattr__(name):
+    if name in _MODULES:
+        value = _import_module(f".{name}", __name__)
+    elif name in _ENTRY_POINTS:
+        value = getattr(_import_module(f".{_ENTRY_POINTS[name]}", __name__), name)
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
