@@ -1,0 +1,67 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        build_type: [Release, Debug]
+    env:
+      MKL_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_THREADING_LAYER: SEQUENTIAL
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libfftw3-dev catch2
+          python -m pip install numpy pybind11 matplotlib mkl-devel 'gdstk>=1.0.2,<2' klayout
+          python - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+          prefix = Path(sys.prefix)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"MKLROOT={prefix}\n")
+              env.write(f"LD_LIBRARY_PATH={prefix / 'lib'}:{os.environ.get('LD_LIBRARY_PATH', '')}\n")
+          PY
+      - name: Configure
+        run: >-
+          cmake -S . -B build-ci -G Ninja
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DRCWA_ENABLE_IPO=OFF
+          -DRCWA_ENABLE_WARNINGS=ON -DRCWA_BUILD_TESTING=ON
+          -DRCWA_ENABLE_PYTHON_BINDINGS=ON -DPython3_EXECUTABLE=$(which python)
+      - name: Build
+        run: cmake --build build-ci --parallel 2
+      - name: Test native algorithms
+        run: ctest --test-dir build-ci --output-on-failure
+      - name: Check single precision kernels
+        if: matrix.build_type == 'Release'
+        run: |
+          cmake -S . -B build-ci-single -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DRCWA_ENABLE_IPO=OFF -DRCWA_ENABLE_PYTHON_BINDINGS=OFF \
+            -DRCWA_BUILD_TESTING=ON -DRCWA_SINGLE_PRECISION=ON
+          cmake --build build-ci-single --target rcwaKernelTests --parallel 2
+          ctest --test-dir build-ci-single --output-on-failure -L kernels
+      - name: Upload test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-log-${{ matrix.build_type }}
+          path: |
+            build-ci/Testing/Temporary/LastTest.log
+            build-ci-single/Testing/Temporary/LastTest.log

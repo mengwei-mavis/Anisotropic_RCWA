@@ -1,0 +1,35 @@
+[build-system]
+requires = [
+    "scikit-build-core>=0.10",
+    "pybind11>=2.11",
+    "numpy>=1.23",
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "sRCWA"
+dynamic = ["version"]
+description = "Python package wrapper for the sRCWA C++ backend."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+release = ["build>=1.2", "twine>=5.0"]
+test = ["matplotlib>=3.6", "gdstk>=1.0.2,<2", "klayout>=0.29"]
+gds = ["gdstk>=1.0.2,<2"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+wheel.packages = ["sRCWA"]
+wheel.exclude = ["include/**", "lib/**"]
+cmake.build-type = "Release"
+
+[tool.scikit-build.cmake.define]
+RCWA_ENABLE_PYTHON_BINDINGS = "ON"
+RCWA_BUILD_TESTING = "OFF"
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "sRCWA/_version.py"

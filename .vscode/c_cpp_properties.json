@@ -1,0 +1,26 @@
+{
+    "version": 4,
+    "configurations": [
+        {
+            "name": "RCWA",
+            "compilerPath": "g++.exe",
+            "intelliSenseMode": "windows-gcc-x64",
+            "cStandard": "c17",
+            "cppStandard": "c++20",
+            "compileCommands": "${workspaceFolder}/build/compile_commands.json",
+            "includePath": [
+                "${workspaceFolder}/include",
+                "${workspaceFolder}/src",
+                "${workspaceFolder}/bindings",
+                "${workspaceFolder}"
+            ],
+            "defines": [
+                "_DEBUG",
+                "RCWA_HAS_LAPACKE=1",
+                "RCWA_HAS_CBLAS=1",
+                "RCWA_HAS_MKL=1",
+                "RCWA_HAS_FFTW=1"
+            ]
+        }
+    ]
+}

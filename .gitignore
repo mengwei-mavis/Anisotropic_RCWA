@@ -1,0 +1,40 @@
+# Build directory
+build/
+build-*/
+dist/
+dist-*/
+wheel-smoke/
+
+# Compiled object and binary artifacts
+*.exe
+*.dll
+*.lib
+*.a
+*.obj
+*.o
+*.pdb
+*.ilk
+*.user
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+
+# Unpublished generated figures
+nonreciprocal_case/images/Ag-wsm-ge-gesquare.png
+nonreciprocal_case/images/Ag-wsm-ge-square-hole.png
+nonreciprocal_case/images/Ag-wsm-ge-square-hole-local-period.png
+
+# Generated numeric outputs
+nonreciprocal_case/images/*.csv
+tmp/
+
+# Claude Code skills
+.codex/
+
+# Local tool/runtime installer caches
+.dotnet-runtime-installers/
