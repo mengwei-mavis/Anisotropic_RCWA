@@ -133,13 +133,11 @@ struct BlochModeResult {
     Matrix vectors;
     std::vector<Complex> alpha, beta;
     std::vector<Real> residuals;
-    Matrix leftVectors, pencilA, pencilB;
 };
 
 // Same reference port basis at both boundaries. vectors=[a_top;b_top],
 // F(z+h)=multiplier*F(z). QZ avoids inverting a transmission block.
-[[nodiscard]] BlochModeResult computeBlochModes(const SMatrix& cell,bool leftVectors=false);
-[[nodiscard]] std::pair<Matrix,Matrix> blochPencil(const SMatrix& cell);
+[[nodiscard]] BlochModeResult computeBlochModes(const SMatrix& cell);
 
 struct DiffractionResult {
     std::vector<Real> R;
@@ -150,6 +148,14 @@ struct DiffractionResult {
     Real tTotal{};
     Real conservation{};
 };
+
+namespace detail {
+// Two zero-order incident columns, with independently selected output rows.
+[[nodiscard]] std::vector<DiffractionResult> selectedEfficiencies(
+    const std::vector<LayerModes>& media, int harmonicCount, int centerIdx,
+    const std::vector<Polarization>& polarizations, const SMatrix& selected,
+    const std::vector<std::size_t>& reflected, const std::vector<std::size_t>& transmitted);
+}
 
 struct DiffractionTotals {
     Real R0{};

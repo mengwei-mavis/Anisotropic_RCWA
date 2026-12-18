@@ -19,7 +19,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -56,7 +57,7 @@ paper_resonant_wavelength_um = {
     "TM": 0.69,
 }
 
-plot_path = sRCWA.configPath("rcwa_isotropic_images_dir") / "zou_2018_mos2_low_index_grating_fig3.png"
+plot_path = root / "isotropic_case/images/zou_2018_mos2_low_index_grating_fig3.png"
 figure_size = (9.0, 6.8)
 figure_dpi = 240
 

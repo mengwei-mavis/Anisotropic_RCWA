@@ -20,7 +20,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -53,7 +54,7 @@ radial_order = 64
 k_breaks_um_inv = (0.1, 0.3, 0.6, 1.0, 2.0, 4.0, 8.0, 16.0,
                    32.0, 64.0, 128.0, 256.0, 512.0)
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "cortes_lopez_2025_hypercrystal_fig5.png"
+plot_path = root / "nonreciprocal_case/images/cortes_lopez_2025_hypercrystal_fig5.png"
 figure_size = (10.0, 4.0)
 figure_dpi = 240
 show_plot = True

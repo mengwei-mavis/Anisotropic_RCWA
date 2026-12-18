@@ -35,7 +35,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -84,7 +85,7 @@ direction_phi_deg = np.linspace(0.0, 360.0, 25)
 
 field_points = (101, 101)
 
-plot_path = sRCWA.configPath("rcwa_isotropic_images_dir") / "dyakov_2018_chiral_metasurface_summary.png"
+plot_path = root / "isotropic_case/images/dyakov_2018_chiral_metasurface_summary.png"
 figure_dpi = 220
 show_plot = False
 

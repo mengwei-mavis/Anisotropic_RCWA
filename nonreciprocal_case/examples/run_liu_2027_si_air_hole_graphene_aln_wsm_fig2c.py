@@ -16,7 +16,8 @@ from pathlib import Path
 import matplotlib
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -73,8 +74,8 @@ ag_parameters = {
 }
 
 output_stem = "liu_2027_si_air_hole_graphene_aln_wsm_fig2c"
-plot_path = sRCWA.configPath("rcwa_images_dir") / f"{output_stem}.png"
-data_path = sRCWA.configPath("rcwa_data_dir") / f"{output_stem}.csv"
+plot_path = root / f"nonreciprocal_case/images/{output_stem}.png"
+data_path = root / f"data/{output_stem}.csv"
 show_plot = True
 if not show_plot:
     matplotlib.use("Agg")

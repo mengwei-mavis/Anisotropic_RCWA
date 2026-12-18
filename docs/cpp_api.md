@@ -630,12 +630,14 @@ their interior is queried because they lack material geometry.
 | `materialTensorComponentRatio(material,wavelengths,numerator={0,2},denominator={0,0})` | 按波长返回张量分量模值比 `std::vector<Real>`。 |
 | `bismuthIronGarnetEpsilon(wavelengthUm,parameters={})` | 接受 `BismuthIronGarnetParameters`，返回 `Tensor3`；默认使用 `BismuthIronGarnetParameters{}`。 |
 | `trackBandFrame(solution, options={}, previous=nullptr)` | 按 `BandTrackingOptions` 跟踪单个 `ModeSolution`，返回 `BandFrame`；迭代调用以串联波长或 Bloch 路径。 |
-| `cellGroupVelocity(state, period, bx, by, center, options={})` | `center` 必须使用 `blochModes(...,fieldData=false,derivatives=true)` 构造；返回 `GroupVelocityResult`，参数见 `bands.hpp`。 |
 | `ResonanceProblem::solveModes(initial, options={}, previous=nullptr)` | 复频出射极点的独立零空间模态列表；半单简并模态的 `multiplicity>1`，`previous` 可选用于连续求根的奇异向量选择。`solve` 仅返回简单极点。 |
+| `ResonanceMode::radiationChannels()` | 返回 `std::vector<RadiationChannel>`，按侧和谐波列出 `top, order, teFlux, tmFlux, relativeAmplitude`。参见[开放通道约定](modes_api.md#开放超表面复频能带)。 |
+| `ResonanceProblem::search(bloch, range, depth, quadrature=8, options={})` | 在单个约化波矢自动搜索出射极点，实频范围及衰减深度均以 k0（rad/µm）表示。返回 `PoleSearch` 的 modes、evaluations、candidates 和 status。 |
+| `metasurfaceBands(problem, vertices, pointsPerSegment, range, depth, options={})` | `MetasurfaceOptions` 配置 quadrature、minimumOverlap、storeModes、seeds、seedPoint。range、depth 和 seeds 均使用 k0（rad/µm）。空 seeds 逐点搜索，有初值时从 seedPoint 双向追踪。返回 `ResonanceBandResult`，详见[搜索判据](modes_api.md#开放超表面复频能带)。 |
 | `ResonanceProblem::withBloch(bloch, referenceK0={})` / `period()` | 复用有限层本构回调、厚度、传播分段和谐波基，重设面内约化 Bloch；可选 `referenceK0` 重设正实频出射锚点，省略时沿用原参考频率。period 返回 µm 周期。 |
 | `ResonanceMode::trackingVector()` | 传播段中点的归一化 Fourier 切向场向量，以段厚度平方根加权，供分支匹配复用。 |
 | `reciprocalPath(vertices, pointsPerSegment, reciprocalVectors={})` | `bands.hpp` 中的一至三维公共路径采样；返回展平坐标、累计距离和顶点下标。可选倒格矢按行排列；PWEM 前端与开放共振扫描复用此实现。 |
-| `resonanceBands(problem, vertices, pointsPerSegment, seeds, options={})` | `bands.hpp` 中的开放复频色散扫描，复用求根和 `minimumCostAssignment`；路径是约化倒空间坐标。`ResonanceBandResult` 按路径点优先、能带其次展平，含 k0、Q、残差、重叠、状态及可选场快照。配置类型为 `ResonanceBandOptions`，声明于 `bands.hpp`。 |
+| `guidedSlabBands(period, thickness, core, top, bottom, vertices, pointsPerSegment, harmonics, polarization)` | `GuidedSlabResult` 返回实数介质板 TE 或 TM 导模，输入折射率和 µm 尺寸。含倒空间路径、谐波、列索引 (m,n,垂直阶数) 和按点优先的 k0。 |
 
 头文件位置见 [C++ 头文件索引](#c-头文件索引)。
 
@@ -791,7 +793,7 @@ Berry 的 `bounds={u_min,u_max,v_min,v_max}`，`mesh={Nu,Nv}` 计小网格而非
 | `solvePowerDensity(const std::vector<Vec3>& points, Complex sAmplitude=1, Complex pAmplitude=0) const` / `solvePowerDensity(points, const PlaneWaveExcitation&) const` | `std::vector<PowerDensity>`。 |
 | `solveLayerAbsorption(int gaussX=10, int gaussY=10, int gaussZ=16, Complex sAmplitude=1, Complex pAmplitude=0, std::optional<Vec2> periodUm=std::nullopt) const` | `std::vector<LayerAbsorption>`。另有 `(gaussX,gaussY,gaussZ,const PlaneWaveExcitation&,periodUm=std::nullopt)` 重载。 |
 | `layerEigenmodes(std::size_t layer, Vec2 period, Complex bx=0, Complex by=0) const` | 单层 `ModeSolution`。 |
-| `blochModes(Vec2 period, Complex bx=0, Complex by=0, int branch=0, bool fieldData=true, bool derivatives=false) const` | 周期栈 `ModeSolution`；后两个开关控制场快照与导数数据。 |
+| `blochModes(Vec2 period, Complex bx=0, Complex by=0, int branch=0, bool fieldData=true) const` | 周期栈 `ModeSolution`，`fieldData` 控制是否构造场快照。 |
 
 方括号中的 `[, workers]` 表示头文件同时提供无 workers 和显式 workers 两个重载。
 批量返回顺序见本文 [Batch Spectra](#batch-spectra) 及各方法说明。
@@ -916,7 +918,7 @@ Berry 的 `bounds={u_min,u_max,v_min,v_max}`，`mesh={Nu,Nv}` 计小网格而非
 | 模态与能带 | `modes.hpp` / `modes.cpp` | `ModeSolution` 求解快照、周期单元 Bloch 模态、坐标映射、不变量层和 `MappedStack`。复用 `layer` 的单层求解；模态空间场重构实现在 `field.cpp`。 |
 | 模态与能带 | `conductor.hpp` / `conductor.cpp` | 理想导体内部板、矩形孔/无限狭缝、解析孔模、导体层连接及孔内场和功率。普通栈的外端口 PEC/PMC 终止运算位于 `smatrix`。 |
 | 模态与能带 | `symmetry.hpp` / `symmetry.cpp` | 显式镜像条件验证、奇偶子空间、本征问题分块、镜像端口、`MirrorScatteringPlan` 和原端口基恢复。镜像散射与镜像模态共用本模块。 |
-| 模态与能带 | `bands.hpp` / `bands.cpp` | 模态匹配、简并子空间跟踪、相位连续性、广义本征问题导数和群速度。对连续扫描中的模态进行分析。 |
+| 模态与能带 | `bands.hpp` / `bands.cpp` | 一至三维路径采样、导模色散、开放结构复频能带与周期层栈的模态匹配。 |
 | 模态与能带 | `pwem.hpp` / `pwem.cpp` | 1D/2D/3D 无限周期光子晶体平面波展开，标量 Ez/Hz 和横向矢量 H 本征问题；接口与采样约定见本文 [PWEM 接口](#pwem-接口)。 |
 | 散射连接 | `smatrix.hpp` / `smatrix.cpp` | 界面连接、Redheffer 级联、厚度散射计划、端口选择、S/G/传输矩阵转换、Bloch 矩阵铅笔、边界终止、衍射/热通道、S 插值，以及整栈振幅连续性方程。 |
 | 散射连接 | `scalar_stack.hpp` / `scalar_stack.cpp` | 检查均匀标量栈的适用条件，调用薄膜解并形成衍射结果。条件不满足时返回空可选值，由调用方进入通用路径。 |

@@ -35,7 +35,7 @@ Python 前端入口负责组织调用，输入规范化和独立处理阶段放�
 - `gds.py`：`_ImportOptions` 规范化几何选项；快照读取、解码、单元选择、层级遍历和几何输出分别处理。层级遍历保留源文件顺序与资源限制。
 - `unit_cell.py`：`_shape_2d` 准备形状边界和局部坐标采样器；`UnitCell2D.sample()` 遍历周期副本并应用材料。形状准备不调用用户的材料函数。
 - 单胞预览和 PWEM 绘图共用 `unit_cell.py` 内的私有 `_save_figure`；不依赖额外绘图辅助文件。Matplotlib 在绘图方法内导入。
-- `modes.py`：`_resonance_inputs` 校验扫描输入，`_resonance_problem` 准备或复用问题对象，`resonanceBands()` 调用后端并包装结果。
+- `modes.py` 中的 `metasurfaceBands()` 准备或复用出射问题，将 THz 输入换算为复波数并包装后端结果。
 
 ### 前端数据与执行边界
 

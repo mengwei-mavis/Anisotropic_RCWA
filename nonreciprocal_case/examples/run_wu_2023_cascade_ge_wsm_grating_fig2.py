@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import solveFr, summarizeFr
 
@@ -77,7 +78,7 @@ paper_absorptivity_lower_bound = 0.9997
 paper_emissivity = 0.065
 paper_eta = 0.935
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "wu_2023_cascade_ge_wsm_grating_fig2.png"
+plot_path = root / "nonreciprocal_case/images/wu_2023_cascade_ge_wsm_grating_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

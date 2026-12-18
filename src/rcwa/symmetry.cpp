@@ -163,31 +163,62 @@ void prepareMirrorPorts(std::vector<LayerModes>& media, const DiagonalOperator& 
         auto ports=std::make_shared<MirrorPortData>();
         ports->sectors.resize(sectors.size());
         const bool exterior=layer==0 || layer+1==media.size();
-        Matrix full=exterior ? Matrix(size,size) : Matrix{};
+        const auto n=kx.size();
+        const bool uniform=!modes.uniformBlocks.empty();
+        if (exterior && !uniform) throw std::invalid_argument("mirror exterior requires a homogeneous modal basis");
+        if (exterior) {
+            ports->toOriginalDown=Matrix(half,half);
+            ports->toOriginalUp=Matrix(half,half);
+        }
+        std::vector<Real> originalNorm(size), gammaTolerance(size);
+        for (std::size_t c=0; c<size; ++c)
+            gammaTolerance[c]=4096*std::numeric_limits<Real>::epsilon()*std::max(Real{1},std::abs(modes.gamma[c]));
+        for (std::size_t r=0; r<size; ++r) {
+            if (uniform) {
+                const auto& block=modes.uniformBlocks[r%n].values;
+                for (std::size_t j=0; j<4; ++j)
+                    originalNorm[j*n+r%n]+=std::norm(block[4*(r/n)+j]);
+            } else {
+                for (std::size_t c=0; c<size; ++c) originalNorm[c]+=std::norm(modes.W(r,c));
+            }
+        }
         std::array<std::size_t,2> offsets{0,half};
         for (std::size_t s=0; s<sectors.size(); ++s) {
             const auto& q=sectors[s];
+            // Each homogeneous modal column has support on just one harmonic.
+            std::vector<ParityColumn> localRows;
+            if (uniform) {
+                localRows.resize(size);
+                for (std::size_t r=0; r<q.size(); ++r)
+                    for (const auto& [i,u] : q[r]) localRows[i].emplace_back(r,std::conj(u));
+            }
             for (std::size_t direction=0; direction<2; ++direction) {
                 std::vector<std::vector<Complex>> columns;
                 auto& ids=direction==0 ? ports->sectors[s].downColumns : ports->sectors[s].upColumns;
                 for (std::size_t c=direction*half; c<(direction+1)*half; ++c) {
                     std::vector<Complex> v(q.size());
-                    Real originalNorm=0;
-                    for (std::size_t r=0; r<size; ++r) originalNorm+=std::norm(modeStateValue(modes,r,c));
-                    for (std::size_t r=0; r<q.size(); ++r)
-                        for (const auto& [i,u] : q[r]) v[r]+=std::conj(u)*modeStateValue(modes,i,c);
+                    if (uniform) {
+                        const auto& block=modes.uniformBlocks[c%n].values;
+                        for (std::size_t j=0; j<4; ++j)
+                            for (const auto& [r,u] : localRows[j*n+c%n]) v[r]+=u*block[4*j+c/n];
+                    } else {
+                        for (std::size_t r=0; r<q.size(); ++r)
+                            for (const auto& [i,u] : q[r]) v[r]+=std::conj(u)*modes.W(i,c);
+                    }
                     // Reflections preserve gamma. Orthogonalize only within a
                     // degenerate eigenspace, so propagation remains diagonal.
                     for (int pass=0; pass<2; ++pass) for (std::size_t j=0; j<columns.size(); ++j) {
-                        if (std::abs(modes.gamma[c]-modes.gamma[ids[j]]) >
-                            4096*std::numeric_limits<Real>::epsilon()*std::max(Real{1},std::abs(modes.gamma[c]))) continue;
+                        const auto delta=modes.gamma[c]-modes.gamma[ids[j]];
+                        if (std::abs(delta.real())>gammaTolerance[c] || std::abs(delta.imag())>gammaTolerance[c] ||
+                            std::abs(delta)>gammaTolerance[c]) continue;
                         Complex dot{};
                         for (std::size_t r=0; r<q.size(); ++r) dot+=std::conj(columns[j][r])*v[r];
                         for (std::size_t r=0; r<q.size(); ++r) v[r]-=dot*columns[j][r];
                     }
                     Real norm=0; for (const auto value : v) norm+=std::norm(value);
-                    if (norm < originalNorm*Real{1e-18}) continue;
-                    for (auto& value : v) value/=std::sqrt(norm);
+                    if (norm < originalNorm[c]*Real{1e-18}) continue;
+                    const auto length=std::sqrt(norm);
+                    for (auto& value : v) value/=length;
                     columns.push_back(std::move(v)); ids.push_back(c);
                 }
                 Matrix reduced(q.size(),columns.size());
@@ -195,7 +226,15 @@ void prepareMirrorPorts(std::vector<LayerModes>& media, const DiagonalOperator& 
                     throw std::runtime_error("mirror projection produced excess directional modes");
                 for (std::size_t c=0; c<columns.size(); ++c) for (std::size_t r=0; r<q.size(); ++r) {
                     reduced(r,c)=columns[c][r];
-                    if (exterior) for (const auto& [i,u] : q[r]) full(i,offsets[direction]+c)+=u*columns[c][r];
+                    if (!exterior || columns[c][r]==Complex{}) continue;
+                    auto& transform=direction==0 ? ports->toOriginalDown : ports->toOriginalUp;
+                    const auto col=offsets[direction]+c-direction*half;
+                    for (const auto& [i,u] : q[r]) {
+                        const auto& inverse=modes.uniformBlocks[i%n].inverse;
+                        const auto value=u*columns[c][r];
+                        for (std::size_t j=0; j<2; ++j)
+                            transform(j*n+i%n,col)+=inverse[4*(2*direction+j)+i/n]*value;
+                    }
                 }
                 offsets[direction]+=columns.size();
                 (direction==0 ? ports->sectors[s].down : ports->sectors[s].up)=std::move(reduced);
@@ -203,23 +242,6 @@ void prepareMirrorPorts(std::vector<LayerModes>& media, const DiagonalOperator& 
         }
         if (offsets[0]!=half || offsets[1]!=size)
             throw std::runtime_error("mirror ports do not span the directional modal spaces");
-        if (exterior) {
-            // Exterior media are homogeneous: transform through independent
-            // 4x4 blocks, without factoring the full Fourier state matrix.
-            Matrix transform(size,size);
-            for (std::size_t h=0; h<kx.size(); ++h) {
-                Matrix w(4,4), rhs(4,size);
-                for (std::size_t r=0; r<4; ++r) {
-                    for (std::size_t c=0; c<4; ++c) w(r,c)=modeStateValue(modes,r*kx.size()+h,c*kx.size()+h);
-                    for (std::size_t c=0; c<size; ++c) rhs(r,c)=full(r*kx.size()+h,c);
-                }
-                const auto local=solveLinear(w,rhs);
-                for (std::size_t r=0; r<4; ++r) for (std::size_t c=0; c<size; ++c)
-                    transform(r*kx.size()+h,c)=local(r,c);
-            }
-            ports->toOriginalDown=transform.block(0,0,half,half);
-            ports->toOriginalUp=transform.block(half,half,half,half);
-        }
         modes.mirrorPorts=std::move(ports);
     }
 }

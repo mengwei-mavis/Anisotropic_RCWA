@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -24,7 +25,7 @@ grating_width_um = 5.0
 grating_fill_factor = grating_width_um / period_um
 vo2_height_um = 0.062
 baf2_height_um = 1.5
-baf2_data_path = sRCWA.configPath("rcwa_materials_dir") / "BaF2_Querry.txt"
+baf2_data_path = sRCWA.configPath("rcwa_materials") / "BaF2_Querry.txt"
 
 # Metallic VO2, paper Eq. (2):
 # epsilon = -epsilon_inf*omega_p^2/(omega^2+i*gamma*omega).
@@ -82,7 +83,7 @@ paper_narrowband_peak_um = 8.29
 paper_narrowband_peak_emissivity = 0.99
 paper_narrowband_q = 619.0
 
-plot_path = sRCWA.configPath("rcwa_isotropic_images_dir") / "wu_2026_vo2_grating_fig2.png"
+plot_path = root / "isotropic_case/images/wu_2026_vo2_grating_fig2.png"
 figure_dpi = 240
 show_plot = True
 

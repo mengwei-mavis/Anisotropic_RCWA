@@ -37,7 +37,7 @@ ctest --preset release --output-on-failure
 & $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"
 ```
 
-`release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.rcwa_python_executable` 读取（默认 `.venv`，不存在时自动查找）。若改用其他构建目录，可在 `paths.rcwa_build_dir` 中指定它，或用对应的大写环境变量 `RCWA_BUILD_DIR` 覆盖；此项控制 Python 后端加载，CMake 输出目录仍由 `-B` 或预设决定。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
+`release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.rcwa_python_executable` 读取（默认 `.venv`，不存在时自动查找）。改用其他构建目录时，通过 `-B` 或预设指定 CMake 输出目录，并相应更新 `paths.rcwa_build` 与 `paths.rcwa_extension`。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
 
 ```powershell
 cmake -S . -B build-cpp -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DRCWA_ENABLE_PYTHON_BINDINGS=OFF
@@ -56,8 +56,8 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python �
 | `RCWA_ENABLE_WARNINGS` | 顶层 `ON`，子项目 `OFF` | 对本项目的库和绑定启用编译器告警，不影响第三方依赖。 |
 | `RCWA_CONFIG_FILE` | 根目录 `config.json` | 指定 Python/CMake 共用的完整配置文件；也可使用同名环境变量。 |
 
-扩展加载优先使用明确的 `paths.rcwa_extension_dir`；该项为空时，已安装 wheel 使用包内扩展，
-源码安装使用明确的 `paths.rcwa_build_dir/python`。不扫描 `build-*`、不按时间戳挑选其他构建，
+扩展加载优先使用 `paths.rcwa_extension`。该项为空时，已安装 wheel 使用包内扩展，
+源码安装使用 `paths.rcwa_build` 下的 `python/`。不扫描 `build-*`、不按时间戳挑选其他构建，
 指定扩展缺失或进程中已加载不同路径的扩展直接报错。`buildDir()` 在未配置源码构建目录时
 报错。`RCWA_BLAS_THREADS` 的无效值直接报错，不静默采用配置默认值。
 
@@ -259,8 +259,8 @@ print(mode['bound'], mode['beta'], mode['propagation_length_um'])
 | `configPath(name)` | 读取 `paths` 中的小写配置键，对应的大写环境变量优先；JSON 相对路径以配置目录为基准，环境变量相对路径以 Python 工作目录为基准。可选路径为 `null` 时返回 `None`。 |
 | `configPaths(name)` | 读取 `search_paths` 中的路径列表，返回绝对路径列表。 |
 | `configValue(section, name)` | 读取原始配置值；配置项缺失时报告配置文件和键名。 |
-| `buildDir()` | 返回当前选择的 CMake 构建目录 `pathlib.Path`。优先读取 `RCWA_BUILD_DIR`。 |
-| `extDir()` | 返回包含 `rcwa_cpp` 扩展的目录。`RCWA_EXTENSION_DIR` 优先级最高。 |
+| `buildDir()` | 返回当前选择的 CMake 构建目录 `pathlib.Path`。优先读取 `RCWA_BUILD`。 |
+| `extDir()` | 返回包含 `rcwa_cpp` 扩展的目录。`RCWA_EXTENSION` 优先级最高。 |
 | `loadBackend()` | 加载并检查编译扩展；扩展过旧或缺少必需方法时抛出 `RuntimeError`。 |
 | `timer(label)` | 上下文管理器，退出时打印 `[time] label: ...s`。 |
 
@@ -1033,4 +1033,4 @@ print(objective["value"], objective["gradient"]["thickness_um"])
 可运行示例：
 `python nonreciprocal_case/examples/run_differentiable_bianisotropic_design.py`。
 它用原生 `vjp` 联合优化磁电耦合参数和层厚，先用中心差分验证参数链式梯度，
-再执行 100 步优化；图片保存到配置的 `nonreciprocal_case/images/`。
+再执行 100 步优化。图片保存到项目的 `nonreciprocal_case/images/`。

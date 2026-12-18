@@ -13,7 +13,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -81,7 +82,7 @@ def main():
     for axis in axes:
         axis.grid(alpha=0.2)
     fig.suptitle("Native C++ reverse-mode design: full magnetoelectric tensors")
-    output = sRCWA.configPath("rcwa_images_dir") / "differentiable_bianisotropic_design.png"
+    output = root / "nonreciprocal_case/images/differentiable_bianisotropic_design.png"
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=200)
     plt.close(fig)

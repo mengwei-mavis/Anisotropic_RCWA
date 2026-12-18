@@ -17,7 +17,7 @@
 公开 Python 函数和方法采用小驼峰命名，类名采用大驼峰；关键字参数大小写以对应绑定签名为准。Python 稳定入口为 `sRCWA.new()` 返回的 `Simulation`；原生入口见 [C++ API](cpp_api.md)。
 
 查询和计算接口直接使用 `spectrum()`、`fieldGrid()`、`bandStructure()`、
-`resonanceBands()` 等名称，不加 `get` 前缀。单点受激场使用 `sim.fields(x,y,z)` 返回 `(E,H)`；
+`metasurfaceBands()` 等名称，不加 `get` 前缀。单点受激场使用 `sim.fields(x,y,z)` 返回 `(E,H)`；
 模态场使用 `mode.fields(...)`，
 共振能带中的场快照使用 `bands.mode(Point=..., Band=...)`。
 单胞几何使用 `addCircle()`、`addRectangle()`、`addSphere()` 等小驼峰方法名，
@@ -33,7 +33,7 @@ PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等�
 `DifferentiableRCWA`、`PWEM`、`UnitCell2D/UnitCell3D`、`ThermalSystem/ThermalModel`、
 版本号、下表中的模块入口，以及原有运行环境/路径工具：
 `CONFIG_FILE/configPath/configPaths/configValue/setupEnv/buildDir/loadBackend/extDir/timer`。
-例如 `sRCWA.configPath("rcwa_images_dir")` 保持原写法，路径值仍由 `config.json` 决定。
+材料表目录通过 `sRCWA.configPath("rcwa_materials")` 读取。示例直接使用项目根目录构造图片和数据路径，见 [示例目录](../README.md#示例目录)。
 
 包入口按需导入：`import sRCWA` 只读取运行配置，不加载 C++ 扩展、NumPy 或绘图库，
 也不改动线程和 DLL 搜索环境。首次使用 `new()` 或其他原生求解功能时，所属模块通过
@@ -46,7 +46,7 @@ PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等�
 | `sRCWA.catalog` | `catalogMaterial`、`materialCatalog`、`tensors`、`bigEps` |
 | `sRCWA.spectrum` | `converge`、`peak`、`solveFr`、`plotFr`、`jonesToMueller` |
 | `sRCWA.analysis` | `root`、`zerosPoles`、`projField`、`overlap`、`feedback` |
-| `sRCWA.modes` | `resonanceBands`、`ResonanceProblem`、`ModeSolution`、坐标映射与 S/G 运算 |
+| `sRCWA.modes` | `metasurfaceBands`、`ResonanceProblem`、`ModeSolution`、坐标映射与 S/G 运算 |
 | `sRCWA.workflow` | `ScanCheckpoint`、`MaterialProvenance`、`DiskWorkspace`、`SparseMatrix` |
 | `sRCWA.pwem` / `sRCWA.unit_cell` | PWEM 求解与结果、独立周期单胞几何 |
 | `sRCWA.gds` | `readGDS`、`GDSLayout`、`GDSPolygon` |
@@ -64,7 +64,6 @@ PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等�
 
 | 已删除入口 | 使用方式 |
 | --- | --- |
-| `Simulation.resonanceBands` | `sRCWA.modes.resonanceBands(simulation, Seeds, ...)`，首参也可为 `ResonanceProblem`。 |
 | `analysis.peak`、`analysis.PeakMetrics` | `sRCWA.spectrum.peak`、`sRCWA.spectrum.PeakMetrics`。 |
 | `Simulation.fieldPlane` | `Simulation.fieldGrid`；复场位于 `values[C,V,U]`。 |
 | `Simulation.excitedFields` | `Simulation.excitedFieldGrid(..., SamplePoints=points, Components=("Ex","Ey","Ez","Hx","Hy","Hz"))`；`values[:, :, 0].T` 为 `(P,6)`。 |

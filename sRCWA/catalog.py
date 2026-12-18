@@ -56,7 +56,7 @@ _TABLES = {
 
 def _table_path(name):
     filename = _TABLES[name][0]
-    path = configPath("rcwa_materials_dir") / filename
+    path = configPath("rcwa_materials") / filename
     if path.is_file():
         return path
     raise FileNotFoundError(f"catalog material table is missing: {path}")

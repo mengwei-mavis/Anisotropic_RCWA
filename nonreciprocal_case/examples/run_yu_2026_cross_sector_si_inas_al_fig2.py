@@ -16,7 +16,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -75,7 +76,7 @@ paper_peak_values = {
     "TE": ((14.362, 0.826), (14.394, 0.839)),
     "TM": ((14.386, 0.877), (14.432, 0.902)),
 }
-plot_path = sRCWA.configPath("rcwa_images_dir") / "yu_2026_cross_sector_si_inas_al_fig2.png"
+plot_path = root / "nonreciprocal_case/images/yu_2026_cross_sector_si_inas_al_fig2.png"
 figure_size = (13.0, 4.3)
 figure_dpi = 240
 show_plot = True

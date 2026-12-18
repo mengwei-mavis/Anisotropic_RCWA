@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import plotFr, solveFr, summarizeFr
 
@@ -72,7 +73,7 @@ paper_emissivity = 0.993
 paper_eta_lower_bound = 0.94
 paper_markers = {"TE": (paper_peak_um,)}
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "wu_2024_te_dielectric_wsm_grating_fig2.png"
+plot_path = root / "nonreciprocal_case/images/wu_2024_te_dielectric_wsm_grating_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

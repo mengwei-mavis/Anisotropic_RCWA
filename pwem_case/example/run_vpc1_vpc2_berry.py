@@ -30,7 +30,7 @@ def main():
     for ax, name, result in zip(axes, ["VPC1", "VPC2"], results):
         result.plot(ax=ax, clim=(-limit, limit), title=f"{name}: TE (Hz), band {band+1}",
                     points={"K": (2/3, 1/3), "K'": (1/3, 2/3)})
-    output = root/"pwem_case/images/vpc1_vpc2_berry.png"
+    output = root / "pwem_case/images/vpc1_vpc2_berry.png"
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=240)
     plt.close(fig)

@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -38,7 +39,7 @@ theta_deg = 0.0
 phi_deg = 0.0
 workers = 14
 
-plot_path = sRCWA.configPath("rcwa_isotropic_images_dir") / "drude_metal_slab_spectrum.png"
+plot_path = root / "isotropic_case/images/drude_metal_slab_spectrum.png"
 figure_dpi = 240
 show_plot = True
 

@@ -24,7 +24,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -72,7 +73,7 @@ fig5_windows_um = {
 fig6_windows_um = fig5_windows_um
 spectral_point_count = 401
 
-combined_plot_path = sRCWA.configPath("rcwa_images_dir") / "nabavi_2025_inas_fig5_fig6.png"
+combined_plot_path = root / "nonreciprocal_case/images/nabavi_2025_inas_fig5_fig6.png"
 figure_dpi = 240
 show_plot = True
 

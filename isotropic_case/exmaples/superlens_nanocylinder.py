@@ -10,11 +10,12 @@ import matplotlib.pyplot as plt
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
-output_dir = sRCWA.configPath("rcwa_isotropic_images_dir")
+output = root / "isotropic_case/images/superlens_nanocylinder_show.png"
 
 period = 0.35
 height = 1.30
@@ -173,7 +174,6 @@ def main():
     axes[1, 1].set_ylabel("y (um)")
     figure.colorbar(image, ax=axes[1, 1], label="|E|^2")
 
-    output = output_dir / "superlens_nanocylinder_show.png"
     output.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output, dpi=180)
     plt.close(figure)

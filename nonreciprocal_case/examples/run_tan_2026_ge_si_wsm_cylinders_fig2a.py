@@ -3,8 +3,14 @@
 Lengths are in um. Save and show the figure; no calculation data are saved.
 """
 
+import sys
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
+
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 wavelengths = np.linspace(15.0, 16.0, 501)
@@ -55,7 +61,7 @@ if __name__ == "__main__":
            ylabel=r"$\alpha$ and $e$")
     ax.legend(frameon=False)
     ax.tick_params(direction="in", top=True, right=True)
-    image_path = sRCWA.configPath("rcwa_images_dir") / "tan_2026_ge_si_wsm_cylinders_fig2a.png"
+    image_path = root / "nonreciprocal_case/images/tan_2026_ge_si_wsm_cylinders_fig2a.png"
     image_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(image_path, dpi=300)
     plt.show()

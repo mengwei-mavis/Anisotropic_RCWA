@@ -90,7 +90,7 @@ public:
     void setComputationOptions(ComputationOptions options);
     void setHarmonicRanges(HarmonicRanges ranges);
     [[nodiscard]] ModeSolution layerEigenmodes(std::size_t layer,Vec2 period,Complex bx=0,Complex by=0) const;
-    [[nodiscard]] ModeSolution blochModes(Vec2 period,Complex bx=0,Complex by=0,int branch=0,bool fieldData=true,bool derivatives=false) const;
+    [[nodiscard]] ModeSolution blochModes(Vec2 period,Complex bx=0,Complex by=0,int branch=0,bool fieldData=true) const;
     [[nodiscard]] const SolverState& state() const noexcept { return mState; }
     void setWavelength(Real lambdaUm);
     void setPeriod(Vec2 periodUm);

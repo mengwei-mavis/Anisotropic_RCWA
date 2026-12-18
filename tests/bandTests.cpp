@@ -67,131 +67,6 @@ TEST_CASE("Band tracking unwraps physical kz and rejects defective subspaces") {
     REQUIRE_FALSE(bad.resolved[0]);REQUIRE_FALSE(bad.resolved[1]);
 }
 
-TEST_CASE("Cell group velocity matches homogeneous dispersion", "[bands]") {
-    using namespace rcwa;
-    const Vec2 period{1.2, 1.1};
-    for (const Complex epsilon : {Complex{2.25, 0}, Complex{2.25, .08}}) {
-        RcwaSolver solver;
-        solver.setWavelength(1.37);
-        solver.setHarmonicOrders(0, 0);
-        solver.addUniformLayer(Material::constant("film", epsilon), .2);
-        for (const Vec2 bloch : {Vec2{0, 0}, Vec2{.13, -.07}}) {
-            const auto modes = solver.blochModes(period, bloch.x, bloch.y, 0, false, true);
-            const auto velocity = cellGroupVelocity(solver.state(), period, bloch.x, bloch.y, modes);
-            const Real k0 = twoPi / solver.state().wavelengthUm;
-            const Complex kx = twoPi * bloch.x / period.x;
-            const Complex ky = twoPi * bloch.y / period.y;
-            for (std::size_t i = 0; i < modes.effectiveIndices.size(); ++i) {
-                CAPTURE(epsilon, bloch.x, bloch.y, i, velocity.status[i]);
-                REQUIRE(velocity.derivativeValid[i]);
-                const Complex kz = k0 * modes.effectiveIndices[i];
-                const std::array<Complex, 3> expected{kx / (epsilon * k0),
-                    ky / (epsilon * k0), kz / (epsilon * k0)};
-                for (std::size_t axis = 0; axis < 3; ++axis) {
-                    REQUIRE(std::abs(velocity.dispersionVelocityOverC(i, axis) - expected[axis]) < 2e-7);
-                    if (epsilon.imag() == 0) {
-                        REQUIRE(std::abs(velocity.groupVelocityOverC(i, axis) - expected[axis]) < 2e-7);
-                    } else {
-                        REQUIRE(std::isnan(velocity.groupVelocityOverC(i, axis).real()));
-                    }
-                }
-                REQUIRE(velocity.propagating[i] == (epsilon.imag() == 0));
-                REQUIRE(velocity.status[i] == (epsilon.imag() == 0 ? "ok" : "complex_dispersion"));
-            }
-        }
-    }
-}
-
-TEST_CASE("Cell group velocity includes electric and magnetic dispersion", "[bands]") {
-    using namespace rcwa;
-    const Vec2 period{1.2, 1.1};
-    const Real wavelength = 1.37, k0 = twoPi / wavelength;
-    for (const Real loss : {Real{0}, Real{.04}}) {
-        RcwaSolver solver;
-        solver.setWavelength(wavelength);
-        solver.setHarmonicOrders(0, 0);
-        solver.addUniformLayer(Material::dispersive("dispersive film", [=](Real w) {
-            const Real ratio = wavelength / w;
-            return std::pair{Complex{2 + Real{.4} * ratio * ratio, loss},
-                             Complex{1 + Real{.1} * ratio * ratio}};
-        }), .2);
-        for (const Real decay : {Real{0}, Real{.02}}) {
-            const Complex bx{.13, decay}, by{-.07};
-            const auto modes = solver.blochModes(period, bx, by, 0, false, true);
-            const auto velocity = cellGroupVelocity(solver.state(), period, bx, by, modes);
-            const Complex epsilon{2.4, loss}, mu{1.1};
-            // Differentiate k.k = epsilon(k0) * mu(k0) * k0^2 independently.
-            const Complex denominator = k0 * (epsilon * mu + Real{.4} * mu + Real{.1} * epsilon);
-            for (std::size_t i = 0; i < modes.effectiveIndices.size(); ++i) {
-                CAPTURE(loss, decay, i, velocity.status[i]);
-                REQUIRE(velocity.derivativeValid[i]);
-                const std::array<Complex, 3> expected{twoPi * bx / period.x / denominator,
-                    twoPi * by / period.y / denominator, k0 * modes.effectiveIndices[i] / denominator};
-                const bool realVelocity = loss == 0 && decay == 0;
-                REQUIRE(velocity.propagating[i] == realVelocity);
-                REQUIRE(velocity.status[i] == (realVelocity ? "ok" : "complex_dispersion"));
-                for (std::size_t axis = 0; axis < 3; ++axis) {
-                    REQUIRE(std::abs(velocity.dispersionVelocityOverC(i, axis) - expected[axis]) < 2e-7);
-                    if (realVelocity)
-                        REQUIRE(std::abs(velocity.groupVelocityOverC(i, axis) - expected[axis]) < 2e-7);
-                    else
-                        REQUIRE(std::isnan(velocity.groupVelocityOverC(i, axis).real()));
-                }
-            }
-        }
-    }
-}
-
-TEST_CASE("Cell group velocity rejects a material table kink", "[bands]") {
-    using namespace rcwa;
-    RcwaSolver solver;
-    solver.setWavelength(1.37);
-    solver.setHarmonicOrders(0, 0);
-    solver.addUniformLayer(Material::tabulatedIndex("kink", {1, 1.37, 2}, {1.4, 1.5, 2}), .2);
-    const auto modes = solver.blochModes({1, 1}, .13, -.07, 0, false, true);
-    const auto velocity = cellGroupVelocity(solver.state(), {1, 1}, .13, -.07, modes);
-    for (std::size_t i = 0; i < modes.effectiveIndices.size(); ++i) {
-        REQUIRE_FALSE(velocity.derivativeValid[i]);
-        REQUIRE(velocity.status[i] == "derivative_not_converged");
-        REQUIRE(std::isnan(velocity.groupVelocityOverC(i, 2).real()));
-    }
-}
-
-TEST_CASE("Bloch pencil derivatives retain their own cascade policy", "[bands][disk]") {
-    using namespace rcwa;
-    DiskWorkspace temporary;
-    RcwaSolver solver;
-    solver.setWavelength(1.37);
-    solver.setHarmonicOrders(1, 0);
-    GratingLayer layer;
-    layer.periodUm = 1;
-    layer.fillFactor = .4;
-    layer.thicknessUm = .2;
-    layer.materialRidge = Material::constant("ridge", 2.25);
-    layer.materialGroove = Material::air();
-    solver.addGratingLayer(layer);
-    ComputationOptions options;
-    options.symmetry.automatic = false;
-    solver.setComputationOptions(options);
-    const auto expected = cellBlochPencil(solver.state(), {1, 1}, .13, -.07);
-    options.statistics = std::make_shared<ComputationStatistics>();
-    options.scatteringMemory = {4096, 4, temporary.directory()};
-    solver.setComputationOptions(options);
-    ComputationOptions ambient;
-    ambient.statistics = std::make_shared<ComputationStatistics>();
-    const ComputationScope outer(ambient);
-    const auto actual = cellBlochPencil(solver.state(), {1, 1}, .13, -.07);
-    REQUIRE(maxAbs(actual.first - expected.first) < 1e-11);
-    REQUIRE(maxAbs(actual.second - expected.second) < 1e-11);
-    REQUIRE(options.statistics->diskCascades > 0);
-    REQUIRE(ambient.statistics->diskCascades == 0);
-    REQUIRE(&computationOptions() == &ambient);
-    REQUIRE(std::filesystem::is_empty(temporary.directory()));
-    REQUIRE_THROWS(cellBlochPencil(solver.state(), {0, 1}, .13, -.07));
-    REQUIRE(&computationOptions() == &ambient);
-}
-
-
 TEST_CASE("Guided poles near the air light line refine their derivative stencil", "[bands][resonance]") {
     using namespace rcwa;
     const auto basis=makeHarmonicBasisOrders(0,0,LatticeTruncation::Parallelogramic);
@@ -222,6 +97,185 @@ TEST_CASE("Guided poles near the air light line refine their derivative stencil"
     }
 }
 
+TEST_CASE("Slab phase enumeration includes zero order, handles cutoff and uses physical distances", "[bands]") {
+    using namespace rcwa;
+    const Real height=pi/(2*std::sqrt(Real{15}));
+    const Vec2 period{twoPi/10,twoPi/5};
+    const std::vector<std::vector<Real>> path{{0,0},{.5,0},{.5,.5}};
+    const auto te=guidedSlabBands(period,height,2,1,1,path,1,0,Polarization::TE);
+    REQUIRE(te.indices.size()==2);
+    REQUIRE(te.indices[0]==std::array<int,3>{0,0,0});
+    REQUIRE(te.indices[1]==std::array<int,3>{0,0,1});
+    REQUIRE(std::isnan(te.k0[0]));
+    REQUIRE(std::isnan(te.k0[1]));
+    REQUIRE(std::abs(te.k0[2]-std::sqrt(Real{10}))<1e-12);
+    REQUIRE(te.k0[3]>te.k0[2]);
+    REQUIRE(te.k0[3]<5);
+    REQUIRE(std::abs(te.path.distance.back()-7.5)<1e-12);
+    for (auto pol:{Polarization::TE,Polarization::TM}) {
+        const auto a=guidedSlabBands(period,2,2,1.5,1,path,3,1,pol);
+        const auto b=guidedSlabBands(period,2,2,1,1.5,path,3,1,pol);
+        REQUIRE(a.harmonics.size()==9);
+        REQUIRE(a.indices==b.indices);
+        REQUIRE(a.indices.size()>9);
+        for (std::size_t i=0;i<a.k0.size();++i) {
+            const Real k=a.k0[i];
+            if (std::isnan(k)) { REQUIRE(std::isnan(b.k0[i]));continue; }
+            REQUIRE(std::abs(k-b.k0[i])<1e-11);
+            const auto j=i/a.indices.size();
+            const auto [m,n,order]=a.indices[i%a.indices.size()];
+            const Real beta=std::hypot(10*(m+a.path.points[2*j]),5*(n+a.path.points[2*j+1]));
+            REQUIRE(k>beta/2);
+            REQUIRE(k<beta/1.5);
+            const Real q=std::sqrt(4*k*k-beta*beta);
+            const Real u=std::sqrt(beta*beta-k*k)*(pol==Polarization::TE?1:4);
+            const Real v=std::sqrt(beta*beta-2.25*k*k)*(pol==Polarization::TE?1:4/2.25);
+            REQUIRE(std::abs((u+v)*q*std::cos(2*q)+(u*v-q*q)*std::sin(2*q))<1e-8);
+        }
+        REQUIRE(guidedSlabBands(period,height,1.5,1.5,1,path,1,1,pol).indices.empty());
+    }
+    const auto cutoff=guidedSlabBands(period,pi/(5*std::sqrt(Real{3})),2,1,1,
+                                      {{0,0},{.5,0}},1,0,Polarization::TE);
+    REQUIRE(cutoff.indices.size()==1);
+}
+
+TEST_CASE("Lossless, weakly absorbing and unresolved guided poles have distinct Q diagnostics", "[bands]") {
+    using namespace rcwa;
+    const Real height=pi/(2*std::sqrt(Real{15}));
+    const auto one=[](Complex) {return Complex{1};};
+    const auto solve=[&](Real loss,int segments,int order) {
+        const auto basis=makeHarmonicBasisOrders(order,0,LatticeTruncation::Parallelogramic);
+        const auto layer=[=](Complex) {
+            return tensorMatricesForLayer(UniformLayer{Material::constant("core",{4,loss}),height},basis,1.);
+        };
+        ResonanceProblem p({layer},{height},basis.orders,{twoPi/50,1},3.2,
+                           {one,one},{one,one},{.1,0},{segments});
+        return p.solve({3.16,-.001});
+    };
+    for (int segments:{1,2,5}) {
+        // The +/-2 harmonics grow by exp(42) in an unbalanced transfer.
+        const auto mode=solve(0,segments,2);
+        REQUIRE(std::abs(mode.k0-std::sqrt(Real{10}))<1e-11);
+        REQUIRE(mode.qualityStatus=="guided");
+        REQUIRE(std::isinf(mode.qualityFactor));
+        const auto f=mode.fields({{0,0,0},{0,0,height/2},{0,0,height}});
+        REQUIRE(std::abs(f(1,1)/f(0,1)-std::sqrt(Real{2}))<1e-10);
+        REQUIRE(std::abs(f(2,1)/f(0,1)-Real{1})<1e-10);
+    }
+    const auto lossy=solve(1e-10,1,0);
+    REQUIRE(lossy.qualityStatus=="finite");
+    REQUIRE(lossy.qualityFactor>1e10);
+    REQUIRE(lossy.k0Error<-lossy.k0.imag());
+    REQUIRE(std::abs(lossy.qualityFactor/solve(1e-8,2,0).qualityFactor-100)<.01);
+    const auto tiny=solve(1e-16,1,0);
+    REQUIRE(tiny.qualityStatus=="unresolved_decay");
+    REQUIRE(std::isnan(tiny.qualityFactor));
+}
+
+TEST_CASE("Close independent polarization poles remain distinct", "[bands]") {
+    using namespace rcwa;
+    const auto basis=makeHarmonicBasisOrders(0,0,LatticeTruncation::Parallelogramic);
+    const Real n=2+1e-8;
+    const auto layer=[=](Complex) {
+        return tensorMatricesForLayer(UniformLayer{Material::anisotropic("film",
+            Tensor3::diagonal(4.,n*n,4.)),.5},basis,1.);
+    };
+    const auto one=[](Complex) {return Complex{1};};
+    ResonanceProblem problem({layer},{.5},basis.orders,{1,1},6,{one,one},{one,one});
+    const std::vector<Complex> poles{twoPi-iu*std::log(Real{3}),
+        (twoPi-iu*std::log((n+1)/(n-1)))*Real{2}/n};
+    const auto result=metasurfaceBands(problem,{{0,0},{.00001,0}},1,{5,7},2,{.seeds=poles});
+    for (std::size_t i=0;i<2;++i) {
+        REQUIRE(result.resolved[i]);
+        REQUIRE(result.qualityStatus[i]=="finite");
+        REQUIRE(std::abs(result.k0[i]-poles[i])<1e-12);
+        REQUIRE(std::abs(result.qualityFactors[i]-qualityFactor(poles[i]))<1e-12);
+    }
+}
+
+TEST_CASE("Contour discovery resolves repeated film poles without seeds", "[bands][resonance]") {
+    using namespace rcwa;
+    const auto basis=makeHarmonicBasisOrders(0,0,LatticeTruncation::Parallelogramic);
+    const auto layer=[basis](Complex) {
+        return tensorMatricesForLayer(UniformLayer{Material::constant("film",4.),.5},basis,1.);
+    };
+    const auto one=[](Complex) {return Complex{1};};
+    ResonanceProblem problem({layer},{.5},basis.orders,{1,1},6.,{one,one},{one,one});
+    const auto wide=problem.search({0,0},{2.5,25},3.5);
+    REQUIRE(wide.status=="stable");
+    REQUIRE(wide.modes.size()==14);
+    REQUIRE(wide.candidates==14);
+    for (std::size_t i=0;i<14;++i) {
+        const Complex pole=Real(1+i/2)*pi-iu*std::log(Real{3});
+        REQUIRE(std::abs(wide.modes[i].k0-pole)<1e-9);
+        REQUIRE(wide.modes[i].multiplicity==2);
+        REQUIRE(std::abs(wide.modes[i].qualityFactor-qualityFactor(pole))<1e-9);
+    }
+    const auto empty=metasurfaceBands(problem,{{0,0},{.01,0}},1,{5,7},.5);
+    REQUIRE(empty.bandCount==0);
+    REQUIRE(empty.k0.empty());
+    REQUIRE(empty.rootCounts==std::vector<std::size_t>{0,0});
+    const auto split=metasurfaceBands(problem,{{0,0},{.01,0}},1,{5,7},1.5);
+    REQUIRE(split.bandCount==2);
+    REQUIRE(split.status.front()=="degenerate_subspace");
+    REQUIRE(split.resolved[2]);
+    REQUIRE(split.resolved[3]);
+    REQUIRE_THROWS_AS(problem.search({0,0},{5,4},1),std::invalid_argument);
+    REQUIRE_THROWS_AS(problem.search({0,0},{4,5},0),std::invalid_argument);
+    REQUIRE_THROWS_AS(problem.search({0,0},{4,5},1,0),std::invalid_argument);
+}
+
+TEST_CASE("Square-hole slab BIC opens into symmetric TE radiation", "[bands][resonance]") {
+    using namespace rcwa;
+    const auto basis=makeHarmonicBasisOrders(2,2,LatticeTruncation::Parallelogramic);
+    PatternedLayer2D slab;
+    slab.periodXUm=slab.periodYUm=1;
+    slab.thicknessUm=.35;
+    slab.background=Material::constant("core",4.);
+    slab.regions.push_back(PatternRegion::rectangle(Material::air(),{0,0},0,{.16,.16}));
+    const auto tensors=tensorMatricesForLayer(slab,basis,1.);
+    const auto one=[](Complex) {return Complex{1};};
+    ResonanceProblem problem({[tensors](Complex){return tensors;}},{.35},basis.orders,
+        {1,1},4.,{one,one},{one,one});
+    const auto bands=metasurfaceBands(problem,{{0,0},{.004,0}},2,{3.9,4.05},1.,
+                                      {.storeModes=true,.seeds={{3.98,-1e-5}}});
+    const auto automatic=metasurfaceBands(problem,{{0,0},{.004,0}},2,{3.9,4.05},1.,{.storeModes=true});
+    REQUIRE(automatic.bandCount==2);
+    REQUIRE(automatic.rootCounts==std::vector<std::size_t>{2,2,2});
+    REQUIRE(automatic.searchStatus==std::vector<std::string>{"stable","stable","stable"});
+    const auto grazing=problem.search({Real{5}/24,0},{4.96,5.02},.1);
+    REQUIRE(grazing.status=="stable");
+    REQUIRE(grazing.candidates==1);
+    REQUIRE(grazing.modes.size()==1);
+    REQUIRE(grazing.modes.front().k0.real()>twoPi*Real{19}/24);
+    REQUIRE(grazing.modes.front().k0.imag()<0);
+    for (std::size_t j=0;j<3;++j) {
+        REQUIRE(automatic.modes[2*j].has_value());
+        REQUIRE(std::abs(automatic.k0[2*j]-bands.k0[j])<1e-10);
+        REQUIRE(automatic.qualityStatus[2*j]==bands.qualityStatus[j]);
+    }
+    REQUIRE(bands.qualityStatus==std::vector<std::string>{"bic_candidate","finite","finite"});
+    REQUIRE(std::isinf(bands.qualityFactors[0]));
+    REQUIRE(std::abs(bands.qualityFactors[1]/bands.qualityFactors[2]-4)<.2);
+    for (std::size_t i=0;i<3;++i) {
+        REQUIRE(bands.resolved[i]);
+        const auto channels=bands.modes[i]->radiationChannels();
+        REQUIRE(channels.size()==2);
+        REQUIRE(channels[0].top);
+        REQUIRE_FALSE(channels[1].top);
+        for (const auto& channel:channels) {
+            REQUIRE(channel.order.m==0);
+            REQUIRE(channel.order.n==0);
+            if (!i) REQUIRE(channel.relativeAmplitude<1e-12);
+            else {
+                REQUIRE(channel.teFlux>0);
+                REQUIRE(std::abs(channel.tmFlux)<1e-12*channel.teFlux);
+            }
+        }
+        if (i) REQUIRE(std::abs(channels[0].teFlux/channels[1].teFlux-1)<1e-8);
+    }
+}
+
 TEST_CASE("Open slab resonance bands recover analytic poles and preserve the finite geometry", "[bands]") {
     using namespace rcwa;
     const auto basis=makeHarmonicBasisOrders(0,0,LatticeTruncation::Parallelogramic);
@@ -233,11 +287,8 @@ TEST_CASE("Open slab resonance bands recover analytic poles and preserve the fin
     ResonanceProblem problem({layer},{.5},{{0,0}},{1.2,.9},6.,{one,one},{one,one});
     const Complex expected=twoPi-iu*std::log(Real{3});
     REQUIRE(std::abs(problem.solve({6.3,-1.1}).k0-expected)<1e-8);
-    ResonanceBandOptions options;
-    options.storeModes=true;
-    options.root.residualTolerance=1e-8;
-    auto result=resonanceBands(problem,{{0,0},{.1,0},{.1,.1},{0,0}},3,
-                              {{6.3,-1.1},{6.,-1.}},options);
+    MetasurfaceOptions options{.storeModes=true,.seeds={{6.3,-1.1},{6.,-1.}}};
+    auto result=metasurfaceBands(problem,{{0,0},{.1,0},{.1,.1},{0,0}},3,{5,7},2,options);
     REQUIRE(result.blochVectors.size()==10);
     REQUIRE(result.vertexIndices==std::vector<std::size_t>{0,3,6,9});
     REQUIRE(result.bandCount==2);
@@ -254,31 +305,20 @@ TEST_CASE("Open slab resonance bands recover analytic poles and preserve the fin
         REQUIRE(result.modes[i]->fields({{0,0,.25}}).cols()==6);
     }
     REQUIRE(std::abs(result.distance.back()-twoPi*(.1/1.2+.1/.9+std::hypot(.1/1.2,.1/.9)))<1e-12);
-    REQUIRE_THROWS(resonanceBands(problem,{{0,0},{0,0}},3,{{6.3,-1.1}}));
-    REQUIRE_THROWS(resonanceBands(problem,{{0,0},{.1,0}},0,{{6.3,-1.1}}));
-    // Repeated seeds at a simple root must not manufacture another band.
-    const auto duplicate=resonanceBands(problem,{{0,0},{.02,0}},1,
-                                        {{6.3,-1.1},{6.3,-1.1}});
+    REQUIRE_THROWS(metasurfaceBands(problem,{{0,0},{0,0}},3,{5,7},2));
+    REQUIRE_THROWS(metasurfaceBands(problem,{{0,0},{.1,0}},0,{5,7},2));
+    options.seeds={{6.3,-1.1},{6.3,-1.1}};
+    const auto duplicate=metasurfaceBands(problem,{{0,0},{.02,0}},1,{5,7},2,options);
     REQUIRE(std::count_if(duplicate.k0.begin(),duplicate.k0.begin()+2,
                          [](Complex k) {return isFinite(k);})==1);
     REQUIRE(std::count(duplicate.status.begin(),duplicate.status.begin()+2,
-                       "missing_or_duplicate_root")==1);
-    options.root.tolerance=std::numeric_limits<Real>::quiet_NaN();
-    REQUIRE_THROWS_AS(resonanceBands(problem,{{0,0},{.1,0}},1,{{6.3,-1.1}},options),std::invalid_argument);
-    options.root=RootOptions{};
-    options.root.maxIterations=0;
-    REQUIRE_THROWS_AS(resonanceBands(problem,{{0,0},{.1,0}},1,{{6.3,-1.1}},options),std::invalid_argument);
-    options.root=RootOptions{};
-    options.root.bounds=std::array<Real,4>{7,6,-2,0};
-    REQUIRE_THROWS_AS(resonanceBands(problem,{{0,0},{.1,0}},1,{{6.3,-1.1}},options),std::invalid_argument);
-    // One invalid radiation anchor does not discard the remaining path.
-    const Real threshold=6.*1.2/twoPi;
-    const auto skipped=resonanceBands(problem,{{0,0},{threshold,0},{0,0}},1,{{6.3,-1.1}});
-    REQUIRE(isFinite(skipped.k0.front()));
-    REQUIRE_FALSE(isFinite(skipped.k0[1]));
-    REQUIRE_FALSE(skipped.resolved[1]);
-    REQUIRE(skipped.status[1].find("Rayleigh")!=std::string::npos);
-    REQUIRE(std::abs(skipped.k0.back()-expected)<1e-8);
+                       "not_present")==1);
+    const std::vector<Vec2> path{{0,0},{.1,0}};
+    REQUIRE_THROWS_AS(metasurfaceBands(problem,path,1,{5,7},1,options),std::invalid_argument);
+    REQUIRE_THROWS_AS(metasurfaceBands(problem,path,1,{5,6},2,options),std::invalid_argument);
+    REQUIRE_THROWS_AS(metasurfaceBands(problem,path,1,{5,7},2,{.seedPoint=1}),std::invalid_argument);
+    options.minimumOverlap=std::numeric_limits<Real>::quiet_NaN();
+    REQUIRE_THROWS_AS(metasurfaceBands(problem,path,1,{5,7},2,options),std::invalid_argument);
 }
 
 TEST_CASE("Open slab bands expose semisimple degeneracy and do not duplicate simple roots", "[bands]") {
@@ -296,7 +336,8 @@ TEST_CASE("Open slab bands expose semisimple degeneracy and do not duplicate sim
         REQUIRE(std::abs(mode.k0-(twoPi-iu*std::log(Real{3})))<1e-8);
         REQUIRE_THROWS(mode.normalization());
     }
-    const auto result=resonanceBands(problem,{{0,0},{.1,0}},2,{{6.3,-1.1},{6.3,-1.1}});
+    const auto result=metasurfaceBands(problem,{{0,0},{.1,0}},2,{5,7},2,
+                                       {.seeds={{6.3,-1.1},{6.3,-1.1}}});
     REQUIRE(result.status[0]=="degenerate_subspace");
     REQUIRE(result.status[1]=="degenerate_subspace");
     REQUIRE_FALSE(result.resolved[0]);
@@ -305,6 +346,14 @@ TEST_CASE("Open slab bands expose semisimple degeneracy and do not duplicate sim
     REQUIRE(isFinite(result.k0[4]));
     REQUIRE(isFinite(result.k0[5]));
     REQUIRE(std::abs(result.k0[4]-result.k0[5])>1e-5);
+    // Along the diagonal the split modes project equally onto the two
+    // Cartesian polarizations at Gamma. Both poles must continue past it.
+    const auto diagonal=metasurfaceBands(problem,{{0,0},{.1,.1}},4,{5,7},2,
+        {.minimumOverlap=.25,.seeds={{6.3,-1.1},{6.3,-1.1}}});
+    for (std::size_t i=1;i<5;++i) {
+        REQUIRE(diagonal.rootCounts[i]==2);
+        REQUIRE(std::abs(diagonal.k0[2*i]-diagonal.k0[2*i+1])>1e-6);
+    }
 }
 
 TEST_CASE("Patterned open slab bands close the path and preserve poles under subdivision", "[bands]") {
@@ -321,8 +370,8 @@ TEST_CASE("Patterned open slab bands close the path and preserve poles under sub
     ResonanceProblem subdivided({layer},{.5},basis.orders,{.6,.7},6.,{one,one},{one,one},{},{2});
     const std::vector<Complex> seeds{{6.3,-1.1},{6.,-1.}};
     const std::vector<Vec2> path{{0,0},{.04,0},{.04,.04},{0,0}};
-    const auto result=resonanceBands(problem,path,2,seeds);
-    const auto split=resonanceBands(subdivided,path,2,seeds);
+    const auto result=metasurfaceBands(problem,path,2,{5,7},2,{.seeds=seeds});
+    const auto split=metasurfaceBands(subdivided,path,2,{5,7},2,{.seeds=seeds});
     REQUIRE(result.k0.size()==14);
     for (std::size_t i=0;i<result.k0.size();++i) {
         REQUIRE(result.resolved[i]);
@@ -344,34 +393,34 @@ TEST_CASE("Interior resonance seeds trace both path directions with local radiat
     const auto one=[](Complex) {return Complex{1};};
     ResonanceProblem problem({layer},{.5},basis.orders,{1,1},6.,{one,one},{one,one});
     const std::vector<Vec2> path{{0,0},{.12,0}};
-    const auto reference=resonanceBands(problem,path,6,{{6.3,-1.1},{6.,-1.}});
-    ResonanceBandOptions options;
-    options.seedPoint=3;options.adaptiveReference=true;options.storeModes=true;
-    const std::vector<Complex> seeds{reference.k0[6],reference.k0[7]};
-    const auto result=resonanceBands(problem,path,6,seeds,options);
+    const auto reference=metasurfaceBands(problem,path,6,{5,7},2,{.seeds={{6.3,-1.1},{6.,-1.}}});
+    const auto seed=reference.k0[6];
+    MetasurfaceOptions options{.storeModes=true,.seeds={seed,reference.k0[7]},.seedPoint=3};
+    const auto result=metasurfaceBands(problem,path,6,{5,7},2,options);
     for (std::size_t i=0;i<reference.k0.size();++i) {
         REQUIRE(reference.resolved[i]);
         REQUIRE(result.resolved[i]);
         REQUIRE(std::abs(reference.k0[i]-result.k0[i])<1e-8);
         REQUIRE(result.modes[i].has_value());
     }
-    const auto duplicate=resonanceBands(problem,path,6,{seeds[0],seeds[0]},options);
+    options.seeds={seed,seed};
+    const auto duplicate=metasurfaceBands(problem,path,6,{5,7},2,options);
     for (std::size_t point=0;point<7;++point)
         REQUIRE(std::count_if(duplicate.k0.begin()+2*point,duplicate.k0.begin()+2*point+2,
                              [](Complex k) {return isFinite(k);})==1);
     // A narrow physical search window ends each sweep without inventing roots.
     const Real width=std::abs(reference.k0[12].real()-reference.k0[0].real())/8;
-    options.searchRange=std::array<Real,2>{seeds[0].real()-width,seeds[0].real()+width};
-    const auto window=resonanceBands(problem,path,6,{seeds[0]},options);
+    options.seeds={seed};
+    const auto window=metasurfaceBands(problem,path,6,{seed.real()-width,seed.real()+width},2,options);
     REQUIRE(window.resolved[3]);
-    REQUIRE(window.status.front()=="outside_search_range");
-    REQUIRE(window.status.back()=="outside_search_range");
+    REQUIRE(window.status.front()=="not_present");
+    REQUIRE(window.status.back()=="not_present");
     REQUIRE_FALSE(isFinite(window.k0.front()));
     REQUIRE_FALSE(isFinite(window.k0.back()));
     options.seedPoint=7;
-    REQUIRE_THROWS_AS(resonanceBands(problem,path,6,{seeds[0]},options),std::invalid_argument);
-    options.seedPoint=3;options.searchRange=std::array<Real,2>{7,6};
-    REQUIRE_THROWS_AS(resonanceBands(problem,path,6,{seeds[0]},options),std::invalid_argument);
+    REQUIRE_THROWS_AS(metasurfaceBands(problem,path,6,{5,7},2,options),std::invalid_argument);
+    options.seedPoint=3;
+    REQUIRE_THROWS_AS(metasurfaceBands(problem,path,6,{7,6},2,options),std::invalid_argument);
 }
 
 TEST_CASE("Band paths share physical reciprocal metrics in one to three dimensions", "[bands][pwem]") {

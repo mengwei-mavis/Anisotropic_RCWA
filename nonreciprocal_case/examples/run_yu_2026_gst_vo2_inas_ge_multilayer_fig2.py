@@ -22,7 +22,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import solveFr
 
@@ -31,8 +32,8 @@ from sRCWA.spectrum import solveFr
 # Paper geometry and material parameters
 # ---------------------------------------------------------------------------
 
-gst_amorphous_path = sRCWA.configPath("rcwa_materials_dir") / "GST_A.txt"
-gst_crystalline_path = sRCWA.configPath("rcwa_materials_dir") / "GST_C.txt"
+gst_amorphous_path = sRCWA.configPath("rcwa_materials") / "GST_A.txt"
+gst_crystalline_path = sRCWA.configPath("rcwa_materials") / "GST_C.txt"
 
 inas_parameters = {
     "eps_inf": 12.37,
@@ -123,7 +124,7 @@ paper_peak_markers_um = {
     "TM": (14.131, 14.132),
 }
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "yu_2026_gst_vo2_inas_ge_multilayer_fig2.png"
+plot_path = root / "nonreciprocal_case/images/yu_2026_gst_vo2_inas_ge_multilayer_fig2.png"
 figure_dpi = 240
 show_plot = False
 

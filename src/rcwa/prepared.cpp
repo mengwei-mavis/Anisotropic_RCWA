@@ -412,18 +412,19 @@ struct PreparedStackSolver::Data {
             ports, wavelengthUm, thetaDeg, phiDeg);
     }
 
-    SMatrix spectrumScattering(const std::vector<Real>& heights) const {
-        auto selected=plan.tryEvaluateSelected(heights,spectrumInputs,{},spectrumTopOutputs,spectrumBottomOutputs);
-        if (!selected) return plan.evaluate(heights);
-        const auto n=2*std::size_t(geometry.totalHarmonics);
-        SMatrix result{Matrix(n,n),Matrix(n,n),Matrix(n,n),Matrix(n,n)};
-        const auto restore=[&](Matrix& target,const Matrix& source,const std::vector<std::size_t>& outputs) {
-            for (std::size_t r=0;r<outputs.size();++r) for (std::size_t c=0;c<spectrumInputs.size();++c)
-                target(outputs[r],spectrumInputs[c])=source(r,c);
-        };
-        restore(result.S11,selected->S11,spectrumTopOutputs);
-        restore(result.S21,selected->S21,spectrumBottomOutputs);
-        return result;
+    std::vector<DiffractionResult> spectrumEfficiencies(const std::vector<Real>& heights,
+        const std::vector<Polarization>& polarizations) const {
+        if (auto selected = plan.tryEvaluateSelected(heights, spectrumInputs, {},
+                spectrumTopOutputs, spectrumBottomOutputs)) {
+            return detail::selectedEfficiencies(media, geometry.totalHarmonics, geometry.centerIdx,
+                polarizations, *selected, spectrumTopOutputs, spectrumBottomOutputs);
+        }
+        const auto s = plan.evaluate(heights);
+        // Only direct continuity needs interior eigenvectors with updated phases.
+        std::vector<LayerModes> fallback;
+        if (requiresStackAmplitudeSolve(s)) fallback = stackFor(heights).media;
+        return computeStackEfficienciesForPolarizations(fallback.empty() ? media : fallback,
+            geometry.totalHarmonics, geometry.centerIdx, polarizations, s);
     }
 
     SolverState stateFor(const std::vector<Real>& heights) const {
@@ -861,16 +862,7 @@ std::vector<SpectrumResult> PreparedStackSolver::solveSpectrum(
     const std::vector<Real>& thicknessesUm, const std::vector<Polarization>& polarizations) const {
     const auto& data = *mData;
     const ComputationScope scope(data.computation);
-    const auto s = data.spectrumScattering(thicknessesUm);
-    // Preserve the existing conditioning fallback. Only that exceptional
-    // branch needs a copy of interior eigenvectors with updated phases.
-    std::vector<LayerModes> fallback;
-    if (requiresStackAmplitudeSolve(s)) {
-        fallback = data.stackFor(thicknessesUm).media;
-    }
-    auto diffraction = computeStackEfficienciesForPolarizations(
-        fallback.empty() ? data.media : fallback,
-        data.geometry.totalHarmonics, data.geometry.centerIdx, polarizations, s);
+    auto diffraction = data.spectrumEfficiencies(thicknessesUm, polarizations);
     std::vector<SpectrumResult> results;
     results.reserve(diffraction.size());
     for (auto& item : diffraction) {

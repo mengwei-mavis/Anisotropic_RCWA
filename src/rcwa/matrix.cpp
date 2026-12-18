@@ -918,16 +918,13 @@ bool allFinite(const Matrix& m) {
     return true;
 }
 
-Real lapackComplexOneAbs(Complex value) noexcept {
-    return std::abs(std::real(value)) + std::abs(std::imag(value));
-}
-
-Real matrixOneNorm(const Matrix& matrix) {
+Real matrixOneNorm(const std::vector<LapackComplex>& columns, std::size_t n) {
     Real norm = 0.0;
-    for (std::size_t col = 0; col < matrix.cols(); ++col) {
+    for (std::size_t col = 0; col < n; ++col) {
         Real sum = 0.0;
-        for (std::size_t row = 0; row < matrix.rows(); ++row) {
-            sum += lapackComplexOneAbs(matrix(row, col));
+        for (std::size_t row = 0; row < n; ++row) {
+            const auto z = columns[col*n+row];
+            sum += std::abs(lapackReal(z)) + std::abs(lapackImag(z));
         }
         norm = std::max(norm, sum);
     }
@@ -1125,7 +1122,8 @@ std::optional<Matrix> solveLinearImpl(const Matrix& A,
     const auto nrhs = static_cast<lapack_int>(B.cols());
     auto& workspace = linearSolveWorkspace;
     copyToColMajorLapack(A, workspace.a);
-    copyToColMajorLapack(B, workspace.b);
+    // Read columns contiguously before LU overwrites the original coefficients.
+    const Real norm = minimumReciprocalCondition ? matrixOneNorm(workspace.a,A.rows()) : Real{};
     workspace.pivots.resize(static_cast<std::size_t>(n));
 
     const lapack_int factorInfo = lapackGetrf(
@@ -1152,7 +1150,7 @@ std::optional<Matrix> solveLinearImpl(const Matrix& A,
             n,
             workspace.a.data(),
             n,
-            matrixOneNorm(A),
+            norm,
             &reciprocalCondition);
         if (conditionInfo != 0 || !std::isfinite(reciprocalCondition) ||
             reciprocalCondition < *minimumReciprocalCondition) {
@@ -1160,6 +1158,7 @@ std::optional<Matrix> solveLinearImpl(const Matrix& A,
         }
     }
 
+    copyToColMajorLapack(B, workspace.b);
     const lapack_int solveInfo = lapackGetrs(
         LAPACK_COL_MAJOR,
         n,
@@ -1678,24 +1677,24 @@ Matrix inverse(const Matrix& A) {
     return solveLinear(A, Matrix::identity(A.rows()));
 }
 
-GeneralizedEigensystem generalizedEig(const Matrix& a,const Matrix& b,bool leftVectors) {
+GeneralizedEigensystem generalizedEig(const Matrix& a,const Matrix& b) {
     if(a.empty()||a.rows()!=a.cols()||b.rows()!=a.rows()||b.cols()!=a.cols()||
        a.rows()>std::size_t(std::numeric_limits<lapack_int>::max())||!allFinite(a)||!allFinite(b))
         throw std::invalid_argument("generalized eig requires finite equally sized square matrices");
     const auto n=static_cast<lapack_int>(a.rows());
-    std::vector<LapackComplex> ac,bc,alpha(n),beta(n),vectors(a.size()),left(leftVectors?a.size():1);
+    std::vector<LapackComplex> ac,bc,alpha(n),beta(n),vectors(a.size());
+    LapackComplex unused{};
     copyToColMajorLapack(a,ac);copyToColMajorLapack(b,bc);
 #ifdef RCWA_SINGLE_PRECISION
-    const auto info=LAPACKE_cggev(LAPACK_COL_MAJOR,leftVectors?'V':'N','V',n,ac.data(),n,bc.data(),n,
-        alpha.data(),beta.data(),left.data(),leftVectors?n:1,vectors.data(),n);
+    const auto info=LAPACKE_cggev(LAPACK_COL_MAJOR,'N','V',n,ac.data(),n,bc.data(),n,
+        alpha.data(),beta.data(),&unused,1,vectors.data(),n);
 #else
-    const auto info=LAPACKE_zggev(LAPACK_COL_MAJOR,leftVectors?'V':'N','V',n,ac.data(),n,bc.data(),n,
-        alpha.data(),beta.data(),left.data(),leftVectors?n:1,vectors.data(),n);
+    const auto info=LAPACKE_zggev(LAPACK_COL_MAJOR,'N','V',n,ac.data(),n,bc.data(),n,
+        alpha.data(),beta.data(),&unused,1,vectors.data(),n);
 #endif
     if(info) throw std::runtime_error("generalized QZ eigensolver failed: "+std::to_string(info));
     GeneralizedEigensystem out;out.vectors=fromColMajorLapack(vectors,a.rows(),a.rows());
-    if(leftVectors) out.leftVectors=fromColMajorLapack(left,a.rows(),a.rows());
-    if(!allFinite(out.vectors)||(leftVectors&&!allFinite(out.leftVectors)))
+    if(!allFinite(out.vectors))
         throw std::runtime_error("nonfinite generalized eigenvectors");
     for(int i=0;i<n;++i) {
         out.alpha.emplace_back(lapackReal(alpha[i]),lapackImag(alpha[i]));

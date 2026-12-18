@@ -650,7 +650,7 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 模态列表；半单简并时 `mode.multiplicity>1`，使用投影频率导数检查零空间配对是否可逆。
 
 `ResonanceMode` 的公开属性完整为：`k0: complex`、`residual: float`、
-`quality_factor: float`、`derivative_pairing: complex`、`singular_values: list[float]`、
+`quality_factor: float`、`quality_status: str`、`k0_error: float`、`derivative_pairing: complex`、`singular_values: list[float]`、
 `multiplicity: int`、`matching_size: int`、`derivative_error: float`、
 `qnm_normalization: complex`、`qnm_normalization_factor: complex`；方法返回值分别列在[逐调用表](#前端调用返回值逐项表)。
 其中 `fields`/`qnmFields` 输入 `(P,3)` 点并返回 `complex128[P,6]`（列为
@@ -660,11 +660,11 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 `solve` 仍要求简单极点；简并模态不能调用简单极点 residue 或 QNM normalization。
 `problem.matrix(k0)` 暴露出射矩阵；单点极点使用 `solve` / `solveModes`。
 沿面内 Bloch 路径的复频扫描使用
-[`sRCWA.modes.resonanceBands(simulation, Seeds, Path=...)`](modes_api.md#开放超表面复频能带)，复用这里的出射求根并进行模式匹配；
-首参也可传入 `ResonanceProblem`： `sRCWA.modes.resonanceBands(problem, Seeds, Path=...)`，走同一实现。
+[`sRCWA.metasurfaceBands(simulation, FrequencyRangeTHz, Path=...)`](modes_api.md#开放超表面复频能带)。首参也可传入 `ResonanceProblem`，可选 `SeedsTHz` 用于指定分支。
 初值指定的分支扫描不保证自动找齐所有极点。
-内部使用 13 阶 Padé 分段传播及驻留稠密匹配；subdivisions 必须固定，厚强衰减层需加密分段
-并检查条件性，不宣称整个复频平面无支路/溢出或已提供一般曲线 QNM 归一化。
+双精度求解使用短步 13 阶 Padé、散射矩阵倍增和双端切向场匹配。改变 subdivisions
+可交叉检查分段稳定性。不同分段的匹配矩阵维数和边界向量定标不同。
+Q 的判据和局部误差估计见[开放超表面复频能带](modes_api.md#开放超表面复频能带)。
 
 ```python
 import numpy as np
@@ -715,9 +715,10 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 | `qThickness(...)` | `dict` | 3 个字段 | [厚度极点字段](#厚度极点字段) |
 | `ResonanceProblem(...)` | `ResonanceProblem` | 无公开数据属性 | 调用 matrix/solve/solveModes |
 | `ResonanceProblem.matrix(k0)` | `complex128[M,M]` | M 为出射匹配系统大小 | 出射匹配矩阵 |
-| `ResonanceProblem.solve(...)` | `ResonanceMode` | 10 个属性 | [共振模态对象字段](#共振模态对象字段) |
+| `ResonanceProblem.solve(...)` | `ResonanceMode` | 12 个属性 | [共振模态对象字段](#共振模态对象字段) |
 | `ResonanceProblem.solveModes(...)` | `list[ResonanceMode]` | 每个独立模态一项 | [共振模态对象字段](#共振模态对象字段) |
 | `ResonanceMode.fields(points)` | `complex128[K,6]` | K=len(points) | Ex,Ey,Ez,Hx,Hy,Hz |
+| `ResonanceMode.radiationChannels()` | `list[dict]` | 每个开放级一行 | [上下包层辐射通道](modes_api.md#开放超表面复频能带) |
 | `ResonanceMode.qnmFields(points)` | `complex128[K,6]` | K=len(points) | QNM 归一化的 Ex,Ey,Ez,Hx,Hy,Hz |
 | `ResonanceMode.normalization(...)` | `dict` | 5 个字段 | [QNM 归一化字段](#qnm-归一化字段) |
 | `ResonanceMode.residue(rhs)` | `complex128[M]` 或 `complex128[M,K]` | 与 rhs 维数一致 | 简单极点留数作用于右端项 |
@@ -935,6 +936,8 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 | `multiplicity` | `int` | 模态重数 |
 | `residual` | `float` | 匹配残差 |
 | `quality_factor` | `float` | Q |
+| `quality_status` | `str` | 衰减判定 |
+| `k0_error` | `float` | 局部复频误差估计，rad/µm |
 | `derivative_pairing` | `complex` | 左右模态的频率导数配对 |
 | `derivative_error` | `float` | 导数误差 |
 | `singular_values` | `list[float]` | 出射匹配矩阵奇异值 |

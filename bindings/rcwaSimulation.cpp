@@ -846,16 +846,6 @@ public:
         out["ordering"]=track?"subspace continuation; labels are local to each scan line":"independent real/imaginary sorting";
         return out;
     }
-    py::dict groupVelocity(std::array<Complex,2> bloch,py::object wavelength,Real step,Real tolerance) const {
-        const Real w=optionalReal(wavelength,mWavelengthUm);auto solver=makeSolverImpl(w,mPolarization,false,true);
-        auto center=solver.blochModes({mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],0,false,true);
-        rcwa::GroupVelocityResult result;
-        {
-            py::gil_scoped_release release;
-            result=rcwa::cellGroupVelocity(solver.state(),{mPeriodXUm,mPeriodYUm},bloch[0],bloch[1],center,{step,tolerance});
-        }
-        py::dict out;out["dispersion_velocity_over_c"]=matrixToArray(result.dispersionVelocityOverC);out["group_velocity_over_c"]=matrixToArray(result.groupVelocityOverC);out["kz_derivatives"]=matrixToArray(result.kzDerivatives);out["estimated_error"]=result.estimatedError;out["derivative_valid"]=result.derivativeValid;out["propagating"]=result.propagating;out["status"]=result.status;out["effective_indices"]=center.effectiveIndices;out["mode_vectors"]=matrixToArray(result.modeVectors);out["wavelength_um"]=w;out["bloch_vector"]=bloch;return out;
-    }
     rcwa::ModeSolution layerEigenmodes(const std::string& layer,std::array<Complex,2> bloch,py::object wavelength) const {
         const Real w=optionalReal(wavelength,mWavelengthUm);
         std::size_t index=0;
@@ -2881,7 +2871,6 @@ void bindRcwaCpp(py::module_& m) {
              "Snapshot this existing electromagnetic model for thermal exchange; coordinates remain global +z.")
         .def("layerEigenmodes", &Simulation::layerEigenmodes, py::arg("Layer"), py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none())
         .def("bandStructure", &Simulation::trackBands, py::arg("Wavelengths"), py::arg("BlochVectors"), py::arg("Branch")=0, py::arg("Track")=true, py::arg("Unwrap")=true, py::arg("DegeneracyTolerance")=1e-7, py::arg("MinimumOverlap")=.5, py::arg("TrackingAxis")="Wavelength")
-        .def("groupVelocity", &Simulation::groupVelocity, py::arg("BlochVector")=std::array<Complex,2>{}, py::arg("Wavelength")=py::none(), py::arg("RelativeStep")=1e-4, py::arg("Tolerance")=1e-4)
         .def("setHarmonicRanges", &Simulation::setHarmonicRanges, py::arg("X"), py::arg("Y")=std::array<int,2>{0,0})
         .def("setHarmonicOrders",
              &Simulation::setHarmonicOrders,

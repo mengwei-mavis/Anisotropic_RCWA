@@ -40,7 +40,7 @@ for ax, pol in zip(axes, ("TE", "TM")):
     bands = crystal.bands(path, labels=["Γ", "X", "M", "Γ"],
                           polarization=pol, num_bands=6, points_per_segment=20)
     bands.plot(ax=ax, title=pol)
-fig.savefig("bands.png", dpi=240)
+fig.savefig("pwem_case/images/bands.png", dpi=240)
 plt.close(fig)
 ```
 
@@ -62,7 +62,7 @@ cell.addTriangle(side=.566, corner_radius=.100, epsilon=1,
 crystal = cell.pwem(orders=3)
 berry = crystal.berry(polarization="TE", band=0, mesh=12,
                       k_bounds=((0, 1), (0, 1)))
-ax = berry.plot(output="berry.png")
+ax = berry.plot(output="pwem_case/images/berry.png")
 plt.close(ax.figure)
 ```
 
@@ -79,14 +79,14 @@ from sRCWA.pwem import sample_1d_layers
 epsilon = sample_1d_layers(1, [0, .4, 1], [12, 1], resolution=128)
 one_d = PWEM(epsilon, periods=1, orders=5)
 bands_1d = one_d.bands([(0,), (.5,)], polarization="TE", num_bands=4)
-bands_1d.plot(output="bands_1d.png")
+bands_1d.plot(output="pwem_case/images/bands_1d.png")
 
 cell = UnitCell3D(((1, 0, 0), (0, 1, 0), (0, 0, 1)), resolution=24)
 cell.addSphere(radius=.25, epsilon=12)
 bands_3d = cell.pwem(orders=1).bands(
     [(0, 0, 0), (.5, 0, 0), (.5, .5, 0), (.5, .5, .5), (0, 0, 0)],
     labels=["Γ", "X", "M", "R", "Γ"], polarization="vector", num_bands=6)
-bands_3d.plot(output="bands_3d.png")
+bands_3d.plot(output="pwem_case/images/bands_3d.png")
 ```
 
 三维必须使用 `vector`。一维在 y/z 方向均匀、沿 x 传播；二维在 z 方向无限均匀且
@@ -381,12 +381,12 @@ berry.plot(ax=None, *, colorbar=True, clim=None, points=None, title=None,
 | 本征场 | 标量和全矢量 H 的 Fourier 系数、任意分数坐标场采样；vector E 场与群速度未封装 |
 | 大规模部分谱、目标频率、对称性分块、跨点模式跟踪 | 未实现；当前稠密全谱求解 |
 | 任意多边形、CAD、3D 材料函数 | 无高层入口；可自行生成 epsilon 数组 |
-| 有限厚度开放板的泄漏模、复频、Q 因子 | 不属于当前 PWEM；参见 [模态 API](modes_api.md) 的 resonanceBands |
+| 有限厚度开放板的泄漏模、复频、Q 因子 | 不属于当前 PWEM；参见 [模态 API](modes_api.md) 的 metasurfaceBands |
 | 超胞板模型 | 可用 3D 周期晶格与空气间隔近似周期板阵列，需收敛空气层；不施加出射边界 |
 
 RCWA 入射偏振按入射面定义；板的 TE-like/TM-like 是模态分类，不能直接等同本处的
 二维 TE/TM 标量分离。`run_huang_2020_science_fig1b.py`、`run_trushin_2026_fig1c.py`
-虽然位于 pwem_case 目录，实际调用 RCWA 的 `resonanceBands`，不是 PWEM 能力证明。
+虽然位于 pwem_case 目录，实际调用 RCWA 的 `metasurfaceBands`，不是 PWEM 能力证明。
 历史文件 `run_tm_pwem_fdfd_dispersive_benchmark.py` 实际只算无色散 TE（Hz）PWEM，
 没有 FDFD 比较；图片名称已改为 `te_pwem_circle_benchmark.png`。
 

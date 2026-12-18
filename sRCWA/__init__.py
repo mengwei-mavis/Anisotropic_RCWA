@@ -8,7 +8,7 @@ from .runtime import CONFIG_FILE, configPath, configPaths, configValue
 from .runtime import setupEnv, buildDir, loadBackend, extDir, timer
 
 _MODULES = (
-    "analysis", "catalog", "gds", "modes", "pwem", "simulation", "spectrum",
+    "analysis", "catalog", "gds", "guided_bands", "modes", "pwem", "simulation", "spectrum",
     "thermal", "unit_cell", "workflow",
 )
 _ENTRY_POINTS = {
@@ -21,15 +21,20 @@ _ENTRY_POINTS = {
     "PWEM": "pwem",
     "UnitCell2D": "unit_cell",
     "UnitCell3D": "unit_cell",
+    "GuidedSlabBands": "guided_bands",
+    "guidedSlabBands": "guided_bands",
+    "metasurfaceBands": "modes",
     "ThermalSystem": "thermal",
     "ThermalModel": "thermal",
 }
 
 if _TYPE_CHECKING:
-    from . import analysis, catalog, gds, modes, pwem, simulation, spectrum, thermal, unit_cell, workflow
+    from . import analysis, catalog, gds, guided_bands, modes, pwem, simulation, spectrum, thermal, unit_cell, workflow
     from .simulation import Simulation, new, PerfectBoundary, PEC, PMC, DifferentiableRCWA
     from .pwem import PWEM
     from .unit_cell import UnitCell2D, UnitCell3D
+    from .guided_bands import GuidedSlabBands, guidedSlabBands
+    from .modes import metasurfaceBands
     from .thermal import ThermalSystem, ThermalModel
 
 __all__ = ["__version__", "runtime", *_ENTRY_POINTS, *_MODULES, *runtime.__all__]

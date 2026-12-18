@@ -23,14 +23,17 @@ namespace {
 using Bytes = std::vector<char>;
 constexpr std::uint64_t cacheMagic = UINT64_C(0x524357414d4f4433);
 
-void putComplexValues(Bytes& bytes, std::span<const Complex> values) {
+std::span<const char> complexBytes(std::span<const Complex> values) {
     // std::complex stores adjacent real/imaginary scalars. The format is
     // build-local; precision and byte order are part of the exact input key.
     static_assert(std::is_trivially_copyable_v<Complex>);
     static_assert(sizeof(Complex) == 2 * sizeof(Real));
+    return {reinterpret_cast<const char*>(values.data()),values.size_bytes()};
+}
+void putComplexValues(Bytes& bytes, std::span<const Complex> values) {
     if (values.empty()) return;
-    const auto* first = reinterpret_cast<const char*>(values.data());
-    bytes.insert(bytes.end(), first, first + values.size_bytes());
+    const auto block=complexBytes(values);
+    bytes.insert(bytes.end(),block.begin(),block.end());
 }
 template <class T> void put(Bytes& bytes, T value) {
     static_assert(std::is_arithmetic_v<T>);
@@ -45,13 +48,16 @@ void put(Bytes& b, const std::vector<Complex>& v) {
     put(b, std::uint64_t(v.size()));
     putComplexValues(b, v);
 }
-void put(Bytes& b, const Matrix& a) {
+void putMatrixShape(Bytes& b, const Matrix& a) {
     put(b, std::uint64_t(a.rows()));
     put(b, std::uint64_t(a.cols()));
-    put(b, a.data());
+    put(b, std::uint64_t(a.size()));
 }
-std::uint64_t checksum(std::span<const char> bytes) {
-    std::uint64_t hash = UINT64_C(14695981039346656037);
+void put(Bytes& b, const Matrix& a) {
+    putMatrixShape(b,a);
+    putComplexValues(b,a.data());
+}
+std::uint64_t checksum(std::span<const char> bytes, std::uint64_t hash = UINT64_C(14695981039346656037)) {
     for (unsigned char c : bytes) {
         hash ^= c;
         hash *= UINT64_C(1099511628211);
@@ -244,21 +250,19 @@ void ModalCache::save(const LayerModes& modes) const {
         return;
     std::filesystem::path temporary;
     try {
-        Bytes payload;
-        payload.reserve(35 +
-                        (modes.gamma.size() + modes.W.size() + 32 * modes.uniformBlocks.size()) *
-                            sizeof(Complex) +
-                        modes.uniformBlocks.size());
-        put(payload, std::uint8_t(modes.kind == LayerComputationKind::UniformTmm));
-        put(payload, std::uint8_t(modes.usesAnalyticScalarBasis));
-        put(payload, std::uint8_t(modes.usedYMirrorSymmetrySplit));
-        put(payload, modes.gamma);
-        put(payload, modes.W);
+        // Checksum and write the same three spans without copying the dense basis.
+        Bytes prefix, blocks;
+        put(prefix, std::uint8_t(modes.kind == LayerComputationKind::UniformTmm));
+        put(prefix, std::uint8_t(modes.usesAnalyticScalarBasis));
+        put(prefix, std::uint8_t(modes.usedYMirrorSymmetrySplit));
+        put(prefix, modes.gamma);
+        putMatrixShape(prefix, modes.W);
         for (const auto& b : modes.uniformBlocks) {
-            putComplexValues(payload, b.values);
-            putComplexValues(payload, b.inverse);
-            put(payload, std::uint8_t(b.inverseReliable));
+            putComplexValues(blocks, b.values);
+            putComplexValues(blocks, b.inverse);
+            put(blocks, std::uint8_t(b.inverseReliable));
         }
+        const std::array<std::span<const char>,3> payload{prefix,complexBytes(modes.W.data()),blocks};
         Bytes header;
         put(header, cacheMagic);
         put(header, std::uint64_t(key.size()));
@@ -276,10 +280,11 @@ void ModalCache::save(const LayerModes& modes) const {
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
         for (const auto* part : std::array<const Bytes*, 2>{&header, &key})
             output.write(part->data(), static_cast<std::streamsize>(part->size()));
-        Bytes digest;
-        put(digest, checksum(payload));
-        output.write(digest.data(), digest.size());
-        output.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        auto digest = checksum(payload.front());
+        for (std::size_t i=1; i<payload.size(); ++i) digest=checksum(payload[i],digest);
+        output.write(reinterpret_cast<const char*>(&digest), sizeof(digest));
+        for (auto part : payload)
+            if (!part.empty()) output.write(part.data(),static_cast<std::streamsize>(part.size()));
         output.close();
         if (!output) throw std::runtime_error("cache write failed");
 #ifdef _WIN32

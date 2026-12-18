@@ -19,7 +19,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -77,10 +78,7 @@ ag_drude_parameters = {
     "gamma_rad_s": 2.7e13,
 }
 
-plot_path = (
-    sRCWA.configPath("rcwa_images_dir")
-    / "wang_2024_nonreciprocal_wide_angle_fig2_fields.png"
-)
+plot_path = root / "nonreciprocal_case/images/wang_2024_nonreciprocal_wide_angle_fig2_fields.png"
 figure_size = (11.4, 7.0)
 figure_dpi = 240
 show_plot = True

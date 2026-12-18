@@ -14,9 +14,12 @@ import time
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
+
+reference_data = root / "data/kim_2026_phc_fig1_paper_vector_curves.npz"
+reference_image = root / "isotropic_case/images/kim_2026_phc_fig1_paper.png"
 
 
 def build_simulation(order=1, bilayer=False, radius=0.25, formulation="analytic", rectangles=80):
@@ -39,7 +42,7 @@ def build_simulation(order=1, bilayer=False, radius=0.25, formulation="analytic"
     return sim
 
 
-def extract_reference(pdf_path, output):
+def extract_reference(pdf_path):
     """Extract vector line vertices, not original author simulation arrays."""
     import pymupdf
 
@@ -66,10 +69,11 @@ def extract_reference(pdf_path, output):
             points[:, 0] = 1.0 + (points[:, 0] - xmin) / (xmax - xmin)
             points[:, 1] = (yzero - points[:, 1]) / (yzero - yone)
             arrays[f"{panel}_{method}"] = points
-    output.mkdir(parents=True, exist_ok=True)
-    np.savez(output / "paper_vector_curves.npz", **arrays)
+    reference_data.parent.mkdir(parents=True, exist_ok=True)
+    reference_image.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(reference_data, **arrays)
     page.get_pixmap(matrix=pymupdf.Matrix(3, 3), clip=pymupdf.Rect(305, 52, 551, 234)).save(
-        output / "paper_figure1.png")
+        reference_image)
     return arrays
 
 
@@ -86,11 +90,12 @@ def main():
     parser.add_argument("--radius", type=float, default=0.25)
     parser.add_argument("--formulation", choices=["analytic", "auto", "ordered"], default="analytic")
     parser.add_argument("--rectangles", type=int, default=80)
-    parser.add_argument("--output", type=Path, default=ROOT / "output/kim_2026_fig1")
     args = parser.parse_args()
-    args.output.mkdir(parents=True, exist_ok=True)
+    spectra = root / f"data/kim_2026_phc_fig1_spectra_{args.formulation}.npz"
+    report = root / f"data/kim_2026_phc_fig1_summary_{args.formulation}.json"
+    spectra.parent.mkdir(parents=True, exist_ok=True)
     if args.pdf:
-        extract_reference(args.pdf, args.output)
+        extract_reference(args.pdf)
     wavelengths = np.linspace(1, 2, args.points)
     # The exterior Rayleigh threshold at exactly lambda=a is singular.
     wavelengths[0] = 1.000001
@@ -113,8 +118,8 @@ def main():
                      "TE_TM_max_difference": float(np.max(abs(result['TE']['R'] - result['TM']['R'])))}
             summary["runs"].append(entry)
             print(entry, flush=True)
-            np.savez(args.output / f"spectra_{args.formulation}.npz", **arrays)
-            (args.output / f"summary_{args.formulation}.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+            np.savez(spectra, **arrays)
+            report.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

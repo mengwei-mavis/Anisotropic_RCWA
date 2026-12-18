@@ -15,7 +15,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -58,10 +59,7 @@ paper_rcwa_bandwidth_percent = 54.0
 paper_fdtd_band_um = (1.40, 2.36)
 paper_fdtd_bandwidth_percent = 51.0
 
-plot_path = (
-    sRCWA.configPath("rcwa_isotropic_images_dir")
-    / "mutlu_2012_hcg_circular_polarizer_spectrum.png"
-)
+plot_path = root / "isotropic_case/images/mutlu_2012_hcg_circular_polarizer_spectrum.png"
 figure_size = (12.0, 8.0)
 figure_dpi = 240
 show_plot = True

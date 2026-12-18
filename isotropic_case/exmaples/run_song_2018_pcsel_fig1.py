@@ -15,7 +15,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -97,7 +98,7 @@ paper_mode_a_frequency = 0.38
 paper_low_fabry_perot_frequency = 0.31
 paper_high_fabry_perot_frequency = 0.59
 
-plot_path = sRCWA.configPath("rcwa_isotropic_images_dir") / "song_2018_pcsel_fig1.png"
+plot_path = root / "isotropic_case/images/song_2018_pcsel_fig1.png"
 figure_size = (8.0, 10.5)
 figure_dpi = 240
 show_plot = True

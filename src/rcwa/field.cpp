@@ -450,6 +450,8 @@ struct ComputedDepthState {
 
 struct SpatialPhaseCache {
     std::size_t harmonicCount{};
+    std::vector<std::size_t> uGroup;
+    std::size_t groupCount{};
     std::vector<Complex> uPhase;
     std::vector<Complex> vPhase;
     bool vVaries{};
@@ -935,23 +937,35 @@ void fillSpatialPhaseRow(std::vector<Complex>& phases,
 SpatialPhaseCache buildSpatialPhaseCache(const FieldPlaneRequest& request,
                                             const std::vector<Complex>& kx,
                                             const std::vector<Complex>& ky,
-                                            Real wavelengthUm) {
+                                            Real wavelengthUm, bool groupRows) {
     SpatialPhaseCache cache;
     cache.harmonicCount = kx.size();
     const Real phaseScale = twoPi / wavelengthUm;
     const auto uPoints = static_cast<std::size_t>(request.uPoints);
     const auto vPoints = static_cast<std::size_t>(request.vPoints);
-    cache.uPhase.resize(uPoints * cache.harmonicCount);
-
     cache.vVaries = request.plane == FieldPlane::XY;
     const auto& uWavevectors = request.plane == FieldPlane::YZ ? ky : kx;
     const auto& vWavevectors = request.plane == FieldPlane::YZ ? kx : ky;
+    std::vector<Complex> distinct;
+    if (groupRows && uPoints > 1) {
+        std::map<std::pair<Real,Real>,std::size_t> indices;
+        for (const auto k : uWavevectors) {
+            const auto [it,added] = indices.try_emplace(std::pair{k.real(),k.imag()}, distinct.size());
+            if (added) distinct.push_back(k);
+            cache.uGroup.push_back(it->second);
+        }
+        // Only group when the saved products exceed the row reduction cost.
+        if (distinct.size()*uPoints >= kx.size()*(uPoints-1)) cache.uGroup.clear();
+    }
+    const auto& frequencies = cache.uGroup.empty() ? uWavevectors : distinct;
+    cache.groupCount = frequencies.size();
+    cache.uPhase.resize(uPoints * cache.groupCount);
     const std::size_t vCount = cache.vVaries ? vPoints : 1;
     cache.vPhase.resize(vCount * cache.harmonicCount);
     for (std::size_t i = 0; i < uPoints; ++i) {
         const Real coordinate = interpolateAxis(
             request.uMinUm, request.uMaxUm, request.uPoints, static_cast<int>(i));
-        fillSpatialPhaseRow(cache.uPhase, i, uWavevectors, coordinate, phaseScale);
+        fillSpatialPhaseRow(cache.uPhase, i, frequencies, coordinate, phaseScale);
     }
     for (std::size_t i = 0; i < vCount; ++i) {
         const Real coordinate = cache.vVaries
@@ -1374,7 +1388,8 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
     const auto& ky = stack.Ky.values();
     const auto harmonicCount = static_cast<std::size_t>(stack.totalHarmonics);
     const SpatialPhaseCache phaseCache = request.samplePoints.empty()
-        ? buildSpatialPhaseCache(request, kx, ky, s.wavelengthUm) : SpatialPhaseCache{};
+        ? buildSpatialPhaseCache(request, kx, ky, s.wavelengthUm,
+            s.fieldReconstruction == FieldReconstruction::Fourier) : SpatialPhaseCache{};
     const FieldComponentMask componentMask =
         requestedFieldComponents(request.components);
 
@@ -1489,15 +1504,44 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
         out.zLocalUmByV[static_cast<std::size_t>(vIndex)] =
             depthStates[depthIndex].depth.zLocalUm;
     }
-    runIndexedJobs(pointCount, request.workers, [&](std::size_t linear) {
-        const int uIndex =
-            static_cast<int>(linear % static_cast<std::size_t>(request.uPoints));
-        const int vIndex =
-            static_cast<int>(linear / static_cast<std::size_t>(request.uPoints));
-        writePoint(
-            depthStates[rowDepth[vIndex]],
-            uIndex,
-            vIndex);
+    runIndexedJobs(rowDepth.size(), request.workers, [&](std::size_t row) {
+        const auto& state = depthStates[rowDepth[row]];
+        if (phaseCache.uGroup.empty() || (state.depth.region == LocatedRegion::Layer &&
+                stack.media[state.depth.layerIndex+1].conductor)) {
+            for (int u=0; u<request.uPoints; ++u) writePoint(state,u,static_cast<int>(row));
+            return;
+        }
+        // Factor exp(i ku u) out of the sum over identical ku, with no truncation.
+        const auto fields = fieldComponentsAt(state.fields,nullptr,0,0);
+        const std::array active{componentMask.ex,componentMask.ey,componentMask.ez,
+                                componentMask.hx,componentMask.hy,componentMask.hz};
+        const auto groups = phaseCache.groupCount;
+        const auto* v = phaseCache.vPhase.data() + (phaseCache.vVaries ? row*harmonicCount : 0);
+        const auto components = static_cast<std::size_t>(std::count(active.begin(),active.end(),true));
+        std::vector<Complex> sums(components*groups);
+        std::size_t offset=0;
+        for (std::size_t j=0; j<fields.size(); ++j) {
+            if (!active[j]) continue;
+            for (std::size_t h=0; h<harmonicCount; ++h)
+                sums[offset+phaseCache.uGroup[h]] += fields[j]->data()[h]*v[h];
+            offset+=groups;
+        }
+        const auto width=out.uUm.size();
+        for (std::size_t u=0; u<width; ++u) {
+            const auto* phase = phaseCache.uPhase.data()+u*groups;
+            FieldValue value;
+            const std::array targets{&value.Ex,&value.Ey,&value.Ez,&value.Hx,&value.Hy,&value.Hz};
+            const auto* coefficients=sums.data();
+            for (std::size_t j=0; j<targets.size(); ++j) {
+                if (!active[j]) continue;
+                Complex sum{};
+                for (std::size_t g=0; g<groups; ++g) sum+=coefficients[g]*phase[g];
+                *targets[j]=sum;
+                coefficients+=groups;
+            }
+            for (std::size_t j=0; j<componentCount; ++j)
+                out.values[j*pointCount+row*width+u]=fieldComponentValue(value,request.components[j]);
+        }
     });
     return out;
 }
@@ -2720,7 +2764,8 @@ SourceObservables RcwaSolver::solveSourceObservables(const std::vector<CurrentSo
             for (std::size_t i=0;i<values.size();++i) target[i]+=weight*values[i];
         };
         for (int x=0;x<nx;++x) for (int y=0;y<ny;++y) {
-            auto sample=solveSourceObservables(sources,{(x+.5)/nx-.5,(y+.5)/ny-.5},options,referenceSelf);
+            auto sample=solveSourceObservables(sources,
+                {static_cast<Real>((x+.5)/nx-.5),static_cast<Real>((y+.5)/ny-.5)},options,referenceSelf);
             if (out.response.empty()) out.response=Matrix(sources.size(),sources.size());
             out.response=out.response+weight*sample.response;
             addVector(out.sourcePower,sample.sourcePower);

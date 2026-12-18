@@ -234,6 +234,18 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
     rcwa_enable_warnings(rcwa_cpp)
     target_link_libraries(rcwa_cpp PRIVATE rcwa Python3::NumPy)
     set(_python_dir "${CMAKE_CURRENT_BINARY_DIR}/python")
+    if(WIN32)
+        # MinGW truncates the output before LTO. Keep the importable .pyd
+        # intact until the linker and pybind11's strip step have finished.
+        set(_published_module "${_python_dir}/$<TARGET_FILE_NAME:rcwa_cpp>")
+        set(_python_dir "${_python_dir}/.link")
+        add_custom_command(TARGET rcwa_cpp POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:rcwa_cpp>" "${_published_module}.tmp"
+            COMMAND "${CMAKE_COMMAND}" -E rename "${_published_module}.tmp" "${_published_module}"
+            VERBATIM)
+        set_property(TARGET rcwa_cpp APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+            "${_published_module}" "${_published_module}.tmp")
+    endif()
     set_target_properties(rcwa_cpp PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${_python_dir}"
         RUNTIME_OUTPUT_DIRECTORY "${_python_dir}"
@@ -255,19 +267,15 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         RUNTIME DESTINATION sRCWA
         ARCHIVE DESTINATION sRCWA
     )
-    string(JSON _package_config SET "${_rcwa_config_json}" paths rcwa_materials_dir "\"materials\"")
-    string(JSON _package_config SET "${_package_config}" paths rcwa_public_data_dir "\"public_data\"")
-    foreach(_source_path rcwa_build_dir rcwa_extension_dir
+    string(JSON _package_config SET "${_rcwa_config_json}" paths rcwa_materials "\"materials\"")
+    foreach(_source_path rcwa_build rcwa_extension rcwa_dist
             fetchcontent_source_dir_fftw3 fetchcontent_source_dir_catch2)
         string(JSON _package_config SET "${_package_config}" paths ${_source_path} null)
     endforeach()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" CONTENT "${_package_config}\n")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" DESTINATION sRCWA)
-    install(DIRECTORY "${RCWA_MATERIALS_DIR}/"
+    install(DIRECTORY "${RCWA_MATERIALS}/"
         DESTINATION sRCWA/materials
-        FILES_MATCHING PATTERN "*.txt")
-    install(DIRECTORY "${RCWA_PUBLIC_DATA_DIR}/"
-        DESTINATION sRCWA/public_data
         FILES_MATCHING PATTERN "*.txt")
 
 endif()

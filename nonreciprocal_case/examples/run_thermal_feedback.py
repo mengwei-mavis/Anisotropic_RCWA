@@ -1,13 +1,13 @@
 """Temperature-dependent planar optics, thermal relaxation and local heating."""
 
-import argparse
 from pathlib import Path
 import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -22,10 +22,8 @@ def system_at(temperatures):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path,
-                        default=sRCWA.configPath("rcwa_images_dir")/"thermal_feedback.png")
-    args = parser.parse_args()
+    image_path = root / "nonreciprocal_case/images/thermal_feedback.png"
+    data_path = root / "data/thermal_feedback.npz"
     omega, weights = sRCWA.thermal.thermalFrequencyGrid([1e13, 1e14, 3e14], Order=3)
     wavelengths = 2*np.pi*299792458e6/omega
 
@@ -52,15 +50,17 @@ def main():
     axes[1].plot(depth, local["net_loss_integrand_W_m3"])
     axes[1].set(xlabel="Depth in lower body (µm)", ylabel="Net heating kernel (W/m³ per spectral measure)",
                 title="λ = 10 µm, kx = 1 µm⁻¹")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(args.output, dpi=160)
+    image_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(image_path, dpi=160)
     plt.close(fig)
-    np.savez(args.output.with_suffix(".npz"), times_s=history["times_s"],
+    data_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(data_path, times_s=history["times_s"],
         temperatures_K=history["temperatures_K"], steady_temperatures_K=steady["temperatures_K"],
         depth_um=depth, net_loss_integrand_W_m3=local["net_loss_integrand_W_m3"])
     print("Steady temperatures (K):", steady["temperatures_K"])
     print("Free-node power residual (W/m²):", steady["residual_W_m2"][0])
-    print("Figure:", args.output)
+    print("Figure:", image_path)
+    print("Data:", data_path)
     print("Illustrative optical model and coarse finite quadrature; refine before using physical predictions.")
 
 

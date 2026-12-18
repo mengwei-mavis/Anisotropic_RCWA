@@ -10,12 +10,13 @@ import numpy as np
 
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
-material_path = sRCWA.configPath("rcwa_materials_dir") / "a-Si_Shen2013_digitized.txt"
-default_output = sRCWA.configPath("rcwa_isotropic_images_dir") / "shen_2013_a_si_sRCWA_fig5a.png"
+material_path = sRCWA.configPath("rcwa_materials") / "a-Si_Shen2013_digitized.txt"
+plot_path = root / "isotropic_case/images/shen_2013_a_si_sRCWA_fig5a.png"
 
 period_um = 1.0
 active_thickness_um = 2.0
@@ -143,7 +144,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--points", type=int, default=501)
     parser.add_argument("--orders", type=int, default=7)
-    parser.add_argument("--output", type=Path, default=default_output)
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
     if args.points < 2 or args.orders < 0:
@@ -155,7 +155,7 @@ def main() -> None:
 
     wavelengths_um = np.linspace(0.30, 0.85, args.points)
     spectra = calculate_fig5a(wavelengths_um, args.orders)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
+    plot_path.parent.mkdir(parents=True, exist_ok=True)
 
     figure, axis = plt.subplots(figsize=(6.0, 4.2), constrained_layout=True)
     styles = {
@@ -174,8 +174,8 @@ def main() -> None:
     )
     axis.grid(alpha=0.2)
     axis.legend(fontsize=8)
-    figure.savefig(args.output, dpi=220)
-    print(f"saved {args.output}")
+    figure.savefig(plot_path, dpi=220)
+    print(f"saved {plot_path}")
     if args.show:
         plt.show()
 

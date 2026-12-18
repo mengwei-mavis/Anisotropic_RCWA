@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import solveFr, summarizeFr
 
@@ -79,10 +80,7 @@ paper_absorption_peaks_um = (1.6688, 1.6943, 1.7280, 1.7762)
 paper_emission_peaks_um = (1.6593, 1.6922, 1.7405, 1.7778)
 paper_nonreciprocity_lower_bound = 0.70
 
-plot_path = (
-    sRCWA.configPath("rcwa_images_dir")
-    / "fang_2024_te_multiband_si_square_rings_fig2.png"
-)
+plot_path = root / "nonreciprocal_case/images/fang_2024_te_multiband_si_square_rings_fig2.png"
 figure_size = (9.5, 7.2)
 figure_dpi = 240
 show_plot = True

@@ -33,7 +33,6 @@ ratios = [1.0, 2.0, 2.0]         # 两根杆的宽度比
 colors = ["#008b60", "#f33352", "#f78091"]
 labels = [r"$a_0,\ r=1$", r"$a_1,\ r=2$", r"$a_2,\ r=2$"]
 q = np.linspace(0, 0.5, points) # q = kx*a/(2*pi)，X 点为 0.5
-k0_per_thz = 2*np.pi/299.792458
 # q=0.3 附近三条能带的初始频率（THz），底层由此向两侧跟踪。
 seeds = np.array([[98.0, 170.0, 302.0], [100.5, 179.0, 284.0], [95.5, 170.0, 268.0]])
 results = []
@@ -53,14 +52,10 @@ for case, (period, ratio) in enumerate(zip(periods, ratios)):
                          (period/2, fill_sum*ratio/(1+ratio))]:
         sim.setRegionRectangle("grating", "silicon", Center=(center, 0),
                                Angle=0, Halfwidths=(fill*period/2, 0.5))
-    # 3. 求能带：预测、重试和模式匹配由 C++ 自动完成。
-    bands = sRCWA.modes.resonanceBands(
-        sim,
-        seeds[case]*k0_per_thz, Path=[(0, 0), (0.5, 0)],
+    bands = sRCWA.metasurfaceBands(
+        sim, (90., 310.), SeedsTHz=seeds[case], Path=[(0, 0), (0.5, 0)],
         PointsPerSegment=points-1, Labels=[r"$\Gamma$", "X"],
-        SeedPoint=round(0.6*(points-1)), SearchRange=np.array([90.0, 310.0])*k0_per_thz,
-        AdaptiveReference=True, Subdivisions=max(4, (order+2)//3),
-        ResidualTolerance=0.000000001,
+        SeedPoint=round(0.6*(points-1)), Subdivisions=max(4, (order+2)//3),
     )
     results.append(bands)
 

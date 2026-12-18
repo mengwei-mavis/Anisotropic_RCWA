@@ -15,7 +15,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -67,7 +68,7 @@ paper_total_phase_rad = 0.01
 paper_hbn_epsilon_perpendicular = complex(-15.980, 0.892)
 paper_hbn_epsilon_parallel = complex(2.78, 0.001)
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "wu_2024_hbn_tamm_fig3.png"
+plot_path = root / "nonreciprocal_case/images/wu_2024_hbn_tamm_fig3.png"
 figure_size = (11.0, 8.2)
 figure_dpi = 240
 show_plot = True

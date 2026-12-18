@@ -1,6 +1,5 @@
 """Native invariant layers, coordinate maps and vector Maxwell modes."""
 import operator
-from dataclasses import dataclass
 
 import numpy as np
 
@@ -47,6 +46,7 @@ class ResonanceBands:
         self.distance = np.asarray(self.distance)
         self.vertex_indices = np.asarray(self.vertex_indices, dtype=int)
         self.status = np.asarray(self.status).reshape(self.k0.shape)
+        self.quality_status = np.asarray(self.quality_status).reshape(self.k0.shape)
         self.labels = tuple(labels)
         self.frequency_thz = self.k0.real * (299.792458 / (2 * np.pi))
         self.wavelength_um = np.divide(2 * np.pi, self.k0.real,
@@ -100,22 +100,7 @@ class ResonanceBands:
         return ax
 
 
-@dataclass(frozen=True)
-class _ResonanceInputs:
-    """Validated scan settings, separate from the prepared native problem."""
-
-    seeds: np.ndarray
-    path: np.ndarray
-    labels: tuple
-    points_per_segment: int
-    max_iterations: int
-    seed_point: int
-
-
-def _resonance_inputs(seeds, path, labels, points_per_segment, max_iterations, seed_point):
-    seeds = np.atleast_1d(np.asarray(seeds, dtype=complex))
-    if seeds.ndim != 1 or not seeds.size or not np.isfinite(seeds).all() or np.any(seeds.real <= 0):
-        raise ValueError("Seeds must be finite complex k0 values with positive real parts")
+def _band_path(path, labels, points_per_segment):
     if path is None:
         path = np.array([(0, 0), (.5, 0), (.5, .5), (0, 0)], dtype=float)
         default_labels = ["\u0393", "X", "M", "\u0393"]
@@ -126,55 +111,59 @@ def _resonance_inputs(seeds, path, labels, points_per_segment, max_iterations, s
         default_labels = [str(i) for i in range(len(path))]
     if len(path) < 2 or not np.isfinite(path).all() or np.any(np.all(np.diff(path, axis=0) == 0, axis=1)):
         raise ValueError("Path needs at least two finite vertices, with distinct consecutive vertices")
-    points_per_segment, max_iterations = operator.index(points_per_segment), operator.index(max_iterations)
-    if not 1 <= points_per_segment <= 10000 or max_iterations < 1:
-        raise ValueError("PointsPerSegment must be 1..10000 and MaxIterations must be positive")
-    seed_point = operator.index(seed_point)
-    if not 0 <= seed_point <= (len(path)-1)*points_per_segment:
-        raise ValueError("SeedPoint must index the sampled path")
+    points_per_segment = operator.index(points_per_segment)
+    if not 1 <= points_per_segment <= 10000:
+        raise ValueError("PointsPerSegment must be 1..10000")
     labels = default_labels if labels is None else list(labels)
     if len(labels) != len(path):
         raise ValueError("Labels must match Path vertices")
-    return _ResonanceInputs(
-        seeds=seeds, path=path, labels=tuple(labels),
-        points_per_segment=points_per_segment, max_iterations=max_iterations,
-        seed_point=seed_point)
+    return path, tuple(labels), points_per_segment
 
 
-def _resonance_problem(simulation, seeds, reference, material_models, subdivisions):
-    if isinstance(simulation, _backend.ResonanceProblem):
-        if (material_models is not None or reference is not None or
-                np.ndim(subdivisions) != 0 or subdivisions != 1):
-            raise ValueError("Configure materials, reference and subdivisions on the ResonanceProblem")
-        return simulation
-    if reference is None:
-        reference = 2*np.pi/float(np.median(seeds.real))
-    return simulation.prepareResonance(reference, MaterialModels=material_models or {},
-                                      Subdivisions=subdivisions)
+def metasurfaceBands(simulation, FrequencyRangeTHz, *, Path=None, Labels=None,
+                     PointsPerSegment=20, MaxDecayTHz=None, Quadrature=8,
+                     MinimumOverlap=.5, StoreModes=False, MaterialModels=None, Subdivisions=1,
+                     SeedsTHz=None, SeedPoint=0):
+    """Find open-slab poles in a complex frequency window (THz).
 
-
-def resonanceBands(simulation, Seeds, *, Path=None, PointsPerSegment=20, Labels=None,
-                   ReferenceWavelength=None, MaterialModels=None, Subdivisions=1,
-                   MinimumOverlap=.5, DuplicateTolerance=1e-6, StoreModes=False,
-                   Tolerance=1e-10, ResidualTolerance=1e-8, MaxIterations=80, Bounds=None,
-                   SeedPoint=0, AdaptiveReference=False, SearchRange=None):
-    """Scan open-slab resonances using complex k0 seeds (rad/um).
-
-    Default Path is Gamma-X-M-Gamma in reduced rectangular reciprocal coordinates.
-    MaterialModels maps material names to analytic k0 -> epsilon or (epsilon,mu).
-    A ResonanceProblem may be passed instead of a Simulation for custom operators.
-    Seed count sets returned band count; no claim of exhaustive mode discovery.
-    SeedPoint is the sampled path index of Seeds; tracking runs both ways.
-    AdaptiveReference re-anchors outgoing channels and retries nearby seeds.
-    SearchRange=(k0_min,k0_max) limits continuation, independently of plotting.
+    Without seeds each point is searched by contour integration. SeedsTHz
+    selects branches to continue in both directions from SeedPoint.
     """
-    inputs = _resonance_inputs(
-        Seeds, Path, Labels, PointsPerSegment, MaxIterations, SeedPoint)
-    problem = _resonance_problem(simulation, inputs.seeds, ReferenceWavelength, MaterialModels, Subdivisions)
-    data = _backend.resonanceBands(problem, inputs.path, inputs.points_per_segment, inputs.seeds,
-        MinimumOverlap, DuplicateTolerance, StoreModes, Tolerance, ResidualTolerance,
-        inputs.max_iterations, Bounds, inputs.seed_point, AdaptiveReference, SearchRange)
-    return ResonanceBands(data, inputs.labels)
+    path, labels, steps = _band_path(Path, Labels, PointsPerSegment)
+    freq = np.asarray(FrequencyRangeTHz, dtype=float)
+    if freq.shape != (2,) or not np.isfinite(freq).all() or not 0 < freq[0] < freq[1]:
+        raise ValueError("FrequencyRangeTHz must contain two increasing positive frequencies")
+    depth = freq.mean()/4 if MaxDecayTHz is None else float(MaxDecayTHz)
+    if not np.isfinite(depth) or depth <= 0:
+        raise ValueError("MaxDecayTHz must be finite and positive")
+    seeds = np.asarray([], dtype=complex)
+    if SeedsTHz is not None:
+        seeds = np.atleast_1d(np.asarray(SeedsTHz, dtype=complex))
+        if seeds.ndim != 1 or not seeds.size:
+            raise ValueError("SeedsTHz must be a scalar or a nonempty vector")
+    if isinstance(simulation, ResonanceProblem):
+        if MaterialModels is not None or np.ndim(Subdivisions) != 0 or Subdivisions != 1:
+            raise ValueError("Configure materials and subdivisions on the ResonanceProblem")
+        problem = simulation
+    else:
+        for fraction in (.5, .375, .625, .25):
+            reference = 299.792458 / (freq[0] + fraction*(freq[1]-freq[0]))
+            try:
+                problem = simulation.prepareResonance(reference, MaterialModels=MaterialModels or {},
+                                                      Subdivisions=Subdivisions)
+                break
+            except ValueError as exc:
+                if "Rayleigh" not in str(exc) or fraction == .25:
+                    raise
+    factor = 2*np.pi/299.792458
+    data = _backend.metasurfaceBands(problem, path, steps, freq*factor, depth*factor,
+                                     operator.index(Quadrature), MinimumOverlap, StoreModes,
+                                     seeds*factor, operator.index(SeedPoint))
+    for key in ("search_status", "root_counts", "candidate_counts", "contour_evaluations"):
+        data[key] = np.asarray(data[key])
+    data["frequency_range_thz"] = tuple(freq)
+    data["max_decay_thz"] = depth
+    return ResonanceBands(data, labels)
 
 
-__all__ += ["ResonanceBands", "resonanceBands"]
+__all__ += ["ResonanceBands", "metasurfaceBands"]

@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import solveFr, summarizeFr
 
@@ -76,10 +77,7 @@ wavelengths_um = np.linspace(
 paper_peak_count_per_polarization = 3
 paper_peak_eta_lower_bound = 0.80
 
-plot_path = (
-    sRCWA.configPath("rcwa_images_dir")
-    / "peng_2025_six_band_si_toroidal_inas_ag_fig2.png"
-)
+plot_path = root / "nonreciprocal_case/images/peng_2025_six_band_si_toroidal_inas_ag_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True
