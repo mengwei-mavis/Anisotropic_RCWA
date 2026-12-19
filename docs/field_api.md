@@ -1,12 +1,8 @@
-# sRCWA 场、功率与源 API
+# sRCWA · 场、功率与源
 
-本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+本文说明 Python 场采样、衍射振幅、功率与损耗、相干激励、内部电流以及连续界面场恢复接口。每个公开调用的返回类型、字段和嵌套结构，集中列在[返回值逐项表](#前端调用返回值逐项表)中。C++ 类型与原生签名见 [C++ API](cpp_api.md)。
 
-[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
-
-场采样、物理振幅、功率与损耗、相干激励、内部电流及 Continuous 场恢复。
-
-[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
+[API 总览](rcwa_api_reference.md) · [使用指南](../README.md) · [仿真与建模](simulation_api.md) · [材料](materials_api.md) · [光谱](spectrum_api.md)
 
 除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。片段中的 `sim` 为已配置的 `Simulation`，`np` 为 NumPy；省略建模的片段需接在相应示例之后。
 
@@ -14,27 +10,29 @@
 
 - [真空间隙热场](#真空间隙热场)
 
-- [Field Scale](#field-scale)
+- [场的归一化](#场的归一化)
 - [单点复场查询](#单点复场查询)
-- [Python Field API](#python-field-api)
-- [Physical order amplitudes and local power](#physical-order-amplitudes-and-local-power)
-- [Material sampling without a field solve](#material-sampling-without-a-field-solve)
-- [Coherent beams and impressed currents](#coherent-beams-and-impressed-currents)
-- [Arbitrary internal currents and source observables](#arbitrary-internal-currents-and-source-observables)
+- [Python 场接口](#python-场接口)
+- [物理级次振幅与局部功率](#物理级次振幅与局部功率)
+- [不求解场的材料采样](#不求解场的材料采样)
+- [相干波束与外加电流](#相干波束与外加电流)
+- [任意内部电流与源观测](#任意内部电流与源观测)
 - [相干光束与源的功率](#相干光束与源的功率)
 - [任意采样场、Fourier 入射与源反馈](#任意采样场fourier-入射与源反馈)
-- [Continuous interface fields](#continuous-interface-fields)
+- [连续界面场](#连续界面场)
 
-## Field Scale
+> **阅读顺序**　先用 `fields` 或 `fieldGrid` 检查复场，再用 `powerFlux`、`powerDensity` 和 `layerAbsorption` 做功率核对。需要叠加多个波束或内部源时，改用 `excitedFieldGrid` 与 `sourceObservables`。
 
-The solver's native modal state uses normalized magnetic fields.
+<a id="field-scale"></a>
+## 场的归一化
 
-- `Ex`, `Ey`, and `Ez` are complex electric-field components. `E` is their Euclidean magnitude.
-- `Hx`, `Hy`, and `Hz` are complex magnetic components scaled by the vacuum impedance Z₀. `H` is the magnitude of this scaled vector.
-- `sim.fields(x,y,z)` returns two three-component complex vectors. The magnitude selectors apply to the grid methods.
+求解器的模态状态使用归一化磁场。
 
-Do not put `|E|` and `|H|` on one shared plot scale unless the magnetic field
-has been intentionally converted for that post-processing workflow.
+- `Ex`、`Ey`、`Ez` 是复电场分量，`E` 是三者的欧氏模长。
+- `Hx`、`Hy`、`Hz` 是乘以真空阻抗 `Z₀` 后的复磁场分量，`H` 是该归一化向量的模长。
+- `sim.fields(x,y,z)` 返回两个三分量复向量，`E`/`H` 模长选择器只用于网格接口。
+
+除非已在后处理中主动换算磁场单位，否则不要把 `|E|` 和 `|H|` 放在同一纵轴尺度上。
 
 ## 单点复场查询
 
@@ -65,24 +63,19 @@ Hx, Hy, Hz = H
 
 精确 Rayleigh 截止及其他场重建限制与 `fieldGrid` 一致。
 
-## Python Field API
+## Python 场接口
 
-For plotting and numerical post-processing, use `fieldGrid`.
+绘图和数值后处理优先使用 `fieldGrid`。
 
-Automatic behavior:
+自动行为如下。
 
-- `Plane="auto"` chooses the active one-dimensional periodic direction. For a
-  two-dimensional basis it chooses `"xz"` or `"yz"` from the incidence
-  azimuth; at normal incidence the default is `"xz"`.
-- A cross section spans one periodic cell laterally and all finite layers from
-  `z=0` to the final interface. An `xy` plane spans one x/y cell at the middle
-  of the finite stack.
-- Point counts preserve the section aspect ratio, use 201 points on its longest
-  axis, and never undersample the retained lateral Fourier orders.
-- `Polarization`, `Theta`, and `Phi` inherit the current excitation.
-- `Workers=0` automatically uses the available CPU concurrency.
+- `Plane="auto"` 选择有效的一维周期方向。二维基组根据入射方位选择 `"xz"` 或 `"yz"`，正入射时默认使用 `"xz"`。
+- 截面横向覆盖一个周期单元，纵向覆盖从 `z=0` 到末界面的所有有限层。`xy` 平面位于有限堆栈的中部。
+- 未指定点数时保持截面长宽比，最长轴使用 201 个点，且不会低于保留横向 Fourier 阶数所需的采样数。
+- `Polarization`、`Theta` 和 `Phi` 默认继承当前激励。
+- `Workers=0` 自动使用可用 CPU 并发数。
 
-The compact signature is:
+简洁签名如下：
 
 ```text
 sim.fieldGrid(
@@ -101,12 +94,9 @@ sim.fieldGrid(
 )
 ```
 
-`Components` accepts one name or a sequence. Valid values are `"E"`, `"Ex"`,
-`"Ey"`, `"Ez"`, `"H"`, `"Hx"`, `"Hy"`, and `"Hz"`. Valid polarizations are
-`"TE"`, `"TM"`, `"Both"`, `"LCP"`, and `"RCP"`.
+`Components` 可以是单个名称或名称序列。允许值为 `"E"`、`"Ex"`、`"Ey"`、`"Ez"`、`"H"`、`"Hx"`、`"Hy"` 和 `"Hz"`。允许的偏振为 `"TE"`、`"TM"`、`"Both"`、`"LCP"` 和 `"RCP"`。
 
-Overrides remain concise. This example includes incident-side air, selects an
-explicit resolution, and relies on all other defaults:
+示例只覆盖采样分辨率，其余参数使用默认值：
 
 ```python
 field = sim.fieldGrid(
@@ -124,12 +114,7 @@ bounds and cannot be combined with `Padding`. `Points` accepts a positive
 integer for both variable axes or an `(u_points, v_points)` pair. Setting an
 axis count to `1` samples the center of its automatically derived range.
 
-`fieldGrid` returns `values` in `[component, v, u]` order and also exposes
-each requested component by name without the component dimension. For a single
-component, `magnitude` is its absolute value. Coordinate fields such as
-`x_um`, `y_um`, and `z_um` follow the selected plane. The result also contains
-`layer_names`, `layer_thickness_um`, `interfaces_z_um`, and
-`stack_bounds_z_um`, so plotting code does not need to reconstruct the stack.
+`fieldGrid` 返回的 `values` 轴顺序为 `[component, v, u]`，并按名称提供每个分量的二维数组。单分量请求时，`magnitude` 是该分量的绝对值。`x_um`、`y_um`、`z_um` 等坐标字段遵循所选平面。结果同时包含 `layer_names`、`layer_thickness_um`、`interfaces_z_um` 和 `stack_bounds_z_um`，绘图代码不需要重新构造堆栈。
 
 ### 场网格参数与返回形状
 
@@ -157,16 +142,12 @@ component, `magnitude` is its absolute value. Coordinate fields such as
 "magnetic_loss": 0.0, "loss": 0.13160980}`。这些数值采用求解器归一化场单位，
 用于说明类型和数量级。
 
-Use the compact form and override only the defaults that are meaningful for the
-particular figure or analysis.
+建议使用简洁签名，只覆盖当前图形或分析真正需要的默认值。
 
-## Physical order amplitudes and local power
+<a id="physical-order-amplitudes-and-local-power"></a>
+## 物理级次振幅与局部功率
 
-These methods follow S4's naming and layer/offset conventions. They use the
-exact complex `sAmplitude,pAmplitude` from `setExcitationPlanewave`; they do
-not reduce an arbitrary coherent pair to a polarization label. Named spectrum
-scans use polarization labels; field grids preserve the configured excitation
-when `Polarization` is omitted.
+这些接口沿用 S4 的命名、层和偏移约定。它们使用 `setExcitationPlanewave` 中的完整复数 `sAmplitude,pAmplitude`，不会把任意相干振幅压缩为单个偏振标签。光谱扫描使用命名偏振，场网格省略 `Polarization` 时保留当前激励。
 
 ```python
 sim.setWavelength(0.83)
@@ -213,21 +194,7 @@ layers = sim.layerAbsorption(Quadrature=(16,16,24))
 `loss_by_zy: float64[nz,ny]`。`by_material: dict[str,dict]` 中每个材料字典的
 `electric`、`magnetic`、`volume_integral`、`fraction` 均为 `float`。
 
-`diffractionAmplitudes(Wavelength=None)` returns a list of dictionaries,
-including evanescent orders. `order=(m,n)` and `side` (`reflection` or
-`transmission`) identify each row. `k` is the complex **wavevector/k0**, not a
-unit direction. `E` and `H` are the physical Cartesian complex field vectors
-at the top (reflected) or bottom (transmitted) interface at x=y=0. They obey
-`k x E=mu*H`, `k x H=-epsilon*E` with normalized H. `Jones=(s,p)` are physical
-electric amplitudes in `s=(-ky,kx,0)/kt`, `p=s x k/sqrt(epsilon*mu)`; at normal
-incidence s=(0,1,0). Thus `E=Jones[0]*s+Jones[1]*p`. These are not internal
-flux-normalized amplitudes. `theta_deg` is measured from the outward normal
-and `phi_deg` from +x; theta is NaN for evanescent or attenuated waves.
-`propagating` requires a nonzero real kz. `efficiency` is signed outward
-normal Poynting flux divided by incident flux, evaluated at the interface;
-it includes interface power entering a lossy substrate. Zero incident power
-gives NaN efficiency. Exterior Jones outputs currently require isotropic
-scalar materials; internal dielectric layers may have full tensors.
+`diffractionAmplitudes(Wavelength=None)` 返回字典列表，包含倏逝级次。`order=(m,n)` 与 `side`（`reflection` 或 `transmission`）标识每行。`k` 是复数**波矢除以 k0**，不是单位方向。`E` 和 `H` 是 `x=y=0` 界面处的笛卡尔复场向量，分别位于顶部反射侧或底部透射侧，并满足 `k×E=mu*H`、`k×H=-epsilon*E`。`Jones=(s,p)` 是物理电场振幅，`s=(-ky,kx,0)/kt`、`p=s×k/sqrt(epsilon*mu)`，正入射时 `s=(0,1,0)`，因此 `E=Jones[0]*s+Jones[1]*p`。这些不是内部通量归一化振幅。`theta_deg` 从外法线量起，`phi_deg` 从 +x 量起，倏逝或衰减波的 theta 为 NaN。`propagating` 要求 kz 为非零实数。`efficiency` 是界面处有符号外法向 Poynting 通量除以入射通量，包含进入有损基底的界面功率。入射功率为零时效率为 NaN。外部 Jones 输出要求标量各向同性材料，内部介质层可以使用完整张量。
 
 `diffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))`
 returns one row per retained reflected/transmitted order. Rows contain `order`,
@@ -307,19 +274,9 @@ R, T = efficiency["R"][0], efficiency["T"][0]
 
 ### 通量与损耗的补充约定
 
-Inside conductor holes `powerFlux` integrates orthogonal waveguide modes
-analytically; exact cutoff makes directional splitting undefined and raises
-an error, while net layer absorption remains available. The by-order method
-rejects conductor layers since aperture modes are not diffraction orders.
+在导体孔道内，`powerFlux` 对正交波导模态做解析积分。处于精确截止时，方向分解没有定义，接口会报错，但仍可计算层的净吸收。逐级次接口不接受导体层，因为孔道模态不是衍射级次。
 
-`powerDensity(Position,Wavelength=None)` returns `Poynting=(Px,Py,Pz)`,
-`electric_loss`, `magnetic_loss`, and their sum `loss`. `powerDensityGrid`
-accepts optional `Wavelength`, and keyword `Plane`, `Bounds`, `Points`,
-`fixed_um` with the same geometric defaults as `fieldGrid`. Its arrays
-have shape `(v,u,3)` for Poynting and `(v,u)` for loss; `u_um`, `v_um`,
-`plane`, `fixed_um` identify the coordinates. Loss uses the full tensors:
-`P=Re(E x H*)/2`, `q=k0*Im(E^H epsilon E + H^H mu H)/2`. Hermitian
-gyrotropy does not create artificial absorption. H means Z0 times SI H.
+`powerDensity(Position,Wavelength=None)` 返回 `Poynting=(Px,Py,Pz)`、`electric_loss`、`magnetic_loss` 及其和 `loss`。`powerDensityGrid` 接受可选 `Wavelength`，并使用与 `fieldGrid` 相同的 `Plane`、`Bounds`、`Points` 和 `fixed_um` 几何默认值。Poynting 数组形状为 `(v,u,3)`，损耗数组形状为 `(v,u)`，`u_um`、`v_um`、`plane`、`fixed_um` 标识坐标。损耗使用完整张量，`P=Re(E×H*)/2`，`q=k0*Im(E^H epsilon E + H^H mu H)/2`。厄米旋磁项不会产生虚假吸收。H 表示乘以 `Z0` 的 SI 磁场。
 Flux is a cell average (multiply by cell area to get cell-integrated power);
 q is per micrometer. For SI E in V/m, divide flux by Z0 for W/m^2 and multiply
 q by 1e6/Z0 for W/m^3. Interfaces follow the field API's layer-side convention;
@@ -433,7 +390,8 @@ q = p.withProfile([1, len(p.layer_names)], [.25, .1],
                   SuperstrateTexture=0, SubstrateTexture=len(p.layer_names)+1)
 ```
 
-## Material sampling without a field solve
+<a id="material-sampling-without-a-field-solve"></a>
+## 不求解场的材料采样
 
 `materialAt(Position, Wavelength=None)` samples the local constitutive
 material at `(x,y,z)` in micrometers. It returns complex `(3,3)` `epsilon` and
@@ -472,13 +430,11 @@ per call. No Fourier matrices or eigenmodes are constructed, so evanescent
 incident orders, Rayleigh cutoffs and unsupported field-reconstruction options
 do not prevent geometry inspection. 原生材料采样接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
-## Coherent beams and impressed currents
+<a id="coherent-beams-and-impressed-currents"></a>
+## 相干波束与外加电流
 
 `excitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto",
-Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` returns the same compact
-field layout as `fieldGrid`. It coherently sums complex E/H **before** computing
-`E` or `H` magnitudes. The ordinary configured plane wave is not added implicitly.
-`theta_deg` and `phi_deg` are `None`, since a superposition has no single angle.
+Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` 返回与 `fieldGrid` 相同的紧凑网格结构。接口先相干叠加复数 E/H，再计算 `E` 或 `H` 模长。当前配置的普通平面波不会自动加入。由于叠加场没有唯一入射角，`theta_deg` 和 `phi_deg` 为 `None`。
 原生相干激励接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
 `SamplePoints` optionally supplies explicit `(P,3)` coordinates. In that case
@@ -607,7 +563,8 @@ with `fieldGrid`. The default Fourier fields can differ from local
 D/epsilon postprocessing at finite truncation; Continuous enables that
 reconstruction for supported lamellar and 2D piecewise-grid media.
 
-## Arbitrary internal currents and source observables
+<a id="arbitrary-internal-currents-and-source-observables"></a>
+## 任意内部电流与源观测
 
 Every source dictionary also accepts either:
 
@@ -841,7 +798,8 @@ response = feedback(g, .1*np.eye(2), [1, 0])
 必须分别检查 plane_offset、谐波与积分阶数收敛；点源自项不代表无限阶正则化 LDOS。
 当前每个源单独求解，未宣称多个源共享一次全部界面分解；Python 不再参与每个采样点的场回调。
 
-## Continuous interface fields
+<a id="continuous-interface-fields"></a>
+## 连续界面场
 
 ```python
 sim.setFieldReconstruction("Continuous")

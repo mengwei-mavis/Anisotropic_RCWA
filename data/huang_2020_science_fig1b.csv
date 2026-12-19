@@ -1,4 +1,4 @@
-polarization_like,direction_from_gamma,signed_q,kx_reduced,ky_reduced,plot_mode,wavelength_nm,frequency_THz,k0_real_rad_um,k0_imag_rad_um,Q,quality_status,status,plotted,residual,overlap,search_status
+polarization_like,direction_from_gamma,signed_q,kx_reduced,ky_reduced,plot_mode,wavelength_nm,frequency_THz,k0_real_rad_um,k0_imag_rad_um,Q,Qstatus,status,plotted,residual,overlap,search_status
 TE,M,-0.0,0.0,0.0,1,502.8216036327413,596.2203211518475,12.495853920725326,4.825203652164111e-16,inf,bic_candidate,ok,True,9.344037145795186e-17,1.0,seeded
 TE,M,-0.0,0.0,0.0,2,521.4886924312386,574.8781562306443,12.04855521964757,-0.08062373432878651,74.72089527950371,finite,degenerate_subspace,True,1.228306072551649e-16,1.0,seeded
 TE,M,-0.0,0.0,0.0,3,521.4886924312386,574.8781562306443,12.04855521964757,-0.08062373432878651,74.72089527950371,finite,degenerate_subspace,True,2.0853832515634487e-16,1.0,seeded

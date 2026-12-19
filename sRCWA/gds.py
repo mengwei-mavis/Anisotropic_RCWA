@@ -63,6 +63,15 @@ _RECORD_SIZES = {0:(2,2), 1:(2,24), 3:(5,16), 4:(0,0), 5:(2,24),
          33:(2,2), 38:(1,2), 43:(2,2), 45:(0,0), 46:(2,2),
          47:(3,4), 48:(3,4), 49:(3,4)}
 _STRING_RECORDS = {2,6,18,25,44}
+# Required records for each GDS element type.
+_ELEMENT_FIELDS = {
+    8: {13, 14, 16},      # BOUNDARY
+    9: {13, 14, 16},      # PATH
+    10: {18, 16},         # SREF
+    11: {18, 19, 16},     # AREF
+    12: {13, 22, 25, 16}, # TEXT
+    45: {13, 46, 16},     # BOX
+}
 # Benign library/element metadata not used to create optical geometry.
 _METADATA_RECORDS = {31,32,34,35,36,50,51,54,55,56,57,58,59}
 
@@ -91,7 +100,6 @@ class _GDSInspector:
     def __init__(self):
         self.cell = self.element = self.units = None
         self.flags = {}
-        self.names = []
         self.ended = self.library = self.library_name = False
         self.element_fields = set()
         self.references = set()
@@ -102,13 +110,14 @@ class _GDSInspector:
             self._library_record(kind, payload)
         elif kind in (5, 6, 7):
             self._cell_record(kind, payload)
-        elif kind in (8, 9, 10, 11, 12, 45):
+        elif kind in _ELEMENT_FIELDS:
             self._start_element(kind)
+            return
         elif kind == 17:
             self._end_element()
         else:
             self._geometry_record(kind, dtype, payload, data, position)
-        if self.element is not None and kind not in (8, 9, 10, 11, 12, 45):
+        if self.element is not None:
             if kind in self.element_fields and kind not in (43, 44):
                 raise ValueError(f"duplicate GDS element record 0x{kind:02x}")
             self.element_fields.add(kind)
@@ -116,9 +125,9 @@ class _GDSInspector:
     def finish(self):
         if not self.ended:
             raise ValueError("truncated GDS stream (ENDLIB missing)")
-        if not self.references <= set(self.names):
-            raise ValueError(f"unresolved GDS cell references: {sorted(self.references-set(self.names))}")
-        return self.units, self.flags, tuple(self.names)
+        missing = self.references.difference(self.flags)
+        if missing:
+            raise ValueError(f"unresolved GDS cell references: {sorted(missing)}")
 
     def _library_record(self, kind, payload):
         if kind == 1:
@@ -155,7 +164,6 @@ class _GDSInspector:
             self.cell = payload.rstrip(b"\0").decode("ascii")
             if not self.cell or self.cell in self.flags:
                 raise ValueError("empty or duplicate GDS cell name")
-            self.names.append(self.cell)
             self.flags[self.cell] = {"references":[], "labels":[]}
         elif kind == 7:
             if not self.cell or self.element is not None:
@@ -210,9 +218,7 @@ class _GDSInspector:
             raise ValueError("GDS BOUNDARY/BOX must be closed")
 
     def _end_element(self):
-        required = {8:{13,14,16},9:{13,14,16},10:{18,16},
-                    11:{18,19,16},12:{13,22,25,16},45:{13,46,16}}
-        if self.element is None or not required[self.element] <= self.element_fields:
+        if self.element is None or not _ELEMENT_FIELDS[self.element] <= self.element_fields:
             raise ValueError("incomplete GDS element")
         if self.element == 9 and self.path_width == 0:
             raise ValueError("zero-width GDS PATH has no area; assign a nonzero WIDTH before optical import")
@@ -227,7 +233,7 @@ def _inspect(data):
     """Validate records and retain absolute STRANS flags before private decoding."""
     state = _GDSInspector()
     position = 0
-    ignored, checked_records = set(), []
+    ignored, checked = set(), bytearray()
     while position < len(data):
         if state.ended:
             if any(data[position:]):
@@ -238,11 +244,10 @@ def _inspect(data):
         if kind in _METADATA_RECORDS:
             ignored.add(kind)
         else:
-            checked_records.append(bytes(data[position:position+size]))
+            checked.extend(data[position:position+size])
         position += size
-    units, flags, names = state.finish()
-    data[:] = b"".join(checked_records)
-    return units, flags, names, tuple(sorted(ignored))
+    state.finish()
+    return checked, state.units, state.flags, tuple(sorted(ignored))
 
 
 def _linear(scale, angle, reflected):
@@ -398,8 +403,7 @@ def _read_snapshot(path, max_bytes):
         data = bytearray(file.read(max_bytes + 1))
     if len(data) > max_bytes:
         raise ValueError("GDS file exceeds MaxFileBytes")
-    units, flags, names, ignored = _inspect(data)
-    return data, units, flags, names, ignored
+    return _inspect(data)
 
 
 def _decode_library(gd, data, tolerance):
@@ -417,8 +421,9 @@ def _decode_library(gd, data, tolerance):
     return library
 
 
-def _select_cell(gd, library, names, flags, selected_cell):
+def _select_cell(gd, library, flags, selected_cell):
     cells = {cell.name: cell for cell in library.cells}
+    names = tuple(flags)
     if tuple(cells) != names:
         raise ValueError("GDS cell decoding does not match stream metadata")
     referenced = set()
@@ -582,12 +587,12 @@ def readGDS(Filename, *, Cell=None, Layers=None, Window=None, Center=None,
     if min(limits) < 1:
         raise ValueError("GDS resource limits must be positive integers")
     path = Path(Filename).expanduser().resolve()
-    data, units, flags, names, ignored = _read_snapshot(path, limits[3])
+    data, units, flags, ignored = _read_snapshot(path, limits[3])
     options = _ImportOptions.parse(Scale, Tolerance, Angle, Offset, Window, Center, Layers)
     library = _decode_library(gd, data, options.tolerance/options.scale)
-    cells, tops, cell = _select_cell(gd, library, names, flags, Cell)
+    cells, tops, cell = _select_cell(gd, library, flags, Cell)
     polygons, labels, precision = _flatten(gd, cells, flags, cell, units, options, limits)
-    return GDSLayout(str(path), cell, names, tops, units[0], units[1], precision,
+    return GDSLayout(str(path), cell, tuple(cells), tops, units[0], units[1], precision,
                      options.tolerance, polygons, labels, ignored)
 
 

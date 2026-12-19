@@ -86,7 +86,7 @@ def solve_segment(job):
                     hz = gamma_field(b.mode(i, j))
             modes[pol].append(
                 (f.real, f.imag, b.frequency_thz[i, j], parity, b.residual[i, j],
-                 b.quality_factor[i, j], b.quality_status[i, j]))
+                 b.Qfactor[i, j], b.Qstatus[i, j]))
         for pol, roots in modes.items():
             if len(roots) != 4:
                 raise RuntimeError(f"Unexpected {pol} count at {b.bloch_vectors[i]}")
@@ -121,7 +121,7 @@ def solve():
         writer = csv.writer(stream)
         writer.writerow(("n_hole", "q", "kx_p_over_2pi", "ky_p_over_2pi", "polarization",
                          "frequency_rank", "p_over_lambda", "imag_f_p_over_c", "frequency_THz",
-                         "mirror_z_E", "residual", "Q", "quality_status"))
+                         "mirror_z_E", "residual", "Q", "Qstatus"))
         writer.writerows(rows)
     print(data_path)
     return rows, fields

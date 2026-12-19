@@ -5474,6 +5474,46 @@ TEST_CASE("batch spectra with periodic layers reuse wavelength caches consistent
     }
 }
 
+TEST_CASE("dispersive grating batches preserve repeated requests and wavelengths") {
+    using namespace rcwa;
+
+    GratingLayer layer;
+    layer.materialRidge = Material::dispersive("ridge", [](Real wavelength) {
+        return std::pair<Complex, Complex>{{2.0 + 0.1 / wavelength, 0.01}, {1.0, 0.0}};
+    });
+    layer.materialGroove = Material::air();
+    RcwaSolver solver;
+    solver.setHarmonicOrders(1, 0, LatticeTruncation::Parallelogramic);
+    solver.addGratingLayer(layer);
+
+    const std::vector<SpectrumAnglePolarization> requests{
+        {12, Polarization::TE}, {-12, Polarization::TM}, {12, Polarization::TM},
+        {12, Polarization::TE}, {0, Polarization::TE}};
+    const std::vector<Real> wavelengths{0.94, 0.82, 0.94};
+    for (int workers : {1, 4}) {
+        const auto rows = solver.solveSpectrumBatchForAnglePolarizations(
+            requests, 0, wavelengths, workers);
+        REQUIRE(rows.size() == requests.size() * wavelengths.size());
+        RcwaSolver point = solver;
+        std::size_t index = 0;
+        for (const auto& request : requests) {
+            point.setIncidence(request.thetaDeg, 0);
+            point.setPolarization(request.polarization);
+            for (Real wavelength : wavelengths) {
+                point.setWavelength(wavelength);
+                const auto expected = point.solveSpectrumOnly();
+                const auto& row = rows[index++];
+                REQUIRE(row.thetaDeg == request.thetaDeg);
+                REQUIRE(row.wavelengthUm == wavelength);
+                REQUIRE(row.rOrders.size() == expected.rOrders.size());
+                REQUIRE(row.tOrders.size() == expected.tOrders.size());
+                REQUIRE(row.rTotal == Catch::Approx(expected.rTotal).margin(1e-12));
+                REQUIRE(row.tTotal == Catch::Approx(expected.tTotal).margin(1e-12));
+            }
+        }
+    }
+}
+
 TEST_CASE("stack builder classifies static and dynamic periodic tensor caches once") {
     using namespace rcwa;
 

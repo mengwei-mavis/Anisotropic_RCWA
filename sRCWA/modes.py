@@ -47,7 +47,7 @@ class ResonanceBands:
         for name, value in data.items():
             setattr(self, name, value)
         self.status = np.asarray(self.status).reshape(self.k0.shape)
-        self.quality_status = np.asarray(self.quality_status).reshape(self.k0.shape)
+        self.Qstatus = np.asarray(self.Qstatus).reshape(self.k0.shape)
         self.labels = tuple(labels)
         self.frequency_thz = self.k0.real * _THZ_PER_K0
         self.wavelength_um = np.divide(2 * np.pi, self.k0.real,
@@ -74,7 +74,7 @@ class ResonanceBands:
             ("frequency_thz", np.float64), ("wavelength_um", np.float64),
             ("imag_k0_rad_per_um", np.float64), ("Q", np.float64),
             ("resolved", np.bool_), ("residual", np.float64),
-            ("overlap", np.float64), ("quality_status", "U24"), ("status", "U32"),
+            ("overlap", np.float64), ("Qstatus", "U24"), ("status", "U32"),
             ("search_status", "U96"),
         ])
         points, branches = self.k0.shape
@@ -89,11 +89,11 @@ class ResonanceBands:
                 row["frequency_thz"] = self.frequency_thz[i, j]
                 row["wavelength_um"] = self.wavelength_um[i, j]
                 row["imag_k0_rad_per_um"] = self.k0[i, j].imag
-                row["Q"] = self.quality_factor[i, j]
+                row["Q"] = self.Qfactor[i, j]
                 row["resolved"] = self.resolved[i, j]
                 row["residual"] = self.residual[i, j]
                 row["overlap"] = self.overlap[i, j]
-                row["quality_status"] = self.quality_status[i, j]
+                row["Qstatus"] = self.Qstatus[i, j]
                 row["status"] = self.status[i, j]
                 row["search_status"] = self.search_status[i]
         return result.reshape(-1)
@@ -120,10 +120,10 @@ class ResonanceBands:
             if not np.isfinite(length) or length <= 0:
                 raise ValueError("length_um must be finite and positive")
             values, label = self.k0.real * length / (2*np.pi), "Normalized frequency (a/lambda)"
-        elif quantity == "quality_factor":
-            values, label = self.quality_factor, "Q"
+        elif quantity == "Qfactor":
+            values, label = self.Qfactor, "Q"
         else:
-            raise ValueError("quantity must be frequency_thz, normalized_frequency or quality_factor")
+            raise ValueError("quantity must be frequency_thz, normalized_frequency or Qfactor")
         return values, label
 
     def plot(self, ax=None, *, quantity="frequency_thz", length_um=None,

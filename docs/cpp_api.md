@@ -1,17 +1,17 @@
-# sRCWA C++ API
+# sRCWA · C++ 接口
 
-原生求解器、散射与场接口、结果类型、扩展算法和 C++ 模块索引。
+本文面向直接链接 `rcwa` 静态库的 C++ 应用，涵盖建模、光谱、场、S 参数、热辐射、PWEM 和可复用准备栈。推荐先阅读“基础光谱求解”，再按任务进入“批量光谱”“场接口”或“厚度复用”。
 
-[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
+[API 总览](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md) · [工作流 API](workflow_api.md)
 
-除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。下文的原生示例使用 `rcwa` 命名空间；材料构造的完整细节见本文 [Materials](#materials)。
+除非参数说明另有约定，长度和波长均以微米（`um`）计，角度以度（`deg`）计，时间因子为 `exp(-i omega t)`。所有示例都使用 `rcwa` 命名空间，材料构造细节见本文的[材料](#材料)章节。
 
-## Native differentiable constitutive scattering
+## 可微磁电本构散射
 
-`solver.hpp` now exposes `DifferentiableScattering`, `DifferentiableLayer` and
-`ScatteringGradient`. `fourier.hpp` defines `ConstitutiveGrid`: y-major `6x6`
-complex cells and normalized x/y partition boundaries. The constitutive order
-is `[D/eps0,cB] = [[epsilon,xi],[zeta,mu]] [E,Z0H]`.
+`solver.hpp` 提供 `DifferentiableScattering`、`DifferentiableLayer` 和
+`ScatteringGradient`。`fourier.hpp` 中的 `ConstitutiveGrid` 使用 y 主序的 `6x6`
+复数单元以及归一化的 x/y 分区边界。本构向量顺序为
+`[D/eps0,cB] = [[epsilon,xi],[zeta,mu]] [E,Z0H]`。
 
 ```cpp
 rcwa::DifferentiableLayer layer;
@@ -28,17 +28,17 @@ const auto power = result.power({1,0});
 const auto gradient = result.powerGradient({1,0}, 0, 1); // dT
 ```
 
-Constructor arguments are `(layers, periodUm, orderX, orderY, wavelengthUm,
+构造函数参数顺序为 `(layers, periodUm, orderX, orderY, wavelengthUm,
 incidentNormalized={}, topIndex=1, bottomIndex=1, liOrder=YThenX,
 minimumDoublings=0)`. `powerGradient(incident,rWeight,tWeight,fromBottom=false)`
-returns the gradient of `rWeight*R+tWeight*T`; use `(-1,-1)` for absorptivity.
+返回 `rWeight*R+tWeight*T` 的梯度。使用 `(-1,-1)` 可直接求吸收率梯度。
 `vjp(SMatrix cotangent)` differentiates arbitrary real functions of the four
 complex S blocks. Empty cotangent blocks are zero. Cell gradients use
 `df=Re sum(conj(g)*dC)`; boundary/thickness gradients are real. A copied result
 shares an immutable forward graph and supports independent repeated pullbacks.
 
-`powerObjective(incidents, weights, fromBottom)` accepts K incident vectors,
-K real `{R,T,A}` weight triples and K side flags. It returns
+`powerObjective(incidents, weights, fromBottom)` 接受 K 个入射向量、K 个
+`{R,T,A}` 实数权重三元组和 K 个入射侧标志。它返回
 `DifferentiablePowerObjective {value, powers, gradient}` with one reverse traversal
 of the weighted sum. An axis with one partition in every layer conserves its
 harmonic index: uniform and aligned lamellar stacks automatically use independent
@@ -46,7 +46,7 @@ graphs for these harmonic blocks. Shared material, boundary and thickness gradie
 are summed; `doublings()` reports each layer's maximum over blocks. Equal-valued
 independent cells are never merged. The full S matrices retain the original order.
 
-This entry uses existing CPU/MKL kernels. Its analytic reverse rules live in
+此接口复用现有 CPU/MKL 内核。解析反向规则分别位于
 `matrix.cpp`, coupled Li transforms in `fourier.cpp`, joint longitudinal
 elimination in `layer.cpp`, short-interval scattering and doubling in
 `smatrix.cpp`, and orchestration/power objectives in `solver.cpp`. No finite
@@ -59,9 +59,8 @@ pivot transform for arbitrary distinct indices of a square complex matrix, with
 an analytic pullback. The selected principal block must be invertible; an empty
 index set is the identity and selecting all indices gives the inverse. Li
 factorization uses this general primitive to avoid retaining intermediate graphs.
-Double-precision propagation uses a square-norm bound with a rounding guard and
-solves the rational scattering equations directly; these optimizations do not
-depend on material names, particular geometries or selected objective functions.
+双精度传播使用带舍入保护的平方范数界，并直接求解有理散射方程。这些优化不依赖材料名、特定几何或
+选定的目标函数。
 
 ## 目录
 
@@ -76,15 +75,15 @@ Stokes 约定为 `[I, |s|²-|p|², 2 Re(conj(s)*p), 2 Im(conj(s)*p)]`。
 
 - [热辐射接口](#热辐射接口)
 - [C++ API](#c-api)
-- [Basic Spectrum solve](#basic-spectrum-solve)
-- [Solver Configuration](#solver-configuration)
-- [Materials](#materials)
-- [Layer Types](#layer-types)
+- [基础光谱求解](#基础光谱求解)
+- [求解器配置](#求解器配置)
+- [材料](#材料)
+- [层类型](#层类型)
 - [Fourier 收敛](#fourier-收敛)
-- [Batch Spectra](#batch-spectra)
-- [SpectrumResult](#spectrumresult)
-- [C++ S-Parameter API](#c-s-parameter-api)
-- [C++ Field API](#c-field-api)
+- [批量光谱](#批量光谱)
+- [`SpectrumResult`](#spectrumresult)
+- [C++ S 参数接口](#c-s-参数接口)
+- [C++ 场接口](#c-场接口)
 - [公共原生扩展](#公共原生扩展)
 - [收敛扫描](#收敛扫描)
 - [映射与 Bloch 模态](#映射与-bloch-模态)
@@ -102,15 +101,15 @@ Stokes 约定为 `[I, |s|²-|p|², 2 Re(conj(s)*p), 2 Im(conj(s)*p)]`。
 下游 CMake 项目可用 `add_subdirectory` 引入本仓库并链接 `rcwa::rcwa`。
 构建命令见[构建与验证](workflow_api.md#构建与验证)。
 
-Include the solver header:
+包含求解器头文件：
 
 ```cpp
 #include "rcwa/solver.hpp"
 ```
 
-## Basic Spectrum solve
+## 基础光谱求解
 
-Use `rcwa::RcwaSolver` for a single wavelength and polarization:
+单个波长和偏振的基本求解流程如下：
 
 ```cpp
 rcwa::RcwaSolver solver;
@@ -124,58 +123,44 @@ solver.setPolarization(rcwa::Polarization::TE);
 const rcwa::SpectrumResult spectrum = solver.solveSpectrumOnly();
 ```
 
-Global convention: fields have time dependence `exp(-i omega t)`. Finite
-layers are stacked along solver `+z`. The
-superstrate is the incident half-space at `z < 0`; by default this is `Air`,
-not `Vacuum`. The first finite layer starts at `z = 0`, additional layers
-follow in `addLayer` order toward `+z`, and the substrate starts after the
-last finite layer. `theta` is measured from solver `+z`; `phi` is the in-plane
-azimuth from `+x` toward `+y`, so the incident zero order obeys
-`kx/k0 = n_inc sin(theta) cos(phi)` and
-`ky/k0 = n_inc sin(theta) sin(phi)`. The incident superstrate is required to
-be isotropic, lossless, and to have a positive real refractive index, so
-`n_inc` is real. Injection from a lossy, active, or anisotropic half-space is
-rejected because TE/TM far-field incident power is not uniquely normalized.
-The substrate and finite layers may still be lossy or anisotropic. Passive constitutive models therefore
-have positive-semidefinite loss (`Im(epsilon) >= 0` in the scalar case), and a
-downward evanescent mode has `Im(kz) > 0`. Material tensor components, magnetic
-field directions, source angles, fields, and S-parameters all use this one
-coordinate convention; paper coordinates must be converted when parameters
-are entered, not by changing solver signs internally.
+全局约定为时间因子 `exp(-i omega t)`。有限层沿求解器的 `+z` 方向堆叠。入射半空间位于
+`z < 0`，默认材料为 `Air` 而不是 `Vacuum`。第一层有限层从 `z = 0` 开始，其余层按
+`addLayer` 顺序向 `+z` 延伸，最后一层之后是衬底。`theta` 从求解器 `+z` 轴测量，
+`phi` 是从 `+x` 指向 `+y` 的面内方位角，因此入射零级满足
+`kx/k0 = n_inc sin(theta) cos(phi)`，以及
+`ky/k0 = n_inc sin(theta) sin(phi)`。入射半空间必须各向同性、无损且具有正实折射率，因此
+`n_inc` 为实数。由于 TE/TM 远场入射功率无法唯一归一化，有损、有源或各向异性半空间不能作为
+入射侧。衬底和有限层可以有损或各向异性。被动标量材料满足 `Im(epsilon) >= 0`，向下传播的
+倏逝模满足 `Im(kz) > 0`。材料张量、磁场方向、源角度、场和 S 参数都遵循这一坐标约定，
+论文中的坐标应在输入参数时转换，不要在求解器内部修改符号。
 
-`theta_deg` must be strictly between `-90` and `90`. Negative theta is a
-signed-angle convenience used by the nonreciprocal examples; `(-theta, phi)`
-represents the same transverse wavevector direction as
-`(+theta, phi + 180 deg)`. `phi_deg` is periodic and is reduced modulo
-`360 deg` before trigonometric evaluation.
+`theta_deg` 必须严格位于 `-90` 和 `90` 之间。负入射角是非互易示例使用的有符号简写，
+`(-theta, phi)` 与
+`(+theta, phi + 180 deg)` 等价。`phi_deg` 具有周期性，三角函数计算前会按 `360 deg` 归约。
 
-## Solver Configuration
+## 求解器配置
 
-`RcwaSolver` stores one stack definition and one current solve state.
+`RcwaSolver` 保存一份层结构定义和一份当前求解状态。
 
-The complete method signatures are listed in [C++ configuration](#rcwarcwasolver-配置与结构方法).
+完整方法签名见[求解器配置与结构方法](#rcwarcwasolver-配置与结构方法)。
 
-Harmonic count and explicit harmonic orders are mutually exclusive. Calling one
-mode resets the other.
+谐波总数和显式谐波阶数互斥。调用其中一种设置方法会清除另一种模式。
 
-`Polarization::Both` solves equal-amplitude TE and TM incidence and reports the
-combined power response. Use explicit `{TE, TM}` batches when separate TE and
-TM rows are needed.
+`Polarization::Both` 使用等振幅 TE 与 TM 入射并报告合成功率响应。需要分别得到 TE、TM 行时，
+请在批量接口中显式传入 `{TE, TM}`。
 
-`Polarization::LCP` and `Polarization::RCP` use coherent zero-order circular
-states in the solver's TE/TM basis:
+`Polarization::LCP` 和 `Polarization::RCP` 使用求解器 TE/TM 基底中的相干零级圆偏振态：
 
 ```text
 LCP = (TE + i TM) / sqrt(2)
 RCP = (TE - i TM) / sqrt(2)
 ```
 
-Circular spectra are computed from the complex S-matrix amplitudes before
-power summation, so TE/TM conversion and interference terms are retained.
+圆偏振光谱会先从复 S 矩阵振幅计算，再汇总功率，因此会保留 TE/TM 转换和干涉项。
 
-## Materials
+## 材料
 
-Common material constructors:
+常用材料构造函数如下：
 
 ```cpp
 #include "rcwa/material.hpp"
@@ -187,8 +172,7 @@ auto tensor = rcwa::Material::anisotropic(
     rcwa::Tensor3::diagonal({2.25, 0.0}, {2.25, 0.0}, {2.56, 0.0}));
 ```
 
-Use `Material::dispersive()` or `Material::anisotropicDispersive()` when the
-permittivity depends on wavelength.
+介电常数依赖波长时，使用 `Material::dispersive()` 或 `Material::anisotropicDispersive()`。
 
 ### 构造、查询与模型工厂
 
@@ -248,62 +232,46 @@ parameters)` 重载。模型族为 `GrapheneKubo`、`Drude`、
 参数 `base` 为原材料，三个 stretch 参数为复数拉伸因子，默认均为单位拉伸。
 两种接口使用相同的坐标拉伸张量规则。
 
-## Layer Types
+## 层类型
 
-Finite layers are stacked along `z`. Periodicity is in the `x/y` plane.
+有限层沿 `z` 方向堆叠，周期性位于 `x/y` 平面。
 
-| Type | Use |
+| 类型 | 用途 |
 | --- | --- |
-| `UniformLayer` | Uniform isotropic or anisotropic finite layer. |
-| `GratingLayer` | 1D binary grating with ridge/groove materials, fill factor, period, optional `ridge_offset_um`, and thickness. |
-| `AdaptiveTaperedGratingLayer` | VarRCWA-inspired helper for sidewall-sloped or trapezoidal 1D gratings; expands to `GratingLayer` slices and preserves `ridge_offset_um`. |
-| `AdaptiveProfiledGratingLayer` | Generalized VarRCWA-inspired helper for measured or nonlinear sidewall profiles; expands to `GratingLayer` slices and preserves `ridge_offset_um`. |
-| `PeriodicLayer2D` | Explicit sampled material cells on one `period_x_um` by `period_y_um` lattice. |
-| `PatternedLayer2D` | Background plus circle, rectangle, ellipse, ring, rounded rectangle, capsule, cross, trapezoid, or polygon regions. |
-| `ConductorLayer` | Internal PEC/PMC plate, optionally perforated by non-overlapping rectangular apertures or infinite slits with isotropic filling. |
-| `PrecomputedPeriodicLayer2D` | Cached tensor Fourier matrices for repeated solves. |
+| `UniformLayer` | 均匀各向同性或各向异性有限层。 |
+| `GratingLayer` | 一维二值光栅，包含脊/槽材料、填充率、周期、可选 `ridge_offset_um` 和厚度。 |
+| `AdaptiveTaperedGratingLayer` | 侧壁倾斜或梯形一维光栅，展开为多片 `GratingLayer`。 |
+| `AdaptiveProfiledGratingLayer` | 由测量或非线性轮廓生成的一维光栅，展开为多片 `GratingLayer`。 |
+| `PeriodicLayer2D` | 在 `period_x_um × period_y_um` 单胞上显式提供采样材料。 |
+| `PatternedLayer2D` | 背景材料加圆、矩形、椭圆、环、圆角矩形、胶囊、十字、梯形或多边形区域。 |
+| `ConductorLayer` | 内部 PEC/PMC 板，可带互不重叠的矩形孔或无限狭缝。 |
+| `PrecomputedPeriodicLayer2D` | 可重复使用的张量 Fourier 矩阵缓存。 |
 
-`PrecomputedPeriodicLayer2D` inputs must provide complete factorized epsilon
-  and mu Q blocks plus their zz-inverse blocks. Missing blocks raise an error;
-  the solver no longer substitutes ordinary material convolution implicitly.
+`PrecomputedPeriodicLayer2D` 必须提供完整的 epsilon 和 mu 因子化 Q 块及其 zz 逆块。缺少任一块时
+会报错，求解器不会再隐式使用普通材料卷积替代。
 
-All patterned and conductor layers in one solve must use the same `x/y` lattice. Mixed
-periods are rejected. Later regions override earlier regions.
+同一次求解中的所有图案层和导体层必须使用相同的 `x/y` 晶格。混合周期会被拒绝，后添加的区域覆盖
+先添加的区域。
 
-Internal ideal conductors use `ConductorLayer` / `ConductorAperture` from
-`rcwa/conductor.hpp`, appended with `RcwaSolver::addConductorLayer`. They impose
-PEC (`E_t=0`) or PMC (`H_t=0`) boundary conditions directly; no large finite
-permittivity is introduced. Empty `apertures` gives a solid plate with zero
-transmission from either side. Layers may have zero or positive thickness and
-may be interleaved with dielectric layers or other conductor layers.
-Touching layers impose both layers' aperture constraints on a common Fourier
-tangential field, following the internal G-matrix interface equations.
-This includes direct PEC-to-PMC contact. No additional modes are introduced on
-the geometric aperture intersection. At low truncations, different-size holes
-can consequently give total reflection despite having a geometric overlap;
-agreement at fixed orders does not establish physical convergence.
-The ordinary scatter cascade handles separated layers.
+内部理想导体使用 `rcwa/conductor.hpp` 中的 `ConductorLayer` / `ConductorAperture`，通过
+`RcwaSolver::addConductorLayer` 添加。它们直接施加 PEC（`E_t=0`）或 PMC（`H_t=0`）边界条件，
+不会引入很大的有限介电常数。`apertures` 为空时表示实心板，两侧透射均为零。层厚度可以为零或
+正值，也可以与介电层或其他导体层交错排列。相接层根据内部 G 矩阵接口方程，在共同的 Fourier
+切向场上同时施加两层孔约束，直接 PEC-to-PMC 接触也包含在内。几何孔的交集不会引入额外模态。
+在低截断阶数下，不同尺寸的孔即使几何上有重叠也可能得到全反射。固定阶数下的吻合不能证明物理
+收敛。分离的层仍使用普通散射级联。
 
-Each aperture has `material`, `center`, full `widthsUm`, `modeOrderX`, and
-`modeOrderY`. Width **greater than** the corresponding period, including
-positive infinity, means an infinite slit direction. Width **equal to** the
-period retains a metal wall at the periodic boundary. Both widths greater
-than the periods reduce exactly to a homogeneous film. Apertures are aligned
-with the x/y axes, may cross the cell boundary, and must not overlap each other
-or periodic copies of other apertures. Fillings must be passive, finite,
-nonzero isotropic epsilon/mu; different holes may have different dispersive
-materials. Anisotropic aperture fillings and arbitrary curved/rotated holes
-are not part of this rectangular-waveguide implementation.
-Complex exterior Bloch wavevectors are supported through direct S parameters
-and `RcwaSolver::solveExcitedFieldGrid` with `FieldExcitation`. The two
-halfspaces must have finite nonzero isotropic epsilon/mu; finite dielectric
-layers may have anisotropic tensors. For complex wavevectors the forward and
-dual aperture Fourier integrals are evaluated independently,
-`sc/scm` formulation, rather than taking a Hermitian adjoint at the same Bloch
-wavevector. The exceptional nonzero slit waveguide vector satisfying
-`kx^2+ky^2=0` is rejected because the present aperture TE/TM basis coalesces
-there; it is not a TEM mode. This restriction does not apply to homogeneous
-dielectric layers, which use independent Cartesian polarizations in that case.
+每个孔包含 `material`、`center`、完整的 `widthsUm`、`modeOrderX` 和 `modeOrderY`。宽度**大于**对应
+周期（包括正无穷）表示该方向为无限狭缝。宽度**等于**周期时，周期边界处仍保留金属壁。两个宽度
+都大于周期时，结构严格退化为均匀薄膜。孔沿 x/y 轴对齐，可以跨越单胞边界，但不能彼此重叠，也
+不能与其他孔的周期副本重叠。填充材料必须是被动、有限、非零且各向同性的 epsilon/mu，不同孔可以
+使用不同的色散材料。各向异性填充和任意曲线/旋转孔不属于此矩形波导实现。
+复外部 Bloch 波矢可通过直接 S 参数以及带 `FieldExcitation` 的
+`RcwaSolver::solveExcitedFieldGrid` 使用。两个半空间必须具有有限且非零的各向同性 epsilon/mu，
+有限介电层可以使用各向异性张量。复波矢下，前向和对偶孔 Fourier 积分会在 `sc/scm` 公式中独立
+计算，不会在同一 Bloch 波矢处取 Hermitian 共轭。满足 `kx^2+ky^2=0` 的特殊非零狭缝波导向量会被
+拒绝，因为当前孔 TE/TM 基底在那里合并，它不是 TEM 模。均匀介电层不受此限制，在该情况下使用
+独立的笛卡尔偏振。
 
 The solver uses TE/TM waveguide modes (including the slit TEM mode), analytic
 sine/cosine-to-Fourier overlaps, and stable two-port scattering. Exact aperture
@@ -406,10 +374,10 @@ A native `ring` leaves its inner hole transparent to earlier regions/background.
 已预计算的 Fourier 块与准备栈均是冻结结果；修改 Li 顺序后须重新准备。
 曲线及斜边界的 Li 块仍需联合检查几何分辨率和谐波阶数收敛。
 
-## Batch Spectra
+## 批量光谱
 
 
-Use the batch wavelength API for high-throughput spectra:
+需要扫描多个波长时使用批量接口。每个波长只准备一次层模态，多个偏振共享该准备结果：
 
 ```cpp
 std::vector<double> wavelengths{16.4, 16.5, 16.6};
@@ -422,16 +390,12 @@ std::vector<rcwa::SpectrumResult> rows =
     solver.solveSpectrumBatchOnly(wavelengths, pols, 20);
 ```
 
-The result order is wavelength-major. For each wavelength, results appear in
-the same order as `pols`. Internally each wavelength builds one prepared stack
-and shares it across the requested polarizations.
+返回顺序为波长主序，每个波长内部保持 `pols` 的顺序。重复波长只计算一次，返回时恢复原输入顺序。
 
-For one wavelength with multiple polarizations, call
+单个波长需要多个偏振时，调用
 `solveSpectrumOnlyForPolarizations(pols)`.
 
-For sparse angle/polarization requests, use the pair batch API. This is useful
-for circular-emission maps where one handedness is sampled on one half-angle
-range and the opposite handedness is sampled on the other:
+角度和偏振是稀疏组合时，使用配对批量接口。它适合圆偏振发射图等场景，可以为不同角度请求不同偏振：
 
 ```cpp
 std::vector<rcwa::SpectrumAnglePolarization> requests{
@@ -451,36 +415,30 @@ std::vector<rcwa::SpectrumTotalsResult> rows =
         20);
 ```
 
-`SpectrumAnglePolarization` contains `thetaDeg` and `polarization`. Result
-order is request-major, then wavelength-major. Internally, equal `thetaDeg`
-requests are grouped, so the example above solves the normal direction once
-and computes LCP/RCP from the same prepared stack and TE/TM incident channels.
-The same grouping is available with diffraction-order output through
+`SpectrumAnglePolarization` 包含 `thetaDeg` 和 `polarization`。返回顺序为请求主序、波长次序。
+内部会合并相同角度的请求，因此相同角度只准备一次，并从同一准备栈计算 LCP/RCP。带逐级衍射输出的
 `solveSpectrumBatchForAnglePolarizations()`.
 
-## SpectrumResult
+## `SpectrumResult`
 
-`SpectrumResult` contains diffraction-order and total power data:
+`SpectrumResult` 同时包含逐衍射级次和总功率数据：
 
-| Field | Meaning |
+| 字段 | 含义 |
 | --- | --- |
-| `rOrders`, `tOrders` | Reflection and transmission efficiencies for retained orders. |
-| `centerIdx` | Index of the zero diffraction order. |
-| `R0`, `T0` | Zero-order reflection and transmission efficiencies. |
-| `rTotal`, `tTotal` | Total reflected/transmitted interface flux, normalized by incident flux. Transmission includes power entering a lossy substrate. |
-| `conservation` | Power conservation diagnostic returned by the solver. |
-| `wavelengthUm`, `thetaDeg`, `phiDeg` | solve state used for the row. |
-| `N` | Number of retained harmonics. |
+| `rOrders`, `tOrders` | 保留级次的反射和透射效率。 |
+| `centerIdx` | 零级衍射的数组下标。 |
+| `R0`, `T0` | 零级反射和透射效率。 |
+| `rTotal`, `tTotal` | 归一化到入射通量的总反射/透射通量，透射包含进入有损衬底的功率。 |
+| `conservation` | 求解器返回的功率守恒诊断值。 |
+| `wavelengthUm`, `thetaDeg`, `phiDeg` | 该行结果使用的波长和入射角。 |
+| `N` | 保留的谐波数。 |
 
-Finite-stack absorption is computed as `1 - rTotal - tTotal`. These C++ member
-names differ from the Python structured-array field names. `conservation` is
-`rTotal + tTotal`; it is not an independent error estimate and need not equal
-1 for absorbing finite layers.
+有限栈吸收率按 `1 - rTotal - tTotal` 计算。C++ 成员名与 Python 结构化数组字段名不同。
+`conservation` 是 `rTotal + tTotal`，不是独立误差估计。有损有限层中它不一定等于 1。
 
-## C++ S-Parameter API
+## C++ S 参数接口
 
-Use `solveSParameters()` when complex scattering amplitudes are needed
-without running the spectrum or field-plane entry points:
+需要复散射振幅而不需要光谱或场平面结果时，调用 `solveSParameters()`：
 
 ```cpp
 const rcwa::SParameterResult s = solver.solveSParameters();
@@ -494,22 +452,18 @@ scattering convention:
 [[S11, S12], [S21, S22]] [incident top, incident bottom]^T
 ```
 
-Each block has shape `(2 * N, 2 * N)`, where `N` is the number of retained
-harmonics. Channels `0..N-1` are TE for `orders[channel]`; channels `N..2N-1`
-are TM for `orders[channel - N]`. Values are complex amplitude coefficients,
-not power efficiencies. Power spectra still use the existing flux-normalized
-`solveSpectrumOnly()` and the spectrum batch APIs. TE/TM channel labels describe
-isotropic exterior bases; anisotropic exterior columns are the solver's modal
-basis and must not be interpreted as physical s/p Jones amplitudes.
+每个块的形状为 `(2 * N, 2 * N)`。通道 `0..N-1` 是 `orders[channel]` 对应的 TE，
+通道 `N..2N-1` 是 `orders[channel - N]` 对应的 TM。矩阵元素是复振幅系数，不是功率效率。
+功率光谱仍应使用通量归一化的 `solveSpectrumOnly()` 或批量光谱接口。TE/TM 标签只适用于各向同性
+外部介质。各向异性外部介质的列属于求解器模态基，不能直接解释为物理 s/p Jones 振幅。
 
-## C++ Field API
+## C++ 场接口
 
 `E/Ex/Ey/Ez` 使用求解器的电场振幅尺度，`H/Hx/Hy/Hz` 使用模态求解器
 归一化后的磁场分量。没有显式完成磁场单位换算时，不应将 `|E|` 与 `|H|` 作为
 同单位物理量共用绘图尺度。
 
-The compact C++ entry point derives the plane, periodic bounds, finite-stack
-depth, and sampling resolution from the configured solver:
+紧凑场接口会根据当前求解器配置自动推导截面、周期范围、有限栈深度和采样分辨率：
 
 ```cpp
 rcwa::FieldSamplingOptions options;
@@ -518,7 +472,7 @@ const auto request = solver.makeFieldPlaneRequest(options);
 const rcwa::FieldGridResult field = solver.solveFieldGrid(request);
 ```
 
-Override only the values needed for a particular analysis:
+按分析需要覆盖少量选项即可：
 
 ```cpp
 rcwa::FieldSamplingOptions options;
@@ -537,8 +491,7 @@ const rcwa::FieldGridResult field =
 with a second `PlaneWaveExcitation` argument preserve arbitrary coherent s/p
 amplitudes, incident order and incident side.
 
-For complete coordinate control, the existing explicit request remains
-available:
+需要完全控制坐标时，仍可直接构造 `FieldPlaneRequest`：
 
 ```cpp
 rcwa::FieldPlaneRequest request;
@@ -556,20 +509,19 @@ request.workers = 8;
 const rcwa::FieldGridResult field = solver.solveFieldGrid(request);
 ```
 
-The request uses global coordinates, with `z = 0` at the top of the first
-finite layer. Negative `z` samples the incident half space. `z` beyond the
-finite stack samples the transmission half space.
+请求使用全局坐标。第一层有限层顶部为 `z = 0`，负 `z` 位于入射半空间，超过有限栈深度的 `z`
+位于透射半空间。
 
 Plane coordinate mapping:
 
-| Plane | `u` axis | `v` axis | `fixedUm` |
+| 平面 | `u` 轴 | `v` 轴 | `fixedUm` |
 | --- | --- | --- | --- |
 | `XY` | `x` | `y` | `z` |
 | `XZ` | `x` | `z` | `y` |
 | `YZ` | `y` | `z` | `x` |
 
-Valid components are `Ex`, `Ey`, `Ez`, `E`, `Hx`, `Hy`, `Hz`, and `H`.
-Aggregate `E` and `H` are magnitudes of their vector components.
+可用分量为 `Ex`、`Ey`、`Ez`、`E`、`Hx`、`Hy`、`Hz` 和 `H`。
+聚合分量 `E`、`H` 是对应矢量的模。
 
 `FieldGridResult.values` is ordered by requested component, then `iv`, then `iu`.
 Coordinates and layer metadata are stored once in `uUm`, `vUm`, `fixedUm`,
@@ -799,7 +751,7 @@ Berry 的 `bounds={u_min,u_max,v_min,v_max}`，`mesh={Nu,Nv}` 计小网格而非
 | `blochModes(Vec2 period, Complex bx=0, Complex by=0, int branch=0, bool fieldData=true) const` | 周期栈 `ModeSolution`，`fieldData` 控制是否构造场快照。 |
 
 方括号中的 `[, workers]` 表示头文件同时提供无 workers 和显式 workers 两个重载。
-批量返回顺序见本文 [Batch Spectra](#batch-spectra) 及各方法说明。
+批量返回顺序见本文[批量光谱](#批量光谱)及各方法说明。
 
 ## C++ 厚度复用
 
@@ -896,7 +848,7 @@ Berry 的 `bounds={u_min,u_max,v_min,v_max}`，`mesh={Nu,Nv}` 计小网格而非
 
 ## C++ 材料模型函数
 
-`Material` 的完整方法、模型参数结构、工厂函数及被动性结果见本文 [Materials](#materials)。
+`Material` 的完整方法、模型参数结构、工厂函数及被动性结果见本文[材料](#材料)。
 
 ## C++ 头文件索引
 

@@ -228,8 +228,8 @@ void bindRcwaModes(py::module_ &m) {
         .def_readonly("k0",&rcwa::ResonanceMode::k0)
         .def_readonly("multiplicity",&rcwa::ResonanceMode::multiplicity)
         .def_readonly("residual",&rcwa::ResonanceMode::residual)
-        .def_readonly("quality_factor",&rcwa::ResonanceMode::qualityFactor)
-        .def_readonly("quality_status",&rcwa::ResonanceMode::qualityStatus)
+        .def_readonly("Qfactor",&rcwa::ResonanceMode::qualityFactor)
+        .def_readonly("Qstatus",&rcwa::ResonanceMode::qualityStatus)
         .def_readonly("k0_error",&rcwa::ResonanceMode::k0Error)
         .def("radiationChannels",[](const rcwa::ResonanceMode& mode) {
             py::list out;
@@ -324,8 +324,8 @@ void bindRcwaModes(py::module_ &m) {
         py::array_t<bool> resolved(shape);
         for (std::size_t i=0;i<result.resolved.size();++i) resolved.mutable_data()[i]=result.resolved[i];
         const auto path=rcwaPy::pathArrays(result.path);
-        out["k0"]=frequency;out["quality_factor"]=realArray(result.qualityFactors);
-        out["k0_error"]=realArray(result.k0Errors);out["quality_status"]=result.qualityStatus;
+        out["k0"]=frequency;out["Qfactor"]=realArray(result.qualityFactors);
+        out["k0_error"]=realArray(result.k0Errors);out["Qstatus"]=result.qualityStatus;
         out["residual"]=realArray(result.residuals);out["overlap"]=realArray(result.overlaps);
         out["resolved"]=resolved;out["status"]=result.status;
         out["bloch_vectors"]=path[0];out["distance"]=path[1];

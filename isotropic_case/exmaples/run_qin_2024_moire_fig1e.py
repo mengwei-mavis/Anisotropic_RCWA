@@ -25,7 +25,7 @@ plot_path = root / f"isotropic_case/images/{stem}.png"
 colors = {8: "#de2331", 9: "#2268dc", 10: "#309848", 15: "#ed8809"}
 orders = {8: 49, 9: 25, 10: 25, 15: 25}
 columns = ("rank_at_gamma", "order_x", "kx_A_over_2pi", "omega_A_over_2pi_c",
-           "imag_omega_A_over_2pi_c", "frequency_THz", "Q", "residual", "quality_status")
+           "imag_omega_A_over_2pi_c", "frequency_THz", "Q", "residual", "Qstatus")
 
 
 def reference_scan():
@@ -59,11 +59,11 @@ def solve(job):
         if not fig1b.te_fraction(bands.mode(i, 0)) > .99:
             raise RuntimeError(f"Lost TE polarization for band {rank} at k={x}")
         pole = bands.k0[i, 0]*fig1b.A/(2*np.pi)
-        quality = bands.quality_factor[i, 0]
-        if bands.quality_status[i, 0] == "finite":
+        quality = bands.Qfactor[i, 0]
+        if bands.Qstatus[i, 0] == "finite":
             np.testing.assert_allclose(quality, -pole.real/(2*pole.imag), rtol=1e-9)
         rows.append((rank, order, x, pole.real, pole.imag, bands.frequency_thz[i, 0],
-                     quality, bands.residual[i, 0], bands.quality_status[i, 0]))
+                     quality, bands.residual[i, 0], bands.Qstatus[i, 0]))
     print(f"Band {rank}, order {order}, k = {k[0]:.5f} to {k[-1]:.5f}", flush=True)
     return rows
 
@@ -120,7 +120,7 @@ def calculate():
         if rank not in colors:
             rows.append((rank, fig1b.order, r["kx_A_over_2pi"], r["omega_A_over_2pi_c"],
                          r["imag_omega_A_over_2pi_c"], r["frequency_THz"], r["Q"],
-                         r["residual"], r["quality_status"]))
+                         r["residual"], r["Qstatus"]))
     save(data_path, sorted(rows))
 
 
@@ -134,7 +134,7 @@ def plot():
     for rank in np.unique(data["rank_at_gamma"]):
         band = data[data["rank_at_gamma"] == rank]
         x = band["kx_A_over_2pi"]
-        q = np.where(band["quality_status"] == "finite", band["Q"], np.nan)
+        q = np.where(band["Qstatus"] == "finite", band["Q"], np.nan)
         highlighted = rank in colors
         ax.plot(x, q, color=colors.get(rank, "#c8ccd0"), lw=2.0 if highlighted else .9,
                 zorder=4 if highlighted else 1)

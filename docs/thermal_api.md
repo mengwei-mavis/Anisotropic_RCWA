@@ -1,8 +1,10 @@
-# sRCWA 热辐射 API
+# sRCWA · 热辐射 API
 
-本文集中说明 Python 热辐射接口。C++ 类型和函数继续见 [C++ 热辐射接口](cpp_api.md#热辐射接口)。
+[API 总索引](rcwa_api_reference.md) · [C++ 热辐射接口](cpp_api.md#热辐射接口) ·
+[使用指南](../README.md)
 
-[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md)
+本文说明 Python 热辐射接口，覆盖多体近场交换、真空间隙热场、介质内部热沉积、
+稳态温度反馈和瞬态传热。每个计算都沿用 RCWA 的全局坐标和 `exp(-iωt)` 约定。
 
 数值验证可从[热交换计算工作流](#热交换计算工作流)开始。积分域截断、频率采样和波矢采样需要分别检查。
 

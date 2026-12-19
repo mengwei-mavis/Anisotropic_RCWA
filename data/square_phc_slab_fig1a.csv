@@ -1,4 +1,4 @@
-n_hole,q,kx_p_over_2pi,ky_p_over_2pi,polarization,frequency_rank,p_over_lambda,imag_f_p_over_c,frequency_THz,mirror_z_E,residual,Q,quality_status
+n_hole,q,kx_p_over_2pi,ky_p_over_2pi,polarization,frequency_rank,p_over_lambda,imag_f_p_over_c,frequency_THz,mirror_z_E,residual,Q,Qstatus
 1.0,-0.12,0.12,0.12,TE,1,0.5664801032526207,-0.001059324845519704,308.77538647672174,1.0,7.97191453480195e-17,267.37789906867795,finite
 1.0,-0.12,0.12,0.12,TE,2,0.5778977357899879,-0.0018957046125744692,314.99887760930005,1.0,9.792031341268218e-17,152.42293866795302,finite
 1.0,-0.12,0.12,0.12,TE,3,0.7059681117142508,-0.0030465739581246906,384.8071190553342,1.0,3.9064245253702753e-16,115.86262493834342,finite

@@ -34,12 +34,12 @@ def export(bands):
     with data_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(["point", "kx_reduced", "ky_reduced", "branch", "frequency_THz",
-                         "imag_k0_rad_per_um", "Q", "quality_status", "status", "residual",
+                         "imag_k0_rad_per_um", "Q", "Qstatus", "status", "residual",
                          "k0_error", "overlap", "search_status"])
         for i, j in zip(*np.nonzero(np.isfinite(bands.k0))):
             writer.writerow([i, *bands.bloch_vectors[i], j, bands.frequency_thz[i, j],
-                             bands.k0[i, j].imag, bands.quality_factor[i, j],
-                             bands.quality_status[i, j], bands.status[i, j], bands.residual[i, j],
+                             bands.k0[i, j].imag, bands.Qfactor[i, j],
+                             bands.Qstatus[i, j], bands.status[i, j], bands.residual[i, j],
                              bands.k0_error[i, j], bands.overlap[i, j], bands.search_status[i]])
     with search_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
@@ -52,15 +52,15 @@ def export(bands):
     fig, ax = plt.subplots(figsize=(10, 6), constrained_layout=True)
     bands.plot(ax, show_unresolved=False, color="#94a3b8", linewidth=.8, zorder=1)
     x = np.broadcast_to(bands.distance[:, None], bands.k0.shape)
-    finite = np.isfinite(bands.quality_factor)
+    finite = np.isfinite(bands.Qfactor)
     if finite.any():
-        dots = ax.scatter(x[finite], bands.frequency_thz[finite], c=bands.quality_factor[finite],
+        dots = ax.scatter(x[finite], bands.frequency_thz[finite], c=bands.Qfactor[finite],
                           norm=LogNorm(), cmap="viridis", s=20, zorder=3)
         fig.colorbar(dots, ax=ax, label="Total Q")
     for status, label, marker, color in (("guided", "Guided", "o", "#2563eb"),
                                          ("bic_candidate", "BIC candidate", "D", "#d94624"),
                                          ("unresolved_decay", "Unresolved decay", "x", "#991b1b")):
-        mask = bands.quality_status == status
+        mask = bands.Qstatus == status
         if mask.any():
             ax.scatter(x[mask], bands.frequency_thz[mask], label=label, marker=marker,
                        color=color, s=22, zorder=4)

@@ -86,7 +86,7 @@ def solve_q(sim: object) -> np.ndarray:
         sim, frequency_range_thz, SeedsTHz=seeds_thz,
         Path=np.column_stack((np.zeros_like(ky), ky)), PointsPerSegment=1,
     )
-    valid = bands.resolved & (bands.quality_status == "finite")
+    valid = bands.resolved & (bands.Qstatus == "finite")
     if not valid.all():
         raise RuntimeError(f"Unresolved poles (sample, branch): {np.argwhere(~valid).tolist()}")
 
@@ -99,7 +99,7 @@ def solve_q(sim: object) -> np.ndarray:
     for j in (1, 0):
         result.extend((substrate_deg[:, j], air_deg[:, j], bands.frequency_thz[:, j],
                        bands.k0[:, j].imag * 299.792458 / (2 * np.pi),
-                       bands.quality_factor[:, j], bands.residual[:, j]))
+                       bands.Qfactor[:, j], bands.residual[:, j]))
     return np.column_stack(result)
 
 

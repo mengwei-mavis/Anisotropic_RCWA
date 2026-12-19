@@ -93,8 +93,8 @@ def solve_segment(start):
                 continue
             pole = bands.k0[i, j]*A/(2*np.pi)
             modes.append((pole.real, pole.imag, bands.frequency_thz[i, j],
-                          bands.quality_factor[i, j], bands.residual[i, j],
-                          bands.quality_status[i, j], bands.search_status[i]))
+                          bands.Qfactor[i, j], bands.residual[i, j],
+                          bands.Qstatus[i, j], bands.search_status[i]))
         rows.extend((k, *values) for values in sorted(modes))
         print(f"kA/2pi = {k:.6f}  TE modes = {len(modes)}  {bands.search_status[i]}", flush=True)
     return rows
@@ -121,8 +121,8 @@ def connect_bands(rows):
             if (b.resolved[1, 0] and abs(pole.real-candidate[1]) < .02
                     and te_fraction(b.mode(1, 0)) > .99 and b.residual[1, 0] < 1e-8):
                 current.append((k, pole.real, pole.imag, b.frequency_thz[1, 0],
-                                b.quality_factor[1, 0], b.residual[1, 0],
-                                b.quality_status[1, 0], b.search_status[1]))
+                                b.Qfactor[1, 0], b.residual[1, 0],
+                                b.Qstatus[1, 0], b.search_status[1]))
                 current.sort()
     size = len(groups[0])
     frequencies = np.full((len(groups), size), np.nan)
@@ -141,7 +141,7 @@ def save_and_plot(rows):
     with data_path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["kx_A_over_2pi", "omega_A_over_2pi_c", "imag_omega_A_over_2pi_c",
-                         "frequency_THz", "Q", "residual", "quality_status", "search_status",
+                         "frequency_THz", "Q", "residual", "Qstatus", "search_status",
                          "rank_at_gamma"])
         writer.writerows(output)
     plot(k, frequencies)

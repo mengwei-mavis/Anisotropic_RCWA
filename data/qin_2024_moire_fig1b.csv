@@ -1,4 +1,4 @@
-kx_A_over_2pi,omega_A_over_2pi_c,imag_omega_A_over_2pi_c,frequency_THz,Q,residual,quality_status,search_status,rank_at_gamma
+kx_A_over_2pi,omega_A_over_2pi_c,imag_omega_A_over_2pi_c,frequency_THz,Q,residual,Qstatus,search_status,rank_at_gamma
 0.0,0.6398199440076185,-0.000540148953863633,64.69247679307466,592.2625041028485,9.936207167101022e-17,finite,stable,1
 0.0,0.6428428239329834,1.5085883169911975e-17,64.99812151586183,inf,4.5503936037176446e-17,bic_candidate,stable,2
 0.0,1.1409606983447957,-0.0011367902176055982,115.36303954070249,501.83432293602147,1.1695167129896132e-16,finite,stable,3

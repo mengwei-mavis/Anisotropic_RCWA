@@ -1,175 +1,182 @@
 # sRCWA API 参考
 
-本文档是 Python/C++ 接口的分类入口。快速安装和第一个算例见[README](../README.md)。
+这是 sRCWA 的 API 入口页。Python 用户从 `sRCWA.new()` 开始，C++ 用户从
+`rcwa::RcwaSolver` 开始。按任务查找专题文档，按返回值查找页末的字段表。
 
-近场多体热交换、热流、热导和局部热场见 [ThermalSystem API](thermal_api.md#近场热交换)；温度相关材料、导热与瞬态演化见 [ThermalModel](thermal_api.md#温度反馈与瞬态传热)。
+**快速入口**
 
-完整 ε/μ/ξ/ζ 磁电耦合有限层的原生反向梯度见
-[DifferentiableRCWA](workflow_api.md#原生自动微分与磁电耦合)。该独立入口的材料与梯度契约不同于普通 `Simulation`。
+[仿真与建模](simulation_api.md) · [材料](materials_api.md) ·
+[光谱与共振](spectrum_api.md) · [场、功率与源](field_api.md) ·
+[模态](modes_api.md) · [PWEM](pwem_api.md) · [工作流](workflow_api.md) ·
+[热辐射](thermal_api.md) · [C++](cpp_api.md)
 
-## 通用约定
+## 60 秒开始
 
-项目不提供向后兼容：只接受当前接口名、参数拼写和数据格式；旧名称、缩写别名和旧格式
-直接报错，不自动迁移或回退。材料模型名、偏振名、场平面、单位及外推策略按文档大小写精确匹配。
+下面的示例建立一个均匀薄膜并返回 TE 光谱。长度和波长单位为微米，角度单位为度。
 
-除参数名另有说明外，长度和波长使用微米（um），角度使用度（deg）。普通求解使用正波长 `wavelength_um`；复频谐振的 `k0 = omega/c` 使用 rad/µm。时间约定为 `exp(-i omega t)`，有限层沿 `+z` 从上到下排列。
+```python
+import sRCWA
 
-公开 Python 函数和方法采用小驼峰命名，类名采用大驼峰；关键字参数大小写以对应绑定签名为准。Python 稳定入口为 `sRCWA.new()` 返回的 `Simulation`；原生入口见 [C++ API](cpp_api.md)。
+sim = sRCWA.new()
+sim.setMaterial("film", 2.25 + 0.02j)
+sim.addLayer("film", 0.2, "film")
 
-查询和计算接口直接使用 `spectrum()`、`fieldGrid()`、`bandStructure()`、
-`metasurfaceBands()` 等名称，不加 `get` 前缀。单点受激场使用 `sim.fields(x,y,z)` 返回 `(E,H)`；
-模态场使用 `mode.fields(...)`，
-共振能带中的场快照使用 `bands.mode(Point=..., Band=...)`。
-单胞几何使用 `addCircle()`、`addRectangle()`、`addSphere()` 等小驼峰方法名，
-不提供旧下划线方法名的兼容别名。单胞关键字参数仍使用 `size`、`epsilon` 等原有拼写；
-PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等现有名称。
-`UnitCell2D` 描述无厚度、沿 z 均匀的二维周期介电分布；`UnitCell3D` 描述三维周期体晶体。
-它们与 `Simulation` 的有限层建模独立：`setRegionRectangle()` 定义已有层内的二维截面，
-厚度由该层指定，不能用它替代二维 PWEM 单胞。
+rows = sim.spectrum([0.8, 0.9, 1.0], Polarizations=("TE",))
+for row in rows:
+    print(row["lambda_um"], row["R"], row["T"], row["A"])
+```
 
-## 单一功能入口
+周期结构只需在构造时给出晶格和阶数，再用区域方法修改已有层：
 
-每项能力由一个业务模块或方法负责。顶层保留 `new/Simulation` 和 `PerfectBoundary`，
-`DifferentiableRCWA`、`PWEM`、`UnitCell2D/UnitCell3D`、`ThermalSystem/ThermalModel`、
-`PreparedStack`、`wavelengthGrid`、`GuidedSlabBands`、`guidedSlabBands`、`metasurfaceBands`、
-版本号、下表中的模块入口，以及运行环境和路径工具
-`CONFIG_FILE/configPath/configPaths/configValue/setupEnv/buildDir/loadBackend/extDir/timer`。
-材料表目录通过 `sRCWA.configPath("rcwa_materials")` 读取。示例直接使用项目根目录构造图片和数据路径，见 [示例目录](../README.md#示例目录)。
+```python
+sim = sRCWA.new(Lattice=(1.0, 1.0), Orders=(3, 3))
+sim.setMaterial("silicon", 12.0)
+sim.setMaterial("air", 1.0)
+sim.addLayer("surface", 0.2, "silicon")
+sim.setRegionCircle("surface", "air", Center=(0.0, 0.0), Radius=0.25)
+rows = sim.spectrum([1.2], Polarizations=("TE", "TM"))
+```
 
-包入口按需导入：`import sRCWA` 只读取运行配置，不加载 C++ 扩展、NumPy 或绘图库，
-也不改动线程和 DLL 搜索环境。首次使用 `new()` 或其他原生求解功能时，所属模块通过
-`runtime.loadBackend()` 加载扩展。二维/三维单胞的构造、采样与预览可独立于原生扩展使用。
-专业模块从 `runtime` 获取后端，不依赖包顶层初始化时创建的 `_backend` 对象。
+示例中的 `Polarizations`、`Wavelength` 和其他关键字必须按对应方法签名的大小写书写。
+完整签名和限制以专题文档为准。
 
-| 模块入口 | 职责和代表名称 |
+## 统一约定
+
+### 单位与时间约定
+
+- 长度、厚度、周期和波长使用 `um`。
+- 入射角、方位角和旋转角使用 `deg`。
+- 时间因子为 `exp(-i omega t)`，有限层沿 `+z` 从上到下排列。
+- 普通 RCWA 使用正实波长。复频率接口使用 `k0 = omega / c`，单位为 `rad/um`。
+- Python 返回的结构化数组按文档给出的字段名访问，不依赖字段的偶然位置。
+
+### 对象边界
+
+| 对象 | 适用问题 | 主要入口 |
+| --- | --- | --- |
+| `Simulation` | 有限层、光栅和超表面 | `sRCWA.new()` |
+| `PreparedStack` | 固定纹理下重复扫描厚度或激励 | `sim.prepareStack()` |
+| `PWEM`、`UnitCell2D`、`UnitCell3D` | 无限周期晶体的实频能带 | `cell.pwem()` |
+| `ThermalSystem`、`ThermalModel` | 热交换、热导和温度演化 | `sRCWA.thermal` |
+| `DifferentiableRCWA` | 磁电耦合材料的原生反向梯度 | `sRCWA.DifferentiableRCWA` |
+| `GDSLayout` | GDSII 版图检查与展开 | `sRCWA.gds.readGDS()` |
+
+`Simulation` 的二维区域属于有限层截面。它与描述无限周期晶体的 `UnitCell2D` 和
+`UnitCell3D` 是两套独立建模接口，不能互换。
+
+### Python 导入
+
+```python
+import sRCWA
+from sRCWA.spectrum import converge, peak
+from sRCWA.analysis import root, zerosPoles
+```
+
+`import sRCWA` 只读取配置和轻量级 Python 入口，不初始化 C++ 扩展、NumPy 或绘图库。
+首次调用 `new()`、`PWEM` 或其他原生功能时才加载扩展。模块入口按需导入，顶层仍提供
+`new`、`Simulation`、`PreparedStack`、`PerfectBoundary`、`PWEM`、
+`UnitCell2D`、`UnitCell3D`、`ThermalSystem`、`ThermalModel`、
+`guidedSlabBands`、`bandPath` 和 `metasurfaceBands` 等公开对象。
+
+## Python 模块
+
+| 模块 | 内容 | 入口示例 |
+| --- | --- | --- |
+| `sRCWA` | 仿真、准备栈、运行时工具 | `new`, `PreparedStack`, `wavelengthGrid` |
+| `sRCWA.catalog` | 材料目录与张量 | `catalogMaterial`, `materialCatalog`, `tensors` |
+| `sRCWA.spectrum` | 收敛、峰值、复根和 Jones/Mueller | `converge`, `peak`, `solveFr`, `jonesToMueller` |
+| `sRCWA.analysis` | 场投影、重叠、根和反馈 | `root`, `zerosPoles`, `projField`, `overlap` |
+| `sRCWA.modes` | Bloch 模态、开放能带和坐标映射 | `guidedSlabBands`, `metasurfaceBands` |
+| `sRCWA.pwem`、`sRCWA.unit_cell` | 无限周期晶体和单胞 | `PWEM`, `UnitCell2D`, `UnitCell3D` |
+| `sRCWA.workflow` | 检查点、磁盘矩阵、稀疏矩阵 | `ScanCheckpoint`, `DiskWorkspace`, `SparseMatrix` |
+| `sRCWA.thermal` | 热库、热积分和温度模型 | `ThermalQuadrature`, `ThermalSpectrum` |
+| `sRCWA.gds` | GDSII 导入 | `readGDS`, `GDSLayout` |
+| `sRCWA.runtime` | 配置、扩展加载和路径 | `configPath`, `loadBackend`, `timer` |
+
+## 按任务查找
+
+| 任务 | 文档 |
 | --- | --- |
-| `sRCWA` | `new`、`Simulation`、`PreparedStack`、`wavelengthGrid`、`DifferentiableRCWA`、`PerfectBoundary` 理想导体边界 |
-| `sRCWA.catalog` | `catalogMaterial`、`materialCatalog`、`tensors`、`bigEps` |
-| `sRCWA.spectrum` | `converge`、`peak`、`solveFr`、`plotFr`、`jonesToMueller` |
-| `sRCWA.analysis` | `root`、`zerosPoles`、`projField`、`overlap`、`feedback` |
-| `sRCWA.modes` | `guidedSlabBands`、`metasurfaceBands`、`ResonanceProblem`、`ModeSolution`、坐标映射与 S/G 运算 |
-| `sRCWA.workflow` | `ScanCheckpoint`、`MaterialProvenance`、`DiskWorkspace`、`SparseMatrix` |
-| `sRCWA.pwem` / `sRCWA.unit_cell` | PWEM 求解与结果、独立周期单胞几何 |
-| `sRCWA.gds` | `readGDS`、`GDSLayout`、`GDSPolygon` |
-| `sRCWA.thermal` | 热库、积分、温度模型、`ThermalQuadrature`、`ThermalSpectrum` |
-| `sRCWA.runtime` | 配置和运行环境；与顶层运行工具重导出同一对象 |
+| 创建材料、层和二维图案 | [仿真与建模 API](simulation_api.md#分层建模) · [材料 API](materials_api.md#材料注册) |
+| 选择 Fourier 阶数和 Li 分解 | [仿真与建模 API](simulation_api.md#fourier-收敛) |
+| 计算 R/T/A、衍射和 S 参数 | [光谱 API](spectrum_api.md#python-光谱接口) |
+| 采样复场、功率和吸收 | [场 API](field_api.md#python-场接口) |
+| 扫描固定纹理的厚度 | [工作流 API](workflow_api.md#python-preparedstack-接口) |
+| 计算 Bloch 模态和开放能带 | [模态 API](modes_api.md#开放超表面复频能带) |
+| 计算无限周期晶体能带 | [PWEM API](pwem_api.md#求解接口) |
+| 计算热流、热导和温度反馈 | [热辐射 API](thermal_api.md#热交换计算工作流) |
+| 读取 GDSII 版图 | [仿真与建模 API](simulation_api.md#gdsii-导入) |
+| 使用 C++ 原生接口 | [C++ API](cpp_api.md#c-api) |
+| 构建、测试和运行时配置 | [工作流 API](workflow_api.md#构建与验证) |
 
-专业工具直接从所属模块导入；例如 `from sRCWA.spectrum import converge`。
-顶层不再重导出这些专业工具，没有重定向或兼容别名。
+## 结果与数组
 
-`PerfectBoundary` 表示理想导体边界。使用 `PerfectBoundary.PEC` 时切向电场为零，
-使用 `PerfectBoundary.PMC` 时切向磁场为零。
-它不是完美匹配层（PML）。PML 是 `sim.setPMLMaterial(...)` 注册的坐标拉伸材料，
-需要通过 `addLayer` 或区域方法显式放入结构；见[材料 API](materials_api.md#pml-材料)。
+专题文档的“前端调用返回值逐项表”是字段契约。常见规则如下：
 
-以下重复入口及其专用实现已删除，不提供兼容别名：
+- `spectrum()` 的结果按波长、偏振排列。`spectrumForAngles()` 进一步按角度主序，
+  `spectrumForPairs()` 按请求顺序恢复结果。输入波长可以重复，后端只计算一次并在返回时恢复重复项。
+- `fieldGrid()` 返回的二维或三维数组会在字段表中明确轴顺序。不要根据 NumPy 的默认打印布局推断物理轴。
+- 级次结果使用谐波基中的实际 `(m, n)`。圆形截断和非对称范围的基组不保证是矩形数组。
+- `R + T + A` 仅在相同归一化和可用的入射功率下具有直接守恒意义。强损耗、截止级次和有源材料需按专题文档的诊断字段判断。
 
-| 已删除入口 | 使用方式 |
+## 数值边界
+
+- 高对比度、尖角、曲线或斜界面需要同时增加谐波阶数、几何采样和积分精度，并检查联合收敛。
+- `Continuous` 场重建需要保留材料几何。只有 Fourier 卷积块而没有几何网格时，不能恢复局部材料或体损耗。
+- 热辐射入口要求材料和外部端口满足被动性检查。热交换结果不等同于带内部热源的温度场。
+- QNM 复频率接口需要可解析的复频材料模型。实波长 NK 表不能自动外推为复频材料。
+- 计算预算限制指定的工作区，不代表整个进程的内存上限。大规模二维问题仍需监测本征求解和结果数组的内存。
+
+## 边界与材料命名
+
+`PerfectBoundary.PEC` 和 `PerfectBoundary.PMC` 是理想导体边界，分别令切向电场或切向磁场为零。
+它们不是 PML。PML 是通过 `setPMLMaterial()` 注册并显式加入层栈的坐标拉伸材料，详见
+[材料 API 的 PML 章节](materials_api.md#pml-材料)。
+
+当前接口只接受文档中的方法名、参数名和数据格式。旧名称、缩写别名和旧格式不会自动迁移，
+输入错误会直接抛出异常。删除或迁移的入口请查看各专题文档中的“统一错误约定”和版本说明。
+
+## 支持范围
+
+- 均匀层支持各向同性和各向异性的 `epsilon` / `mu` 张量。周期层支持一维或二维
+  图案、各向异性材料、偏振转换和 Li Fourier 因子化。
+- 矩形、圆形、椭圆、环、圆角矩形、胶囊、多边形和用户采样区域都有对应的建模入口。
+  曲线、斜界面和高对比度尖角需要联合检查几何采样、Fourier 阶数和积分收敛。
+- `TE`、`TM`、`LCP` 和 `RCP` 可以在同一准备栈上批量求解。非对称 Fourier 范围和圆形
+  截断使用实际保留基组，级次结果不保证是完整矩形数组。
+- `Continuous` 场重建需要材料几何。只有 Fourier 卷积块而没有几何网格时，不能恢复局部
+  材料或体损耗。导体孔道仅支持文档中列出的边界、孔形和端口组合。
+- 热辐射入口要求被动材料。QNM 入口要求解析的复频材料模型，实波长 NK 表不能自动外推
+  为复频材料。详细限制以对应专题文档为准。
+
+## 入口迁移
+
+当前版本不提供旧名称的兼容别名。常见迁移关系如下：
+
+| 旧写法 | 当前写法 |
 | --- | --- |
-| `analysis.peak`、`analysis.PeakMetrics` | `sRCWA.spectrum.peak`、`sRCWA.spectrum.PeakMetrics`。 |
-| `Simulation.fieldPlane` | `Simulation.fieldGrid`；复场位于 `values[C,V,U]`。 |
-| `Simulation.excitedFields` | `Simulation.excitedFieldGrid(..., SamplePoints=points, Components=("Ex","Ey","Ez","Hx","Hy","Hz"))`；`values[:, :, 0].T` 为 `(P,6)`。 |
-| `Simulation.sParametersAnalyticContinuationAtGamma` | `Simulation.sParametersAnalyticContinuation(Wavelength, BlochWavevector=(0,0))`。 |
-| `Simulation.setFrequency` | `Simulation.setWavelength(1 / frequency)`；此处 frequency 为正的逆微米数值，不是 Hz。 |
-| `Simulation.setRegionTriangle` | `Simulation.setRegionRegularPolygon(..., Sides=3, Radius=radius)`。 |
-| `Simulation.setRegionStripe` | `Simulation.setRegionRectangle(..., Halfwidths=(0.5*hypot(Px,Py)+width, 0.5*width))`；显式给出正条宽和单胞周期。 |
+| `Simulation.fieldPlane` | `Simulation.fieldGrid` |
+| `Simulation.excitedFields` | `Simulation.excitedFieldGrid` |
+| `Simulation.setFrequency` | `Simulation.setWavelength(1 / frequency)` |
+| `Simulation.setRegionTriangle` | `Simulation.setRegionRegularPolygon(..., Sides=3, ...)` |
+| `Simulation.sParameters` | `Simulation.S` |
+| `UnitCell2D.square` / `rectangular` | `UnitCell2D(lattice_vectors, ...)` |
+| `UnitCell3D.cubic` / `orthorhombic` | `UnitCell3D(lattice_vectors, ...)` |
 
-其他旧入口的替代方法：
+迁移时应同时检查单位、关键字大小写和返回字段。不会自动转换旧输入，也不会静默修正
+不完整的材料或几何参数。
 
-| 已删除入口或输入形式 | 使用方式 |
+## C++ 入口
+
+C++ 数值内核不依赖 pybind11。常用入口如下：
+
+| 类型 | 用途 |
 | --- | --- |
-| `Simulation.diffractionResult`、`PreparedStack.diffractionResult` | `diffractionJones(..., FromBottom=None)`；两侧入射共享一次级联，结果仍为原先顺序的 `4N` 行。 |
-| `UnitCell2D.square/rectangular/triangular` | `UnitCell2D(lattice_vectors, ...)`，显式传入二维基矢。 |
-| `UnitCell3D.cubic/orthorhombic` | `UnitCell3D(lattice_vectors, ...)`，显式传入三维基矢。 |
-| `BandResult.normalized_frequency` | `BandResult.frequencies()`，默认返回归一化频率。 |
-| `setMaterial` 的 vacuum/constant/index/tensor 字典 | 直接传标量或张量；折射率转为 `n**2`，磁导率使用 `Mu` 参数。 |
-| `setMaterial` 的 builtin 字典 | `setMaterialModel(Name, Model, Parameters)`；参数字典只接受物理参数。 |
+| `rcwa::RcwaSolver` | 建模、求解、批量光谱和场 |
+| `rcwa::StackBuilder`、`rcwa::PreparedStack` | 固定结构的准备与复用 |
+| `rcwa::TensorFourierMatrices` | 材料 Fourier 块和 Li 因子化 |
+| `rcwa::PWEM` | 无限周期平面波展开 |
+| `rcwa::DifferentiableRCWA` | 磁电耦合反向梯度 |
 
-常规 S 参数统一使用 `sim.S(Wavelength, Theta=None, Phi=None)` 和
-`prepared.S(Thicknesses=None)`；仅重命名，参数要求、结构化数组格式及计算行为不变。
-旧 `sParameters` 方法已删除；`S` 是公开方法命名中的明确例外。
-
-## 分类文档
-
-`cpp_api.md` 说明 C++ 建模、求解和结果接口，并链接到各模块的头文件。各主题 API 文档按任务介绍 Python 接口。
-
-| 文档 | 内容 |
-| --- | --- |
-| [材料 API](materials_api.md) | 材料注册、NK 数据格式、内置色散模型、张量查询、材料目录、PML 与来源记录。 |
-| [仿真与建模 API](simulation_api.md) | 仿真构造、层与二维图案、Fourier 收敛选项、诊断方法及 Python 签名索引。 |
-| [光谱、散射与共振 API](spectrum_api.md) | R/T/A、衍射、S 参数、热通道、峰值、收敛扫描、复根与 QNM。 |
-| [场、功率与源 API](field_api.md) | 近场采样、物理振幅、功率与吸收、相干光束、内部电流、源观测和 Continuous 恢复。 |
-| [模态与坐标映射 API](modes_api.md) | Bloch 模态、能带跟踪、坐标映射、倾斜传播与 S/G 约束运算。 |
-| [平面波展开 API](pwem_api.md) | Python 1D/2D/3D 光子晶体 PWE 建模、实频能带、Berry 与绘图。 |
-| [计算与工作流 API](workflow_api.md) | 构建、运行时、PreparedStack、厚度扫描、纹理模块、磁盘矩阵、缓存、插值与断点续算。 |
-| [热辐射 API](thermal_api.md) | 热储库、近场热交换、热场关联、稳态与瞬态传热。 |
-| [C++ API](cpp_api.md) | C++ 材料、几何、求解器、结果结构、厚度复用、PWEM、扩展算法和头文件索引。 |
-
-## 常用入口
-
-下表按主题列出返回类型、数组形状、字典键和对象属性的查询位置。
-
-| 返回表 | 对应能力 |
-| --- | --- |
-| [Simulation](simulation_api.md#前端调用返回值逐项表) | 创建、配置、几何、诊断 |
-| [Spectrum](spectrum_api.md#前端调用返回值逐项表) | 光谱、衍射、S 参数、solveFr、峰值、复根、QNM |
-| [Field](field_api.md#前端调用返回值逐项表) | 场、功率、吸收、源、投影 |
-| [Materials](materials_api.md#前端调用返回值逐项表) | 张量查询、材料注册和目录 |
-| [Modes](modes_api.md#前端调用返回值逐项表) | 模态、能带、映射、S/G 运算 |
-| [PWEM](pwem_api.md#前端调用返回值逐项表) | 单胞、实频能带、Berry、绘图 |
-| [Workflow](workflow_api.md#前端调用返回值逐项表) | PreparedStack、运行时、检查点、磁盘、稀疏矩阵 |
-| [Thermal](thermal_api.md#近场热交换) | 热传输系数、光谱核、热流和热导 |
-
-公开模块以上述入口表为准。内部 `_backend` 辅助入口不作为独立的前端 API。
-`__version__: str`、`CONFIG_FILE: pathlib.Path` 是常量。`PerfectBoundary.PEC` 和
-`PerfectBoundary.PMC` 是理想边界枚举成员，公开属性为 `name: str` 和 `value: int`。
-`ModeSolution/MappedModes/MappedFieldSolution/RootResult/PeakMetrics/ResonanceMode/DiskMatrix`
-由工厂或求解方法返回，不应直接调用构造器。
-
-| 任务 | 对应章节 |
-| --- | --- |
-| 构建、测试或打包 | [构建与验证](workflow_api.md#构建与验证) |
-| 添加层与图案 | [层设置](simulation_api.md#python-stack-setup)、[几何区域](simulation_api.md#python-geometry-regions) |
-| 查询方法默认参数 | [Python 签名索引](simulation_api.md#完整-python-签名索引) |
-| 计算光谱与衍射 | [光谱 API](spectrum_api.md#python-spectrum-api) |
-| 获取散射矩阵 | [S 参数 API](spectrum_api.md#python-s-parameter-api) |
-| 扫描固定纹理的厚度 | [PreparedStack](workflow_api.md#python-prepared-stack-api) |
-| 获取场分布 | [场 API](field_api.md#python-field-api) |
-| 加入光束或内部源 | [相干激励](field_api.md#coherent-beams-and-impressed-currents)、[源观测](field_api.md#arbitrary-internal-currents-and-source-observables) |
-| 检查数值收敛 | [通用收敛扫描](spectrum_api.md#通用收敛扫描) |
-| 求复频共振与 QNM | [复频率谐振](spectrum_api.md#复频率谐振) |
-| 计算 Bloch 模态与能带 | [Bloch 模态](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes) |
-| 计算无限周期光子晶体实频能带 | [平面波展开 PWE](pwem_api.md) |
-| 设置磁盘缓存与计算策略 | [计算策略](workflow_api.md#computation-policies-mirrors-disk-cache-and-sparse-matrices) |
-
-## Supported Boundary
-
-Current material and patterning support:
-
-- Uniform layers support isotropic and anisotropic epsilon/mu tensors.
-- 1D and 2D patterned layers support isotropic or anisotropic epsilon/mu
-  tensors. Tensor permeability is Fourier-factorized and solved by the full
-  periodic tensor eigenproblem when the scalar-mu fast path is not valid.
-- Scalar 1D lamellar layers use Li inverse-rule blocks only in the interface
-  normal direction.
-- Patterned layers use exact cell partitions for direct and factorized blocks
-  of axis-aligned tensor rectangles and crosses;
-  circles use area-normalized nested rectangles by default, while
-  the optional analytic circular-geometry setting retains the scalar disk route.
-  Native ellipses, rings, rounded rectangles, capsules and polygons prefer analytic direct convolution while
-  their ordered-Li blocks retain the geometry convergence requirement. Other shapes converge
-  with the configured rectilinear grid. The selected ordered Li factorization is
-  completed before a circular harmonic basis is projected. The inverse of the
-  factorized `Qzz` block is used for longitudinal-field elimination.
-- Full-height/full-width lamellar gratings retain the directional Li inverse
-  rule and uniform multilayers retain their compact analytic propagation path.
-- TE, TM, LCP, and RCP spectra at one wavelength/angle share the same prepared
-  Li-factorized modal stack. High-contrast arbitrary shapes should still be
-  checked by increasing the internal rectilinear cell resolution and harmonic
-  order together.
-- Sampled 2D layers require enough samples to cover the retained
-  order-difference range.
-- Curved or oblique anisotropic interfaces are supported as rectilinear convergence
-  paths, not as unconditional finite-order strict equivalents. Their metadata
-  reports `CurvedOrOblique` and `requires_joint_convergence=true`.
-- 原生预计算 Fourier 输入的完整性要求见 [C++ Layer Types](cpp_api.md#layer-types)。
+完整签名、枚举和结果字段见 [C++ API](cpp_api.md)。开发者还可参考
+[开发说明](engineering.md) 了解代码布局、依赖和测试命令。

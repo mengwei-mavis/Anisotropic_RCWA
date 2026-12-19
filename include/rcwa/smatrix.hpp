@@ -100,10 +100,6 @@ enum class PerfectBoundary {
     const SMatrix& smatrix,
     const Matrix& bottomReflection);
 
-[[nodiscard]] Matrix computeStackReflectionWithPerfectBoundary(
-    const std::vector<LayerModes>& media,
-    PerfectBoundary boundary);
-
 // G1*[top incoming; bottom outgoing] = G2*[top outgoing; bottom incoming].
 // Conversions support rectangular ports and redundant constraints. G->S
 // rejects inconsistent constraints and nonunique external outgoing amplitudes.

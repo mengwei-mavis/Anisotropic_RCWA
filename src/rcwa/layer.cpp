@@ -2647,19 +2647,6 @@ Real propagatingFluxWeight(const LayerModes& modes, std::size_t column) {
         ? magnitude : Real{0};
 }
 
-Matrix propagationMatrixBlock(const LayerModes& modes, std::size_t offset, std::size_t count) {
-    const auto& phase = propagationPhase(modes);
-    if (offset > phase.size() || count > phase.size() - offset) {
-        throw std::invalid_argument("propagation phase block is outside layer mode storage");
-    }
-    Matrix out(count, count);
-    auto& data = out.data();
-    for (std::size_t i = 0; i < count; ++i) {
-        data[i * count + i] = phase[offset + i];
-    }
-    return out;
-}
-
 LayerModes computeUniformModes(
     const Tensor3& eps,
     const Tensor3& mu,

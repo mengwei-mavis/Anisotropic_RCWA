@@ -1428,14 +1428,6 @@ bool fourierUsesFftw() {
 #endif
 }
 
-std::vector<Complex> fourierCoeffsUniform(Complex eps, int numHarmonics) {
-    requireFinite(eps, "uniform Fourier value");
-    const int M = halfOrder(numHarmonics);
-    std::vector<Complex> coeffs(static_cast<std::size_t>(numHarmonics), Complex{});
-    coeffs[static_cast<std::size_t>(M)] = eps;
-    return coeffs;
-}
-
 std::vector<Complex> fourierCoeffsBinaryGrating(
     Real fillFactor,
     Complex epsRidge,
@@ -1478,31 +1470,6 @@ std::vector<Complex> fourierCoeffsFromSamples(
     }
     return coeffs;
 #endif
-}
-
-std::vector<HarmonicIndex> harmonicIndices2d(int Nx, int Ny) {
-    const int Mx = halfOrder(Nx);
-    const int My = halfOrder(Ny);
-    std::vector<HarmonicIndex> out;
-    out.reserve(checkedGridSize(Nx, Ny, "2D harmonic"));
-    for (int ny = -My; ny <= My; ++ny) {
-        for (int mx = -Mx; mx <= Mx; ++mx) {
-            out.push_back({mx, ny});
-        }
-    }
-    return out;
-}
-
-bool HarmonicBasis::is1dX() const noexcept {
-    if (orders.empty()) {
-        return false;
-    }
-    for (const auto& order : orders) {
-        if (order.n != 0) {
-            return false;
-        }
-    }
-    return true;
 }
 
 HarmonicRanges harmonicRanges(const HarmonicBasis& basis) {
@@ -1890,25 +1857,6 @@ TensorFourierMatrices tensorFourierMatricesBinaryGrating(
     return binaryTensors(fillFactor, epsRidge, epsGroove, muRidge, muGroove,
         convolutionCoeffCount(N), centerOffsetFraction, detail::LiInterfaceAxis::X,
         [N](const auto& coeffs) { return toeplitzConvMatrix(coeffs, N); });
-}
-
-TensorFourierMatrices tensorFourierMatricesBinaryGrating2d(
-    Real fillFactor,
-    const Tensor3& epsRidge,
-    const Tensor3& epsGroove,
-    const Tensor3& muRidge,
-    const Tensor3& muGroove,
-    int retainedCountX,
-    int retainedCountY,
-    Real centerOffsetFraction) {
-    const int coeffCountX = convolutionCoeffCount(retainedCountX);
-    const int coeffCountY = convolutionCoeffCount(retainedCountY);
-    return binaryTensors(fillFactor, epsRidge, epsGroove, muRidge, muGroove,
-        coeffCountX, centerOffsetFraction, detail::LiInterfaceAxis::X,
-        [&](const auto& coeffs) {
-            return convMatrix2d(lift1dCoeffsTo2d(coeffs, coeffCountX, coeffCountY),
-                coeffCountX, coeffCountY, retainedCountX, retainedCountY);
-        });
 }
 
 TensorFourierMatrices tensorFourierMatricesBinaryGrating(

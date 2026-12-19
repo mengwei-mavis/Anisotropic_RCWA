@@ -2396,18 +2396,6 @@ Matrix terminateSMatrixAtBottom(const SMatrix& smatrix,
     return smatrix.S11 + smatrix.S12 * bottomResponse;
 }
 
-Matrix computeStackReflectionWithPerfectBoundary(
-    const std::vector<LayerModes>& media,
-    PerfectBoundary boundary) {
-    if (media.size() < 2) {
-        throw std::invalid_argument(
-            "perfect-boundary stack requires an incident and terminating medium");
-    }
-    const SMatrix smatrix = computeStackSmatrix(media);
-    const Matrix reflection = computePerfectBoundaryReflection(media.back(), boundary);
-    return terminateSMatrixAtBottom(smatrix, reflection);
-}
-
 SMatrix computeStackSmatrix(const std::vector<LayerModes>& media) {
     return stackToFullSmatrix(media);
 }

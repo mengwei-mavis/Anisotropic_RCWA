@@ -3132,119 +3132,69 @@ void setScalarPolarizationBlocks(std::array<std::array<Matrix, 3>, 3>& q,
                                  const TangentField& field,
                                  const HarmonicBasis& basis,
                                  PolarizationBasis polarizationBasis) {
-    const std::size_t n = basis.size();
-    Complex uniformValue{};
     const Real scalarIdentityTolerance = Real{1e-11} * std::max(
-        Real{1.0},
-        direct.empty() ? Real{} : std::abs(direct(0, 0)));
-    if (detail::matrixIsScalarIdentity(
-            direct,
-            scalarIdentityTolerance,
-            &uniformValue)) {
-        const Matrix zero(n, n);
-        q[0][0] = direct;
-        q[0][1] = zero;
-        q[0][2] = zero;
-        q[1][0] = zero;
-        q[1][1] = direct;
-        q[1][2] = zero;
-        q[2][0] = zero;
-        q[2][1] = zero;
-        q[2][2] = direct;
+        Real{1.0}, direct.empty() ? Real{} : std::abs(direct(0, 0)));
+    if (detail::matrixIsScalarIdentity(direct, scalarIdentityTolerance)) {
+        detail::assignIsotropicTensorBlocks(q, direct);
         zzInverse = reciprocal;
         return;
     }
 
+    const auto n = basis.size();
+    const auto sampleCount = field.x.size();
+    const auto convolve = [&](const std::vector<Complex>& samples) {
+        return sampleConvolution(samples, field.countX, field.countY, basis);
+    };
     if (polarizationBasis == PolarizationBasis::Jones) {
-        std::vector<Complex> ux(field.x.size());
-        std::vector<Complex> uy(field.x.size());
-        std::vector<Complex> uxConjugate(field.x.size());
-        std::vector<Complex> uyConjugate(field.x.size());
-        for (std::size_t index = 0; index < field.x.size(); ++index) {
-            Real tx = field.x[index];
-            Real ty = field.y[index];
-            Real amplitude = std::hypot(tx, ty);
-            Real theta{};
-            Real eta{};
+        std::vector<Complex> ux(sampleCount), uy(sampleCount);
+        std::vector<Complex> uxConjugate(sampleCount), uyConjugate(sampleCount);
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            const Real amplitude = std::hypot(field.x[i], field.y[i]);
+            Real theta{}, eta{};
             if (amplitude <= Real{1e-14}) {
-                tx = Real{1.0};
-                ty = Real{0.0};
-                theta = Real{0.0};
                 eta = Real{0.25} * pi;
             } else {
-                theta = std::atan2(ty, tx);
-                tx /= amplitude;
-                ty /= amplitude;
-                amplitude = std::min(amplitude, Real{1.0});
-                eta = Real{0.125} * pi * (Real{1.0} + std::cos(pi * amplitude));
+                theta = std::atan2(field.y[i], field.x[i]);
+                eta = Real{0.125} * pi * (Real{1.0} + std::cos(pi * std::min(amplitude, Real{1.0})));
             }
-            const Complex phase{std::cos(theta), std::sin(theta)};
-            ux[index] = phase * Complex{
-                std::cos(theta) * std::cos(eta),
-                -std::sin(theta) * std::sin(eta)};
-            uy[index] = phase * Complex{
-                std::sin(theta) * std::cos(eta),
-                std::cos(theta) * std::sin(eta)};
-            uxConjugate[index] = std::conj(ux[index]);
-            uyConjugate[index] = std::conj(uy[index]);
+            const Real cosTheta = std::cos(theta), sinTheta = std::sin(theta);
+            const Real cosEta = std::cos(eta), sinEta = std::sin(eta);
+            const Complex phase{cosTheta, sinTheta};
+            ux[i] = phase * Complex{cosTheta * cosEta, -sinTheta * sinEta};
+            uy[i] = phase * Complex{sinTheta * cosEta, cosTheta * sinEta};
+            uxConjugate[i] = std::conj(ux[i]);
+            uyConjugate[i] = std::conj(uy[i]);
         }
 
-        const Matrix Ux = sampleConvolution(
-            ux, field.countX, field.countY, basis);
-        const Matrix Uy = sampleConvolution(
-            uy, field.countX, field.countY, basis);
-        const Matrix UxConjugate = sampleConvolution(
-            uxConjugate, field.countX, field.countY, basis);
-        const Matrix UyConjugate = sampleConvolution(
-            uyConjugate, field.countX, field.countY, basis);
         Matrix transform(2 * n, 2 * n);
-        transform.setBlock(0, 0, Uy);
-        transform.setBlock(0, n, UxConjugate);
-        transform.setBlock(n, 0, -Ux);
-        transform.setBlock(n, n, UyConjugate);
+        transform.setBlock(0, 0, convolve(uy));
+        transform.setBlock(0, n, convolve(uxConjugate));
+        transform.setBlock(n, 0, -convolve(ux));
+        transform.setBlock(n, n, convolve(uyConjugate));
         Matrix diagonalRule(2 * n, 2 * n);
         diagonalRule.setBlock(0, 0, direct);
         diagonalRule.setBlock(n, n, inverse(reciprocal));
         const Matrix rotated = transform * diagonalRule * inverse(transform);
-        const Matrix zero(n, n);
         q[0][0] = rotated.block(n, n, n, n);
         q[0][1] = -rotated.block(n, 0, n, n);
-        q[0][2] = zero;
         q[1][0] = -rotated.block(0, n, n, n);
         q[1][1] = rotated.block(0, 0, n, n);
-        q[1][2] = zero;
-        q[2][0] = zero;
-        q[2][1] = zero;
-        q[2][2] = direct;
-        zzInverse = reciprocal;
-        return;
+    } else {
+        std::vector<Complex> pxx(sampleCount), pxy(sampleCount), pyy(sampleCount);
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            pxx[i] = field.x[i] * field.x[i];
+            pxy[i] = field.x[i] * field.y[i];
+            pyy[i] = field.y[i] * field.y[i];
+        }
+        const Matrix delta = inverse(reciprocal) - direct;
+        q[0][0] = direct + delta * convolve(pyy);
+        q[0][1] = -(delta * convolve(pxy));
+        q[1][0] = q[0][1];
+        q[1][1] = direct + delta * convolve(pxx);
     }
 
-    std::vector<Complex> pxx(field.x.size());
-    std::vector<Complex> pxy(field.x.size());
-    std::vector<Complex> pyy(field.x.size());
-    for (std::size_t index = 0; index < field.x.size(); ++index) {
-        pxx[index] = Complex{field.x[index] * field.x[index], 0.0};
-        pxy[index] = Complex{field.x[index] * field.y[index], 0.0};
-        pyy[index] = Complex{field.y[index] * field.y[index], 0.0};
-    }
-    const Matrix Pxx = sampleConvolution(
-        pxx, field.countX, field.countY, basis);
-    const Matrix Pxy = sampleConvolution(
-        pxy, field.countX, field.countY, basis);
-    const Matrix Pyy = sampleConvolution(
-        pyy, field.countX, field.countY, basis);
-    const Matrix delta = inverse(reciprocal) - direct;
-    const Matrix eXx = direct + delta * Pxx;
-    const Matrix eXy = delta * Pxy;
-    const Matrix eYx = delta * Pxy;
-    const Matrix eYy = direct + delta * Pyy;
     const Matrix zero(n, n);
-    q[0][0] = eYy;
-    q[0][1] = -eYx;
     q[0][2] = zero;
-    q[1][0] = -eXy;
-    q[1][1] = eXx;
     q[1][2] = zero;
     q[2][0] = zero;
     q[2][1] = zero;

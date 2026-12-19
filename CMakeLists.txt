@@ -23,8 +23,6 @@ option(
     RCWA_BUILD_TESTING
     "Build RCWA tests (defaults to ON only for a top-level build)"
     ${_top_level})
-set(RCWA_REQUIRE_FFTW ON)
-
 rcwa_add_mkl()
 rcwa_add_fftw()
 if(RCWA_BUILD_TESTING)

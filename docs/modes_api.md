@@ -1,12 +1,10 @@
-# sRCWA 模态与坐标映射 API
+# sRCWA · 模态与坐标映射 API
 
-本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+[API 总索引](rcwa_api_reference.md) · [C++ API](cpp_api.md) ·
+[PWEM API](pwem_api.md) · [使用指南](../README.md)
 
-[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
-
-Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约束。
-
-[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
+本文说明 Bloch 本征模、层栈能带、开放超表面复频率、坐标映射和广义散射约束。
+完整返回字段见[前端调用返回值逐项表](#前端调用返回值逐项表)。
 
 除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。片段中的 `sim` 为已配置的 `Simulation`，`np` 为 NumPy；省略建模的片段需接在相应示例之后。
 
@@ -14,7 +12,7 @@ Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约�
 
 - [坐标映射与专用倾斜传播](#坐标映射与专用倾斜传播)
 - [开放超表面复频能带](#开放超表面复频能带)
-- [Asymmetric Fourier ranges and Bloch eigenmodes](#asymmetric-fourier-ranges-and-bloch-eigenmodes)
+- [非对称 Fourier 范围与 Bloch 模态](#非对称-fourier-范围与-bloch-模态)
 
 ## 开放超表面复频能带
 
@@ -64,7 +62,7 @@ from sRCWA import metasurfaceBands
 bands = metasurfaceBands(sim, FrequencyRangeTHz=(160., 260.),
                          Path="Gamma-X-M-Gamma", PointsPerSegment=12)
 print(bands.root_counts, bands.search_status)
-print(bands.frequency_thz, bands.quality_factor)
+print(bands.frequency_thz, bands.Qfactor)
 bands.plot()
 bands.to_csv("data/open_bands.csv")
 ```
@@ -101,7 +99,7 @@ bands.to_csv("data/open_bands.csv")
 
 `rank_limit`、`quadrature_unstable`、`root_refinement_failed`、`multiplicity_mismatch`、
 `subdivision_mismatch` 或异常原因表示本点仍需复查。返回值保留已确认根，不能据此断言带隙。
-搜索收敛、分支身份 `resolved`、衰减判据 `quality_status` 与 Fourier 截断收敛须分别检查。
+搜索收敛、分支身份 `resolved`、衰减判据 `Qstatus` 与 Fourier 截断收敛须分别检查。
 
 **按复频初值跟踪**
 
@@ -128,17 +126,17 @@ fields = bands.mode(1, 0).fields([(0., 0., .1), (0., 0., .3)])
 | --- | --- |
 | `k0` | 复 `omega/c`，rad/µm；失败点为复 NaN。 |
 | `frequency_thz`, `wavelength_um` | `real(k0)*c/(2*pi)` THz 和 `2*pi/real(k0)` µm。 |
-| `quality_factor` | 可分辨衰减极点的总 Q 为 `-real(k0)/(2*imag(k0))`，包含辐射及材料损耗。导模与 BIC 候选为正无穷，其余情形见 `quality_status`。 |
+| `Qfactor` | 可分辨衰减极点的总 Q 为 `-real(k0)/(2*imag(k0))`，包含辐射及材料损耗。导模与 BIC 候选为正无穷，其余情形见 `Qstatus`。 |
 | `k0_error` | 单位 rad/µm。由残差奇异值、浮点误差和零空间投影导数估计的局部复频误差尺度。 |
-| `quality_status` | `finite`、`guided`、`bic_candidate`、`unresolved_decay`、`nondecaying` 或 `missing_root`。 |
+| `Qstatus` | `finite`、`guided`、`bic_candidate`、`unresolved_decay`、`nondecaying` 或 `missing_root`。 |
 | `residual` | 出射匹配矩阵最小/最大奇异值比；不代表 Fourier 截断误差。 |
 | `overlap`, `resolved`, `status` | 本点的模态匹配置信信息；首个成功模态的 overlap 为 1。 |
 | `bloch_vectors`, `distance`, `vertex_indices`, `labels`, `period_um` | 约化 Bloch 路径、按实际倒空间度量的累计距离 rad/µm、顶点位置、标签和周期。 |
 | `mode(Point,Band)` | 取保留的 `ResonanceMode`；要求 `StoreModes=True`，失败点抛出异常。 |
-| `plot(ax=None, quantity="frequency_thz", length_um=None, show_unresolved=True, **kwargs)` | 返回 Matplotlib Axes；也支持 `normalized_frequency` 和 `quality_factor`。归一化频率为 `real(k0)*length_um/(2*pi)`，默认长度为 Px。 |
+| `plot(ax=None, quantity="frequency_thz", length_um=None, show_unresolved=True, **kwargs)` | 返回 Matplotlib Axes；也支持 `normalized_frequency` 和 `Qfactor`。归一化频率为 `real(k0)*length_um/(2*pi)`，默认长度为 Px。 |
 
 `ResonanceBands` 对象的数组字段完整为 `k0`、`frequency_thz`、`wavelength_um`、
-`quality_factor`、`k0_error`、`quality_status`、`residual`、`overlap`、`resolved`、`status`、`bloch_vectors`、
+`Qfactor`、`k0_error`、`Qstatus`、`residual`、`overlap`、`resolved`、`status`、`bloch_vectors`、
 `distance`、`vertex_indices`、`labels`、`period_um`。前十项 shape 为
 `(Nk,Nb)`（`resolved` 为 bool、`status` 为字符串），`bloch_vectors.shape==(Nk,2)`，
 `distance.shape==(Nk,)`，`vertex_indices.shape==(P,)`，`labels` 为 `tuple[str,...]`，
@@ -155,7 +153,7 @@ fields = bands.mode(1, 0).fields([(0., 0., .1), (0., 0., .3)])
 **高 Q 的判读**
 
 分支匹配和衰减分辨率是两个独立判断。绘制有限 Q 时使用
-`bands.resolved & (bands.quality_status == "finite")`。当虚部的绝对值小于等于
+`bands.resolved & (bands.Qstatus == "finite")`。当虚部的绝对值小于等于
 `k0_error`，求解器保留原始复根，另在实频检查实 Bloch 波矢、无损本构和上下半空间的传播级。
 没有开放通道时标为 `guided`，存在开放通道但全部传播级切向场在舍入精度内为零时标为
 `bic_candidate`。其余无法分辨的衰减标为 `unresolved_decay`。此时以及增长根
@@ -530,7 +528,7 @@ disk_field_bypasses。秩亏理想导体约束仍使用驻留秩揭示求解并�
 Prepared 归档只写入和读取当前 v3 格式，其他版本直接报错；临时目录不跨进程保存。
 原生映射栈、面源和内存策略见 [C++ 映射与 Bloch 模态](cpp_api.md#映射与-bloch-模态)。
 
-## Asymmetric Fourier ranges and Bloch eigenmodes
+## 非对称 Fourier 范围与 Bloch 模态
 
 ```python
 S.setHarmonicRanges(X=(-10, 20), Y=(-1, 2))  # inclusive bounds
@@ -759,9 +757,9 @@ N 为二维谐波数，M 为模态数（通常 4N），L=2*order+1 为一维基�
 | `k0` | `complex128[Nk,Nb]` | 复频率 |
 | `frequency_thz` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
 | `wavelength_um` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
-| `quality_factor` | `float64[Nk,Nb]` | 总 Q |
+| `Qfactor` | `float64[Nk,Nb]` | 总 Q |
 | `k0_error` | `float64[Nk,Nb]` | 局部复频误差估计 |
-| `quality_status` | `ndarray[str][Nk,Nb]` | 衰减判定 |
+| `Qstatus` | `ndarray[str][Nk,Nb]` | 衰减判定 |
 | `residual` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
 | `overlap` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
 | `resolved` | `bool[Nk,Nb]` | 分支匹配是否确认 |

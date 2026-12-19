@@ -1,8 +1,10 @@
-# PWEM API：独立的周期晶体能带体系
+# sRCWA · PWEM 周期晶体能带 API
 
-本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+[API 总索引](rcwa_api_reference.md) · [C++ API](cpp_api.md) ·
+[模态 API](modes_api.md) · [使用指南](../README.md)
 
-[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+本文记录 Python 的平面波展开（PWEM）接口。它使用独立的 `UnitCell2D` / `UnitCell3D`
+单胞模型，计算无限周期晶体的实频能带、模态、Berry 曲率和绘图结果。
 
 PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
 不依赖 RCWA 的层、入射光或厚度。不通过“厚度为 0”推断二维结构。
@@ -18,6 +20,8 @@ PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
 - [能力与完整性](#能力与完整性)：已支持与未实现的边界。
 - [数值算法与收敛](#数值算法与收敛)、[GitHub 对照](#github-对照)、[验证](#验证)。
 - [算例脚本](../pwem_case/example/)：各算例的结构参数与求解设置。
+
+所有公开调用的返回类型、字段和数组形状见[前端调用返回值逐项表](#前端调用返回值逐项表)。
 
 ## 快速开始
 
