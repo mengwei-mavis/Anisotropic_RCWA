@@ -51,13 +51,18 @@ void normalizeColumn(Matrix& matrix, std::size_t column, Real normSquared) {
 }
 
 void normalizeColumns(Matrix& matrix) {
-    for (std::size_t column = 0; column < matrix.cols(); ++column) {
-        const Real norm = columnNormSquared(matrix, column);
-        if (!(norm > 0) || !std::isfinite(norm)) {
+    std::vector<Real> norms(matrix.cols());
+    for (std::size_t row = 0; row < matrix.rows(); ++row)
+        for (std::size_t col = 0; col < matrix.cols(); ++col)
+            norms[col] += std::norm(matrix(row, col));
+    for (auto& norm : norms) {
+        if (!(norm > 0) || !std::isfinite(norm))
             throw std::runtime_error("invalid band eigenvector");
-        }
-        normalizeColumn(matrix, column, norm);
+        norm = std::sqrt(norm);
     }
+    for (std::size_t row = 0; row < matrix.rows(); ++row)
+        for (std::size_t col = 0; col < matrix.cols(); ++col)
+            matrix(row, col) /= norms[col];
 }
 
 bool orthogonalize(Matrix& basis) {
@@ -529,292 +534,483 @@ ReciprocalPath reciprocalPath(const std::vector<std::vector<Real>>& vertices,
     return out;
 }
 
+namespace {
+
+ReciprocalPath slabPath(Vec2 period,const std::vector<std::vector<Real>>& vertices,int steps) {
+    return reciprocalPath(vertices,steps,{{twoPi/period.x,0},{0,twoPi/period.y}});
+}
+
+// Collect columns as vertical orders appear above cutoff, then return point-major data.
+struct SlabColumns {
+    GuidedSlabSpectrum& spectrum;
+    std::size_t start{};
+    std::vector<std::vector<Real>> columns;
+
+    explicit SlabColumns(GuidedSlabSpectrum& result):spectrum(result) {}
+
+    void store(HarmonicIndex h,int order,std::size_t point,std::size_t count,Real k0) {
+        if (start+order==columns.size()) {
+            columns.emplace_back(count,std::numeric_limits<Real>::quiet_NaN());
+            spectrum.indices.push_back({h.m,h.n,order});
+        }
+        columns[start+order][point]=k0;
+    }
+
+    void finish(std::size_t points) {
+        spectrum.k0.resize(checkedProduct(points,columns.size(),"guided bands"));
+        for (std::size_t c=0;c<columns.size();++c)
+            for (std::size_t j=0;j<points;++j) spectrum.k0[j*columns.size()+c]=columns[c][j];
+    }
+};
+
+}
+
 GuidedSlabResult guidedSlabBands(Vec2 period,Real thickness,Real core,Real top,Real bottom,
     const std::vector<std::vector<Real>>& vertices,int pointsPerSegment,int harmonics,
     Polarization polarization) {
     for (Real v:{period.x,period.y,thickness,core,top,bottom})
         requirePositive(v,"slab period, thickness and refractive indices");
-    if (polarization!=Polarization::TE && polarization!=Polarization::TM)
-        throw std::invalid_argument("slab polarization must be TE or TM");
+    if (polarization!=Polarization::TE && polarization!=Polarization::TM && polarization!=Polarization::Both)
+        throw std::invalid_argument("slab polarization must be TE, TM or Both");
     GuidedSlabResult out;
-    const Real gx=twoPi/period.x,gy=twoPi/period.y;
-    out.path=reciprocalPath(vertices,pointsPerSegment,{{gx,0},{0,gy}});
+    out.path=slabPath(period,vertices,pointsPerSegment);
     out.harmonics=makeHarmonicBasisOrders(harmonics,harmonics,
         LatticeTruncation::Parallelogramic,period.x,period.y).orders;
+    for (auto pol:{Polarization::TE,Polarization::TM})
+        if (polarization==Polarization::Both || polarization==pol)
+            out.spectra.push_back({pol,{},{}});
     const Real clad=std::max(top,bottom);
     if (core<=clad) return out;
 
-    // q is the core longitudinal wave number divided by |k_parallel|.
-    // Each reflection phase decreases with q, so each vertical order has
-    // exactly one root below cutoff if its phase is reached strictly before it.
-    const Real limit=std::sqrt((core-clad)*(core+clad))/clad;
-    const auto reflection=[&](Real index,Real q) {
-        const Real ratio=index/core;
-        const Real decay=std::hypot(std::sqrt((clad-index)*(clad+index))/clad,
-            ratio*std::sqrt((limit-q)*(limit+q)));
-        return std::atan2(decay,polarization==Polarization::TE?q:q*ratio*ratio);
-    };
-    const auto phase=[&](Real q,Real opticalDepth) {
-        return opticalDepth*q-reflection(top,q)-reflection(bottom,q);
-    };
     const auto points=out.path.distance.size();
-    std::vector<std::vector<Real>> columns;
-    for (const auto [m,n]:out.harmonics) {
-        const auto start=columns.size();
+    const Real gx=twoPi/period.x,gy=twoPi/period.y;
+    const Real limit=std::sqrt((core-clad)*(core+clad))/clad;
+    // q is the core longitudinal wave number divided by |k_parallel|.
+    const auto interfacePhase=[&](Real index) {
+        const Real ratio=index/core;
+        const Real offset=std::sqrt((clad-index)*(clad+index))/clad;
+        return [ratio,offset](Real q,Real tail,Polarization pol) {
+            return std::atan2(std::hypot(offset,ratio*tail),pol==Polarization::TE?q:q*ratio*ratio);
+        };
+    };
+    const auto upper=interfacePhase(top),lower=interfacePhase(bottom);
+    std::vector<SlabColumns> bands;
+    bands.reserve(out.spectra.size());
+    for (auto& spectrum:out.spectra) bands.emplace_back(spectrum);
+    for (const auto h:out.harmonics) {
+        for (auto& band:bands) band.start=band.columns.size();
         for (std::size_t j=0;j<points;++j) {
-            const Real beta=std::hypot(gx*(out.path.points[2*j]+m),gy*(out.path.points[2*j+1]+n));
+            const Real beta=std::hypot(gx*(out.path.points[2*j]+h.m),gy*(out.path.points[2*j+1]+h.n));
             if (beta==0) continue;
             const Real opticalDepth=beta*thickness;
-            const Real cutoff=phase(limit,opticalDepth);
-            requireFinite(cutoff,"slab cutoff phase");
-            if (cutoff>=Real(std::numeric_limits<int>::max())*pi)
-                throw std::overflow_error("too many slab modes");
             const Real margin=Real{8}*std::numeric_limits<Real>::epsilon()*opticalDepth*limit;
-            Real lo=0;
-            for (int order=0;order*pi<cutoff-margin;++order) {
-                Real hi=limit;
-                for (;;) {
-                    const Real mid=std::midpoint(lo,hi);
-                    if (mid==lo || mid==hi) break;
-                    if (phase(mid,opticalDepth)<order*pi) lo=mid;
-                    else hi=mid;
+            for (auto& band:bands) {
+                const auto pol=band.spectrum.polarization;
+                const auto phase=[&](Real q) {
+                    const Real tail=std::sqrt((limit-q)*(limit+q));
+                    return opticalDepth*q-upper(q,tail,pol)-lower(q,tail,pol);
+                };
+                const Real cutoff=phase(limit);
+                requireFinite(cutoff,"slab cutoff phase");
+                if (cutoff>=Real(std::numeric_limits<int>::max())*pi)
+                    throw std::overflow_error("too many slab modes");
+                // Each order has a unique root strictly before cutoff.
+                Real lo=0;
+                for (int order=0;order*pi<cutoff-margin;++order) {
+                    Real hi=limit;
+                    for (;;) {
+                        const Real mid=std::midpoint(lo,hi);
+                        if (mid==lo || mid==hi) break;
+                        if (phase(mid)<order*pi) lo=mid;
+                        else hi=mid;
+                    }
+                    const Real k=beta*std::hypot(Real{1},hi)/core;
+                    band.store(h,order,j,points,k>beta/core && k<beta/clad?k:std::numeric_limits<Real>::quiet_NaN());
                 }
-                if (start+order==columns.size()) {
-                    columns.emplace_back(points,std::numeric_limits<Real>::quiet_NaN());
-                    out.indices.push_back({m,n,order});
-                }
-                const Real k=beta*std::hypot(Real{1},hi)/core;
-                if (k>beta/core && k<beta/clad) columns[start+order][j]=k;
             }
         }
     }
-    out.k0.resize(checkedProduct(points,columns.size(),"guided bands"));
-    for (std::size_t c=0;c<columns.size();++c)
-        for (std::size_t j=0;j<points;++j) out.k0[j*columns.size()+c]=columns[c][j];
+    for (auto& band:bands) band.finish(points);
     return out;
 }
 
 namespace {
 struct Branch {
     std::size_t label;
-    Complex k0, slope{};
+    Complex k0;
+    Complex slope{};
     Real distance{};
     std::optional<ResonanceMode> mode;
     Matrix field;
 };
 
-bool inWindow(Complex k,std::array<Real,2> range,Real depth,Real margin=0) {
-    return k.real()>=range[0]-margin && k.real()<=range[1]+margin &&
-           k.imag()>=-depth-margin && k.imag()<=margin;
+bool inWindow(Complex k, std::array<Real, 2> range, Real depth, Real margin = 0) {
+    return k.real() >= range[0] - margin && k.real() <= range[1] + margin &&
+           k.imag() >= -depth - margin && k.imag() <= margin;
 }
 
 // Continue selected poles. Re-anchor each outgoing square root on the
 // local real axis so that an order can open along the path.
-PoleSearch continuePoles(const ResonanceProblem& problem,Vec2 b,std::array<Real,2> range,
-                         Real depth,const std::vector<Branch>& branches,
+PoleSearch continuePoles(const ResonanceProblem& problem,
+                         Vec2 b,
+                         std::array<Real, 2> range,
+                         Real depth,
+                         const std::vector<Branch>& branches,
                          const std::vector<Complex>& predictions) {
     PoleSearch result;
-    result.status="seeded";
-    for (std::size_t i=0;i<branches.size();++i) {
-        const auto& branch=branches[i];
-        const auto predicted=predictions[i];
-        if (!inWindow(predicted,range,depth) && !branch.mode) continue;
+    result.status = "seeded";
+    result.modes.reserve(branches.size());
+
+    for (std::size_t i = 0; i < branches.size(); ++i) {
+        const auto& branch = branches[i];
+        const auto predicted = predictions[i];
+        if (!inWindow(predicted, range, depth) && !branch.mode) {
+            continue;
+        }
+
         // On the first step one solve returns the entire degenerate subspace.
-        if (!branch.mode && std::find(predictions.begin(),predictions.begin()+i,predicted)
-                !=predictions.begin()+i) continue;
-        for (auto seed:{predicted,branch.k0}) {
-            if (seed!=branch.k0 && !inWindow(seed,range,depth)) continue;
+        if (!branch.mode &&
+            std::find(predictions.begin(), predictions.begin() + i, predicted) !=
+                predictions.begin() + i) {
+            continue;
+        }
+
+        for (const auto seed : {predicted, branch.k0}) {
+            if (seed != branch.k0 && !inWindow(seed, range, depth)) {
+                continue;
+            }
+
             ++result.candidates;
             try {
-                auto found=problem.withBloch({b.x,b.y},seed.real()).solveModes(
-                    seed,{},branch.mode?&*branch.mode:nullptr);
-                const auto& root=found.front();
-                if (!inWindow(root.k0,range,depth,4*root.k0Error)) break;
-                const auto duplicate=[&](const ResonanceMode& other) {
-                    return std::abs(other.k0-root.k0)<=4*(other.k0Error+root.k0Error);
+                auto found = problem.withBloch({b.x, b.y}, seed.real()).solveModes(
+                    seed, {}, branch.mode ? &*branch.mode : nullptr);
+                if (found.empty()) {
+                    throw std::runtime_error("resonance solve returned no modes");
+                }
+
+                const auto& root = found.front();
+                if (!inWindow(root.k0, range, depth, 4 * root.k0Error)) {
+                    break;
+                }
+
+                const auto duplicate = [&](const ResonanceMode& other) {
+                    return std::abs(other.k0 - root.k0) <=
+                        4 * (other.k0Error + root.k0Error);
                 };
-                if (std::none_of(result.modes.begin(),result.modes.end(),duplicate)) {
-                    for (auto& mode:found) result.modes.push_back(std::move(mode));
+                if (std::none_of(result.modes.begin(), result.modes.end(), duplicate)) {
+                    for (auto& mode : found) {
+                        result.modes.push_back(std::move(mode));
+                    }
                     break;
                 }
             } catch (const std::runtime_error& error) {
-                if (seed==branch.k0) result.status=error.what();
+                if (seed == branch.k0) {
+                    result.status = error.what();
+                }
             } catch (const std::invalid_argument& error) {
-                if (seed==branch.k0) result.status=error.what();
+                if (seed == branch.k0) {
+                    result.status = error.what();
+                }
             }
-            if (seed==branch.k0) break;
+            if (seed == branch.k0) {
+                break;
+            }
         }
     }
     return result;
 }
 
 struct BandSample {
-    std::size_t point,band;
+    std::size_t point;
+    std::size_t band;
     Complex k0;
-    Real quality,error,residual,overlap;
-    std::string qualityStatus,status;
+    Real quality;
+    Real error;
+    Real residual;
+    Real overlap;
+    std::string qualityStatus;
+    std::string status;
     std::optional<ResonanceMode> mode;
 };
 
-std::vector<Branch> matchPoles(std::size_t point,Real distance,std::vector<ResonanceMode>& modes,
-    const MetasurfaceOptions& options,const std::vector<Complex>& predictions,
-    std::vector<Branch> previous,std::vector<BandSample>& samples,std::size_t& bandCount) {
-    const bool seeded=!options.seeds.empty();
-    const auto n=modes.size(),old=previous.size();
-    if (!n) return seeded?std::move(previous):std::vector<Branch>{};
+std::vector<Branch> matchPoles(
+    std::size_t point,
+    Real distance,
+    std::vector<ResonanceMode>& modes,
+    const MetasurfaceOptions& options,
+    const std::vector<Complex>& predictions,
+    std::vector<Branch> previous,
+    std::vector<BandSample>& samples,
+    std::size_t& bandCount) {
+    const bool seeded = !options.seeds.empty();
+    const auto n = modes.size();
+    const auto old = previous.size();
+    if (!n) {
+        return seeded ? std::move(previous) : std::vector<Branch>{};
+    }
 
-    const auto size=modes.front().matchingSize();
-    Matrix fields(size,n),prior(size,old);
+    const auto size = modes.front().matchingSize();
+    Matrix fields(size, n);
+    Matrix prior(size, old);
     ModeClusters clusters;
-    for (std::size_t j=0;j<n;++j) {
-        fields.setBlock(0,j,modes[j].trackingVector());
-        if (!j || modes[j].k0!=modes[j-1].k0) clusters.groups.emplace_back();
-        clusters.byMode.push_back(clusters.groups.size()-1);
+    clusters.groups.reserve(n);
+    clusters.byMode.reserve(n);
+
+    for (std::size_t j = 0; j < n; ++j) {
+        fields.setBlock(0, j, modes[j].trackingVector());
+        if (!j || modes[j].k0 != modes[j - 1].k0) {
+            clusters.groups.emplace_back();
+        }
+        clusters.byMode.push_back(clusters.groups.size() - 1);
         clusters.groups.back().indices.push_back(j);
     }
-    for (auto& group:clusters.groups) {
-        group.basis=selectColumns(fields,group.indices);
-        group.fullRank=orthogonalize(group.basis);
+
+    for (auto& group : clusters.groups) {
+        group.basis = selectColumns(fields, group.indices);
+        group.fullRank = orthogonalize(group.basis);
     }
-    std::vector<std::size_t> incoming(n,old);
+
+    std::vector<std::size_t> incoming(n, old);
     Matrix scores;
+    std::size_t scoreRows = 0;
     if (old) {
-        for (std::size_t i=0;i<old;++i)
-            if (!previous[i].field.empty()) prior.setBlock(0,i,previous[i].field);
-        scores=clusterProjections(clusters,prior);
-        // Dummy columns let a band leave the window without forcing a match.
-        Matrix costs(n+old,n+old);
-        for (std::size_t i=0;i<old;++i) {
-            for (std::size_t j=0;j<n;++j) {
-                const Real score=scores(clusters.byMode[j],i).real();
-                const Real delta=std::abs(modes[j].k0-predictions[i])/std::max(Real{1},std::abs(predictions[i]));
-                const Real tie=delta/(1+delta);
-                costs(i,j)=previous[i].field.empty()?tie:
-                    (score<options.minimumOverlap?Real{2}:1-score+overlapTieTolerance*tie);
+        for (std::size_t i = 0; i < old; ++i) {
+            if (!previous[i].field.empty()) {
+                prior.setBlock(0, i, previous[i].field);
             }
-            for (std::size_t j=n;j<n+old;++j) costs(i,j)=Real{1.1};
         }
-        const auto assignment=minimumCostAssignment(costs);
-        for (std::size_t i=0;i<old;++i)
-            if (assignment[i]<n) incoming[assignment[i]]=i;
+        scores = clusterProjections(clusters, prior);
+        scoreRows = scores.rows();
+
+        // Dummy columns let a band leave the window without forcing a match.
+        Matrix costs(n + old, n + old);
+        for (std::size_t i = 0; i < old; ++i) {
+            for (std::size_t j = 0; j < n; ++j) {
+                const Real score = scores(clusters.byMode[j], i).real();
+                const Real delta = std::abs(modes[j].k0 - predictions[i]) /
+                    std::max(Real{1}, std::abs(predictions[i]));
+                const Real tie = delta / (1 + delta);
+                costs(i, j) = previous[i].field.empty()
+                    ? tie
+                    : (score < options.minimumOverlap
+                          ? Real{2}
+                          : 1 - score + overlapTieTolerance * tie);
+            }
+            for (std::size_t j = n; j < n + old; ++j) {
+                costs(i, j) = Real{1.1};
+            }
+        }
+        const auto assignment = minimumCostAssignment(costs);
+        for (std::size_t i = 0; i < old; ++i) {
+            if (assignment[i] < n) {
+                incoming[assignment[i]] = i;
+            }
+        }
     }
-    for (const auto& group:clusters.groups) {
-        if (!group.fullRank || group.indices.size()==1) continue;
+
+    for (const auto& group : clusters.groups) {
+        if (!group.fullRank || group.indices.size() == 1) {
+            continue;
+        }
         std::vector<std::size_t> sources;
-        for (auto j:group.indices) if (incoming[j]<old) sources.push_back(incoming[j]);
+        sources.reserve(group.indices.size());
+        for (const auto j : group.indices) {
+            if (incoming[j] < old) {
+                sources.push_back(incoming[j]);
+            }
+        }
+
         Matrix frame;
-        if (sources.size()==group.indices.size())
-            frame=group.basis*(adjoint(group.basis)*selectColumns(prior,sources));
-        if (frame.empty() || !orthogonalize(frame)) frame=canonicalFrame(group.basis);
-        storeColumns(fields,group.indices,frame);
+        if (sources.size() == group.indices.size()) {
+            frame = group.basis * (adjoint(group.basis) * selectColumns(prior, sources));
+        }
+        if (frame.empty() || !orthogonalize(frame)) {
+            frame = canonicalFrame(group.basis);
+        }
+        storeColumns(fields, group.indices, frame);
     }
+
     std::vector<Branch> next;
-    for (std::size_t j=0;j<n;++j) {
-        const auto i=incoming[j],g=clusters.byMode[j];
-        if (seeded && i==old) continue;
-        const bool tracked=i<old && !previous[i].field.empty();
-        const Real score=tracked?scores(g,i).real():1;
-        const auto& mode=modes[j];
-        std::string status="ok";
-        if (mode.multiplicity>1) status="degenerate_subspace";
-        else if (tracked)
-            for (std::size_t other=0;other<scores.rows();++other)
-                if (other!=g && scores(other,i).real()>=score-overlapTieTolerance)
-                    status="ambiguous_assignment";
-        const auto label=i<old?previous[i].label:bandCount++;
-        const auto slope=tracked?(mode.k0-previous[i].k0)/(distance-previous[i].distance):Complex{};
-        Branch branch{label,mode.k0,slope,distance,{},fields.block(0,j,size,1)};
+    next.reserve(n);
+    for (std::size_t j = 0; j < n; ++j) {
+        const auto i = incoming[j];
+        const auto g = clusters.byMode[j];
+        if (seeded && i == old) {
+            continue;
+        }
+
+        const bool tracked = i < old && !previous[i].field.empty();
+        const Real score = tracked ? scores(g, i).real() : 1;
+        const auto& mode = modes[j];
+        std::string status = "ok";
+        if (mode.multiplicity > 1) {
+            status = "degenerate_subspace";
+        } else if (tracked) {
+            for (std::size_t other = 0; other < scoreRows; ++other) {
+                if (other != g &&
+                    scores(other, i).real() >= score - overlapTieTolerance) {
+                    status = "ambiguous_assignment";
+                }
+            }
+        }
+
+        const auto label = i < old ? previous[i].label : bandCount++;
+        const auto slope = tracked
+            ? (mode.k0 - previous[i].k0) / (distance - previous[i].distance)
+            : Complex{};
+        Branch branch{
+            label,
+            mode.k0,
+            slope,
+            distance,
+            {},
+            fields.block(0, j, size, 1),
+        };
         if (seeded) {
             // A split pole is a valid next seed even if its label is ambiguous.
-            branch.mode=mode;
-            previous[i]=std::move(branch);
-        } else next.push_back(std::move(branch));
-        samples.push_back({point,label,mode.k0,mode.qualityFactor,mode.k0Error,mode.residual,
-                           score,mode.qualityStatus,status,{}});
-        if (options.storeModes) samples.back().mode=std::move(modes[j]);
+            branch.mode = mode;
+            previous[i] = std::move(branch);
+        } else {
+            next.push_back(std::move(branch));
+        }
+
+        samples.push_back({
+            point,
+            label,
+            mode.k0,
+            mode.qualityFactor,
+            mode.k0Error,
+            mode.residual,
+            score,
+            mode.qualityStatus,
+            status,
+            {},
+        });
+        if (options.storeModes) {
+            samples.back().mode = std::move(modes[j]);
+        }
     }
-    return seeded?std::move(previous):std::move(next);
+    return seeded ? std::move(previous) : std::move(next);
 }
 }
 
 ResonanceBandResult metasurfaceBands(const ResonanceProblem& problem,
-    const std::vector<Vec2>& vertices,int pointsPerSegment,std::array<Real,2> range,Real depth,
+    const std::vector<std::vector<Real>>& vertices,
+    int pointsPerSegment,
+    std::array<Real, 2> range,
+    Real depth,
     const MetasurfaceOptions& options) {
-    requirePositive(range[0],"minimum k0");
-    requirePositive(range[1],"maximum k0");
-    requirePositive(depth,"search depth");
-    if (range[1]<=range[0] || options.quadrature<4 || options.quadrature>64 ||
-        !(options.minimumOverlap>=0 && options.minimumOverlap<=1))
-        throw std::invalid_argument("require increasing k0 range, 4..64 nodes and overlap in [0,1]");
-    const bool seeded=!options.seeds.empty();
-    std::vector<std::vector<Real>> coordinates;
-    for (auto v:vertices) coordinates.push_back({v.x,v.y});
-    const auto period=problem.period();
-    auto path=reciprocalPath(coordinates,pointsPerSegment,{{twoPi/period.x,0},{0,twoPi/period.y}});
-    const auto points=path.distance.size(),start=options.seedPoint;
-    if (start>=points || (!seeded && start))
-        throw std::invalid_argument("seed point requires seeds and must lie on the sampled path");
+    requirePositive(range[0], "minimum k0");
+    requirePositive(range[1], "maximum k0");
+    requirePositive(depth, "search depth");
+    if (range[1] <= range[0] || options.quadrature < 4 ||
+        options.quadrature > 64 ||
+        !(options.minimumOverlap >= 0 && options.minimumOverlap <= 1)) {
+        throw std::invalid_argument(
+            "require increasing k0 range, 4..64 nodes and overlap in [0,1]");
+    }
 
+    const bool seeded = !options.seeds.empty();
     ResonanceBandResult out;
-    out.distance=std::move(path.distance);
-    out.vertexIndices=std::move(path.vertexIndices);
+    out.path = slabPath(problem.period(), vertices, pointsPerSegment);
+    const auto& path = out.path;
+    const auto points = path.distance.size();
+    const auto start = options.seedPoint;
+    if (start >= points || (!seeded && start)) {
+        throw std::invalid_argument("seed point requires seeds and must lie on the sampled path");
+    }
+
     out.searchStatus.resize(points);
     out.rootCounts.resize(points);
     out.candidateCounts.resize(points);
     out.contourEvaluations.resize(points);
-    for (std::size_t i=0;i<points;++i) out.blochVectors.push_back({path.points[2*i],path.points[2*i+1]});
     std::vector<BandSample> samples;
-    std::vector<Branch> branches,anchor;
-    for (auto k:options.seeds) {
-        if (!inWindow(k,range,depth)) throw std::invalid_argument("seed outside complex frequency window");
-        branches.push_back({out.bandCount++,k,{},out.distance[start],{},{}});
+    std::vector<Branch> branches;
+    std::vector<Branch> anchor;
+    samples.reserve(points * std::max<std::size_t>(options.seeds.size(), 1));
+    branches.reserve(options.seeds.size());
+    anchor.reserve(options.seeds.size());
+
+    for (const auto k : options.seeds) {
+        if (!inWindow(k, range, depth)) {
+            throw std::invalid_argument("seed outside complex frequency window");
+        }
+        branches.push_back({out.bandCount++, k, {}, path.distance[start], {}, {}});
     }
-    for (std::size_t step=0;step<points;++step) {
-        const bool reverse=step>=points-start;
-        const auto point=reverse?points-1-step:start+step;
-        if (reverse && point+1==start) branches=std::move(anchor);
-        const auto b=out.blochVectors[point];
-        const auto distance=out.distance[point];
+
+    for (std::size_t step = 0; step < points; ++step) {
+        const bool reverse = step >= points - start;
+        const auto point = reverse ? points - 1 - step : start + step;
+        if (reverse && point + 1 == start) {
+            branches = std::move(anchor);
+        }
+
+        const Vec2 b{path.points[2 * point], path.points[2 * point + 1]};
+        const auto distance = path.distance[point];
         std::vector<Complex> predictions;
-        for (const auto& branch:branches) {
-            auto k=branch.k0+branch.slope*(distance-branch.distance);
-            if (k.imag()>0) k=std::conj(k);
+        predictions.reserve(branches.size());
+        for (const auto& branch : branches) {
+            auto k = branch.k0 + branch.slope * (distance - branch.distance);
+            if (k.imag() > 0) {
+                k = std::conj(k);
+            }
             predictions.push_back(k);
         }
-        auto search=seeded?continuePoles(problem,b,range,depth,branches,predictions):
-                           problem.search(b,range,depth,options.quadrature);
-        out.searchStatus[point]=std::move(search.status);
-        out.rootCounts[point]=search.modes.size();
-        out.candidateCounts[point]=search.candidates;
-        out.contourEvaluations[point]=search.evaluations;
-        branches=matchPoles(point,distance,search.modes,options,predictions,
-                            std::move(branches),samples,out.bandCount);
-        if (point==start || std::binary_search(out.vertexIndices.begin(),out.vertexIndices.end(),point))
-            for (auto& branch:branches) branch.slope={};
-        if (start && point==start) anchor=branches;
+
+        auto search = seeded
+            ? continuePoles(problem, b, range, depth, branches, predictions)
+            : problem.search(b, range, depth, options.quadrature);
+        out.searchStatus[point] = std::move(search.status);
+        out.rootCounts[point] = search.modes.size();
+        out.candidateCounts[point] = search.candidates;
+        out.contourEvaluations[point] = search.evaluations;
+        branches = matchPoles(
+            point,
+            distance,
+            search.modes,
+            options,
+            predictions,
+            std::move(branches),
+            samples,
+            out.bandCount);
+
+        if (point == start ||
+            std::binary_search(path.vertexIndices.begin(), path.vertexIndices.end(), point)) {
+            for (auto& branch : branches) {
+                branch.slope = {};
+            }
+        }
+        if (start && point == start) {
+            anchor = branches;
+        }
     }
-    const auto size=checkedProduct(points,out.bandCount,"resonance bands");
-    const auto nan=std::numeric_limits<Real>::quiet_NaN();
-    out.k0.assign(size,{nan,nan});
-    out.qualityFactors.assign(size,nan);
-    out.k0Errors.assign(size,nan);
-    out.qualityStatus.assign(size,"missing_root");
-    out.residuals.assign(size,nan);
-    out.overlaps.assign(size,nan);
-    out.resolved.assign(size,false);
-    out.status.assign(size,"not_present");
-    if (options.storeModes) out.modes.resize(size);
-    for (auto& sample:samples) {
-        const auto index=sample.point*out.bandCount+sample.band;
-        out.k0[index]=sample.k0;
-        out.qualityFactors[index]=sample.quality;
-        out.qualityStatus[index]=std::move(sample.qualityStatus);
-        out.k0Errors[index]=sample.error;
-        out.residuals[index]=sample.residual;
-        out.overlaps[index]=sample.overlap;
-        out.resolved[index]=sample.status=="ok";
-        out.status[index]=std::move(sample.status);
-        if (options.storeModes) out.modes[index]=std::move(sample.mode);
+    const auto size = checkedProduct(points, out.bandCount, "resonance bands");
+    const auto nan = std::numeric_limits<Real>::quiet_NaN();
+    out.k0.assign(size, {nan, nan});
+    out.qualityFactors.assign(size, nan);
+    out.k0Errors.assign(size, nan);
+    out.qualityStatus.assign(size, "missing_root");
+    out.residuals.assign(size, nan);
+    out.overlaps.assign(size, nan);
+    out.resolved.assign(size, false);
+    out.status.assign(size, "not_present");
+    if (options.storeModes) {
+        out.modes.resize(size);
+    }
+
+    for (auto& sample : samples) {
+        const auto index = sample.point * out.bandCount + sample.band;
+        out.k0[index] = sample.k0;
+        out.qualityFactors[index] = sample.quality;
+        out.qualityStatus[index] = std::move(sample.qualityStatus);
+        out.k0Errors[index] = sample.error;
+        out.residuals[index] = sample.residual;
+        out.overlaps[index] = sample.overlap;
+        out.resolved[index] = sample.status == "ok";
+        out.status[index] = std::move(sample.status);
+        if (options.storeModes) {
+            out.modes[index] = std::move(sample.mode);
+        }
     }
     return out;
 }

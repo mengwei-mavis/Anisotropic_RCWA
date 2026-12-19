@@ -49,6 +49,7 @@ public:
     [[nodiscard]] const std::vector<int>& sampleShape() const noexcept { return mShape; }
     [[nodiscard]] const std::vector<Real>& periods() const noexcept { return mPeriods; }
     [[nodiscard]] const std::vector<int>& orders() const noexcept { return mOrders; }
+    [[nodiscard]] std::vector<std::vector<Real>> reciprocalVectors() const;
 
     [[nodiscard]] std::vector<Real> solve(
         const std::vector<Real>& reducedK,

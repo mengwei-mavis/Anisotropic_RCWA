@@ -1,11 +1,17 @@
 #pragma once
 
+#include <utility>
 #include <vector>
 
 #include "rcwa/material.hpp"
 #include "rcwa/types.hpp"
 
 namespace rcwa {
+
+namespace detail {
+[[nodiscard]] std::pair<std::vector<Real>, std::vector<Real>> gaussLegendre(int order);
+[[nodiscard]] Complex validatedScalarIncidentIndex(Complex epsilon, Complex mu);
+}
 
 // Physical s/p electric amplitudes, including evanescent waves; H is Z0 H.
 [[nodiscard]] std::array<Complex, 4> physicalPlaneWaveTangentialState(
@@ -92,6 +98,13 @@ struct IsotropicFilm {
     Complex kyNormalized,
     Real wavelengthUm,
     Polarization polarization);
+
+namespace detail {
+// Return both channels in TE, TM order, sharing longitudinal propagation.
+[[nodiscard]] std::array<FresnelAmplitudes, 2> isotropicFilmChannels(
+    Complex topEpsilon, Complex topMu, Complex bottomEpsilon, Complex bottomMu,
+    const std::vector<IsotropicFilm>& films, Complex kx, Complex ky, Real wavelengthUm);
+}
 
 // Outgoing square-root branch for exp(-i omega t): Im(q)>=0, with Re(q)>=0
 // for the remaining lossless propagating case.

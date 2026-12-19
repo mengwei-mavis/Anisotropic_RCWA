@@ -633,11 +633,12 @@ their interior is queried because they lack material geometry.
 | `ResonanceProblem::solveModes(initial, options={}, previous=nullptr)` | 复频出射极点的独立零空间模态列表；半单简并模态的 `multiplicity>1`，`previous` 可选用于连续求根的奇异向量选择。`solve` 仅返回简单极点。 |
 | `ResonanceMode::radiationChannels()` | 返回 `std::vector<RadiationChannel>`，按侧和谐波列出 `top, order, teFlux, tmFlux, relativeAmplitude`。参见[开放通道约定](modes_api.md#开放超表面复频能带)。 |
 | `ResonanceProblem::search(bloch, range, depth, quadrature=8, options={})` | 在单个约化波矢自动搜索出射极点，实频范围及衰减深度均以 k0（rad/µm）表示。返回 `PoleSearch` 的 modes、evaluations、candidates 和 status。 |
-| `metasurfaceBands(problem, vertices, pointsPerSegment, range, depth, options={})` | `MetasurfaceOptions` 配置 quadrature、minimumOverlap、storeModes、seeds、seedPoint。range、depth 和 seeds 均使用 k0（rad/µm）。空 seeds 逐点搜索，有初值时从 seedPoint 双向追踪。返回 `ResonanceBandResult`，详见[搜索判据](modes_api.md#开放超表面复频能带)。 |
+| `metasurfaceBands(problem, vertices, pointsPerSegment, range, depth, options={})` | `MetasurfaceOptions` 配置 quadrature、minimumOverlap、storeModes、seeds、seedPoint。range、depth 和 seeds 均使用 k0（rad/µm）。空 seeds 逐点搜索，有初值时从 seedPoint 双向追踪。`vertices` 为每行两列的 `std::vector<std::vector<Real>>`。从 `ResonanceBandResult.path` 读取 points、distance、vertexIndices，详见[搜索判据](modes_api.md#开放超表面复频能带)。 |
 | `ResonanceProblem::withBloch(bloch, referenceK0={})` / `period()` | 复用有限层本构回调、厚度、传播分段和谐波基，重设面内约化 Bloch；可选 `referenceK0` 重设正实频出射锚点，省略时沿用原参考频率。period 返回 µm 周期。 |
 | `ResonanceMode::trackingVector()` | 传播段中点的归一化 Fourier 切向场向量，以段厚度平方根加权，供分支匹配复用。 |
 | `reciprocalPath(vertices, pointsPerSegment, reciprocalVectors={})` | `bands.hpp` 中的一至三维公共路径采样；返回展平坐标、累计距离和顶点下标。可选倒格矢按行排列；PWEM 前端与开放共振扫描复用此实现。 |
-| `guidedSlabBands(period, thickness, core, top, bottom, vertices, pointsPerSegment, harmonics, polarization)` | `GuidedSlabResult` 返回实数介质板 TE 或 TM 导模，输入折射率和 µm 尺寸。含倒空间路径、谐波、列索引 (m,n,垂直阶数) 和按点优先的 k0。 |
+| `guidedSlabBands(period, thickness, core, top, bottom, vertices, pointsPerSegment, harmonics, polarization)` | `GuidedSlabResult` 共用 path 和 harmonics。每个 `spectra` 元素含 polarization、列索引 indices (m,n,垂直阶数) 和按点优先的 k0。`Polarization::Both` 依次返回 TE、TM。输入为折射率和 µm 尺寸。 |
+| `PwemCrystal::reciprocalVectors()` | 返回按行排列的 D×D 倒空间基矢，满足实空间基矢与倒格矢点积为 2πδᵢⱼ，直接用于 `reciprocalPath`。 |
 
 头文件位置见 [C++ 头文件索引](#c-头文件索引)。
 
@@ -702,7 +703,8 @@ layout; callers should use the documented field/port ordering.
 | `PwemCrystal(epsilon, sampleShape, periods, orders, latticeVectors={})` | epsilon 为展平的正实数标量采样，或三维实对称正定张量采样；晶格向量按行，使用 latticeVectors 时传空 periods。 |
 | `dimension()` / `anisotropic()` / `planeWaveCount()` | 返回维度、是否张量、保留平面波数。 |
 | `sampleShape()` / `periods()` / `orders()` | 返回相应向量的 const 引用。 |
-| `solve(reducedK, polarization, bandCount=0, inverseRule=PwemInverseRule::Fourier, vectors=nullptr)` | 返回 `std::vector<Real>` 的 k0=omega/c；可选 `Matrix*` 接收标量周期场 Fourier 模态，每列一条带。 |
+| `solve(reducedK, polarization, bandCount=0, inverseRule=PwemInverseRule::Fourier, vectors=nullptr)` | 返回各带的 k0=ω/c。可选 `Matrix*` 接收周期场 Fourier 系数，每列一条带。标量有 N 行，矢量 H 有 3N 行，每个平面波按 x、y、z 排列。 |
+| `sampleModes(reducedK, coefficients, fractionalPoints, polarization, periodicPart=false)` | 用已有系数在 P 个分数坐标点重建场，无需再次求解本征问题。坐标按点展平，每点 D 个实数。返回矩阵保留输入列数，标量为 P 行，矢量 H 为 3P 行。 |
 | `solvePath(reducedK, pointCount, polarization, bandCount=0, inverseRule=PwemInverseRule::Fourier)` | 展平输入按路径点排列；返回 `PwemBands{pointCount,bandCount,k0}`，k0 按点优先、带其次排列。 |
 | `berryCurvature(bounds, mesh, polarization, band=0, inverseRule=PwemInverseRule::Fourier)` | 二维孤立标量单带，band 从零开始；返回 `PwemBerry{flux,minimumGap}`。 |
 
@@ -710,7 +712,8 @@ layout; callers should use the documented field/port ordering.
 `parsePwemPolarization(name)` 只接受 `"TE"`、`"TM"`、`"vector"`。
 `PwemInverseRule::{Matrix,Fourier}` 选择卷积矩阵逆或逆介电函数 Fourier 卷积。
 `bandCount=0` 表示全谱；三维仅支持 Vector。标量模态 TE 使用欧氏归一，
-TM 使用介电卷积矩阵度量归一。
+TM 使用介电卷积矩阵度量归一。矢量 H 按欧氏范数归一。在 q=0 时，两个声学模式选用 x、y 基。
+采样坐标以介电数组的零号采样点为原点，完整场相位为 `exp(i 2π (G+k)·u)`，`periodicPart=true` 时省略 k。
 
 `reducedK` 使用倒格基矢分数坐标。三维张量的 `sampleShape` 仍为
 `{N1,N2,N3}`，每个采样点后接九个笛卡尔行优先分量。

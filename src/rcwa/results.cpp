@@ -15,7 +15,7 @@ std::vector<DiffractionMuellerResult> diffractionMuellerFromJones(
     std::vector<DiffractionMuellerResult> result;
     result.reserve(rows.size());
     for (const auto& row:rows) {
-        DiffractionMuellerResult out;
+        auto& out = result.emplace_back();
         out.order=row.order; out.reflected=row.reflected;
         out.propagating=row.propagating; out.fromBottom=row.fromBottom;
         out.kNormalized=row.kNormalized; out.thetaDeg=row.thetaDeg; out.phiDeg=row.phiDeg;
@@ -25,26 +25,11 @@ std::vector<DiffractionMuellerResult> diffractionMuellerFromJones(
                    !std::isfinite(row.efficiency[1])) {
             out.mueller.fill(std::numeric_limits<Real>::quiet_NaN());
         }
-        result.push_back(std::move(out));
     }
     return result;
 }
 
 namespace {
-
-template <typename Result>
-void setResultMetadata(Result& result,
-                       int centerIdx,
-                       int totalHarmonics,
-                       Real wavelengthUm,
-                       Real thetaDeg,
-                       Real phiDeg) {
-    result.centerIdx = centerIdx;
-    result.wavelengthUm = wavelengthUm;
-    result.thetaDeg = thetaDeg;
-    result.phiDeg = phiDeg;
-    result.N = totalHarmonics;
-}
 
 template <typename Result, typename Geometry>
 void setResultMetadata(Result& result,
@@ -52,13 +37,27 @@ void setResultMetadata(Result& result,
                        Real wavelengthUm,
                        Real thetaDeg,
                        Real phiDeg) {
-    setResultMetadata(
-        result,
-        geometry.centerIdx,
-        geometry.totalHarmonics,
-        wavelengthUm,
-        thetaDeg,
-        phiDeg);
+    result.centerIdx = geometry.centerIdx;
+    result.wavelengthUm = wavelengthUm;
+    result.thetaDeg = thetaDeg;
+    result.phiDeg = phiDeg;
+    result.N = geometry.totalHarmonics;
+}
+
+template<class Result, class Geometry, class Diffraction>
+Result spectrumResult(const Geometry& geometry, Diffraction&& d, Real wavelengthUm, Real thetaDeg, Real phiDeg) {
+    Result result;
+    if constexpr (requires { d.R; d.T; }) {
+        result.rOrders = std::move(d.R);
+        result.tOrders = std::move(d.T);
+    }
+    result.R0 = d.R0;
+    result.T0 = d.T0;
+    result.rTotal = d.rTotal;
+    result.tTotal = d.tTotal;
+    result.conservation = d.conservation;
+    setResultMetadata(result, geometry, wavelengthUm, thetaDeg, phiDeg);
+    return result;
 }
 
 }
@@ -78,41 +77,12 @@ SParameterResult makeSParameterResult(SMatrix scattering,
     return result;
 }
 
-namespace {
-
-SpectrumResult makeSpectrumResultImpl(int centerIdx,
-                                      int totalHarmonics,
-                                      DiffractionResult d,
-                                      Real wavelengthUm,
-                                      Real thetaDeg,
-                                      Real phiDeg) {
-    SpectrumResult result;
-    result.rOrders = std::move(d.R);
-    result.tOrders = std::move(d.T);
-    result.R0 = d.R0;
-    result.T0 = d.T0;
-    result.rTotal = d.rTotal;
-    result.tTotal = d.tTotal;
-    result.conservation = d.conservation;
-    setResultMetadata(
-        result, centerIdx, totalHarmonics, wavelengthUm, thetaDeg, phiDeg);
-    return result;
-}
-
-}
-
 SpectrumResult makeSpectrumResult(const PreparedStack& stack,
                                   DiffractionResult d,
                                   Real wavelengthUm,
                                   Real thetaDeg,
                                   Real phiDeg) {
-    return makeSpectrumResultImpl(
-        stack.centerIdx,
-        stack.totalHarmonics,
-        std::move(d),
-        wavelengthUm,
-        thetaDeg,
-        phiDeg);
+    return spectrumResult<SpectrumResult>(stack, std::move(d), wavelengthUm, thetaDeg, phiDeg);
 }
 
 SpectrumResult makeSpectrumResult(const StackGeometry& geometry,
@@ -120,33 +90,7 @@ SpectrumResult makeSpectrumResult(const StackGeometry& geometry,
                                   Real wavelengthUm,
                                   Real thetaDeg,
                                   Real phiDeg) {
-    return makeSpectrumResultImpl(
-        geometry.centerIdx,
-        geometry.totalHarmonics,
-        std::move(d),
-        wavelengthUm,
-        thetaDeg,
-        phiDeg);
-}
-
-namespace {
-
-SpectrumTotalsResult makeSpectrumTotalsResultImpl(int centerIdx,
-                                                  int totalHarmonics,
-                                                  DiffractionTotals d,
-                                                  Real wavelengthUm,
-                                                  Real thetaDeg,
-                                                  Real phiDeg) {
-    SpectrumTotalsResult result;
-    result.R0 = d.R0;
-    result.T0 = d.T0;
-    result.rTotal = d.rTotal;
-    result.tTotal = d.tTotal;
-    result.conservation = d.conservation;
-    setResultMetadata(result, centerIdx, totalHarmonics, wavelengthUm, thetaDeg, phiDeg);
-    return result;
-}
-
+    return spectrumResult<SpectrumResult>(geometry, std::move(d), wavelengthUm, thetaDeg, phiDeg);
 }
 
 SpectrumTotalsResult makeSpectrumTotalsResult(const PreparedStack& stack,
@@ -154,13 +98,7 @@ SpectrumTotalsResult makeSpectrumTotalsResult(const PreparedStack& stack,
                                               Real wavelengthUm,
                                               Real thetaDeg,
                                               Real phiDeg) {
-    return makeSpectrumTotalsResultImpl(
-        stack.centerIdx,
-        stack.totalHarmonics,
-        std::move(d),
-        wavelengthUm,
-        thetaDeg,
-        phiDeg);
+    return spectrumResult<SpectrumTotalsResult>(stack, std::move(d), wavelengthUm, thetaDeg, phiDeg);
 }
 
 SpectrumTotalsResult makeSpectrumTotalsResult(
@@ -169,13 +107,7 @@ SpectrumTotalsResult makeSpectrumTotalsResult(
     Real wavelengthUm,
     Real thetaDeg,
     Real phiDeg) {
-    return makeSpectrumTotalsResultImpl(
-        geometry.centerIdx,
-        geometry.totalHarmonics,
-        std::move(d),
-        wavelengthUm,
-        thetaDeg,
-        phiDeg);
+    return spectrumResult<SpectrumTotalsResult>(geometry, std::move(d), wavelengthUm, thetaDeg, phiDeg);
 }
 
 ZeroOrderAmplitudeResult makeZeroOrderAmplitudeResult(

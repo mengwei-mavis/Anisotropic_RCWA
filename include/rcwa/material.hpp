@@ -142,8 +142,6 @@ private:
     Material(std::string n, TensorDispersionFn fn);
 
     std::string mName{"unnamed"};
-    Complex mEps{1.0, 0.0};
-    Complex mMu{1.0, 0.0};
     std::shared_ptr<const DispersionData> mDispersion;
     Tensor3 mEpsTensor{Tensor3::isotropic({1.0, 0.0})};
     Tensor3 mMuTensor{Tensor3::isotropic({1.0, 0.0})};

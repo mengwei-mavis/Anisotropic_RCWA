@@ -175,7 +175,7 @@ k0 = crystal.solve((.1, .2, .3), polarization="vector", num_bands=6)
 
 自定义形状可自行采样，再使用同一个 `PWEM` 求解器，无需另写算法：
 
-```python
+```text
 PWEM(epsilon, periods=None, orders=3, normalization_length=None,
      *, lattice_vectors=None)
 ```
@@ -193,7 +193,7 @@ PWEM(epsilon, periods=None, orders=3, normalization_length=None,
 
 ## 求解接口
 
-```python
+```text
 crystal.bands(vertices, *, points_per_segment=20, polarization,
               num_bands=8, labels=None, inverse_rule="fourier") -> BandResult
 
@@ -205,6 +205,9 @@ crystal.solve(kpoint, *, polarization, num_bands=None,
 
 crystal.solve_modes(kpoint, *, polarization, num_bands=None,
                     inverse_rule="fourier") -> (k0, vectors)
+
+crystal.sample_modes(kpoint, vectors, points, *, polarization,
+                     periodic_part=False) -> fields
 ```
 
 以上为签名示意。单点和路径输入都是**倒格基矢分数坐标**，不是笛卡尔波矢：
@@ -310,7 +313,7 @@ unit 支持 `normalized/Hz/GHz/THz`；换算实际频率必须显式提供几何
 `relative_width: float=2*width/(upper+lower)`。`BandResult.path_gaps()` 返回
 `tuple[PathGap, ...]`，没有额外的全布里渊区带隙字段。
 
-```python
+```text
 bands.plot(ax=None, *, num_bands=None, x_axis="distance", ylim=None,
            title=None, label=None, output=None, figsize=(7,5.5), dpi=240,
            frequency_unit="normalized", length_unit=None, gap_after=None, **kwargs)
@@ -353,7 +356,7 @@ for gap in gaps:
 | `minimum_gap` | 所有采样顶点与邻带的最小 k0 间隔，rad/几何长度单位 |
 | `band` / `polarization` / `lattice_vectors` / `normalization_length` | 带索引及求解元数据 |
 
-```python
+```text
 berry.plot(ax=None, *, colorbar=True, clim=None, points=None, title=None,
            output=None, figsize=(6,5), dpi=240, **kwargs)
 ```
@@ -540,6 +543,7 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | `normalization_length` | `float` | a |
 | `polarization` | `str` | TE/TM/vector |
 | `lattice_vectors` | `float64[D,D]` | 实空间基矢 |
+| `reciprocal_vectors` | `float64[D,D]` | 求解器使用的倒格矢，按行存储 |
 | `cartesian_kpoints` | `float64[Nk,D]` | 笛卡尔倒空间坐标 |
 | `normalized_kpoints` | `float64[Nk,D]` | k*a/(2*pi) |
 
@@ -560,6 +564,7 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | `kpoints` | `float64[Nu+1,Nv+1,2]` | 倒格分数坐标节点 |
 | `flux` | `float64[Nu,Nv]` | 每个小网格的 Berry 通量 rad |
 | `lattice_vectors` | `float64[2,2]` | 实空间基矢 |
+| `reciprocal_vectors` | `float64[2,2]` | 计算 Berry 网格面积和标注坐标时使用的倒格矢 |
 | `normalization_length` | `float` | a |
 | `polarization` | `str` | TE/TM |
 | `band` | `int` | 零基带索引 |

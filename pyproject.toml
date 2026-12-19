@@ -32,4 +32,4 @@ RCWA_BUILD_TESTING = "OFF"
 
 [tool.scikit-build.metadata.version]
 provider = "scikit_build_core.metadata.regex"
-input = "sRCWA/_version.py"
+input = "sRCWA/__init__.py"

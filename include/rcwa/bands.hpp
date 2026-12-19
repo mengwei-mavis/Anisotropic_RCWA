@@ -1,26 +1,39 @@
 #pragma once
+
 #include "rcwa/modes.hpp"
 
 namespace rcwa {
+
 struct ReciprocalPath {
     std::size_t dimension{};
-    std::vector<Real> points; // Point-major reduced coordinates.
-    std::vector<Real> distance; // Cartesian distance when reciprocal vectors are given.
+    std::vector<Real> points;
+    std::vector<Real> distance;
     std::vector<std::size_t> vertexIndices;
 };
-// Shared sampling for periodic-crystal and open-slab band paths. Basis vectors are rows.
+
+// Shared sampling for periodic-crystal and open-slab band paths.
+// Reciprocal basis vectors are stored by row.
 [[nodiscard]] ReciprocalPath reciprocalPath(const std::vector<std::vector<Real>>& vertices,
-    int pointsPerSegment, const std::vector<std::vector<Real>>& reciprocalVectors = {});
+                                            int pointsPerSegment,
+                                            const std::vector<std::vector<Real>>& reciprocalVectors = {});
+
+struct GuidedSlabSpectrum {
+    Polarization polarization;
+    std::vector<std::array<int, 3>> indices;
+    std::vector<Real> k0;
+};
 
 struct GuidedSlabResult {
     ReciprocalPath path;
     std::vector<HarmonicIndex> harmonics;
-    std::vector<std::array<int,3>> indices; // (m,n,vertical order) per column
-    std::vector<Real> k0; // point-major, NaN outside the guided interval
+    std::vector<GuidedSlabSpectrum> spectra;
 };
+
 [[nodiscard]] GuidedSlabResult guidedSlabBands(Vec2 period,Real thickness,Real core,
-    Real top,Real bottom,const std::vector<std::vector<Real>>& vertices,
-    int pointsPerSegment,int harmonics,Polarization polarization);
+                                               Real top,Real bottom,
+                                               const std::vector<std::vector<Real>>& vertices,
+                                               int pointsPerSegment,int harmonics,
+                                               Polarization polarization);
 
 struct MetasurfaceOptions {
     int quadrature{8};
@@ -29,10 +42,9 @@ struct MetasurfaceOptions {
     std::vector<Complex> seeds; // Empty selects contour discovery. Otherwise k0 in rad/um.
     std::size_t seedPoint{};
 };
+
 struct ResonanceBandResult {
-    std::vector<Vec2> blochVectors;
-    std::vector<Real> distance;
-    std::vector<std::size_t> vertexIndices;
+    ReciprocalPath path;
     std::size_t bandCount{};
     // Point-major, then seed/band. Failed roots are NaN and carry a status.
     std::vector<Complex> k0;
@@ -43,9 +55,13 @@ struct ResonanceBandResult {
     std::vector<std::string> searchStatus;
     std::vector<std::size_t> rootCounts, contourEvaluations, candidateCounts;
 };
+
 [[nodiscard]] ResonanceBandResult metasurfaceBands(const ResonanceProblem& problem,
-    const std::vector<Vec2>& vertices,int pointsPerSegment,std::array<Real,2> range,Real depth,
-    const MetasurfaceOptions& options = {});
+                                                   const std::vector<std::vector<Real>>& vertices,
+                                                   int pointsPerSegment,
+                                                   std::array<Real, 2> range,
+                                                   Real depth,
+                                                   const MetasurfaceOptions& options = {});
 
 struct BandTrackingOptions {
     bool track{true}, unwrap{true};
@@ -61,9 +77,11 @@ struct BandFrame {
     std::vector<Real> overlaps, residuals;
     std::vector<bool> finite, resolved;
 };
+
 // A globally optimal one-to-one assignment, not a greedy nearest eigenvalue.
 [[nodiscard]] std::vector<std::size_t> minimumCostAssignment(const Matrix& costs);
 [[nodiscard]] BandFrame trackBandFrame(const ModeSolution& solution,
-    const BandTrackingOptions& options={},const BandFrame* previous=nullptr);
+                                       const BandTrackingOptions& options = {},
+                                       const BandFrame* previous = nullptr);
 
 }

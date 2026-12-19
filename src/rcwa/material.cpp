@@ -10,6 +10,7 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -270,7 +271,7 @@ private:
 };
 
 Material::Material(std::string n, Complex e, Complex m)
-    : mName(std::move(n)), mEps(e), mMu(m) {}
+    : mName(std::move(n)), mEpsTensor(Tensor3::isotropic(e)), mMuTensor(Tensor3::isotropic(m)) {}
 
 Material::Material(std::string n, DispersionFn fn)
     : Material(std::move(n), TensorDispersionFn{
@@ -421,61 +422,37 @@ Material coordinateStretchMaterial(const Material& base,
         });
 }
 
+namespace {
+
+Complex meanDiagonal(const Tensor3& t) {
+    return (t(0,0) + t(1,1) + t(2,2)) / Complex{3,0};
+}
+
+}
+
 Complex Material::epsilon(Real wavelengthUm) const {
-    requirePositive(wavelengthUm, "material wavelength");
-    if (mTensorMaterial) {
-        const Tensor3 eps = epsilonTensor(wavelengthUm);
-        return (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
-    }
-    if (mDispersion) {
-        return epsilonTensor(wavelengthUm)(0, 0);
-    }
-    return mEps;
+    const auto eps = epsilonTensor(wavelengthUm);
+    return mTensorMaterial ? meanDiagonal(eps) : eps(0,0);
 }
 
 Complex Material::mu(Real wavelengthUm) const {
-    requirePositive(wavelengthUm, "material wavelength");
-    if (mTensorMaterial) {
-        const Tensor3 muv = muTensor(wavelengthUm);
-        return (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
-    }
-    if (mDispersion) {
-        return muTensor(wavelengthUm)(0, 0);
-    }
-    return mMu;
+    const auto muv = muTensor(wavelengthUm);
+    return mTensorMaterial ? meanDiagonal(muv) : muv(0,0);
 }
 
 std::pair<Tensor3, Tensor3> Material::tensors(Real wavelengthUm) const {
     requirePositive(wavelengthUm, "material wavelength");
-    if (mDispersion) {
-        return mDispersion->tensors(wavelengthUm, mName);
-    }
-    if (mTensorMaterial) {
-        return {mEpsTensor, mMuTensor};
-    }
-    return {Tensor3::isotropic(mEps), Tensor3::isotropic(mMu)};
+    return mDispersion ? mDispersion->tensors(wavelengthUm, mName) : std::pair{mEpsTensor, mMuTensor};
 }
 
 Tensor3 Material::epsilonTensor(Real wavelengthUm) const {
     requirePositive(wavelengthUm, "material wavelength");
-    if (mDispersion) {
-        return tensors(wavelengthUm).first;
-    }
-    if (mTensorMaterial) {
-        return mEpsTensor;
-    }
-    return Tensor3::isotropic(epsilon(wavelengthUm));
+    return mDispersion ? mDispersion->tensors(wavelengthUm, mName).first : mEpsTensor;
 }
 
 Tensor3 Material::muTensor(Real wavelengthUm) const {
     requirePositive(wavelengthUm, "material wavelength");
-    if (mDispersion) {
-        return tensors(wavelengthUm).second;
-    }
-    if (mTensorMaterial) {
-        return mMuTensor;
-    }
-    return Tensor3::isotropic(mu(wavelengthUm));
+    return mDispersion ? mDispersion->tensors(wavelengthUm, mName).second : mMuTensor;
 }
 
 MaterialPassivityResult Material::passivity(Real wavelengthUm) const {
@@ -484,11 +461,8 @@ MaterialPassivityResult Material::passivity(Real wavelengthUm) const {
 }
 
 Complex Material::refractiveIndex(Real wavelengthUm) const {
-    requirePositive(wavelengthUm, "material wavelength");
     const auto [eps, muv] = tensors(wavelengthUm);
-    const Complex epsScalar = (eps(0, 0) + eps(1, 1) + eps(2, 2)) / Complex{3.0, 0.0};
-    const Complex muScalar = (muv(0, 0) + muv(1, 1) + muv(2, 2)) / Complex{3.0, 0.0};
-    return outgoingSqrt(epsScalar * muScalar);
+    return outgoingSqrt(meanDiagonal(eps) * meanDiagonal(muv));
 }
 
 namespace {
@@ -681,48 +655,25 @@ enum class MaterialModelKind {
     Unknown,
 };
 
-MaterialModelKind materialModelKindFromKey(const std::string& key) {
-    if (key == "Air") {
-        return MaterialModelKind::Air;
-    }
-    if (key == "Si") {
-        return MaterialModelKind::Silicon;
-    }
-    if (key == "Ge") {
-        return MaterialModelKind::Germanium;
-    }
-    if (key == "GrapheneKubo") {
-        return MaterialModelKind::GrapheneKubo;
-    }
-    if (key == "Drude") {
-        return MaterialModelKind::Drude;
-    }
-    if (key == "PhononPolariton") {
-        return MaterialModelKind::PhononPolariton;
-    }
-    if (key == "YIG") {
-        return MaterialModelKind::Yig;
-    }
-    if (key == "WSM") {
-        return MaterialModelKind::Wsm;
-    }
-    if (key == "BP") {
-        return MaterialModelKind::BlackPhosphorusDrude;
-    }
-    if (key == "MagnetoDrude") {
-        return MaterialModelKind::MagnetoDrude;
-    }
-    if (key == "LorentzDrude") {
-        return MaterialModelKind::LorentzDrude;
-    }
-    if (key == "MoS2") {
-        return MaterialModelKind::MoS2;
-    }
-    return MaterialModelKind::Unknown;
-}
-
-MaterialModelKind materialModelKind(const std::string& model) {
-    return materialModelKindFromKey(model);
+MaterialModelKind materialModelKind(std::string_view model) {
+    using Kind = MaterialModelKind;
+    static constexpr std::pair<std::string_view, Kind> models[] = {
+        {"Air", Kind::Air},
+        {"Si", Kind::Silicon},
+        {"Ge", Kind::Germanium},
+        {"GrapheneKubo", Kind::GrapheneKubo},
+        {"Drude", Kind::Drude},
+        {"PhononPolariton", Kind::PhononPolariton},
+        {"YIG", Kind::Yig},
+        {"WSM", Kind::Wsm},
+        {"BP", Kind::BlackPhosphorusDrude},
+        {"MagnetoDrude", Kind::MagnetoDrude},
+        {"LorentzDrude", Kind::LorentzDrude},
+        {"MoS2", Kind::MoS2},
+    };
+    for (const auto& [name, kind] : models)
+        if (model == name) return kind;
+    return Kind::Unknown;
 }
 
 Real dawsonFunction(Real x) {
@@ -1083,48 +1034,6 @@ rcwa::Tensor3 yigEpsilonTensor(const YigModelParameters& parameters) {
     return eps;
 }
 
-void validateWsmParameters(const WsmModelParameters& parameters) {
-    if (!std::isfinite(parameters.nodeSeparationMInv)) {
-        throw std::invalid_argument("WSM node_separation_m_inv must be finite");
-    }
-    Real directionNormSquared{};
-    for (const Real component : parameters.nodeSeparationDirection) {
-        if (!std::isfinite(component)) {
-            throw std::invalid_argument(
-                "WSM node_separation_direction must contain finite values");
-        }
-        directionNormSquared += component * component;
-    }
-    if (!(directionNormSquared > Real{0.0})) {
-        throw std::invalid_argument(
-            "WSM node_separation_direction must be nonzero");
-    }
-    if (!(parameters.fermiVelocityMS > Real{0.0}) ||
-        !std::isfinite(parameters.fermiVelocityMS)) {
-        throw std::invalid_argument("WSM fermi_velocity_m_s must be positive and finite");
-    }
-    if (!(parameters.cutoffXi > Real{0.0}) || !std::isfinite(parameters.cutoffXi)) {
-        throw std::invalid_argument("WSM cutoff_xi must be positive and finite");
-    }
-    if (!std::isfinite(parameters.backgroundEpsilon)) {
-        throw std::invalid_argument("WSM background_epsilon must be finite");
-    }
-    if (!(parameters.temperatureK > Real{0.0}) || !std::isfinite(parameters.temperatureK)) {
-        throw std::invalid_argument("WSM temperature_k must be positive and finite");
-    }
-    if (!(parameters.degeneracy > Real{0.0}) || !std::isfinite(parameters.degeneracy)) {
-        throw std::invalid_argument("WSM degeneracy must be positive and finite");
-    }
-    if (!(parameters.relaxationTimeS > Real{0.0}) ||
-        !std::isfinite(parameters.relaxationTimeS)) {
-        throw std::invalid_argument("WSM relaxation_time_s must be positive and finite");
-    }
-    if (!(parameters.fermiEnergyEv > Real{0.0}) ||
-        !std::isfinite(parameters.fermiEnergyEv)) {
-        throw std::invalid_argument("WSM fermi_energy_ev must be positive and finite");
-    }
-}
-
 void requireFiniteParameter(Real value, const char* model, const char* field) {
     if (!std::isfinite(value)) {
         throw std::invalid_argument(
@@ -1137,6 +1046,28 @@ void requirePositiveFiniteParameter(Real value, const char* model, const char* f
         throw std::invalid_argument(
             std::string(model) + " " + field + " must be positive and finite");
     }
+}
+
+void validateDirection(const std::array<Real,3>& direction, const char* name) {
+    Real squared{};
+    for (Real component : direction) {
+        if (!std::isfinite(component))
+            throw std::invalid_argument(std::string(name) + " must contain finite values");
+        squared += component * component;
+    }
+    if (!(squared > 0)) throw std::invalid_argument(std::string(name) + " must be nonzero");
+}
+
+void validateWsmParameters(const WsmModelParameters& p) {
+    requireFinite(p.nodeSeparationMInv, "WSM node_separation_m_inv");
+    validateDirection(p.nodeSeparationDirection, "WSM node_separation_direction");
+    requirePositiveFiniteParameter(p.fermiVelocityMS, "WSM", "fermi_velocity_m_s");
+    requirePositiveFiniteParameter(p.cutoffXi, "WSM", "cutoff_xi");
+    requireFinite(p.backgroundEpsilon, "WSM background_epsilon");
+    requirePositiveFiniteParameter(p.temperatureK, "WSM", "temperature_k");
+    requirePositiveFiniteParameter(p.degeneracy, "WSM", "degeneracy");
+    requirePositiveFiniteParameter(p.relaxationTimeS, "WSM", "relaxation_time_s");
+    requirePositiveFiniteParameter(p.fermiEnergyEv, "WSM", "fermi_energy_ev");
 }
 
 void validatePhononPolaritonParameters(
@@ -1167,23 +1098,9 @@ void validatePhononPolaritonParameters(
 }
 
 void validateYigParameters(const YigModelParameters& parameters) {
-    if (!isFinite(parameters.diagonalEpsilon)) {
-        throw std::invalid_argument("YIG diagonal_epsilon must be finite");
-    }
-    if (!isFinite(parameters.offDiagonalGyration)) {
-        throw std::invalid_argument("YIG offdiagonal_gyration must be finite");
-    }
-    Real directionNormSquared{};
-    for (const Real component : parameters.magnetizationDirection) {
-        if (!std::isfinite(component)) {
-            throw std::invalid_argument(
-                "YIG magnetization_direction must contain finite values");
-        }
-        directionNormSquared += component * component;
-    }
-    if (!(directionNormSquared > Real{0.0})) {
-        throw std::invalid_argument("YIG magnetization_direction must be nonzero");
-    }
+    requireFinite(parameters.diagonalEpsilon, "YIG diagonal_epsilon");
+    requireFinite(parameters.offDiagonalGyration, "YIG offdiagonal_gyration");
+    validateDirection(parameters.magnetizationDirection, "YIG magnetization_direction");
 }
 
 void validateBlackPhosphorusParameters(
@@ -1468,13 +1385,8 @@ rcwa::Material builtinMaterialModel(const std::string& name,
     if (!isDrudeMaterialModel(model)) {
         throw std::invalid_argument("Drude parameters can only be used with Drude models");
     }
-    if (!std::isfinite(parameters.epsInf)) {
-        throw std::invalid_argument("Drude eps_inf must be finite");
-    }
-    if (!(parameters.plasmaFrequencyRadS > Real{0.0}) ||
-        !std::isfinite(parameters.plasmaFrequencyRadS)) {
-        throw std::invalid_argument("Drude plasma_frequency_rad_s must be positive and finite");
-    }
+    requireFinite(parameters.epsInf, "Drude eps_inf");
+    requirePositiveFiniteParameter(parameters.plasmaFrequencyRadS, "Drude", "plasma_frequency_rad_s");
     if (parameters.dampingRateRadS < Real{0.0} ||
         !std::isfinite(parameters.dampingRateRadS)) {
         throw std::invalid_argument(

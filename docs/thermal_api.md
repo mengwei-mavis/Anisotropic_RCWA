@@ -4,7 +4,7 @@
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md)
 
-物理模型、参考文章和验证依据见[热辐射文献与实现](thermal_references.md)。
+数值验证可从[热交换计算工作流](#热交换计算工作流)开始。积分域截断、频率采样和波矢采样需要分别检查。
 
 - [热储库与多体建模](#热储库与多体建模)
 - [近场热交换](#近场热交换)
@@ -145,7 +145,19 @@ print(heat["net_W_m2"], heat["net_error_W_m2"], heat["converged"])
 
 ### 热流、光谱、光子谱和微分热导
 
-`ThermalSpectrum.kernel_per_m2` 为 `K[frequency,source,receiver]`，积分后 `K` 的单位是 m^-2。标准定义：
+设 F 为波长数、N 为热储库数。光谱对象按输入波长顺序保存数据。
+
+| `ThermalSpectrum` 属性 | 含义 |
+| --- | --- |
+| `wavelengths_um`、`omega_rad_s` | 长度 F 的波长和角频率数组，后者按 2πc/λ 计算，λ 换算为米。 |
+| `reservoirs` | 长度 N 的名称元组，决定源、接收方和温度向量的顺序。 |
+| `balance_residual_per_m2` | 每个波长的等温平衡残差，单位 m⁻²。 |
+| `kernel_per_m2` | 形状 `(F,N,N)`，依次对应频率、源、接收方，单位 m⁻²。 |
+
+`spectralFlux(Temperatures)` 返回字典。定向热流谱 `directed_per_rad_s` 的形状为 `(F,N,N)`。
+净热流谱 `net_per_rad_s`、`net_per_um` 和光子数通量谱 `net_photons_per_rad_s` 的形状均为 `(F,N)`。
+
+定向热流密度按下式积分。
 
 \[
 q_{i\to j}=\int \frac{d\omega}{2\pi}\Theta(\omega,T_i)K_{i\to j}(\omega),

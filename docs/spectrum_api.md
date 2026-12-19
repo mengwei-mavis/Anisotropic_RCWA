@@ -52,9 +52,10 @@ because normalized efficiencies are undefined. `Workers=0` chooses available
 CPU concurrency; wavelength results preserve input order.
 
 ```python
-sim.setExcitationPlanewave((17, 0), .7+.2j, .3-.1j,
+incident = sRCWA.new(Lattice=1.5, Orders=(1, 0))
+incident.setExcitationPlanewave((17, 0), .7+.2j, .3-.1j,
                           Order=(-1, 0), FromBottom=True)
-spectrum = sim.incidentSpectrum([.81, .83, .85], Workers=2)
+spectrum = incident.incidentSpectrum([.81, .83, .85], Workers=2)
 ```
 
 For high-throughput forward/reverse angle sweeps, prefer the multi-angle batch
@@ -88,6 +89,9 @@ spectrum, thermal = sim.spectrumAndThermalForAngles(
     Workers=20,
 )
 ```
+
+输入波长可以重复。相同波长仅计算一次，返回时恢复输入顺序及重复项。
+光谱按角度、波长、偏振排列。热通道的布局见下方字段说明。`solveFr` 另有波长唯一性要求。
 
 This returns the same spectrum and thermal dtypes as the standalone APIs, but
 prepares each wavelength/angle stack once and performs one exact scattering
@@ -205,6 +209,7 @@ angles reuse one S-matrix solve.
 For diffraction-order-resolved output, use the matching order APIs:
 
 ```python
+polarizations = ["TE"] * len(angles)
 orders = sim.diffractionOrders(wavelengths, ["TE", "TM"], Workers=20)
 orders_by_angle = sim.diffractionOrdersForAngles(
     wavelengths,
@@ -427,7 +432,7 @@ radiative far-field transmission; power entering that substrate contributes to
 
 `solveFr` 是 Python 层的高层封装，完整签名为：
 
-```python
+```text
 solveFr(
     *,
     rcwa,

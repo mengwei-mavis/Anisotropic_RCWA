@@ -105,6 +105,7 @@ namespace detail {
 
 // Structural zero only: never discard small but nonzero tensor couplings.
 [[nodiscard]] bool isZeroMatrix(const Matrix& matrix) noexcept;
+void enforceHermitian(Matrix& matrix);
 
 class Fingerprint64 {
 public:

@@ -1,6 +1,7 @@
 #include "rcwa/modes.hpp"
 #include "rcwa/solver.hpp"
 #include "rcwa/fourier.hpp"
+#include "rcwa/physics.hpp"
 #include <set>
 #include <algorithm>
 #include <cmath>
@@ -952,33 +953,6 @@ Real MappedFieldSolution::flux(const std::vector<Vec3>& points, const std::vecto
     return result;
 }
 
-namespace {
-std::pair<std::vector<Real>, std::vector<Real>> gaussRule(int order) {
-    std::vector<Real> nodes(order), weights(order);
-    for (int i=0; i<(order+1)/2; ++i) {
-        Real root=std::cos(pi*(i+Real{.75})/(order+Real{.5}));
-        Real derivative{};
-        for (int iteration=0; iteration<32; ++iteration) {
-            Real p0=1, p1=root;
-            for (int j=2; j<=order; ++j) {
-                const Real next=((2*j-1)*root*p1-(j-1)*p0)/j;
-                p0=p1; p1=next;
-            }
-            if (order==1) { p0=1; p1=root; }
-            derivative=order*(root*p1-p0)/(root*root-1);
-            const Real change=p1/derivative;
-            root-=change;
-            if (std::abs(change)<Real{8}*std::numeric_limits<Real>::epsilon()) break;
-            if (iteration==31) throw std::runtime_error("Gauss-Legendre quadrature did not converge");
-        }
-        const Real weight=Real{2}/((Real{1}-root*root)*derivative*derivative);
-        nodes[i]=-root; nodes[order-1-i]=root;
-        weights[i]=weights[order-1-i]=weight;
-    }
-    return {std::move(nodes),std::move(weights)};
-}
-}
-
 MappedBalanceResult MappedFieldSolution::balance(
     const std::array<std::array<Real,2>,3>& bounds, std::array<int,3> order,
     const std::array<std::vector<Real>,3>& splits) const {
@@ -1004,7 +978,7 @@ MappedBalanceResult MappedFieldSolution::balance(
             return value<bounds[axis][0] || value>bounds[axis][1];
         }),e.end());
         std::sort(e.begin(),e.end());e.erase(std::unique(e.begin(),e.end()),e.end());
-        const auto [root,weight]=gaussRule(order[axis]);
+        const auto [root,weight]=detail::gaussLegendre(order[axis]);
         for (std::size_t segment=1; segment<e.size(); ++segment) {
             const Real center=(e[segment-1]+e[segment])/2;
             const Real half=(e[segment]-e[segment-1])/2;
@@ -1575,7 +1549,7 @@ PoleEstimate contourEstimate(const ResonanceProblem& p,const PoleBox& box,
     constexpr std::size_t blocks=3;
     std::array<Matrix,2*blocks> moments;
     for (auto& m:moments) m=Matrix(width,width);
-    const auto [nodes,weights]=gaussRule(order);
+    const auto [nodes,weights]=detail::gaussLegendre(order);
     const auto edge=[&](Complex start,Complex end,bool branch=false,Real sign=1) {
         // A grazing order varies on a much smaller scale than the panel.
         // Keep a quadratic term so the innermost point stays distinguishable
@@ -1906,7 +1880,7 @@ QnmNormalization ResonanceMode::normalization(int quadrature,
             derivative[layer][kind]=std::move(value);error=std::max(error,estimate);
         }
     const auto integrate=[&](int order) {
-        const auto [nodes,weights]=gaussRule(order);
+        const auto [nodes,weights]=detail::gaussLegendre(order);
         Complex total{};
         for (std::size_t segment=0;segment<p.segments.size();++segment) {
             const auto [layer,height]=p.segments[segment];

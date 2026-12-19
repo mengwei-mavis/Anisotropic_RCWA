@@ -18,14 +18,20 @@ Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约�
 
 ## 开放超表面复频能带
 
-按求解目标选择入口：
+先确定 z 方向的边界条件，再确定已知量和待求量。三维几何本身不能决定使用哪一种求解器。
 
 | 调用 | 边界条件与结果 |
 | --- | --- |
-| `cell.pwem(...).bands(vertices, ...)` | 无损无色散周期晶体，给定实波矢求实频率 `k0=omega/c`。 |
+| `cell.pwem(...).bands(vertices, ...)` | 无损无色散周期晶体。三维时 x、y、z 均周期，给定实波矢求实频率 `k0=omega/c`。 |
 | `sim.bandStructure(Wavelengths, BlochVectors, ...)` | 沿 z 周期重复层栈，给定频率和面内波矢求 `kz/k0`，支持复传播常数。 |
-| `sRCWA.modes.metasurfaceBands(sim, FrequencyRangeTHz, Path=..., ...)` | 逐波矢自动查找指定频窗中的开放模态及总 Q，无需初值。 |
-| `sRCWA.metasurfaceBands(sim, FrequencyRangeTHz, SeedsTHz=..., ...)` | 在同一频窗内双向跟踪指定分支。 |
+| `sRCWA.metasurfaceBands(sim, FrequencyRangeTHz, Path=..., ...)` | 有限厚度、z 向开放。给定面内波矢，按出射条件求复频率和 Q。默认搜索频窗，指定 `SeedsTHz` 时跟踪分支。 |
+| `sRCWA.guidedSlabBands(...)` | 均匀无损各向同性介质板。用相位方程枚举两侧倏逝的 TE/TM 束缚态，可验证开放求解器在无辐射极限的结果。 |
+
+例如给 LiNbO₃ 圆盘阵列增加空气间隔并沿 z 周期重复，会引入相邻阵列之间的耦合。
+此时三维 PWEM 得到的是堆叠晶体实频谱。单层阵列的辐射 Q 需要开放边界和复频极点。
+
+三类扫频带路径共用 C++ `reciprocalPath` 及 NumPy 数组转换。闭合路径上，PWEM
+按频率排序，可复用首点本征值。开放模的分支编号与前一步匹配有关，仍逐点跟踪。
 
 **按结构选择维度**
 
@@ -54,16 +60,19 @@ for d in (1, 2, 3):
 [三维方孔板](../isotropic_case/exmaples/run_metasurface_bands.py)。
 
 ```python
-from sRCWA.modes import metasurfaceBands
+from sRCWA import metasurfaceBands
 bands = metasurfaceBands(sim, FrequencyRangeTHz=(160., 260.),
-                         Path=[(0, 0), (.5, 0), (.5, .5), (0, 0)],
-                         Labels=["Γ", "X", "M", "Γ"], PointsPerSegment=12)
+                         Path="Gamma-X-M-Gamma", PointsPerSegment=12)
 print(bands.root_counts, bands.search_status)
 print(bands.frequency_thz, bands.quality_factor)
 bands.plot()
+bands.to_csv("data/open_bands.csv")
 ```
 
-默认路径为 Γ–X–M–Γ，默认每段 20 个区间。提供 `Path` 时省略 `Labels` 则显示顶点序号。
+`Path` 支持 `Gamma-X`、`Gamma-X-M-Gamma` 和 `Gamma-M-X-Gamma`，
+也可以继续传入二维顶点数组。默认路径为 Γ–X–M–Γ，默认每段 20 个区间。
+`bands.table()` 返回包含路径坐标、频率、Q、残差和状态的结构化 NumPy 数组，
+`bands.to_csv(Output)` 直接导出同一张表。
 也可以传入已准备的 `ResonanceProblem`。求解域为
 `f_min <= Re(f) <= f_max` 且 `-MaxDecayTHz <= Im(f) <= 0`。
 默认深度为频窗中心值的四分之一，对应中心频率 Q≥2。搜索更宽的共振时加大深度。
@@ -186,11 +195,18 @@ fields = bands.mode(1, 0).fields([(0., 0., .1), (0., 0., .3)])
 **均匀介质板的解析对照**
 
 ```python
+import sRCWA
+
 slab = sRCWA.guidedSlabBands(Period=(0.6, 0.8), Thickness=0.4, SlabIndex=2.2,
     SuperstrateIndex=1., SubstrateIndex=1.5, Harmonics=1, PointsPerSegment=30)
 print(slab.mode_indices["TE"], slab.frequency_thz["TE"].shape)
 slab.plot(polarization="TE")
 ```
+
+返回 `sRCWA.GuidedSlabBands`。`Polarizations` 默认为 `("TE", "TM")`。
+`frequency_thz` 与 `normalized_frequency` 均按偏振索引，每个数组的行对应路径点，列对应模式。
+`bloch_vectors`、`distance`、`vertex_indices`、`labels` 描述采样路径。
+`period_um` 保存两个周期，`reference_period_um` 是归一化所用的第一周期，`harmonics` 保存保留的整数级次对。
 
 适用于无损、非磁性、各向同性的均匀板。厚度和周期使用 µm，标量周期代表方形晶格。
 路径坐标、默认路径、距离和顶点索引与开放能带一致。`Harmonics=H` 包含

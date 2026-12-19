@@ -1,4 +1,6 @@
 #include "rcwa/pwem.hpp"
+#include "rcwa/bands.hpp"
+#include "rcwaModes.hpp"
 #include "rcwaPwem.hpp"
 
 #include <algorithm>
@@ -48,6 +50,7 @@ void bindRcwaPwem(py::module_& module) {
         .def_property_readonly("plane_wave_count", &rcwa::PwemCrystal::planeWaveCount)
         .def_property_readonly("sample_shape", &rcwa::PwemCrystal::sampleShape)
         .def_property_readonly("periods", &rcwa::PwemCrystal::periods)
+        .def_property_readonly("reciprocal_vectors", &rcwa::PwemCrystal::reciprocalVectors)
         .def_property_readonly("orders", &rcwa::PwemCrystal::orders)
         .def("solve", [](const rcwa::PwemCrystal& crystal,
                           const std::vector<rcwa::Real>& k,
@@ -123,21 +126,23 @@ void bindRcwaPwem(py::module_& module) {
             return py::make_tuple(flux, values.minimumGap);
         }, py::arg("bounds"), py::arg("mesh"), py::arg("polarization"), py::arg("band") = 0,
            py::arg("inverse_rule") = "fourier")
-        .def("solve_path", [](const rcwa::PwemCrystal& crystal,
-                               const RealArray& path, const std::string& pol,
+        .def("bands", [](const rcwa::PwemCrystal& crystal,
+                               const std::vector<std::vector<rcwa::Real>>& vertices,
+                               int steps, const std::string& pol,
                                std::size_t bands, const std::string& rule) {
-            if (path.ndim() != 2 || path.shape(1) != crystal.dimension())
-                throw std::invalid_argument("PWE path must have shape (points, dimension)");
             const auto p = rcwa::parsePwemPolarization(pol);
             const auto r = inverseRule(rule);
-            std::vector<rcwa::Real> points(path.data(), path.data() + path.size());
+            rcwa::ReciprocalPath path;
             rcwa::PwemBands values;
-            { py::gil_scoped_release release;
-              values = crystal.solvePath(points, static_cast<std::size_t>(path.shape(0)), p, bands, r); }
+            {
+                py::gil_scoped_release release;
+                path = rcwa::reciprocalPath(vertices, steps, crystal.reciprocalVectors());
+                values = crystal.solvePath(path.points, path.distance.size(), p, bands, r);
+            }
             py::array_t<rcwa::Real> result({static_cast<py::ssize_t>(values.pointCount),
                                            static_cast<py::ssize_t>(values.bandCount)});
             std::copy(values.k0.begin(), values.k0.end(), result.mutable_data());
-            return result;
-        }, py::arg("kpoints"), py::arg("polarization"), py::arg("num_bands") = 0,
+            return py::make_tuple(result, rcwaPy::pathArrays(path));
+        }, py::arg("vertices"), py::arg("points_per_segment"), py::arg("polarization"), py::arg("num_bands") = 0,
            py::arg("inverse_rule") = "fourier");
 }

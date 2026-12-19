@@ -29,10 +29,9 @@
 
 The solver's native modal state uses normalized magnetic fields.
 
-- `E`, `Ex`, `Ey`, and `Ez` return electric-field components in the solver's
-  normalized amplitude scale.
-- `H`, `Hx`, `Hy`, and `Hz` return the normalized magnetic components used by
-  the modal solver.
+- `Ex`, `Ey`, and `Ez` are complex electric-field components. `E` is their Euclidean magnitude.
+- `Hx`, `Hy`, and `Hz` are complex magnetic components scaled by the vacuum impedance Z₀. `H` is the magnitude of this scaled vector.
+- `sim.fields(x,y,z)` returns two three-component complex vectors. The magnitude selectors apply to the grid methods.
 
 Do not put `|E|` and `|H|` on one shared plot scale unless the magnetic field
 has been intentionally converted for that post-processing workflow.
@@ -873,6 +872,10 @@ Genuinely 2D geometry also supports full complex epsilon/mu tensors.
 The existing frontend is unchanged; after defining the tensor materials and geometry:
 
 ```python
+sim = sRCWA.new(Lattice=(1., 1.), Orders=(2,2))
+sim.setMaterial("film", 2.25 + .05j)
+sim.addLayer("pattern", .2, "Vacuum")
+sim.setRegionRectangle("pattern", "film", Center=(0,0), Angle=0, Halfwidths=(.2,.3))
 sim.setFieldReconstruction("Continuous")
 sim.setFourierConvergenceOptions(LiOrder="YThenX")  # or "XThenY"
 loss = sim.layerAbsorption(Wavelength=.83, Quadrature=(12, 12, 16))

@@ -124,10 +124,10 @@ void bindRcwaAnalysis(py::module_ &module) {
                     native.constitutive.cells.emplace_back(6,6,std::vector<rcwa::Complex>(array.data()+36*i,array.data()+36*(i+1)));
                 layers.push_back(std::move(native));
             }
-            rcwa::LiOrder order;
-            if(liOrder=="YThenX") order=rcwa::LiOrder::YThenX;
-            else if(liOrder=="XThenY") order=rcwa::LiOrder::XThenY;
-            else throw std::invalid_argument("LiOrder must be YThenX or XThenY");
+            using Order = rcwa::LiOrder;
+            const auto order = rcwaPy::parseChoice<Order>(liOrder,
+                {{"YThenX", Order::YThenX}, {"XThenY", Order::XThenY}},
+                "LiOrder must be YThenX or XThenY");
             py::gil_scoped_release release;
             return rcwa::DifferentiableScattering(layers,{period[0],period[1]},orders[0],orders[1],wavelength,
                 {bloch[0],bloch[1]},top,bottom,order,doublings);
@@ -165,9 +165,9 @@ void bindRcwaAnalysis(py::module_ &module) {
         },py::arg("Incident")=py::none(),py::arg("FromBottom")=false)
         .def("powerGradient",[incidentAmplitudes,gradientDictionary](const rcwa::DifferentiableScattering& result,
             const std::string& objective,py::object incident,bool bottom) {
-            rcwa::Real r{},t{};
-            if(objective=="R") r=1;else if(objective=="T") t=1;else if(objective=="A") r=t=-1;
-            else throw std::invalid_argument("Objective must be R, T or A");
+            const auto [r, t] = rcwaPy::parseChoice<std::pair<rcwa::Real, rcwa::Real>>(
+                objective, {{"R", {1, 0}}, {"T", {0, 1}}, {"A", {-1, -1}}},
+                "Objective must be R, T or A");
             const auto amplitudes=incidentAmplitudes(result,incident);rcwa::ScatteringGradient gradient;
             {py::gil_scoped_release release;gradient=result.powerGradient(amplitudes,r,t,bottom);}
             return gradientDictionary(gradient);

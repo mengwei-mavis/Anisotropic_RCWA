@@ -5070,6 +5070,19 @@ TEST_CASE("directional thermal channels are power-normalized scattering deficits
     REQUIRE(combined.thermalChannels[0].tmEmissivity ==
             Catch::Approx(emission.tmEmissivity).margin(2e-12));
 
+    const auto repeated = mixing.solveSpectrumThermalBatchForAngles(
+        {31.0, -31.0}, 23.0, {1.08, 1.05, 1.08}, {Polarization::TE, Polarization::TM}, 2);
+    REQUIRE(repeated.spectra.size() == 12);
+    REQUIRE(repeated.thermalChannels.size() == 6);
+    for (std::size_t i=0; i<6; ++i) {
+        const auto original = 2*(i/3) + (i%3 != 1);
+        REQUIRE(repeated.thermalChannels[i].tmEmissivity ==
+                Catch::Approx(combined.thermalChannels[original].tmEmissivity).margin(2e-12));
+        for (std::size_t p=0; p<2; ++p)
+            REQUIRE(repeated.spectra[2*i+p].rTotal ==
+                    Catch::Approx(combined.spectra[2*original+p].rTotal).margin(2e-12));
+    }
+
     RcwaSolver absorbingHalfSpace;
     absorbingHalfSpace.setWavelength(1.05);
     absorbingHalfSpace.setIncidence(20.0, 11.0);

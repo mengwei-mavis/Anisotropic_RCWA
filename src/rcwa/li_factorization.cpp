@@ -159,6 +159,8 @@ std::vector<std::vector<Complex>> centeredFourierWeights(int sampleCount,
     return weights;
 }
 
+}
+
 std::vector<std::vector<Complex>> piecewiseFourierWeights(
     const std::vector<Real>& boundaries,
     int coefficientCount) {
@@ -185,23 +187,21 @@ std::vector<std::vector<Complex>> piecewiseFourierWeights(
     std::vector<std::vector<Complex>> weights(
         static_cast<std::size_t>(coefficientCount),
         std::vector<Complex>(cellCount));
-    for (int order = -half; order <= half; ++order) {
-        auto& row = weights[static_cast<std::size_t>(order + half)];
-        for (std::size_t cell = 0; cell < cellCount; ++cell) {
-            const Real start = boundaries[cell];
-            const Real end = boundaries[cell + 1];
-            const Real width = end - start;
-            const Real center = Real{0.5} * (start + end);
-            const Real integral = order == 0
-                ? width
-                : std::sin(pi * static_cast<Real>(order) * width) /
-                    (pi * static_cast<Real>(order));
-            row[cell] = integral * std::exp(
-                Complex{0.0, -twoPi * static_cast<Real>(order) * center});
+    for (std::size_t cell = 0; cell < cellCount; ++cell) {
+        const Real start = boundaries[cell], end = boundaries[cell + 1];
+        const Real width = end - start, center = Real{0.5} * (start + end);
+        weights[half][cell] = width;
+        for (int order = 1; order <= half; ++order) {
+            const Real integral = std::sin(pi * order * width) / (pi * order);
+            const auto value = integral * std::exp(Complex{0, -twoPi * order * center});
+            weights[half + order][cell] = value;
+            weights[half - order][cell] = std::conj(value);
         }
     }
     return weights;
 }
+
+namespace {
 
 LiTensorBlocks tensorStripBlocks(const std::vector<Tensor3>& cells,
     const std::vector<std::vector<Complex>>& weights, int retainedCount,
@@ -448,16 +448,8 @@ FourierBlockCoefficients allocateBlockCoefficients(
     int coefficientCount,
     int blockSize) {
     FourierBlockCoefficients coefficients;
-    for (auto& tensorRow : coefficients) {
-        for (auto& blocks : tensorRow) {
-            blocks.reserve(static_cast<std::size_t>(coefficientCount));
-            for (int order = 0; order < coefficientCount; ++order) {
-                blocks.emplace_back(
-                    static_cast<std::size_t>(blockSize),
-                    static_cast<std::size_t>(blockSize));
-            }
-        }
-    }
+    for (auto& row : coefficients)
+        for (auto& blocks : row) blocks = allocateMatrixCoefficients(coefficientCount, blockSize);
     return coefficients;
 }
 
@@ -465,57 +457,19 @@ void accumulatePartialTransform(FourierBlockCoefficients& coefficients,
                                 const LiTensorBlocks& sampled,
                                 const std::vector<std::vector<Complex>>& weights,
                                 int sampleIndex) {
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            const auto& sampleData = sampled[row][column].data();
-            for (std::size_t order = 0; order < weights.size(); ++order) {
-                auto& coefficientData = coefficients[row][column][order].data();
-                const Complex weight = weights[order][static_cast<std::size_t>(sampleIndex)];
-                for (std::size_t index = 0; index < coefficientData.size(); ++index) {
-                    coefficientData[index] += weight * sampleData[index];
-                }
-            }
-        }
-    }
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 3; ++c)
+            accumulateMatrixTransform(coefficients[r][c], sampled[r][c], weights, sampleIndex);
 }
 
 LiTensorBlocks makeXOuterBlockToeplitz(
     FourierBlockCoefficients coefficients,
     int retainedCountX,
     int retainedCountY) {
-    const auto rectangularSize = checkedGridSize(
-        retainedCountX, retainedCountY, "ordered Li rectangular harmonic");
-    const int coefficientHalfX = static_cast<int>(
-        coefficients[0][0].size() / 2);
     LiTensorBlocks transformed;
-    for (std::size_t tensorRow = 0; tensorRow < 3; ++tensorRow) {
-        for (std::size_t tensorColumn = 0; tensorColumn < 3; ++tensorColumn) {
-            Matrix convolution(rectangularSize, rectangularSize);
-            for (int rowY = 0; rowY < retainedCountY; ++rowY) {
-                for (int rowX = 0; rowX < retainedCountX; ++rowX) {
-                    const std::size_t row = static_cast<std::size_t>(rowY) *
-                        static_cast<std::size_t>(retainedCountX) +
-                        static_cast<std::size_t>(rowX);
-                    for (int columnY = 0; columnY < retainedCountY; ++columnY) {
-                        for (int columnX = 0; columnX < retainedCountX; ++columnX) {
-                            const std::size_t column =
-                                static_cast<std::size_t>(columnY) *
-                                    static_cast<std::size_t>(retainedCountX) +
-                                static_cast<std::size_t>(columnX);
-                            const int difference = rowX - columnX;
-                            convolution(row, column) =
-                                coefficients[tensorRow][tensorColumn][
-                                    static_cast<std::size_t>(
-                                        difference + coefficientHalfX)](
-                                            static_cast<std::size_t>(rowY),
-                                            static_cast<std::size_t>(columnY));
-                        }
-                    }
-                }
-            }
-            transformed[tensorRow][tensorColumn] = std::move(convolution);
-        }
-    }
+    for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 3; ++c)
+            transformed[r][c] = makeXOuterMatrix(std::move(coefficients[r][c]), retainedCountX, retainedCountY);
     return transformed;
 }
 
@@ -752,17 +706,22 @@ std::optional<LiComponentOrders> materialLiOrders(
                     : LiComponentOrders{(*orders)[5], (*orders)[4], (*orders)[0]};
 }
 
+Complex uniformZzInverse(const Tensor3& tensor, std::string_view tensorName) {
+    const Complex zz = tensor(2, 2);
+    if (!isFinite(zz) || std::abs(zz) == Real{0}) {
+        throw std::runtime_error(
+            std::string(tensorName) + " zz block is singular during Li factorization");
+    }
+    return one / zz;
+}
+
 LiFactorization liFactorizeUniform(const Tensor3& tensor,
                                    std::size_t harmonicCount,
                                    std::string_view tensorName) {
     if (harmonicCount == 0) {
         throw std::invalid_argument("uniform Li factorization requires at least one harmonic");
     }
-    const Complex zz = tensor(2, 2);
-    if (!isFinite(zz) || std::abs(zz) == Real{0}) {
-        throw std::runtime_error(
-            std::string(tensorName) + " zz block is singular during Li factorization");
-    }
+    const auto invZz = uniformZzInverse(tensor, tensorName);
     LiFactorization result;
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
@@ -770,7 +729,7 @@ LiFactorization liFactorizeUniform(const Tensor3& tensor,
                 Matrix::scaledIdentity(harmonicCount, tensor(row, column));
         }
     }
-    result.zzInverse = Matrix::scaledIdentity(harmonicCount, one / zz);
+    result.zzInverse = Matrix::scaledIdentity(harmonicCount, invZz);
     return result;
 }
 

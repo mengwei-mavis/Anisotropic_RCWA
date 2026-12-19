@@ -105,9 +105,10 @@ public:
     }
 
     void setFieldReconstruction(const std::string& method) {
-        if (method == "Fourier") mFieldReconstruction = rcwa::FieldReconstruction::Fourier;
-        else if (method == "Continuous") mFieldReconstruction = rcwa::FieldReconstruction::Continuous;
-        else throw std::invalid_argument("Field reconstruction must be Fourier or Continuous");
+        using Method = rcwa::FieldReconstruction;
+        mFieldReconstruction = parseChoice<Method>(method,
+            {{"Fourier", Method::Fourier}, {"Continuous", Method::Continuous}},
+            "Field reconstruction must be Fourier or Continuous");
     }
     void setSymmetry(std::optional<Real> x, std::optional<Real> y,
                      std::optional<std::string> polarization, bool automatic) {
@@ -226,30 +227,11 @@ public:
                        const std::filesystem::path& path,
                        std::string wavelengthUnit,
                        std::string extrapolation) {
-        Real wavelengthScaleToUm{};
-        if (wavelengthUnit == "um") {
-            wavelengthScaleToUm = Real{1};
-        } else if (wavelengthUnit == "nm") {
-            wavelengthScaleToUm = Real{1e-3};
-        } else if (wavelengthUnit == "m") {
-            wavelengthScaleToUm = Real{1e6};
-        } else {
-            throw std::invalid_argument("WavelengthUnit must be 'um', 'nm', or 'm'");
-        }
-
-        rcwa::MaterialExtrapolation extrapolationMode;
-        if (extrapolation == "error") {
-            extrapolationMode = rcwa::MaterialExtrapolation::Error;
-        } else if (extrapolation == "clamp") {
-            extrapolationMode = rcwa::MaterialExtrapolation::Clamp;
-        } else {
-            throw std::invalid_argument("Extrapolation must be 'error' or 'clamp'");
-        }
-
-        assignMaterial(
-            name,
-            rcwa::Material::fromNkFile(
-                name, path, wavelengthScaleToUm, extrapolationMode));
+        const Real scale = parseChoice<Real>(wavelengthUnit,
+            {{"um", Real{1}}, {"nm", Real{1e-3}}, {"m", Real{1e6}}},
+            "WavelengthUnit must be 'um', 'nm', or 'm'");
+        assignMaterial(name, rcwa::Material::fromNkFile(
+            name, path, scale, parseExtrapolation(extrapolation)));
     }
 
     void setSuperstrate(const std::string& material) {
@@ -285,7 +267,7 @@ public:
                               py::object center, py::object widths, std::pair<int, int> orders) {
         auto& layer = layerByName(name);
         if (!layer.conductorBoundary) {
-            throw std::invalid_argument("AddConductorAperture requires a conductor layer");
+            throw std::invalid_argument("addConductorAperture requires a conductor layer");
         }
         const auto c = pairFromObject(center, "Center");
         // Widths allow +infinity for a slit; ordinary geometry pairs are finite.
@@ -347,10 +329,10 @@ public:
         auto& target = layerByName(layer);
         if (target.conductorBoundary) {
             throw std::invalid_argument(
-                "conductor layers use AddConductorAperture, not SetRegionSegments");
+                "conductor layers use addConductorAperture, not setRegionSegments");
         }
-        const bool alongX = axis == "x";
-        if (!alongX && axis != "y") {
+        const bool alongX = axis == "X";
+        if (!alongX && axis != "Y") {
             throw std::invalid_argument("Axis must be X or Y");
         }
         if (!py::isinstance<py::sequence>(segments)) {
@@ -496,7 +478,7 @@ public:
             int samples, std::array<Real, 2> center, Real angle) {
         requireMaterial(material);
         if (layerByName(layer).conductorBoundary)
-            throw std::invalid_argument("conductor layers use AddConductorAperture, not SetRegion shapes");
+            throw std::invalid_argument("conductor layers use addConductorAperture, not setRegion shapes");
         if (samples < 2 || samples > 2048)
             throw std::invalid_argument("Samples must be in [2, 2048]");
         if (!std::isfinite(xBounds[0]) || !std::isfinite(xBounds[1]) || !(xBounds[1] > xBounds[0]))
@@ -900,26 +882,20 @@ public:
         std::optional<std::vector<int>> liOrders) {
         rcwa::FourierConvergenceOptions options;
         options.polarizationDecomposition = polarizationDecomposition;
-        if (polarizationBasis == "VectorField") {
-            options.polarizationBasis = rcwa::PolarizationBasis::VectorField;
-        } else if (polarizationBasis == "Normal") {
-            options.polarizationBasis = rcwa::PolarizationBasis::Normal;
-        } else if (polarizationBasis == "Jones") {
-            options.polarizationBasis = rcwa::PolarizationBasis::Jones;
-        } else {
-            throw std::invalid_argument(
-                "PolarizationBasis must be 'VectorField', 'Normal', or 'Jones'");
-        }
+        using Basis = rcwa::PolarizationBasis;
+        options.polarizationBasis = parseChoice<Basis>(polarizationBasis,
+            {{"VectorField", Basis::VectorField}, {"Normal", Basis::Normal}, {"Jones", Basis::Jones}},
+            "PolarizationBasis must be 'VectorField', 'Normal', or 'Jones'");
         options.subpixelSmoothing = subpixelSmoothing;
         options.lanczosSmoothing = lanczosSmoothing;
         options.lanczosPower = lanczosPower;
         options.lanczosWidth = lanczosWidth;
         options.resolution = resolution;
         options.analyticCircularGeometry = analyticCircularGeometry;
-        if (liOrder == "YThenX") options.liOrder = rcwa::LiOrder::YThenX;
-        else if (liOrder == "XThenY") options.liOrder = rcwa::LiOrder::XThenY;
-        else if (liOrder == "Auto") options.liOrder = rcwa::LiOrder::Auto;
-        else throw std::invalid_argument("LiOrder must be 'YThenX', 'XThenY' or 'Auto'");
+        using Order = rcwa::LiOrder;
+        options.liOrder = parseChoice<Order>(liOrder,
+            {{"YThenX", Order::YThenX}, {"XThenY", Order::XThenY}, {"Auto", Order::Auto}},
+            "LiOrder must be 'YThenX', 'XThenY' or 'Auto'");
         if (liOrders) {
             if (liOrders->size() != 12)
                 throw std::invalid_argument("LiOrders must contain exactly 12 integers in {-1, 0, 1}, in V10 operator order");
@@ -1304,7 +1280,7 @@ public:
             return spectrumArray(std::vector<rcwa::SpectrumTotalsResult>{}, pols);
         }
         auto [requests, requestPolarizations] =
-            anglePolarizationRequests(thetaValues, pols, "GetSpectrumForAnglePolarizationPairs");
+            anglePolarizationRequests(thetaValues, pols, "spectrumForPairs");
 
         const std::size_t jobCount = checkedProduct(
             wavelengthValues.size(),
@@ -1343,7 +1319,7 @@ public:
         auto [requests, requestPolarizations] = anglePolarizationRequests(
             thetaValues,
             pols,
-            "GetDiffractionOrdersForAnglePolarizationPairs");
+            "diffractionOrdersForPairs");
 
         const std::size_t jobCount = checkedProduct(
             wavelengthValues.size(),
@@ -1611,7 +1587,7 @@ public:
         const int index=analysisLayerIndex(layer);
         rcwa::PowerFluxResult f;
         {py::gil_scoped_release release;f=solver.solvePowerFlux(index,zOffset,mExcitation);}
-        if(f.forwardOrders.empty()) throw std::invalid_argument("conductor aperture modes are not diffraction orders; use GetPowerFlux or GetLayerAbsorption");
+        if(f.forwardOrders.empty()) throw std::invalid_argument("conductor aperture modes are not diffraction orders; use powerFlux or layerAbsorption");
         py::dict out;py::list orders;
         for(const auto& h:harmonicBasis().orders) orders.append(py::make_tuple(h.m,h.n));
         out["orders"]=orders;out["forward"]=py::cast(f.forwardOrders);out["backward"]=py::cast(f.backwardOrders);
@@ -2310,7 +2286,7 @@ private:
         bool useCachedPatternGeometry) const {
         if (layer.conductorBoundary) {
             if (!layer.regions.empty()) {
-                throw std::invalid_argument("conductor layers use AddConductorAperture, not SetRegion shapes");
+                throw std::invalid_argument("conductor layers use addConductorAperture, not setRegion shapes");
             }
             return conductorLayer(layer);
         }
@@ -2404,7 +2380,7 @@ private:
         switch (region.shape) {
         case Region::Shape::Native: {
             auto out = *region.native;
-            // Resolve by name so SetMaterial and dispersive updates remain live.
+            // Resolve by name so setMaterial and dispersive updates remain live.
             out.material = requireMaterial(region.material);
             return out;
         }
@@ -3126,8 +3102,8 @@ void bindRcwaCpp(py::module_& m) {
         py::arg("Lattice") = py::float_(1.0),
         py::arg("Orders") = py::none(),
         "Create the single simulation interface. Add every finite layer with "
-        "AddLayer; a layer remains uniform when it has no regions and becomes "
-        "patterned when SetRegion... is called. Orders=(Nx, Ny) always uses "
+        "addLayer. A layer remains uniform when it has no regions and becomes "
+        "patterned when setRegion... is called. Orders=(Nx, Ny) always uses "
         "the RETICOLO rectangular harmonic basis and ordered-Li formulation.");
 
     m.def(

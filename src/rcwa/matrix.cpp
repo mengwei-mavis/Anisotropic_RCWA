@@ -314,9 +314,51 @@ Matrix scale(Complex s, const Matrix& a) {
     return out;
 }
 
+void detail::enforceHermitian(Matrix& matrix) {
+    if (matrix.rows() != matrix.cols()) throw std::invalid_argument("Hermitian projection requires a square matrix");
+    for (std::size_t r = 0; r < matrix.rows(); ++r) {
+        matrix(r, r) = Complex{matrix(r, r).real(), 0};
+        for (std::size_t c = r + 1; c < matrix.cols(); ++c) {
+            const Complex value = (matrix(r, c) + std::conj(matrix(c, r))) / Real{2};
+            matrix(r, c) = value;
+            matrix(c, r) = std::conj(value);
+        }
+    }
+}
+
 bool detail::isZeroMatrix(const Matrix& matrix) noexcept {
     return std::all_of(matrix.data().begin(), matrix.data().end(),
         [](Complex value) { return value == Complex{}; });
+}
+
+namespace {
+
+// The left hand side may be a column slice. Its row stride remains a.cols().
+void denseProduct(Matrix& target, const Matrix& a, const Matrix& b,
+                  Complex alpha, Complex beta, std::size_t offset = 0) {
+    const auto limit = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    if (a.rows() > limit || a.cols() > limit || b.cols() > limit)
+        throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
+    const int rows = static_cast<int>(a.rows()), cols = static_cast<int>(b.cols());
+    const int inner = static_cast<int>(b.rows()), stride = static_cast<int>(a.cols());
+    const auto* lhs = a.data().data() + offset;
+    const auto* rhs = b.data().data();
+    auto* dst = target.data().data();
+#ifdef RCWA_SINGLE_PRECISION
+    constexpr auto gemv = cblas_cgemv;
+    constexpr auto gemm = cblas_cgemm;
+#else
+    constexpr auto gemv = cblas_zgemv;
+    constexpr auto gemm = cblas_zgemm;
+#endif
+    if (cols == 1) {
+        gemv(CblasRowMajor, CblasNoTrans, rows, inner, &alpha, lhs, stride, rhs, 1, &beta, dst, 1);
+        return;
+    }
+    gemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, rows, cols, inner,
+         &alpha, lhs, stride, rhs, cols, &beta, dst, cols);
+}
+
 }
 
 Matrix multiply(const Matrix& a, const Matrix& b) {
@@ -337,81 +379,7 @@ Matrix multiply(const Matrix& a, const Matrix& b) {
     if (aRows == 0 || aCols == 0 || bCols == 0) {
         return out;
     }
-    if (aRows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        aCols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        bCols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
-    }
-    const Complex alpha{1.0, 0.0};
-    const Complex beta{0.0, 0.0};
-    const Complex* aPtr = a.data().data();
-    const Complex* bPtr = b.data().data();
-    Complex* outPtr = out.data().data();
-    if (bCols == 1) {
-#ifdef RCWA_SINGLE_PRECISION
-        cblas_cgemv(
-            CblasRowMajor,
-            CblasNoTrans,
-            static_cast<int>(aRows),
-            static_cast<int>(aCols),
-            &alpha,
-            aPtr,
-            static_cast<int>(aCols),
-            bPtr,
-            1,
-            &beta,
-            outPtr,
-            1);
-#else
-        cblas_zgemv(
-            CblasRowMajor,
-            CblasNoTrans,
-            static_cast<int>(aRows),
-            static_cast<int>(aCols),
-            &alpha,
-            aPtr,
-            static_cast<int>(aCols),
-            bPtr,
-            1,
-            &beta,
-            outPtr,
-            1);
-#endif
-        return out;
-    }
-#ifdef RCWA_SINGLE_PRECISION
-    cblas_cgemm(
-        CblasRowMajor,
-        CblasNoTrans,
-        CblasNoTrans,
-        static_cast<int>(aRows),
-        static_cast<int>(bCols),
-        static_cast<int>(aCols),
-        &alpha,
-        aPtr,
-        static_cast<int>(aCols),
-        bPtr,
-        static_cast<int>(bCols),
-        &beta,
-        outPtr,
-        static_cast<int>(bCols));
-#else
-    cblas_zgemm(
-        CblasRowMajor,
-        CblasNoTrans,
-        CblasNoTrans,
-        static_cast<int>(aRows),
-        static_cast<int>(bCols),
-        static_cast<int>(aCols),
-        &alpha,
-        aPtr,
-        static_cast<int>(aCols),
-        bPtr,
-        static_cast<int>(bCols),
-        &beta,
-        outPtr,
-        static_cast<int>(bCols));
-#endif
+    denseProduct(out, a, b, 1, 0);
     return out;
 }
 
@@ -494,80 +462,7 @@ void multiplyAccumulate(Matrix& target,
             return;
         }
     }
-    if (aRows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        aCols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        bCols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
-    }
-    const Complex beta{1.0, 0.0};
-    const Complex* aPtr = a.data().data();
-    const Complex* bPtr = b.data().data();
-    Complex* targetPtr = target.data().data();
-    if (bCols == 1) {
-#ifdef RCWA_SINGLE_PRECISION
-        cblas_cgemv(
-            CblasRowMajor,
-            CblasNoTrans,
-            static_cast<int>(aRows),
-            static_cast<int>(aCols),
-            &alpha,
-            aPtr,
-            static_cast<int>(aCols),
-            bPtr,
-            1,
-            &beta,
-            targetPtr,
-            1);
-#else
-        cblas_zgemv(
-            CblasRowMajor,
-            CblasNoTrans,
-            static_cast<int>(aRows),
-            static_cast<int>(aCols),
-            &alpha,
-            aPtr,
-            static_cast<int>(aCols),
-            bPtr,
-            1,
-            &beta,
-            targetPtr,
-            1);
-#endif
-        return;
-    }
-#ifdef RCWA_SINGLE_PRECISION
-    cblas_cgemm(
-        CblasRowMajor,
-        CblasNoTrans,
-        CblasNoTrans,
-        static_cast<int>(aRows),
-        static_cast<int>(bCols),
-        static_cast<int>(aCols),
-        &alpha,
-        aPtr,
-        static_cast<int>(aCols),
-        bPtr,
-        static_cast<int>(bCols),
-        &beta,
-        targetPtr,
-        static_cast<int>(bCols));
-#else
-    cblas_zgemm(
-        CblasRowMajor,
-        CblasNoTrans,
-        CblasNoTrans,
-        static_cast<int>(aRows),
-        static_cast<int>(bCols),
-        static_cast<int>(aCols),
-        &alpha,
-        aPtr,
-        static_cast<int>(aCols),
-        bPtr,
-        static_cast<int>(bCols),
-        &beta,
-        targetPtr,
-        static_cast<int>(bCols));
-#endif
+    denseProduct(target, a, b, alpha, 1);
 }
 
 Matrix multiplyColumnBlock(const Matrix& a,
@@ -588,82 +483,7 @@ Matrix multiplyColumnBlock(const Matrix& a,
     if (aRows == 0 || columnCount == 0 || bCols == 0) {
         return out;
     }
-    if (aRows > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        aCols > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        columnCount > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        bCols > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        throw std::invalid_argument("matrix dimensions exceed CBLAS integer range");
-    }
-    const Complex alpha{1.0, 0.0};
-    const Complex beta{0.0, 0.0};
-    const Complex* aPtr = a.data().data() + columnOffset;
-    const Complex* bPtr = b.data().data();
-    Complex* outPtr = out.data().data();
-    if (bCols == 1) {
-#ifdef RCWA_SINGLE_PRECISION
-        cblas_cgemv(
-            CblasRowMajor,
-            CblasNoTrans,
-            static_cast<int>(aRows),
-            static_cast<int>(columnCount),
-            &alpha,
-            aPtr,
-            static_cast<int>(aCols),
-            bPtr,
-            1,
-            &beta,
-            outPtr,
-            1);
-#else
-        cblas_zgemv(
-            CblasRowMajor,
-            CblasNoTrans,
-            static_cast<int>(aRows),
-            static_cast<int>(columnCount),
-            &alpha,
-            aPtr,
-            static_cast<int>(aCols),
-            bPtr,
-            1,
-            &beta,
-            outPtr,
-            1);
-#endif
-        return out;
-    }
-#ifdef RCWA_SINGLE_PRECISION
-    cblas_cgemm(
-        CblasRowMajor,
-        CblasNoTrans,
-        CblasNoTrans,
-        static_cast<int>(aRows),
-        static_cast<int>(bCols),
-        static_cast<int>(columnCount),
-        &alpha,
-        aPtr,
-        static_cast<int>(aCols),
-        bPtr,
-        static_cast<int>(bCols),
-        &beta,
-        outPtr,
-        static_cast<int>(bCols));
-#else
-    cblas_zgemm(
-        CblasRowMajor,
-        CblasNoTrans,
-        CblasNoTrans,
-        static_cast<int>(aRows),
-        static_cast<int>(bCols),
-        static_cast<int>(columnCount),
-        &alpha,
-        aPtr,
-        static_cast<int>(aCols),
-        bPtr,
-        static_cast<int>(bCols),
-        &beta,
-        outPtr,
-        static_cast<int>(bCols));
-#endif
+    denseProduct(out, a, b, 1, 0, columnOffset);
     return out;
 }
 
@@ -1181,12 +1001,10 @@ std::optional<Matrix> solveLinearImpl(const Matrix& A,
 bool isDiagonalMatrix(const Matrix& matrix) {
     const auto size = matrix.rows();
     const auto& entries = matrix.data();
-    for (std::size_t row = 0; row < size; ++row) {
-        for (std::size_t column = 0; column < size; ++column) {
-            if (row != column && entries[row * size + column] != Complex{}) {
-                return false;
-            }
-        }
+    // Between consecutive diagonal entries there are exactly size zeros.
+    for (std::size_t row = 1; row < size; ++row) {
+        const auto end = entries.begin() + row * (size + 1);
+        if (std::any_of(end - size, end, [](Complex v) { return v != Complex{}; })) return false;
     }
     return true;
 }

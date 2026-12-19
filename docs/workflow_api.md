@@ -34,7 +34,7 @@ Python 包安装命令见 [README](../README.md)。需要开发用的 C++ 构建
 cmake --preset release
 cmake --build --preset release --parallel
 ctest --preset release --output-on-failure
-& $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"
+& $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.loadBackend().__file__)"
 ```
 
 `release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.rcwa_python_executable` 读取（默认 `.venv`，不存在时自动查找）。改用其他构建目录时，通过 `-B` 或预设指定 CMake 输出目录，并相应更新 `paths.rcwa_build` 与 `paths.rcwa_extension`。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
@@ -45,14 +45,14 @@ cmake --build build-cpp --parallel
 ctest --test-dir build-cpp --output-on-failure
 ```
 
-Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python 环境中已安装的 `build`、`twine`、`scikit-build-core`、`pybind11` 和 `numpy`，通过 `--no-isolation` 构建，不安装或升级依赖。版本号在 `sRCWA/_version.py`。下游 CMake 集成见 [C++ API](cpp_api.md#c-api)。
+Windows wheel 可执行 `./tools/build_wheel.ps1`。脚本使用当前 Python 环境中已安装的 `build`、`twine`、`scikit-build-core`、`pybind11` 和 `numpy`，通过 `--no-isolation` 构建，不安装或升级依赖。构建工具直接从 `sRCWA/__init__.py` 读取 `__version__`。下游 CMake 集成见 [C++ API](cpp_api.md#c-api)。
 
 | CMake 选项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `RCWA_ENABLE_PYTHON_BINDINGS` | 顶层 `ON`，子项目 `OFF` | 构建 Python 扩展。 |
 | `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数、复数与 FFTW3f；需重新验证数值误差。 |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO。 |
-| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 注册 C++ 集成和内核测试；启用 Python 绑定时也注册 GDS 导入测试。 |
+| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 注册 `rcwaTests` 和 `rcwaKernelTests` 两个原生测试目标。 |
 | `RCWA_ENABLE_WARNINGS` | 顶层 `ON`，子项目 `OFF` | 对本项目的库和绑定启用编译器告警，不影响第三方依赖。 |
 | `RCWA_CONFIG_FILE` | 根目录 `config.json` | 指定 Python/CMake 共用的完整配置文件；也可使用同名环境变量。 |
 
@@ -102,6 +102,7 @@ s = prepared.S(profiles[1])
 | `incidentSpectrum(Thicknesses=None)` | 冻结的完整配置激励下的字典，含长度为 1 的 `lambda_um/R0/T0/R/T/A` 数组及 `excitation` 元数据。 |
 | `diffractionAmplitudes(Thicknesses=None)` | 各反射/透射级次的 `order/side/k/E/H/Jones/propagating/theta_deg/phi_deg/efficiency` 字典列表，格式同 Simulation。 |
 | `diffractionJones(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))` | Reuses the prepared modal stack; FromBottom=None returns both incidence ports with one cascade. False/True selects one port. |
+| `diffractionMueller(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))` | 逐衍射级次返回功率归一化的 4×4 Mueller 矩阵，Stokes 顺序为 I、Q、U、V。 |
 | `directionalThermalChannels(Thicknesses=None, Polarizations=None)` | 顶部零级热通道结构化数组；默认 TE/TM，可选 TE/TM/LCP/RCP，与配置激励无关。 |
 | `observables(Thicknesses=None, Polarizations=None)` | 返回 `(incident_spectrum, thermal)`，共享一次 S 级联；Polarizations 只选择热通道。 |
 | `observablesBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S；光谱数组每个 profile 一项，热通道按 profile 主序、偏振次序排列。 |
@@ -116,7 +117,7 @@ s = prepared.S(profiles[1])
 | `layer_names` | 无 | `list[str]`，长度 `L`，从上到下排列。 |
 | `thicknesses_um` | 无 | 独立的 `list[float]`，长度 `L`；修改它不会改变对象。 |
 | `spectrum(Thicknesses, Polarizations)` | `Thicknesses: 1-D float[L]`；偏振字符串或字符串序列 | 与 `Simulation.spectrum` 相同的结构化数组，单 profile shape `(P,)`。 |
-| `spectrumBatch(ThicknessProfiles, Polarizations)` | `Sequence[Sequence[float]]` 或 `float[B,L]`；空 profile 合法 | 结构化数组 shape `(B*P,)`，profile 主序、偏振次序；没有 profile 编号字段。 |
+| `spectrumBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | `Sequence[Sequence[float]]` 或 `float[B,L]`；空 profile 合法 | 结构化数组 shape `(B*P,)`，profile 主序、偏振次序；没有 profile 编号字段。 |
 | `diffractionOrders` | 单个厚度向量和偏振序列 | 结构化数组 shape `(P*N,)`，偏振主序、级次次序。 |
 | `S` | 单个厚度向量或 `None` | S 参数结构化数组；完整端口时长度为 `16*N*N`。 |
 | `fieldGrid` | `Plane/Bounds/Points/fixed_um` 四个关键字必须提供，厚度向量可省略 | `dict`；`values` shape `(C,V,U)`，完整字段见[冻结栈场网格字段](#冻结栈场网格字段)，结构元数据与 Simulation 版本不同。 |
@@ -133,7 +134,7 @@ s = prepared.S(profiles[1])
 ```python
 prepared.save("stack.rcwa")
 # 可在另一个进程中运行，无需原 Simulation 或材料回调。
-from sRCWA.simulation import PreparedStack
+from sRCWA import PreparedStack
 restored = PreparedStack.load("stack.rcwa")
 rows = restored.incidentSpectrum()
 ```
@@ -621,7 +622,12 @@ do not gain a universal sparse speedup.
 The separate immutable CSR utility supports general complex matrices:
 
 ```python
-A = rcwa_cpp.SparseMatrix.fromDense(dense_array)
+import numpy as np
+from sRCWA.workflow import SparseMatrix
+
+dense_array = np.diag(np.arange(1., 33.)).astype(complex)
+RHS = np.ones((32, 2), dtype=complex)
+A = SparseMatrix.fromDense(dense_array)
 # Or: SparseMatrix(Rows, Columns, RowPointers, ColumnIndices, Values)
 # CSR indices: zero-based, sorted and unique within each row.
 product = A.multiply(RHS)  # RHS is two-dimensional
@@ -670,6 +676,7 @@ raise explicit errors instead of silently using an incorrect factorization.
 | `PreparedStack.incidentSpectrum(...)` | `dict` | [配置激励光谱字段](spectrum_api.md#配置激励光谱字段)，W=1 |
 | `PreparedStack.diffractionAmplitudes(...)` | `list[dict]，2N 项` | [物理振幅字段](field_api.md#物理振幅字段) |
 | `PreparedStack.diffractionJones(...)` | `list[dict]，2N 项（FromBottom=None 时为 4N）` | [衍射 Jones 字段](field_api.md#衍射-jones-字段) |
+| `PreparedStack.diffractionMueller(...)` | `list[dict]`，单侧 2N 项，双侧 4N 项 | 与 [Simulation 的 Mueller 输出](simulation_api.md) 使用相同约定。 |
 | `PreparedStack.directionalThermalChannels(...)` | `ndarray[P]（结构化）` | [热通道字段](spectrum_api.md#热通道字段) |
 | `PreparedStack.observables(...)` | `tuple[dict,ndarray]` | [联合观测元素](#联合观测元素) |
 | `PreparedStack.observablesBatch(...)` | `tuple[dict,ndarray]` | 联合观测元素，profile 主序 |

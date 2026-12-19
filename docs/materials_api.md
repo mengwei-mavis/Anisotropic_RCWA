@@ -58,10 +58,13 @@ sim = sRCWA.new()
 sim.setMaterial("vacuum", 1.0)
 sim.setMaterial("constant", 12.0 + 0.0j, Mu=1.0)
 sim.setMaterial("index", (3.48 + 0.0j)**2)
+eps_3x3 = np.diag([2.25, 2.25, 2.56])
+mu_3x3 = np.eye(3)
 sim.setMaterial("tensor", eps_3x3, Mu=mu_3x3)
 sim.setMaterialModel("Ag", "Drude", {
     "eps_inf": 3.4, "wp_rad_s": 1.39e16, "gamma_rad_s": 2.7e13,
 })
+wavelength, n, k = [.5, .8], [1.55, 1.51], [.01, .02]
 sim.setMaterial("measured", {
     "kind": "tabulated_index", "wavelength_um": wavelength,
     "n": n, "k": k, "extrapolation": "error",
@@ -297,11 +300,11 @@ epsilon_zx = +i*wp^2*wc/D
 
 ## 张量查询
 
-`tensors`、`tensorsBatch`、`epsRatio` 和 `bigEps` 可直接从 `sRCWA` 导入：
+用 `from sRCWA.catalog import tensors, tensorsBatch, epsRatio, bigEps` 导入张量查询函数。
 
 | 签名 | 说明 |
 | --- | --- |
-| `tensors(Model, Wavelength_um, Parameters=None)`、`tensorsBatch(Model, Wavelengths_um, Parameters=None)` | 单波长/批量 epsilon、mu 张量；与顶层导出为同一原生函数。 |
+| `tensors(Model, Wavelength_um, Parameters=None)`、`tensorsBatch(Model, Wavelengths_um, Parameters=None)` | 返回单波长或批量 epsilon、mu 张量。 |
 | `epsRatio(Model, Wavelengths_um, Parameters=None, Numerator=(0,2), Denominator=(0,0))` | 逐波长返回 `abs(epsilon[Numerator]) / abs(epsilon[Denominator])`；无需传入后端模块。波长校验和运算均由 C++ 完成。 |
 | `bigEps(wavelength_um, *, refractive_index_a=2.36, refractive_index_b_nm=413.0, extinction_a_nm=1660.0, extinction_b=15.2, gyration_prefactor=100.0, gyration_decay_per_nm=0.011, gyration_floor=0.0, magnetization_sign=1.0)` | 返回 Yan 等人 (2023) 使用的 BIG `complex128[3,3]` 经验张量。 |
 
@@ -413,7 +416,7 @@ passivity checks, and anisotropic PML material is not a lossless incident port.
 
 ## 材料来源记录
 
-`MaterialProvenance` 可从 `sRCWA` 或 `sRCWA.workflow` 导入。
+使用 `from sRCWA.workflow import MaterialProvenance` 导入材料来源记录类。
 
 | 签名 | 返回值与用途 |
 | --- | --- |
@@ -444,7 +447,7 @@ metadata = material.metadata()
 
 ## 前端调用返回值逐项表
 
-数组记为 dtype[shape]，均为 NumPy ndarray；单值为实际 Python 标量。下表覆盖顶层材料函数、Simulation 材料配置和目录对象方法。
+数组记为 dtype[shape]，均为 NumPy ndarray；单值为实际 Python 标量。下表覆盖`sRCWA.catalog` 材料函数、Simulation 材料配置和目录对象方法。
 
 | 调用 | 返回类型 | 完整字段 / 含义 |
 | --- | --- | --- |

@@ -29,9 +29,10 @@ PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等�
 
 ## 单一功能入口
 
-每项能力由一个业务模块或方法负责。顶层保留 `new/Simulation`、`PEC/PMC/PerfectBoundary`、
+每项能力由一个业务模块或方法负责。顶层保留 `new/Simulation` 和 `PerfectBoundary`，
 `DifferentiableRCWA`、`PWEM`、`UnitCell2D/UnitCell3D`、`ThermalSystem/ThermalModel`、
-版本号、下表中的模块入口，以及原有运行环境/路径工具：
+`PreparedStack`、`wavelengthGrid`、`GuidedSlabBands`、`guidedSlabBands`、`metasurfaceBands`、
+版本号、下表中的模块入口，以及运行环境和路径工具
 `CONFIG_FILE/configPath/configPaths/configValue/setupEnv/buildDir/loadBackend/extDir/timer`。
 材料表目录通过 `sRCWA.configPath("rcwa_materials")` 读取。示例直接使用项目根目录构造图片和数据路径，见 [示例目录](../README.md#示例目录)。
 
@@ -42,11 +43,11 @@ PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等�
 
 | 模块入口 | 职责和代表名称 |
 | --- | --- |
-| `sRCWA.simulation` | `Simulation`、`PreparedStack`、`wavelengthGrid`、`DifferentiableRCWA`、PEC/PMC 理想导体边界 |
+| `sRCWA` | `new`、`Simulation`、`PreparedStack`、`wavelengthGrid`、`DifferentiableRCWA`、`PerfectBoundary` 理想导体边界 |
 | `sRCWA.catalog` | `catalogMaterial`、`materialCatalog`、`tensors`、`bigEps` |
 | `sRCWA.spectrum` | `converge`、`peak`、`solveFr`、`plotFr`、`jonesToMueller` |
 | `sRCWA.analysis` | `root`、`zerosPoles`、`projField`、`overlap`、`feedback` |
-| `sRCWA.modes` | `metasurfaceBands`、`ResonanceProblem`、`ModeSolution`、坐标映射与 S/G 运算 |
+| `sRCWA.modes` | `guidedSlabBands`、`metasurfaceBands`、`ResonanceProblem`、`ModeSolution`、坐标映射与 S/G 运算 |
 | `sRCWA.workflow` | `ScanCheckpoint`、`MaterialProvenance`、`DiskWorkspace`、`SparseMatrix` |
 | `sRCWA.pwem` / `sRCWA.unit_cell` | PWEM 求解与结果、独立周期单胞几何 |
 | `sRCWA.gds` | `readGDS`、`GDSLayout`、`GDSPolygon` |
@@ -56,7 +57,8 @@ PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等�
 专业工具直接从所属模块导入；例如 `from sRCWA.spectrum import converge`。
 顶层不再重导出这些专业工具，没有重定向或兼容别名。
 
-`PerfectBoundary` 表示理想导体边界：`PEC` 要求切向电场为零，`PMC` 要求切向磁场为零。
+`PerfectBoundary` 表示理想导体边界。使用 `PerfectBoundary.PEC` 时切向电场为零，
+使用 `PerfectBoundary.PMC` 时切向磁场为零。
 它不是完美匹配层（PML）。PML 是 `sim.setPMLMaterial(...)` 注册的坐标拉伸材料，
 需要通过 `addLayer` 或区域方法显式放入结构；见[材料 API](materials_api.md#pml-材料)。
 
@@ -89,8 +91,7 @@ PWEM 求解接口保留 `solve_modes()`、`sample_modes()` 和 `num_bands` 等�
 
 ## 分类文档
 
-`cpp_api.md` 集中记录所有 C++ 类型、函数签名和调用示例；各主题 API 文档记录
-Python 接口及其行为。总索引仅负责导航，跨语言查阅使用链接，不在主题文档中混列签名。
+`cpp_api.md` 说明 C++ 建模、求解和结果接口，并链接到各模块的头文件。各主题 API 文档按任务介绍 Python 接口。
 
 | 文档 | 内容 |
 | --- | --- |
@@ -101,11 +102,12 @@ Python 接口及其行为。总索引仅负责导航，跨语言查阅使用链�
 | [模态与坐标映射 API](modes_api.md) | Bloch 模态、能带跟踪、坐标映射、倾斜传播与 S/G 约束运算。 |
 | [平面波展开 API](pwem_api.md) | Python 1D/2D/3D 光子晶体 PWE 建模、实频能带、Berry 与绘图。 |
 | [计算与工作流 API](workflow_api.md) | 构建、运行时、PreparedStack、厚度扫描、纹理模块、磁盘矩阵、缓存、插值与断点续算。 |
+| [热辐射 API](thermal_api.md) | 热储库、近场热交换、热场关联、稳态与瞬态传热。 |
 | [C++ API](cpp_api.md) | C++ 材料、几何、求解器、结果结构、厚度复用、PWEM、扩展算法和头文件索引。 |
 
 ## 常用入口
 
-所有公开前端调用的返回类型、shape、字典嵌套键、结构化 dtype 和结果对象属性，均在对应能力文档的“前端调用返回值逐项表”中逐项列出；条件字段注明出现条件，返回 `None` 的配置、打印和存储方法也明确列出。
+下表按主题列出返回类型、数组形状、字典键和对象属性的查询位置。
 
 | 返回表 | 对应能力 |
 | --- | --- |
@@ -116,8 +118,13 @@ Python 接口及其行为。总索引仅负责导航，跨语言查阅使用链�
 | [Modes](modes_api.md#前端调用返回值逐项表) | 模态、能带、映射、S/G 运算 |
 | [PWEM](pwem_api.md#前端调用返回值逐项表) | 单胞、实频能带、Berry、绘图 |
 | [Workflow](workflow_api.md#前端调用返回值逐项表) | PreparedStack、运行时、检查点、磁盘、稀疏矩阵 |
+| [Thermal](thermal_api.md#近场热交换) | 热传输系数、光谱核、热流和热导 |
 
-公开模块以上述入口表为准；内部 `_backend` 辅助入口不作为独立的前端 API。`__version__: str`、`CONFIG_FILE: pathlib.Path` 是常量；`PEC/PMC` 是 `PerfectBoundary` 枚举成员，公开属性为 `name: str` 和 `value: int`。`ModeSolution/MappedModes/MappedFieldSolution/RootResult/PeakMetrics/ResonanceMode/DiskMatrix` 由工厂或求解方法返回，不应直接调用构造器。
+公开模块以上述入口表为准。内部 `_backend` 辅助入口不作为独立的前端 API。
+`__version__: str`、`CONFIG_FILE: pathlib.Path` 是常量。`PerfectBoundary.PEC` 和
+`PerfectBoundary.PMC` 是理想边界枚举成员，公开属性为 `name: str` 和 `value: int`。
+`ModeSolution/MappedModes/MappedFieldSolution/RootResult/PeakMetrics/ResonanceMode/DiskMatrix`
+由工厂或求解方法返回，不应直接调用构造器。
 
 | 任务 | 对应章节 |
 | --- | --- |

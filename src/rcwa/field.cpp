@@ -27,12 +27,23 @@ namespace {
 
 struct FieldLayerOperators {
 
-    Matrix E31;
-    Matrix E32;
-    Matrix invE33;
-    Matrix M31;
-    Matrix M32;
-    Matrix invM33;
+    struct Longitudinal {
+        Matrix x, y, inverse;
+        Complex zx{}, zy{}, invZz{};
+
+        Matrix recover(Matrix rhs, const Matrix& fx, const Matrix& fy) const {
+            if (inverse.empty()) {
+                // A uniform tensor is diagonal in harmonic space.
+                for (std::size_t i = 0; i < rhs.size(); ++i)
+                    rhs.data()[i] = invZz * (rhs.data()[i] - zx * fx.data()[i] - zy * fy.data()[i]);
+                return rhs;
+            }
+            if (!x.empty()) multiplyAccumulate(rhs, x, fx, -1);
+            if (!y.empty()) multiplyAccumulate(rhs, y, fy, -1);
+            return inverse * rhs;
+        }
+    };
+    Longitudinal electric, magnetic;
     // For continuous reconstruction the normal Fourier component is D/B
     // until spatial synthesis and inversion of the local constitutive row.
     int normal{-1};
@@ -424,6 +435,19 @@ struct FieldComponentMask {
     bool hx{};
     bool hy{};
     bool hz{};
+
+    struct Selection {
+        std::array<std::size_t, 6> indices{};
+        std::size_t count{};
+    };
+
+    Selection selected() const {
+        const std::array active{ex, ey, ez, hx, hy, hz};
+        Selection out;
+        for (std::size_t i = 0; i < active.size(); ++i)
+            if (active[i]) out.indices[out.count++] = i;
+        return out;
+    }
 };
 
 enum class LocatedRegion {
@@ -487,46 +511,16 @@ FieldLayerOperators fieldLayerOperatorsFromTensors(const TensorFourierMatrices& 
     const bool directIsotropic = tensors.metadata.scalarEpsilonBlocks &&
         tensors.metadata.commonScalarMuIdentity &&
         tensors.metadata.factorizationComplete;
-    const Matrix& E31 = directIsotropic
-        ? tensors.eps[2][0]
-        : (tensors.liEpsQ[2][0].empty()
-        ? tensors.eps[2][0]
-        : tensors.liEpsQ[2][0]);
-    const Matrix& E32 = directIsotropic
-        ? tensors.eps[2][1]
-        : (tensors.liEpsQ[2][1].empty()
-        ? tensors.eps[2][1]
-        : tensors.liEpsQ[2][1]);
-    const Matrix& E33 = directIsotropic
-        ? tensors.eps[2][2]
-        : (tensors.liEpsQ[2][2].empty()
-        ? tensors.eps[2][2]
-        : tensors.liEpsQ[2][2]);
-    const Matrix& M31 = directIsotropic
-        ? tensors.mu[2][0]
-        : (tensors.liMuQ[2][0].empty()
-        ? tensors.mu[2][0]
-        : tensors.liMuQ[2][0]);
-    const Matrix& M32 = directIsotropic
-        ? tensors.mu[2][1]
-        : (tensors.liMuQ[2][1].empty()
-        ? tensors.mu[2][1]
-        : tensors.liMuQ[2][1]);
-    const Matrix& M33 = directIsotropic
-        ? tensors.mu[2][2]
-        : (tensors.liMuQ[2][2].empty()
-        ? tensors.mu[2][2]
-        : tensors.liMuQ[2][2]);
-    Matrix invE33 = longitudinalInverse(E33, tensors.liEpsQ[2][2], tensors.liEpsQZzInverse);
-    Matrix invM33 = longitudinalInverse(M33, tensors.liMuQ[2][2], tensors.liMuQZzInverse);
-    return {
-        detail::isZeroMatrix(E31) ? Matrix{} : E31,
-        detail::isZeroMatrix(E32) ? Matrix{} : E32,
-        std::move(invE33),
-        detail::isZeroMatrix(M31) ? Matrix{} : M31,
-        detail::isZeroMatrix(M32) ? Matrix{} : M32,
-        std::move(invM33),
+    const auto longitudinal = [&](const auto& direct, const auto& li, const Matrix& inverse) {
+        const auto block = [&](int c) -> const Matrix& {
+            return directIsotropic || li[2][c].empty() ? direct[2][c] : li[2][c];
+        };
+        const auto nonzero = [](const Matrix& m) { return detail::isZeroMatrix(m) ? Matrix{} : m; };
+        return FieldLayerOperators::Longitudinal{nonzero(block(0)), nonzero(block(1)),
+            longitudinalInverse(block(2), li[2][2], inverse)};
     };
+    return {longitudinal(tensors.eps, tensors.liEpsQ, tensors.liEpsQZzInverse),
+            longitudinal(tensors.mu, tensors.liMuQ, tensors.liMuQZzInverse)};
 }
 
 FieldLayerOperators buildFieldLayerOperators(const LayerSpec& spec,
@@ -534,8 +528,21 @@ FieldLayerOperators buildFieldLayerOperators(const LayerSpec& spec,
                                                 Real wavelengthUm,
                                                 const TensorFourierMatrices* cachedTensors,
                                                 FieldReconstruction reconstruction = FieldReconstruction::Fourier) {
-    if (std::holds_alternative<ConductorLayer>(spec)) {
-        const auto& layer = std::get<ConductorLayer>(spec);
+    const auto* uniform = std::get_if<UniformLayer>(&spec);
+    if (uniform && !cachedTensors && reconstruction == FieldReconstruction::Fourier) {
+        if (basis.orders.empty()) throw std::invalid_argument("uniform field requires at least one harmonic");
+        const auto [eps, mu] = uniform->material.tensors(wavelengthUm);
+        const auto row = [](const Tensor3& t, std::string_view name) {
+            FieldLayerOperators::Longitudinal result;
+            result.zx = t(2,0);
+            result.zy = t(2,1);
+            result.invZz = detail::uniformZzInverse(t, name);
+            return result;
+        };
+        return {row(eps, "epsilon"), row(mu, "mu")};
+    }
+    if (const auto* conductor = std::get_if<ConductorLayer>(&spec)) {
+        const auto& layer = *conductor;
         if (layer.apertures.size() == 1 && layer.apertures[0].widthsUm.x > layer.periodXUm &&
             layer.apertures[0].widthsUm.y > layer.periodYUm) {
             return buildFieldLayerOperators(UniformLayer{layer.apertures[0].material, layer.thicknessUm},
@@ -648,10 +655,10 @@ FieldHarmonicState harmonicFieldComponents(const Matrix& state,
     FieldHarmonicState out{
         state.block(0, 0, harmonicCount, columns),
         state.block(harmonicCount, 0, harmonicCount, columns),
-        Matrix(harmonicCount, columns),
+        Matrix{},
         state.block(2 * harmonicCount, 0, harmonicCount, columns),
         state.block(3 * harmonicCount, 0, harmonicCount, columns),
-        Matrix(harmonicCount, columns),
+        Matrix{},
     };
 
     if (mask.ez || ops.normal>=0 || ops.tensorOuter>=0) {
@@ -659,18 +666,14 @@ FieldHarmonicState harmonicFieldComponents(const Matrix& state,
         for (std::size_t h = 0; h < harmonicCount; ++h) for (std::size_t col=0;col<columns;++col) {
             rhs(h, col) = ky[h] * out.Hx(h, col) - kx[h] * out.Hy(h, col);
         }
-        if (!ops.E31.empty()) multiplyAccumulate(rhs, ops.E31, out.Ex, {-1, 0});
-        if (!ops.E32.empty()) multiplyAccumulate(rhs, ops.E32, out.Ey, {-1, 0});
-        out.Ez = ops.invE33 * rhs;
+        out.Ez = ops.electric.recover(std::move(rhs), out.Ex, out.Ey);
     }
     if (mask.hz || ops.normal>=0 || ops.tensorOuter>=0) {
         Matrix rhs(harmonicCount, columns);
         for (std::size_t h = 0; h < harmonicCount; ++h) for (std::size_t col=0;col<columns;++col) {
             rhs(h, col) = kx[h] * out.Ey(h, col) - ky[h] * out.Ex(h, col);
         }
-        if (!ops.M31.empty()) multiplyAccumulate(rhs, ops.M31, out.Hx, {-1, 0});
-        if (!ops.M32.empty()) multiplyAccumulate(rhs, ops.M32, out.Hy, {-1, 0});
-        out.Hz = ops.invM33 * rhs;
+        out.Hz = ops.magnetic.recover(std::move(rhs), out.Hx, out.Hy);
     }
     prepareHarmonicRecovery(out, ops, harmonicCount);
     return out;
@@ -1001,18 +1004,24 @@ void visitFieldPhases(std::size_t count,Phase&& phaseAt,const FieldLayerOperator
 template<class Phase>
 FieldValue synthesizeFieldValue(const FieldHarmonicState& state, std::size_t count, Phase&& phaseAt,
     const FieldComponentMask& mask, const FieldLayerOperators* ops, Real x, Real y) {
-    FieldValue out;
     const auto fields = fieldComponentsAt(state, ops, x, y);
-    const bool coupled=ops && (ops->normal>=0 || ops->tensorOuter>=0);
-    visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h,Complex phase) {
-        if (mask.ex || coupled) out.Ex += (*fields[0])(h, 0) * phase;
-        if (mask.ey || coupled) out.Ey += (*fields[1])(h, 0) * phase;
-        if (mask.ez || coupled) out.Ez += (*fields[2])(h, 0) * phase;
-        if (mask.hx || coupled) out.Hx += (*fields[3])(h, 0) * phase;
-        if (mask.hy || coupled) out.Hy += (*fields[4])(h, 0) * phase;
-        if (mask.hz || coupled) out.Hz += (*fields[5])(h, 0) * phase;
-    });
-    return out;
+    const bool coupled = ops && (ops->normal >= 0 || ops->tensorOuter >= 0);
+    const auto selected = coupled ? FieldComponentMask::Selection{{0,1,2,3,4,5},6} : mask.selected();
+    std::array<Complex,6> values{};
+    if (selected.count == 6) {
+        visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h, Complex phase) {
+            for (std::size_t i = 0; i < fields.size(); ++i)
+                values[i] += fields[i]->data()[h] * phase;
+        });
+    } else {
+        visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h, Complex phase) {
+            for (std::size_t j = 0; j < selected.count; ++j) {
+                const auto i = selected.indices[j];
+                values[i] += fields[i]->data()[h] * phase;
+            }
+        });
+    }
+    return {values[0],values[1],values[2],values[3],values[4],values[5]};
 }
 
 template<class Phase>
@@ -1392,6 +1401,7 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
             s.fieldReconstruction == FieldReconstruction::Fourier) : SpatialPhaseCache{};
     const FieldComponentMask componentMask =
         requestedFieldComponents(request.components);
+    const auto selected = componentMask.selected();
 
     FieldGridResult out;
     out.plane = request.plane;
@@ -1513,18 +1523,13 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
         }
         // Factor exp(i ku u) out of the sum over identical ku, with no truncation.
         const auto fields = fieldComponentsAt(state.fields,nullptr,0,0);
-        const std::array active{componentMask.ex,componentMask.ey,componentMask.ez,
-                                componentMask.hx,componentMask.hy,componentMask.hz};
         const auto groups = phaseCache.groupCount;
         const auto* v = phaseCache.vPhase.data() + (phaseCache.vVaries ? row*harmonicCount : 0);
-        const auto components = static_cast<std::size_t>(std::count(active.begin(),active.end(),true));
-        std::vector<Complex> sums(components*groups);
-        std::size_t offset=0;
-        for (std::size_t j=0; j<fields.size(); ++j) {
-            if (!active[j]) continue;
+        std::vector<Complex> sums(selected.count*groups);
+        for (std::size_t i = 0; i < selected.count; ++i) {
+            const auto& data = fields[selected.indices[i]]->data();
             for (std::size_t h=0; h<harmonicCount; ++h)
-                sums[offset+phaseCache.uGroup[h]] += fields[j]->data()[h]*v[h];
-            offset+=groups;
+                sums[i*groups+phaseCache.uGroup[h]] += data[h]*v[h];
         }
         const auto width=out.uUm.size();
         for (std::size_t u=0; u<width; ++u) {
@@ -1532,8 +1537,8 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
             FieldValue value;
             const std::array targets{&value.Ex,&value.Ey,&value.Ez,&value.Hx,&value.Hy,&value.Hz};
             const auto* coefficients=sums.data();
-            for (std::size_t j=0; j<targets.size(); ++j) {
-                if (!active[j]) continue;
+            for (std::size_t i = 0; i < selected.count; ++i) {
+                const auto j = selected.indices[i];
                 Complex sum{};
                 for (std::size_t g=0; g<groups; ++g) sum+=coefficients[g]*phase[g];
                 *targets[j]=sum;
@@ -1808,29 +1813,21 @@ std::vector<std::pair<Real,Real>> gauss(std::vector<Real> cuts, int order, int s
     if (subdivisions<1 || subdivisions>4096) throw std::invalid_argument("Gauss subdivisions must be between 1 and 4096");
     std::sort(cuts.begin(),cuts.end());
     cuts.erase(std::unique(cuts.begin(),cuts.end()),cuts.end());
-    if (subdivisions>1) {
-        const auto original=cuts;
-        for (std::size_t i=1;i<original.size();++i)
-            for (int j=1;j<subdivisions;++j)
-                cuts.push_back(original[i-1]+(original[i]-original[i-1])*Real(j)/subdivisions);
-        std::sort(cuts.begin(),cuts.end());
-    }
+    const auto [nodes, weights] = detail::gaussLegendre(order);
     std::vector<std::pair<Real,Real>> result;
-    for (std::size_t segment=1;segment<cuts.size();++segment) {
-        const Real half=(cuts[segment]-cuts[segment-1])/2, mid=(cuts[segment]+cuts[segment-1])/2;
-        for (int j=0;j<order;++j) {
-            Real t=std::cos(pi*(j+Real{.75})/(order+Real{.5})), derivative{};
-            for (int iteration=0;iteration<32;++iteration) {
-                Real p=1,prev=0;
-                for (int n=1;n<=order;++n) { Real old=p; p=((2*n-1)*t*p-(n-1)*prev)/n; prev=old; }
-                derivative=order*(t*p-prev)/(t*t-1);
-                const Real step=p/derivative; t-=step;
-                if (std::abs(step)<4e-15) break;
-            }
-            result.emplace_back(mid+half*t,2*half/((1-t*t)*derivative*derivative));
+    if (cuts.size()<2) return result;
+    result.reserve(checkedProduct(cuts.size()-1, std::size_t(order)*subdivisions, "Gauss samples"));
+    for (std::size_t i=1; i<cuts.size(); ++i) {
+        Real left=cuts[i-1];
+        for (int j=1; j<=subdivisions; ++j) {
+            const Real right=j==subdivisions ? cuts[i] :
+                cuts[i-1]+(cuts[i]-cuts[i-1])*Real(j)/subdivisions;
+            const Real half=(right-left)/2, mid=(right+left)/2;
+            for (int k=0; k<order; ++k)
+                result.emplace_back(mid+half*nodes[k], half*weights[k]);
+            left=right;
         }
     }
-    std::sort(result.begin(),result.end());
     return result;
 }
 

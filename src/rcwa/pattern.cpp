@@ -171,9 +171,7 @@ bool insidePolygon(const PatternRegion& region, Real x, Real y) {
         const auto b = region.vertices[j];
         const bool crosses = ((a.y > y) != (b.y > y)) &&
             (x < (b.x - a.x) * (y - a.y) / (b.y - a.y + Real{1e-300}) + a.x);
-        if (crosses) {
-            inside = !inside;
-        }
+        inside ^= crosses;
     }
     return inside;
 }
@@ -1568,7 +1566,6 @@ bool pointInsideRegion(const PatternRegion& region, Real xUm, Real yUm) {
     case PatternRegionShape::Cross:
         return insideCross(region, xUm, yUm);
     case PatternRegionShape::Trapezoid:
-        return insidePolygon(region, xUm, yUm);
     case PatternRegionShape::Polygon:
         return insidePolygon(region, xUm, yUm);
     }
@@ -1625,21 +1622,100 @@ std::pair<int, int> patternedSampleCounts(const PatternedLayer2D& layer,
     };
 }
 
-template <typename Visitor>
-void forEachPatternSample(const PatternedLayer2D& layer,
-                          int samplesX,
-                          int samplesY,
-                          Visitor&& visitor) {
-    std::size_t index = 0;
-    for (int iy = 0; iy < samplesY; ++iy) {
-        const Real y = ((iy + Real{0.5}) / samplesY - Real{0.5}) *
-            layer.periodYUm;
-        for (int ix = 0; ix < samplesX; ++ix) {
-            const Real x = ((ix + Real{0.5}) / samplesX - Real{0.5}) *
-                layer.periodXUm;
-            visitor(index++, patternedMaterialSlotAt(layer, x, y));
+struct AnalyticRegion {
+    const PatternRegion* region{};
+    std::vector<Vec2> vertices;
+    std::array<Real, 4> bounds{};
+};
+
+AnalyticRegion describeRegion(const PatternRegion& region) {
+    AnalyticRegion item;
+    item.region = &region;
+    Real hx{}, hy{};
+    switch (region.shape) {
+    case PatternRegionShape::Circle:
+    case PatternRegionShape::Ring:
+        hx = hy = region.radiusUm;
+        break;
+    case PatternRegionShape::Ellipse: {
+        const Real angle = degToRad(region.angleDeg);
+        hx = std::hypot(region.radiusXUm * std::cos(angle),
+                        region.radiusYUm * std::sin(angle));
+        hy = std::hypot(region.radiusXUm * std::sin(angle),
+                        region.radiusYUm * std::cos(angle));
+        break;
+    }
+    case PatternRegionShape::RoundedRectangle:
+    case PatternRegionShape::Capsule: {
+        const bool capsule = region.shape == PatternRegionShape::Capsule;
+        const Real radius = capsule ? region.radiusUm : region.cornerRadiusUm;
+        const Real a = (capsule ? region.lengthUm / Real{2} : region.halfwidthXUm) - radius;
+        const Real b = capsule ? Real{0} : region.halfwidthYUm - radius;
+        const Real angle = degToRad(region.angleDeg);
+        const Real c = std::abs(std::cos(angle)), s = std::abs(std::sin(angle));
+        hx = a * c + b * s + radius;
+        hy = a * s + b * c + radius;
+        break;
+    }
+    case PatternRegionShape::Rectangle:
+    case PatternRegionShape::Cross:
+    case PatternRegionShape::Trapezoid:
+    case PatternRegionShape::Polygon:
+        item.vertices = regionBoundaryVertices(region);
+        break;
+    default:
+        throw std::invalid_argument("unknown pattern shape");
+    }
+    item.bounds = {region.center.x - hx, region.center.x + hx,
+                   region.center.y - hy, region.center.y + hy};
+    if (!item.vertices.empty()) {
+        item.bounds = {item.vertices.front().x, item.vertices.front().x,
+                       item.vertices.front().y, item.vertices.front().y};
+        for (const auto v : item.vertices) {
+            item.bounds[0] = std::min(item.bounds[0], v.x);
+            item.bounds[1] = std::max(item.bounds[1], v.x);
+            item.bounds[2] = std::min(item.bounds[2], v.y);
+            item.bounds[3] = std::max(item.bounds[3], v.y);
         }
     }
+    return item;
+}
+
+struct AxisSample {
+    std::size_t index;
+    Real coordinate;
+};
+
+std::vector<AxisSample> regionSamples(int count, Real period, Real center, Real low, Real high) {
+    std::vector<AxisSample> samples;
+    // Bounds are a conservative filter only. Keep points close to rotated
+    // edges for the same exact shape predicate as a single-point lookup.
+    const Real margin = Real{64} * std::numeric_limits<Real>::epsilon() *
+        std::max({Real{1}, std::abs(low), std::abs(high), std::abs(center), period});
+    for (int i = 0; i < count; ++i) {
+        const Real u = ((i + Real{.5}) / count - Real{.5}) * period;
+        const Real nearest = center + std::remainder(u - center, period);
+        for (int shift = -1; shift <= 1; ++shift) {
+            const Real x = nearest + shift * period;
+            if (x >= low - margin && x <= high + margin)
+                samples.push_back({static_cast<std::size_t>(i), x});
+        }
+    }
+    return samples;
+}
+
+std::vector<std::size_t> patternSlots(const PatternedLayer2D& layer, int nx, int ny) {
+    std::vector<std::size_t> slots(checkedGridSize(nx, ny, "patterned layer sample grid"));
+    for (std::size_t i = 0; i < layer.regions.size(); ++i) {
+        const auto& region = layer.regions[i];
+        const auto box = describeRegion(region).bounds;
+        const auto xs = regionSamples(nx, layer.periodXUm, region.center.x, box[0], box[1]);
+        const auto ys = regionSamples(ny, layer.periodYUm, region.center.y, box[2], box[3]);
+        for (const auto [iy, y] : ys)
+            for (const auto [ix, x] : xs)
+                if (pointInsideRegion(region, x, y)) slots[iy * nx + ix] = i + 1;
+    }
+    return slots;
 }
 
 std::pair<std::vector<Tensor3>, std::vector<Tensor3>> patternedSlotTensors(
@@ -1844,106 +1920,38 @@ void sortUniqueBoundaries(std::vector<Real>& boundaries, Real scale) {
     boundaries = std::move(unique);
 }
 
-Complex intervalFourierWeight(Real start, Real end, int order) {
-    const Real width = end - start;
-    const Real center = Real{0.5} * (start + end);
-    const Real integral = order == 0
-        ? width
-        : std::sin(pi * static_cast<Real>(order) * width) /
-            (pi * static_cast<Real>(order));
-    return integral * std::exp(
-        Complex{0.0, -twoPi * static_cast<Real>(order) * center});
-}
-
 detail::LiTensorBlocks rectilinearTensorConvolution(
-    const std::vector<Tensor3>& cells,
-    const std::vector<Real>& xBoundaries,
-    const std::vector<Real>& yBoundaries,
-    const HarmonicBasis& basis) {
-    if (xBoundaries.size() < 2 || yBoundaries.size() < 2) {
-        throw std::invalid_argument(
-            "rectilinear tensor convolution requires x and y boundaries");
-    }
-    const int cellCountX = static_cast<int>(xBoundaries.size() - 1);
-    const int cellCountY = static_cast<int>(yBoundaries.size() - 1);
-    const auto expected = checkedGridSize(
-        cellCountX, cellCountY, "rectilinear tensor cell");
-    if (cells.size() != expected) {
-        throw std::invalid_argument(
-            "rectilinear tensor cell array size must equal cell_count_x * cell_count_y");
-    }
-    const int coefficientCountX = 4 * basis.orderX + 1;
-    const int coefficientCountY = 4 * basis.orderY + 1;
-    const int halfX = coefficientCountX / 2;
-    const int halfY = coefficientCountY / 2;
+    const std::vector<Tensor3>& cells, const std::vector<std::vector<Complex>>& wx,
+    const std::vector<std::vector<Complex>>& wy, const HarmonicBasis& basis) {
+    const auto nx = wx.front().size(), ny = wy.front().size();
+    if (cells.size() != checkedProduct(nx, ny, "rectilinear tensor cell"))
+        throw std::invalid_argument("rectilinear tensor cell count must match grid");
 
-    std::vector<std::vector<Complex>> xWeights(
-        static_cast<std::size_t>(coefficientCountX),
-        std::vector<Complex>(static_cast<std::size_t>(cellCountX)));
-    std::vector<std::vector<Complex>> yWeights(
-        static_cast<std::size_t>(coefficientCountY),
-        std::vector<Complex>(static_cast<std::size_t>(cellCountY)));
-    for (int orderX = -halfX; orderX <= halfX; ++orderX) {
-        auto& weights = xWeights[static_cast<std::size_t>(orderX + halfX)];
-        for (int cellX = 0; cellX < cellCountX; ++cellX) {
-            weights[static_cast<std::size_t>(cellX)] = intervalFourierWeight(
-                xBoundaries[static_cast<std::size_t>(cellX)],
-                xBoundaries[static_cast<std::size_t>(cellX + 1)],
-                orderX);
+    // Separable transform: sum over x once per cell row, then over y.
+    // Only one tensor component needs scratch storage at a time.
+    detail::LiTensorBlocks direct;
+    std::vector<Complex> strips(checkedProduct(ny, wx.size(), "rectilinear strips"));
+    std::vector<Complex> coeffs(checkedProduct(wx.size(), wy.size(), "rectilinear coefficients"));
+    for (std::size_t r = 0; r < 3; ++r) for (std::size_t c = 0; c < 3; ++c) {
+        const auto zero = [=](const Tensor3& cell) { return cell(r,c) == Complex{}; };
+        if (std::all_of(cells.begin(), cells.end(), zero)) {
+            direct[r][c] = Matrix(basis.size(), basis.size());
+            continue;
         }
-    }
-    for (int orderY = -halfY; orderY <= halfY; ++orderY) {
-        auto& weights = yWeights[static_cast<std::size_t>(orderY + halfY)];
-        for (int cellY = 0; cellY < cellCountY; ++cellY) {
-            weights[static_cast<std::size_t>(cellY)] = intervalFourierWeight(
-                yBoundaries[static_cast<std::size_t>(cellY)],
-                yBoundaries[static_cast<std::size_t>(cellY + 1)],
-                orderY);
-        }
-    }
-
-    std::array<std::array<std::vector<Complex>, 3>, 3> coefficients;
-    const auto coefficientTotal = static_cast<std::size_t>(
-        coefficientCountX * coefficientCountY);
-    for (auto& row : coefficients) {
-        for (auto& component : row) {
-            component.assign(coefficientTotal, Complex{});
-        }
-    }
-    for (int orderY = -halfY; orderY <= halfY; ++orderY) {
-        for (int orderX = -halfX; orderX <= halfX; ++orderX) {
-            const std::size_t coefficientIndex = localCoeffIndex2d(
-                orderX, orderY, coefficientCountX, coefficientCountY);
-            for (int cellY = 0; cellY < cellCountY; ++cellY) {
-                const Complex yWeight = yWeights[
-                    static_cast<std::size_t>(orderY + halfY)][
-                        static_cast<std::size_t>(cellY)];
-                for (int cellX = 0; cellX < cellCountX; ++cellX) {
-                    const Complex weight = yWeight * xWeights[
-                        static_cast<std::size_t>(orderX + halfX)][
-                            static_cast<std::size_t>(cellX)];
-                    const Tensor3& cell = cells[
-                        static_cast<std::size_t>(cellY * cellCountX + cellX)];
-                    for (std::size_t row = 0; row < 3; ++row) {
-                        for (std::size_t column = 0; column < 3; ++column) {
-                            coefficients[row][column][coefficientIndex] +=
-                                cell(row, column) * weight;
-                        }
-                    }
-                }
+        for (std::size_t y = 0; y < ny; ++y) {
+            for (std::size_t m = 0; m < wx.size(); ++m) {
+                Complex sum{};
+                for (std::size_t x = 0; x < nx; ++x)
+                    sum += cells[y * nx + x](r,c) * wx[m][x];
+                strips[y * wx.size() + m] = sum;
             }
         }
-    }
-
-    detail::LiTensorBlocks direct;
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            direct[row][column] = convMatrix2d(
-                coefficients[row][column],
-                coefficientCountX,
-                coefficientCountY,
-                basis);
-        }
+        std::fill(coeffs.begin(), coeffs.end(), Complex{});
+        for (std::size_t n = 0; n < wy.size(); ++n)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t m = 0; m < wx.size(); ++m)
+                    coeffs[n * wx.size() + m] += strips[y * wx.size() + m] * wy[n][y];
+        direct[r][c] = convMatrix2d(coeffs, static_cast<int>(wx.size()), static_cast<int>(wy.size()), basis);
     }
     return direct;
 }
@@ -1965,10 +1973,10 @@ TensorFourierMatrices reticoloCellTensors(
         detail::materialLiOrders(operatorOrders, true));
 
     TensorFourierMatrices out;
-    out.eps = rectilinearTensorConvolution(
-        epsCells, normalizedX, normalizedY, basis);
-    out.mu = rectilinearTensorConvolution(
-        muCells, normalizedX, normalizedY, basis);
+    const auto wx = detail::piecewiseFourierWeights(normalizedX, patternedCoeffCountX(basis));
+    const auto wy = detail::piecewiseFourierWeights(normalizedY, patternedCoeffCountY(basis));
+    out.eps = rectilinearTensorConvolution(epsCells, wx, wy, basis);
+    out.mu = rectilinearTensorConvolution(muCells, wx, wy, basis);
     out.liEpsQ = std::move(epsLi.q);
     out.liEpsQZzInverse = std::move(epsLi.zzInverse);
     out.liMuQ = std::move(muLi.q);
@@ -2101,65 +2109,11 @@ bool analyticCircleGeometryApplicable(const PatternedLayer2D& layer) {
 // Exact transforms are additive only for disjoint supports. Bounding boxes
 // conservatively reject overlaps (including holes/nesting) and cell crossings;
 // those cases retain the ordered material override semantics of the grid path.
-struct AnalyticRegion {
-    const PatternRegion* region{};
-    std::vector<Vec2> vertices;
-    std::array<Real, 4> bounds{};
-};
-
 std::vector<AnalyticRegion> analyticRegionPlan(const PatternedLayer2D& layer) {
     std::vector<AnalyticRegion> plan;
     plan.reserve(layer.regions.size());
     for (const auto& region : layer.regions) {
-        AnalyticRegion item;
-        item.region = &region;
-        Real hx{}, hy{};
-        switch (region.shape) {
-        case PatternRegionShape::Circle:
-        case PatternRegionShape::Ring:
-            hx = hy = region.radiusUm;
-            break;
-        case PatternRegionShape::Ellipse: {
-            const Real angle = degToRad(region.angleDeg);
-            hx = std::hypot(region.radiusXUm * std::cos(angle),
-                            region.radiusYUm * std::sin(angle));
-            hy = std::hypot(region.radiusXUm * std::sin(angle),
-                            region.radiusYUm * std::cos(angle));
-            break;
-        }
-        case PatternRegionShape::RoundedRectangle:
-        case PatternRegionShape::Capsule: {
-            const bool capsule = region.shape == PatternRegionShape::Capsule;
-            const Real radius = capsule ? region.radiusUm : region.cornerRadiusUm;
-            const Real a = (capsule ? region.lengthUm / Real{2} : region.halfwidthXUm) - radius;
-            const Real b = capsule ? Real{0} : region.halfwidthYUm - radius;
-            const Real angle = degToRad(region.angleDeg);
-            const Real c = std::abs(std::cos(angle)), s = std::abs(std::sin(angle));
-            hx = a * c + b * s + radius;
-            hy = a * s + b * c + radius;
-            break;
-        }
-        case PatternRegionShape::Rectangle:
-        case PatternRegionShape::Cross:
-        case PatternRegionShape::Trapezoid:
-        case PatternRegionShape::Polygon:
-            item.vertices = regionBoundaryVertices(region);
-            break;
-        default:
-            return {};
-        }
-        item.bounds = {region.center.x - hx, region.center.x + hx,
-                       region.center.y - hy, region.center.y + hy};
-        if (!item.vertices.empty()) {
-            item.bounds = {item.vertices.front().x, item.vertices.front().x,
-                           item.vertices.front().y, item.vertices.front().y};
-            for (const auto v : item.vertices) {
-                item.bounds[0] = std::min(item.bounds[0], v.x);
-                item.bounds[1] = std::max(item.bounds[1], v.x);
-                item.bounds[2] = std::min(item.bounds[2], v.y);
-                item.bounds[3] = std::max(item.bounds[3], v.y);
-            }
-        }
+        auto item = describeRegion(region);
         const auto& box = item.bounds;
         if (box[0] < -layer.periodXUm / Real{2} || box[1] > layer.periodXUm / Real{2} ||
             box[2] < -layer.periodYUm / Real{2} || box[3] > layer.periodYUm / Real{2}) {
@@ -2537,13 +2491,8 @@ PeriodicLayer2D samplePatternedLayer2dWithCounts(const PatternedLayer2D& layer,
     for (const auto& region : layer.regions) {
         validateRegion(region);
     }
-    forEachPatternSample(
-        layer,
-        samplesX,
-        samplesY,
-        [&](std::size_t, std::size_t slot) {
-            sampled.cells.push_back(patternedMaterialForSlot(layer, slot));
-        });
+    for (const auto slot : patternSlots(layer, samplesX, samplesY))
+        sampled.cells.push_back(patternedMaterialForSlot(layer, slot));
     return sampled;
 }
 
@@ -2559,21 +2508,9 @@ TensorFourierMatrices rectilinearPatternApproximationTensors(
     Real wavelengthUm,
     const PatternedLayer2DGeometryCache* cache) {
     const auto [samplesX, samplesY] = patternedSampleCounts(layer, basis);
-    const auto sampleTotal = checkedGridSize(
-        samplesX, samplesY, "patterned layer RETICOLO cell grid");
-    std::vector<std::size_t> materialSlots;
-    if (cache != nullptr && geometryCacheMatchesLayer(layer, basis, *cache)) {
-        materialSlots = cache->sampleMaterialIndices;
-    } else {
-        materialSlots.resize(sampleTotal);
-        forEachPatternSample(
-            layer,
-            samplesX,
-            samplesY,
-            [&](std::size_t index, std::size_t slot) {
-                materialSlots[index] = slot;
-            });
-    }
+    const bool cached = cache && geometryCacheMatchesLayer(layer, basis, *cache);
+    const auto sampled = cached ? std::vector<std::size_t>{} : patternSlots(layer, samplesX, samplesY);
+    const auto& materialSlots = cached ? cache->sampleMaterialIndices : sampled;
 
     const auto [epsBySlot, muBySlot] = patternedSlotTensors(layer, wavelengthUm);
     auto [epsCells, muCells] = expandPatternCellTensors(
@@ -2603,8 +2540,6 @@ PatternedLayer2DGeometryCache precomputePatternedLayer2dGeometry(
     }
 
     const auto [samplesX, samplesY] = patternedSampleCounts(layer, basis);
-    const auto sampleTotal = checkedGridSize(
-        samplesX, samplesY, "patterned layer sample grid");
     const int coeffCountX = patternedCoeffCountX(basis);
     const int coeffCountY = patternedCoeffCountY(basis);
     PatternedLayer2DGeometryCache cache;
@@ -2615,15 +2550,7 @@ PatternedLayer2DGeometryCache precomputePatternedLayer2dGeometry(
     cache.coeffCountY = coeffCountY;
     cache.geometryFingerprint =
         patternGeometryFingerprint(layer, samplesX, samplesY, coeffCountX, coeffCountY);
-    cache.sampleMaterialIndices.reserve(sampleTotal);
-
-    forEachPatternSample(
-        layer,
-        samplesX,
-        samplesY,
-        [&](std::size_t, std::size_t slot) {
-            cache.sampleMaterialIndices.push_back(slot);
-        });
+    cache.sampleMaterialIndices = patternSlots(layer, samplesX, samplesY);
     return cache;
 }
 

@@ -303,9 +303,10 @@ void assignFourierOptions(LayerSpec& layer,
         layer);
 }
 
-void appendLayer(SolverState& state, LayerSpec layer) {
-    assignFourierOptions(layer, state.fourierOptions);
-    state.layers.push_back(std::move(layer));
+template<class Layer>
+void appendLayer(SolverState& state, Layer&& layer) {
+    auto& stored = state.layers.emplace_back(std::forward<Layer>(layer));
+    assignFourierOptions(stored, state.fourierOptions);
 }
 
 SMatrix makePerfectBoundarySmatrix(const PreparedStack& stack,
@@ -468,10 +469,8 @@ SParameterResult RcwaSolver::solveSParameters() const {
 SParameterResult RcwaSolver::solveRepeatedSParameters(std::uint64_t repetitions) const {
     const auto [topEps, topMu] = mState.superstrate.tensors(mState.wavelengthUm);
     const auto [bottomEps, bottomMu] = mState.substrate.tensors(mState.wavelengthUm);
-    for (std::size_t r=0; r<3; ++r) for (std::size_t c=0; c<3; ++c) {
-        if (topEps(r,c) != bottomEps(r,c) || topMu(r,c) != bottomMu(r,c))
-            throw std::invalid_argument("repeated S parameters require identical exterior material tensors");
-    }
+    if (topEps.v != bottomEps.v || topMu.v != bottomMu.v)
+        throw std::invalid_argument("repeated S parameters require identical exterior material tensors");
     auto result = solveSParameters();
     auto repeated = repeatSMatrix({std::move(result.S11), std::move(result.S12),
                                   std::move(result.S21), std::move(result.S22)}, repetitions);

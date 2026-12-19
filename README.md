@@ -10,7 +10,7 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 
 - **结构与材料：** 均匀层使用 TMM/Berreman，周期图案层使用 RCWA；支持标量及完整 ε/μ 张量、材料色散、三列 NK 数据、矩形/圆形/多边形等二维区域，以及有限层内的 PEC/PMC 导体孔道。
 - **求解与输出：** Li Fourier 分解和稳定散射矩阵级联；支持 TE/TM/圆偏振、波长与角度扫描、逐级次效率、S 参数、Jones 振幅、近场、局部功率与分层吸收。
-- **近场热辐射：** 多体热交换、热流与热导、两点热场关联、介质内部净热沉积；`ThermalModel` 联立温度相关光学响应、导热和热容，求稳态与瞬态温度。见 [热辐射 API](docs/thermal_api.md)及[文献依据](docs/thermal_references.md)。
+- **近场热辐射：** 多体热交换、热流与热导、两点热场关联、介质内部净热沉积；`ThermalModel` 联立温度相关光学响应、导热和热容，求稳态与瞬态温度。见 [热辐射 API](docs/thermal_api.md)及[热交换计算工作流](docs/thermal_api.md#热交换计算工作流)。
 - **高级计算：** 相干光束与内部电/磁流、固定纹理的厚度扫描、Bloch 模态与能带、复频谐振及受限 QNM 归一化、磁盘缓存和部分求解工作区的内存预算。
 - **原生自动微分：** `DifferentiableRCWA` 支持完整 ε/μ/ξ/ζ 磁电耦合有限层，通过 C++ 反向传播计算 S 矩阵或 R/T/A 对材料、层厚、矩形分区边界的梯度；使用 CPU/MKL，外介质限于正实各向同性折射率。见[使用方法与限制](docs/workflow_api.md#原生自动微分与磁电耦合)。
 - **GDSII 导入：** `readGDS` 检查和展开版图，`Simulation.GDS` 将指定 layer/datatype 原子映射到已有材料层；支持层级、阵列、路径、单位转换和裁剪。需安装可选依赖 `pip install 'sRCWA[gds]'`，详见 [GDSII 导入](docs/simulation_api.md#gdsii-导入)。

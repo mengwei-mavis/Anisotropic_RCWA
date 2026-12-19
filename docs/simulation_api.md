@@ -24,7 +24,7 @@
 - [Python PML materials](#python-pml-materials)
 - [Python Geometry Regions](#python-geometry-regions)
 - [完整 Python 签名索引](#完整-python-签名索引)
-- [顶层构造与函数](#顶层构造与函数)
+- [仿真构造与材料查询](#仿真构造与材料查询)
 - [状态、材料与激励](#状态材料与激励)
 - [统一层与图案结构](#统一层与图案结构)
 - [二维区域](#二维区域)
@@ -114,9 +114,8 @@ prepared 快照保持独立，新快照可正常保存、恢复和扫描厚度�
 
 实现参考 GitHub [varRCWA 的 GDSIISampler](https://github.com/Columbia-Computational-X-Lab/varRCWA/blob/91c58f62aaee2cf872540e745672d3b210141f8d/src/core/GDSIISampler.cpp)
 中以 gdstk 读取并转为微米几何的方式。没有使用 S4 或本机其他项目作为参考。
-回归生成真实二进制 GDS，标准层级与路径另与独立 KLayout 读取结果做几何异或比较。
-KLayout 不支持的绝对变换使用解析坐标校验。运行 `ctest --test-dir build -L python --output-on-failure`；
-安装 `klayout` 可启用独立读取器对照，CI 安装并运行该检查。
+检查导入结果时，可用 KLayout 对照标准层级与路径的多边形覆盖范围，绝对变换另用已知坐标核验。
+当前 CTest 仅运行原生测试，不自动验证 GDS 文件导入。
 
 ### 衍射 Mueller 矩阵与部分偏振
 
@@ -158,8 +157,7 @@ MATLAB 对照采用 [MatRCWA Source](https://github.com/insaliujia/MatRCWA/blob/
 其他工具按职责导入：
 
 ```python
-from sRCWA import new
-from sRCWA.simulation import wavelengthGrid
+from sRCWA import new, wavelengthGrid
 from sRCWA.spectrum import solveFr, plotFr
 from sRCWA.analysis import root
 from sRCWA.catalog import bigEps
@@ -315,6 +313,10 @@ coefficients and Li inverse-rule blocks, including when different segments use
 different scalar materials or full tensor materials with a fixed Li order:
 
 ```python
+sim = sRCWA.new(Lattice=5.5, Orders=(5, 0))
+sim.setMaterial("Air", 1.0)
+sim.setMaterial("Si", 3.48**2)
+sim.setMaterial("Ge", 4.0**2)
 sim.addLayer("multimaterial_grating", 0.65, "Air")
 sim.setRegionSegments(
     "multimaterial_grating",
@@ -380,6 +382,9 @@ the corresponding `setRegion...` method.
 Center=(0,0), Angle=0)` 添加上下函数边界之间的区域：
 
 ```python
+sim = sRCWA.new(Lattice=(1., 1.), Orders=(3, 3))
+sim.setMaterial("air", 1.)
+sim.setMaterial("fill", 2.25)
 sim.addLayer('wave', .25, 'air')
 geometry = sim.setRegionFunction(
     'wave', 'fill', X=(-.3, .3), Lower=-.12,
@@ -428,18 +433,17 @@ harmonic orders together and verify convergence of R/T/A and requested fields.
 
 ## 完整 Python 签名索引
 
-本节逐项列出 `sRCWA` 当前导出的应用接口。签名来自实际编译后的 pybind11
-模块；大写参数名与绑定保持一致。`Simulation` 没有公开构造器，必须通过下列工厂
-函数创建。修改材料、几何或谐波阶数会使相关层缓存失效；Fourier
-策略由后端固定，不作为 Python 输入参数。
+本节列出仿真建模接口和常用材料查询函数。参数名大小写与绑定一致。
+通过 `sRCWA.new` 创建 `Simulation`。修改材料、几何或谐波阶数会使相关层缓存失效。
+用 `setFourierConvergenceOptions` 设置分解顺序、平滑和偏振处理等选项。
 
-## 顶层构造与函数
+## 仿真构造与材料查询
 
 | 签名 | 返回值与用途 |
 | --- | --- |
 | `new(Lattice=1.0, Orders=None)` | 唯一仿真工厂；均匀多层、光栅和二维超表面均返回同一个 `Simulation`。`Orders` 使用矩形阶数范围。 |
-| `tensors(Model, Wavelength_um, Parameters=None)` | 计算内置色散模型，返回 `{"epsilon": complex[3,3], "mu": complex[3,3]}`。 |
-| `tensorsBatch(Model, Wavelengths_um, Parameters=None)` | 一次构造模型并批量求张量，返回 `epsilon/mu` 两个 `complex128[L,3,3]` 数组。 |
+| `sRCWA.catalog.tensors(Model, Wavelength_um, Parameters=None)` | 计算内置色散模型，返回 `{"epsilon": complex[3,3], "mu": complex[3,3]}`。 |
+| `sRCWA.catalog.tensorsBatch(Model, Wavelengths_um, Parameters=None)` | 一次构造模型并批量求张量，返回 `epsilon/mu` 两个 `complex128[L,3,3]` 数组。 |
 | `wavelengthGrid(start_um, stop_um, points)` | 返回等间距 `float64` 一维数组；`points>=1`，等于 1 时仅含 start，否则含两端点。允许递减范围；求解器另行要求正波长。 |
 
 `Orders` 传入时应写成 `(OrderX, OrderY)`；后端固定使用矩形索引范围。
@@ -574,6 +578,10 @@ Toeplitz 矩阵求逆，再沿切向 Fourier 组装；`Qzz` 使用直接卷积�
 避免顺序设置被另一分解算法覆盖。原生形状的默认解析直接卷积仍可使用。
 
 ```python
+sim = sRCWA.new(Lattice=(1., 1.), Orders=(2, 2))
+sim.setMaterial("ridge", 2.25)
+sim.addLayer("grating", .25, "Vacuum")
+sim.setRegionRectangle("grating", "ridge", Center=(0,0), Angle=0, Halfwidths=(.2,.3))
 sim.setFourierConvergenceOptions(LiOrder="Auto")
 blocks = sim.layerFourierMatrices("grating", Wavelength=.83)
 assert blocks["metadata"]["li_order"] == "Auto"
@@ -681,6 +689,7 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `findAbsorptivityPeak(WavelengthBracket, Polarization, Theta=None, Phi=None, GridPoints=65, Refinements=5, Workers=1)` | 返回峰值字典；全区间逐级加密，边界最大值按边界采样点返回。 |
 | `S(Wavelength, Theta=None, Phi=None)` | 四个两端口 S 块的全部复振幅元素，返回原有结构化数组。 |
 | `diffractionJones(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | Physical and power-normalized 2x2 Jones matrices; FromBottom=None requests both incidence ports with one prepared stack. |
+| `diffractionMueller(Wavelength=None, FromBottom=False, IncidentOrder=(0,0))` | 返回逐级次的 Mueller 矩阵列表。`FromBottom=None` 同时计算两侧入射。 |
 | `repeatedSParameters(Repetitions, Wavelength=None)` | Logarithmic cascade of a finite cell with identical exterior materials. |
 | `sParametersAnalyticContinuation(Wavelength, BlochWavevector)` | 在实数或复数 `(kx*ax/2pi, ky*ay/2pi)` 处返回模态振幅 S 参数；复波矢采用文中指定的解析分支，不作为功率效率。 |
 | `zeroOrderAmplitudes(Wavelengths, Theta=None, Phi=None, Workers=1)` | 每波长 8 行：R/T 各自的 `2x2` TE/TM Jones 振幅。 |
@@ -696,12 +705,14 @@ Python 设置变更会清除层缓存；模态缓存键包含整体顺序和完�
 | `powerFluxByOrder(Layer, zOffset=0.0)` | 逐 Fourier 阶通量字典。 |
 | `powerDensity(Position, Wavelength=None)` | 单点 Poynting 与损耗字典。 |
 | `powerDensityGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格 Poynting 与损耗。 |
-| `layerAbsorption(Wavelength=None, Quadrature=(10,10,16), *, MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4, ...)` | 层表面通量差、独立体积分和可选自动求积加密。 |
+| `layerAbsorption(Wavelength=None, Quadrature=(10,10,16), *, LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False, MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` | 层表面通量差、独立体积分和可选自动求积加密。 |
 | `materialAt(Position, Wavelength=None)` | 单点材料张量，见 [Material sampling](field_api.md#material-sampling-without-a-field-solve)。 |
 | `materialGrid(Wavelength=None, *, Plane="auto", Bounds=None, Points=None, fixed_um=None)` | 网格材料张量与材料编号。 |
 | `excitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto", Bounds=None, Points=None, fixed_um=None, Workers=0, SamplePoints=None)` | 相干波束、Fourier 场及电磁流激励，见 [Coherent beams and impressed currents](field_api.md#coherent-beams-and-impressed-currents)。 |
 | `excitedPowerDensity(Excitation, Points, Wavelength=None)` | 任意点相干 Poynting 与电/磁损耗，见[相干光束与源的功率](field_api.md#相干光束与源的功率)。 |
 | `excitedLayerAbsorption(Excitation, Wavelength=None, *, Quadrature=(10,10,16), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False, MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` | 中央单元内的相干层/材料吸收、侧面能流、源做功及自适应求积诊断。 |
+| `sourceObservables(Sources, Wavelength=None, *, SourceBloch=(0,0), Quadrature=(10,10,16), LayerQuadrature=None, Subdivisions=(1,1,1), ReturnDensity=False, ReferenceSelf=False, SourceBlochPoints=(0,0), MaxRefinements=0, AbsoluteTolerance=1e-8, RelativeTolerance=1e-4)` | 返回源做功、辐射与吸收等[源观测字段](field_api.md#源观测完整字段)。 |
+| `thermalBody(Shift=(0,0))` | 返回供 `ThermalSystem` 使用的 `ThermalBody`，参见[热储库与多体建模](thermal_api.md#热储库与多体建模)。 |
 | `layerEigenmodes(Layer, BlochVector=(0,0), Wavelength=None)` | 无限延伸单层模态，见 [Bloch eigenmodes](modes_api.md#asymmetric-fourier-ranges-and-bloch-eigenmodes)。 |
 | `blochModes(BlochVector=(0,0), Wavelength=None, Branch=0)` | 沿 z 周期重复有限栈的 `ModeSolution`。 |
 | `prepareResonance(ReferenceWavelength=None, *, MaterialModels={}, Subdivisions=1)` | 独立的开放复频问题快照；参考波长默认当前仿真波长。详见 [开放超表面复频能带](modes_api.md#开放超表面复频能带)。 |

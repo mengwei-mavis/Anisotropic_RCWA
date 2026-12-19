@@ -252,6 +252,8 @@ void ModalCache::save(const LayerModes& modes) const {
     try {
         // Checksum and write the same three spans without copying the dense basis.
         Bytes prefix, blocks;
+        prefix.reserve(3 + 4 * sizeof(std::uint64_t) + modes.gamma.size() * sizeof(Complex));
+        blocks.reserve(modes.uniformBlocks.size() * (32 * sizeof(Complex) + 1));
         put(prefix, std::uint8_t(modes.kind == LayerComputationKind::UniformTmm));
         put(prefix, std::uint8_t(modes.usesAnalyticScalarBasis));
         put(prefix, std::uint8_t(modes.usedYMirrorSymmetrySplit));

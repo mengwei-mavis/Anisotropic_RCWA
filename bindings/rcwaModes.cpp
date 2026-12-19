@@ -163,18 +163,22 @@ py::dict projection(const rcwa::LeastSquaresResult& result) {
 }
 
 }
+py::tuple rcwaPy::pathArrays(const rcwa::ReciprocalPath& path) {
+    py::array_t<rcwa::Real> points({py::ssize_t(path.distance.size()),py::ssize_t(path.dimension)});
+    std::copy(path.points.begin(),path.points.end(),points.mutable_data());
+    py::array_t<rcwa::Real> distance(path.distance.size());
+    std::copy(path.distance.begin(),path.distance.end(),distance.mutable_data());
+    py::array_t<py::ssize_t> indices(path.vertexIndices.size());
+    std::copy(path.vertexIndices.begin(),path.vertexIndices.end(),indices.mutable_data());
+    return py::make_tuple(points,distance,indices);
+}
+
 void bindRcwaModes(py::module_ &m) {
     m.def("reciprocalPath", [](const std::vector<std::vector<rcwa::Real>>& vertices,
                               int steps, const std::vector<std::vector<rcwa::Real>>& basis) {
         rcwa::ReciprocalPath path;
         { py::gil_scoped_release release; path=rcwa::reciprocalPath(vertices,steps,basis); }
-        py::array_t<rcwa::Real> points({py::ssize_t(path.distance.size()),py::ssize_t(path.dimension)});
-        std::copy(path.points.begin(),path.points.end(),points.mutable_data());
-        py::array_t<rcwa::Real> distance(path.distance.size());
-        std::copy(path.distance.begin(),path.distance.end(),distance.mutable_data());
-        py::array_t<py::ssize_t> indices(path.vertexIndices.size());
-        std::copy(path.vertexIndices.begin(),path.vertexIndices.end(),indices.mutable_data());
-        return py::make_tuple(points,distance,indices);
+        return rcwaPy::pathArrays(path);
     },py::arg("vertices"),py::arg("points_per_segment"),
        py::arg("reciprocal_vectors")=std::vector<std::vector<rcwa::Real>>{});
     m.def("jonesToMueller",[](const Array& input) {
@@ -282,28 +286,28 @@ void bindRcwaModes(py::module_ &m) {
         rcwa::Real core,rcwa::Real top,rcwa::Real bottom,
         const std::vector<std::vector<rcwa::Real>>& vertices,int points,int harmonics,
         const std::string& polarization) {
-        if (polarization!="TE" && polarization!="TM")
-            throw std::invalid_argument("slab polarization must be TE or TM");
+        const auto pol=rcwaPy::parsePolarization(polarization);
         rcwa::GuidedSlabResult result;
         {
             py::gil_scoped_release release;
             result=rcwa::guidedSlabBands({period[0],period[1]},thickness,core,top,bottom,
-                vertices,points,harmonics,polarization=="TE"?rcwa::Polarization::TE:rcwa::Polarization::TM);
+                vertices,points,harmonics,pol);
         }
         std::vector<std::array<int,2>> orders;
         for (auto h:result.harmonics) orders.push_back({h.m,h.n});
-        py::array_t<rcwa::Real> k0({py::ssize_t(result.path.distance.size()),py::ssize_t(result.indices.size())});
-        std::copy(result.k0.begin(),result.k0.end(),k0.mutable_data());
-        return py::make_tuple(k0,result.indices,orders,result.path.points,result.path.distance,
-                              result.path.vertexIndices);
+        py::dict spectra;
+        for (const auto& band:result.spectra) {
+            py::array_t<rcwa::Real> k0({py::ssize_t(result.path.distance.size()),py::ssize_t(band.indices.size())});
+            std::copy(band.k0.begin(),band.k0.end(),k0.mutable_data());
+            spectra[rcwaPy::polarizationName(band.polarization)]=py::make_tuple(k0,band.indices);
+        }
+        return py::make_tuple(spectra,orders,rcwaPy::pathArrays(result.path));
     });
     m.def("metasurfaceBands",[](const rcwa::ResonanceProblem& problem,
-        const std::vector<std::array<rcwa::Real,2>>& path,int points,
+        const std::vector<std::vector<rcwa::Real>>& vertices,int points,
         std::array<rcwa::Real,2> range,rcwa::Real depth,int quadrature,
         rcwa::Real minimumOverlap,bool storeModes,std::vector<rcwa::Complex> seeds,
         std::size_t seedPoint) {
-        std::vector<rcwa::Vec2> vertices;
-        for (auto v:path) vertices.push_back({v[0],v[1]});
         rcwa::ResonanceBandResult result;
         {
             py::gil_scoped_release release;
@@ -311,7 +315,7 @@ void bindRcwaModes(py::module_ &m) {
                 {quadrature,minimumOverlap,storeModes,std::move(seeds),seedPoint});
         }
         py::dict out;
-        const auto shape=std::vector<py::ssize_t>{py::ssize_t(result.blochVectors.size()),py::ssize_t(result.bandCount)};
+        const auto shape=std::vector<py::ssize_t>{py::ssize_t(result.path.distance.size()),py::ssize_t(result.bandCount)};
         const auto realArray=[&](const std::vector<rcwa::Real>& v) {
             py::array_t<rcwa::Real> a(shape);std::copy(v.begin(),v.end(),a.mutable_data());return a;
         };
@@ -319,17 +323,13 @@ void bindRcwaModes(py::module_ &m) {
         std::copy(result.k0.begin(),result.k0.end(),frequency.mutable_data());
         py::array_t<bool> resolved(shape);
         for (std::size_t i=0;i<result.resolved.size();++i) resolved.mutable_data()[i]=result.resolved[i];
-        py::array_t<rcwa::Real> wavevectors({py::ssize_t(result.blochVectors.size()),py::ssize_t(2)});
-        for (std::size_t i=0;i<result.blochVectors.size();++i) {
-            wavevectors.mutable_data()[2*i]=result.blochVectors[i].x;
-            wavevectors.mutable_data()[2*i+1]=result.blochVectors[i].y;
-        }
+        const auto path=rcwaPy::pathArrays(result.path);
         out["k0"]=frequency;out["quality_factor"]=realArray(result.qualityFactors);
         out["k0_error"]=realArray(result.k0Errors);out["quality_status"]=result.qualityStatus;
         out["residual"]=realArray(result.residuals);out["overlap"]=realArray(result.overlaps);
         out["resolved"]=resolved;out["status"]=result.status;
-        out["bloch_vectors"]=wavevectors;out["distance"]=result.distance;
-        out["vertex_indices"]=result.vertexIndices;out["modes"]=result.modes;
+        out["bloch_vectors"]=path[0];out["distance"]=path[1];
+        out["vertex_indices"]=path[2];out["modes"]=result.modes;
         const auto period=problem.period();out["period_um"]=py::make_tuple(period.x,period.y);
         out["search_status"]=result.searchStatus;
         out["root_counts"]=result.rootCounts;

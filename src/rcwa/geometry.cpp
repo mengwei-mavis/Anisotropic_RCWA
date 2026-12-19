@@ -474,16 +474,11 @@ TensorFourierMatrices tensorPeriodicMatrices2d(const PeriodicLayer2D& layer,
         basis,{layer.originUm.x/layer.periodXUm,layer.originUm.y/layer.periodYUm});
 }
 
-bool tensorExactlyEqual(const Tensor3& a, const Tensor3& b) {
-    return a.v == b.v;
-}
-
 using UniformTensorPair = std::pair<Tensor3, Tensor3>;
 
 bool sameTensorPair(const UniformTensorPair& first,
                     const UniformTensorPair& second) {
-    return tensorExactlyEqual(first.first, second.first) &&
-        tensorExactlyEqual(first.second, second.second);
+    return first.first.v == second.first.v && first.second.v == second.second.v;
 }
 
 std::optional<UniformTensorPair> exactUniformTensors(const ConductorLayer&, Real) {
@@ -572,24 +567,23 @@ void validatePrecomputedPeriodicLayer2d(const PrecomputedPeriodicLayer2D& layer)
     requirePositive(layer.periodYUm, "precomputed 2D layer period_y");
 }
 
+bool sameScalar(Complex a, Complex b) {
+    const Real scale = std::max({std::abs(a), std::abs(b), std::numeric_limits<Real>::min()});
+    return std::abs(a-b) <= Real{256} * std::numeric_limits<Real>::epsilon() * scale;
+}
+
 bool scalarIdentityValueWithinTolerance(const Matrix& matrix, Complex& value) {
-    if (matrix.rows() == 0 || matrix.rows() != matrix.cols()) {
-        return false;
-    }
-    value = matrix(0, 0);
-    const Real toleranceScale = Real{256} *
-        std::numeric_limits<Real>::epsilon();
-    for (std::size_t row = 0; row < matrix.rows(); ++row) {
-        for (std::size_t column = 0; column < matrix.cols(); ++column) {
-            const Complex expected = row == column ? value : Complex{};
-            const Real scale = std::max({
-                std::abs(matrix(row, column)), std::abs(expected),
-                std::numeric_limits<Real>::min()});
-            if (std::abs(matrix(row, column) - expected) >
-                toleranceScale * scale) {
-                return false;
-            }
-        }
+    if (matrix.rows() == 0 || matrix.rows() != matrix.cols()) return false;
+    value = matrix(0,0);
+    const auto n = matrix.rows();
+    const Real floor = Real{256} * std::numeric_limits<Real>::epsilon() * std::numeric_limits<Real>::min();
+    // The relative test against zero reduces to a constant subnormal floor.
+    // Off-diagonal entries occupy contiguous runs between diagonal entries.
+    for (std::size_t row = 1; row < n; ++row) {
+        const auto end = matrix.data().begin() + row * (n+1);
+        if (!sameScalar(*end, value) || std::any_of(end - n, end, [floor](Complex v) {
+                return v != Complex{} && !(std::abs(v) <= floor);
+            })) return false;
     }
     return true;
 }
@@ -597,56 +591,22 @@ bool scalarIdentityValueWithinTolerance(const Matrix& matrix, Complex& value) {
 std::optional<UniformTensorPair> exactUniformTensors(
     const PrecomputedPeriodicLayer2D& layer) {
     validatePrecomputedPeriodicLayer2d(layer);
-    Tensor3 eps;
-    Tensor3 mu;
-    for (std::size_t row = 0; row < 3; ++row) {
-        for (std::size_t column = 0; column < 3; ++column) {
-            Complex epsValue{};
-            Complex muValue{};
-            Complex factorizedEpsValue{};
-            Complex factorizedMuValue{};
-            if (!scalarIdentityValueWithinTolerance(
-                    layer.tensors.eps[row][column], epsValue) ||
-                !scalarIdentityValueWithinTolerance(
-                    layer.tensors.mu[row][column], muValue) ||
-                !scalarIdentityValueWithinTolerance(
-                    layer.tensors.liEpsQ[row][column], factorizedEpsValue) ||
-                !scalarIdentityValueWithinTolerance(
-                    layer.tensors.liMuQ[row][column], factorizedMuValue) ||
-                std::abs(factorizedEpsValue - epsValue) >
-                    Real{256} * std::numeric_limits<Real>::epsilon() *
-                        std::max({std::abs(factorizedEpsValue),
-                                  std::abs(epsValue), std::numeric_limits<Real>::min()}) ||
-                std::abs(factorizedMuValue - muValue) >
-                    Real{256} * std::numeric_limits<Real>::epsilon() *
-                        std::max({std::abs(factorizedMuValue),
-                                  std::abs(muValue), std::numeric_limits<Real>::min()})) {
-                return std::nullopt;
-            }
-            eps(row, column) = epsValue;
-            mu(row, column) = muValue;
+    const auto recover = [](Tensor3& tensor, const auto& direct, const auto& li, const Matrix& inverse) {
+        for (std::size_t r = 0; r < 3; ++r) for (std::size_t c = 0; c < 3; ++c) {
+            Complex factorized{};
+            if (!scalarIdentityValueWithinTolerance(direct[r][c], tensor(r,c)) ||
+                !scalarIdentityValueWithinTolerance(li[r][c], factorized) ||
+                !sameScalar(factorized, tensor(r,c))) return false;
         }
-    }
-    if (eps(2, 2) == Complex{} || mu(2, 2) == Complex{}) {
-        return std::nullopt;
-    }
-    Complex epsZzInverse{};
-    Complex muZzInverse{};
-    if (!scalarIdentityValueWithinTolerance(
-            layer.tensors.liEpsQZzInverse, epsZzInverse) ||
-        !scalarIdentityValueWithinTolerance(
-            layer.tensors.liMuQZzInverse, muZzInverse) ||
-        std::abs(epsZzInverse - Complex{1.0, 0.0} / eps(2, 2)) >
-            Real{256} * std::numeric_limits<Real>::epsilon() *
-                std::max({std::abs(epsZzInverse),
-                          std::abs(Complex{1.0, 0.0} / eps(2, 2)), std::numeric_limits<Real>::min()}) ||
-        std::abs(muZzInverse - Complex{1.0, 0.0} / mu(2, 2)) >
-            Real{256} * std::numeric_limits<Real>::epsilon() *
-                std::max({std::abs(muZzInverse),
-                          std::abs(Complex{1.0, 0.0} / mu(2, 2)), std::numeric_limits<Real>::min()})) {
-        return std::nullopt;
-    }
-    return UniformTensorPair{eps, mu};
+        Complex zz{};
+        return tensor(2,2) != Complex{} && scalarIdentityValueWithinTolerance(inverse, zz) &&
+            sameScalar(zz, Complex{1} / tensor(2,2));
+    };
+    const auto& t = layer.tensors;
+    UniformTensorPair pair;
+    if (!recover(pair.first, t.eps, t.liEpsQ, t.liEpsQZzInverse) ||
+        !recover(pair.second, t.mu, t.liMuQ, t.liMuQZzInverse)) return std::nullopt;
+    return pair;
 }
 
 std::shared_ptr<const TensorFourierMatrices> makeCachedTensorMatrices(
@@ -922,82 +882,26 @@ LocatedDepth locateDepthInFiniteStack(const std::vector<Real>& thicknesses, Real
 
 namespace {
 
-template <typename Materials>
-bool materialsAreStatic(const Materials& materials) {
-    for (const auto& material : materials) {
-        if (material.isDispersive()) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool layerTensorsStatic(const LayerSpec& layer) {
-    return std::visit(
-        [](const auto& concrete) {
-            using LayerType = std::decay_t<decltype(concrete)>;
-            if constexpr (std::is_same_v<LayerType, ConductorLayer>) {
-                return false;
-            } else if constexpr (std::is_same_v<LayerType, UniformLayer>) {
-                return false;
-            } else if constexpr (std::is_same_v<LayerType, GratingLayer>) {
-                return !concrete.materialRidge.isDispersive() &&
-                       !concrete.materialGroove.isDispersive();
-            } else if constexpr (std::is_same_v<LayerType, PeriodicLayer2D>) {
-                return materialsAreStatic(concrete.cells);
-            } else if constexpr (std::is_same_v<LayerType, PatternedLayer2D>) {
-                if (concrete.background.isDispersive()) {
-                    return false;
-                }
-                return std::all_of(
-                    concrete.regions.begin(),
-                    concrete.regions.end(),
-                    [](const PatternRegion& region) {
-                        return !region.material.isDispersive();
-                    });
-            } else {
-                static_assert(
-                    std::is_same_v<LayerType, PrecomputedPeriodicLayer2DPtr>);
-                return true;
-            }
-        },
-        layer);
-}
-
 bool layerHasDispersiveMaterial(const LayerSpec& layer) {
-    return std::visit(
-        [](const auto& concrete) {
-            using LayerType = std::decay_t<decltype(concrete)>;
-            if constexpr (std::is_same_v<LayerType, ConductorLayer>) {
-                return std::any_of(concrete.apertures.begin(), concrete.apertures.end(),
-                    [](const ConductorAperture& aperture) { return aperture.material.isDispersive(); });
-            } else if constexpr (std::is_same_v<LayerType, UniformLayer>) {
-                return concrete.material.isDispersive();
-            } else if constexpr (std::is_same_v<LayerType, GratingLayer>) {
-                return concrete.materialRidge.isDispersive() ||
-                       concrete.materialGroove.isDispersive();
-            } else if constexpr (std::is_same_v<LayerType, PeriodicLayer2D>) {
-                return !materialsAreStatic(concrete.cells);
-            } else if constexpr (std::is_same_v<LayerType, PatternedLayer2D>) {
-                return concrete.background.isDispersive() ||
-                       std::any_of(
-                           concrete.regions.begin(),
-                           concrete.regions.end(),
-                           [](const PatternRegion& region) {
-                               return region.material.isDispersive();
-                           });
-            } else {
-                static_assert(
-                    std::is_same_v<LayerType, PrecomputedPeriodicLayer2DPtr>);
-                return false;
-            }
+    const auto dispersive = [](const auto& entry) { return entry.material.isDispersive(); };
+    return std::visit(Overloaded{
+        [&](const UniformLayer& item) { return dispersive(item); },
+        [](const GratingLayer& item) {
+            return item.materialRidge.isDispersive() || item.materialGroove.isDispersive();
         },
-        layer);
-}
-
-bool tensorsEqual(const std::pair<Tensor3, Tensor3>& left,
-                  const std::pair<Tensor3, Tensor3>& right) {
-    return left.first.v == right.first.v && left.second.v == right.second.v;
+        [](const PeriodicLayer2D& item) {
+            return std::any_of(item.cells.begin(), item.cells.end(),
+                [](const Material& material) { return material.isDispersive(); });
+        },
+        [&](const PatternedLayer2D& item) {
+            return item.background.isDispersive() ||
+                std::any_of(item.regions.begin(), item.regions.end(), dispersive);
+        },
+        [&](const ConductorLayer& item) {
+            return std::any_of(item.apertures.begin(), item.apertures.end(), dispersive);
+        },
+        [](const PrecomputedPeriodicLayer2DPtr&) { return false; },
+    }, layer);
 }
 
 void validatePassiveMaterial(
@@ -1009,7 +913,7 @@ void validatePassiveMaterial(
     if (std::any_of(
             checkedTensors.begin(),
             checkedTensors.end(),
-            [&](const auto& checked) { return tensorsEqual(checked, tensors); })) {
+            [&](const auto& checked) { return sameTensorPair(checked, tensors); })) {
         return;
     }
     checkedTensors.push_back(tensors);
@@ -1145,18 +1049,18 @@ StackBuilder::StackBuilder(int harmonicCount,
     }
     mPeriodicTensorPolicies.reserve(mLayers.size());
     for (const LayerSpec& layer : mLayers) {
-        if (!latticeView(layer).has_value()) {
+        const bool dispersive = layerHasDispersiveMaterial(layer);
+        mHasDispersiveMaterials |= dispersive;
+        if (std::holds_alternative<UniformLayer>(layer)) {
             mPeriodicTensorPolicies.push_back(PeriodicTensorPolicy::None);
-        } else if (layerTensorsStatic(layer)) {
-            mPeriodicTensorPolicies.push_back(PeriodicTensorPolicy::Static);
-            mHasPeriodicLayers = true;
-        } else {
-            mPeriodicTensorPolicies.push_back(PeriodicTensorPolicy::Dynamic);
-            mHasPeriodicLayers = true;
-            mHasDynamicPeriodicLayers = true;
+            continue;
         }
-        mHasDispersiveMaterials =
-            mHasDispersiveMaterials || layerHasDispersiveMaterial(layer);
+        // Aperture modes depend on wavelength even with nondispersive media.
+        const bool dynamic = dispersive || std::holds_alternative<ConductorLayer>(layer);
+        mPeriodicTensorPolicies.push_back(dynamic ? PeriodicTensorPolicy::Dynamic
+                                                  : PeriodicTensorPolicy::Static);
+        mHasPeriodicLayers = true;
+        mHasDynamicPeriodicLayers |= dynamic;
     }
 }
 

@@ -102,7 +102,8 @@ TEST_CASE("Slab phase enumeration includes zero order, handles cutoff and uses p
     const Real height=pi/(2*std::sqrt(Real{15}));
     const Vec2 period{twoPi/10,twoPi/5};
     const std::vector<std::vector<Real>> path{{0,0},{.5,0},{.5,.5}};
-    const auto te=guidedSlabBands(period,height,2,1,1,path,1,0,Polarization::TE);
+    const auto slab=guidedSlabBands(period,height,2,1,1,path,1,0,Polarization::TE);
+    const auto& te=slab.spectra.at(0);
     REQUIRE(te.indices.size()==2);
     REQUIRE(te.indices[0]==std::array<int,3>{0,0,0});
     REQUIRE(te.indices[1]==std::array<int,3>{0,0,1});
@@ -111,11 +112,16 @@ TEST_CASE("Slab phase enumeration includes zero order, handles cutoff and uses p
     REQUIRE(std::abs(te.k0[2]-std::sqrt(Real{10}))<1e-12);
     REQUIRE(te.k0[3]>te.k0[2]);
     REQUIRE(te.k0[3]<5);
-    REQUIRE(std::abs(te.path.distance.back()-7.5)<1e-12);
+    REQUIRE(std::abs(slab.path.distance.back()-7.5)<1e-12);
+    const auto both=guidedSlabBands(period,2,2,1.5,1,path,3,1,Polarization::Both);
+    REQUIRE(both.spectra.size()==2);
     for (auto pol:{Polarization::TE,Polarization::TM}) {
-        const auto a=guidedSlabBands(period,2,2,1.5,1,path,3,1,pol);
-        const auto b=guidedSlabBands(period,2,2,1,1.5,path,3,1,pol);
-        REQUIRE(a.harmonics.size()==9);
+        const auto& a=both.spectra.at(pol==Polarization::TE?0:1);
+        const auto single=guidedSlabBands(period,2,2,1,1.5,path,3,1,pol);
+        const auto& b=single.spectra.at(0);
+        REQUIRE(both.harmonics.size()==9);
+        REQUIRE(a.polarization==pol);
+        REQUIRE(a.k0.size()==b.k0.size());
         REQUIRE(a.indices==b.indices);
         REQUIRE(a.indices.size()>9);
         for (std::size_t i=0;i<a.k0.size();++i) {
@@ -124,7 +130,7 @@ TEST_CASE("Slab phase enumeration includes zero order, handles cutoff and uses p
             REQUIRE(std::abs(k-b.k0[i])<1e-11);
             const auto j=i/a.indices.size();
             const auto [m,n,order]=a.indices[i%a.indices.size()];
-            const Real beta=std::hypot(10*(m+a.path.points[2*j]),5*(n+a.path.points[2*j+1]));
+            const Real beta=std::hypot(10*(m+both.path.points[2*j]),5*(n+both.path.points[2*j+1]));
             REQUIRE(k>beta/2);
             REQUIRE(k<beta/1.5);
             const Real q=std::sqrt(4*k*k-beta*beta);
@@ -132,11 +138,11 @@ TEST_CASE("Slab phase enumeration includes zero order, handles cutoff and uses p
             const Real v=std::sqrt(beta*beta-2.25*k*k)*(pol==Polarization::TE?1:4/2.25);
             REQUIRE(std::abs((u+v)*q*std::cos(2*q)+(u*v-q*q)*std::sin(2*q))<1e-8);
         }
-        REQUIRE(guidedSlabBands(period,height,1.5,1.5,1,path,1,1,pol).indices.empty());
+        REQUIRE(guidedSlabBands(period,height,1.5,1.5,1,path,1,1,pol).spectra.at(0).indices.empty());
     }
     const auto cutoff=guidedSlabBands(period,pi/(5*std::sqrt(Real{3})),2,1,1,
                                       {{0,0},{.5,0}},1,0,Polarization::TE);
-    REQUIRE(cutoff.indices.size()==1);
+    REQUIRE(cutoff.spectra.at(0).indices.size()==1);
 }
 
 TEST_CASE("Lossless, weakly absorbing and unresolved guided poles have distinct Q diagnostics", "[bands]") {
@@ -289,8 +295,9 @@ TEST_CASE("Open slab resonance bands recover analytic poles and preserve the fin
     REQUIRE(std::abs(problem.solve({6.3,-1.1}).k0-expected)<1e-8);
     MetasurfaceOptions options{.storeModes=true,.seeds={{6.3,-1.1},{6.,-1.}}};
     auto result=metasurfaceBands(problem,{{0,0},{.1,0},{.1,.1},{0,0}},3,{5,7},2,options);
-    REQUIRE(result.blochVectors.size()==10);
-    REQUIRE(result.vertexIndices==std::vector<std::size_t>{0,3,6,9});
+    REQUIRE(result.path.dimension==2);
+    REQUIRE(result.path.points.size()==20);
+    REQUIRE(result.path.vertexIndices==std::vector<std::size_t>{0,3,6,9});
     REQUIRE(result.bandCount==2);
     REQUIRE(std::abs(result.k0[0]-expected)<1e-8);
     REQUIRE(std::abs(result.k0[18]-expected)<1e-8);
@@ -304,7 +311,7 @@ TEST_CASE("Open slab resonance bands recover analytic poles and preserve the fin
         REQUIRE(result.modes[i].has_value());
         REQUIRE(result.modes[i]->fields({{0,0,.25}}).cols()==6);
     }
-    REQUIRE(std::abs(result.distance.back()-twoPi*(.1/1.2+.1/.9+std::hypot(.1/1.2,.1/.9)))<1e-12);
+    REQUIRE(std::abs(result.path.distance.back()-twoPi*(.1/1.2+.1/.9+std::hypot(.1/1.2,.1/.9)))<1e-12);
     REQUIRE_THROWS(metasurfaceBands(problem,{{0,0},{0,0}},3,{5,7},2));
     REQUIRE_THROWS(metasurfaceBands(problem,{{0,0},{.1,0}},0,{5,7},2));
     options.seeds={{6.3,-1.1},{6.3,-1.1}};
@@ -313,7 +320,7 @@ TEST_CASE("Open slab resonance bands recover analytic poles and preserve the fin
                          [](Complex k) {return isFinite(k);})==1);
     REQUIRE(std::count(duplicate.status.begin(),duplicate.status.begin()+2,
                        "not_present")==1);
-    const std::vector<Vec2> path{{0,0},{.1,0}};
+    const std::vector<std::vector<Real>> path{{0,0},{.1,0}};
     REQUIRE_THROWS_AS(metasurfaceBands(problem,path,1,{5,7},1,options),std::invalid_argument);
     REQUIRE_THROWS_AS(metasurfaceBands(problem,path,1,{5,6},2,options),std::invalid_argument);
     REQUIRE_THROWS_AS(metasurfaceBands(problem,path,1,{5,7},2,{.seedPoint=1}),std::invalid_argument);
@@ -369,7 +376,7 @@ TEST_CASE("Patterned open slab bands close the path and preserve poles under sub
     ResonanceProblem problem({layer},{.5},basis.orders,{.6,.7},6.,{one,one},{one,one});
     ResonanceProblem subdivided({layer},{.5},basis.orders,{.6,.7},6.,{one,one},{one,one},{},{2});
     const std::vector<Complex> seeds{{6.3,-1.1},{6.,-1.}};
-    const std::vector<Vec2> path{{0,0},{.04,0},{.04,.04},{0,0}};
+    const std::vector<std::vector<Real>> path{{0,0},{.04,0},{.04,.04},{0,0}};
     const auto result=metasurfaceBands(problem,path,2,{5,7},2,{.seeds=seeds});
     const auto split=metasurfaceBands(subdivided,path,2,{5,7},2,{.seeds=seeds});
     REQUIRE(result.k0.size()==14);
@@ -392,7 +399,7 @@ TEST_CASE("Interior resonance seeds trace both path directions with local radiat
     };
     const auto one=[](Complex) {return Complex{1};};
     ResonanceProblem problem({layer},{.5},basis.orders,{1,1},6.,{one,one},{one,one});
-    const std::vector<Vec2> path{{0,0},{.12,0}};
+    const std::vector<std::vector<Real>> path{{0,0},{.12,0}};
     const auto reference=metasurfaceBands(problem,path,6,{5,7},2,{.seeds={{6.3,-1.1},{6.,-1.}}});
     const auto seed=reference.k0[6];
     MetasurfaceOptions options{.storeModes=true,.seeds={seed,reference.k0[7]},.seedPoint=3};

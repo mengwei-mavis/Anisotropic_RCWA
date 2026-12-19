@@ -1,5 +1,6 @@
 #include "rcwa/scalar_stack.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -86,7 +87,7 @@ std::optional<ScalarStackInput> makeScalarStackInput(
     const Real theta = degToRad(thetaDeg);
     const Real phi = degToRad(std::remainder(phiDeg, Real{360}));
     const Real incidentIndex = std::real(
-        validatedIncidentIndex(state.superstrate, wavelengthUm));
+        detail::validatedScalarIncidentIndex(input.superstrateEpsilon, input.superstrateMu));
     const Real transverseIndex = incidentIndex * std::sin(theta);
     input.kxNormalized = {
         transverseIndex * std::cos(phi), Real{0}};
@@ -99,64 +100,52 @@ std::optional<ScalarStackInput> makeScalarStackInput(
     return input;
 }
 
-std::optional<std::vector<FresnelAmplitudes>> solveScalarResponses(
+template<class Result, class Store>
+std::optional<std::vector<Result>> solveScalarResponses(
     const SolverState& state,
     Real wavelengthUm,
     Real thetaDeg,
     Real phiDeg,
-    const std::vector<Polarization>& polarizations) {
-    auto input = makeScalarStackInput(
-        state, wavelengthUm, thetaDeg, phiDeg);
-    if (!input) {
-        return std::nullopt;
+    const std::vector<Polarization>& polarizations, Store store) {
+    const auto input = makeScalarStackInput(state, wavelengthUm, thetaDeg, phiDeg);
+    if (!input) return std::nullopt;
+    std::vector<Result> results;
+    results.reserve(polarizations.size());
+    if (polarizations.empty()) return results;
+
+    const auto first = polarizations.front();
+    const bool single = (first == Polarization::TE || first == Polarization::TM) &&
+        std::all_of(polarizations.begin(), polarizations.end(), [first](auto p) { return p == first; });
+    if (single) {
+        const auto response = isotropicFilmStack(input->superstrateEpsilon, input->superstrateMu,
+            input->substrateEpsilon, input->substrateMu, input->films, input->kxNormalized,
+            input->kyNormalized, wavelengthUm, first);
+        for (std::size_t i = 0; i < polarizations.size(); ++i)
+            store(results.emplace_back(), response.reflectance, response.transmittance);
+        return results;
     }
 
-    std::optional<FresnelAmplitudes> te;
-    std::optional<FresnelAmplitudes> tm;
-    const auto solveChannel = [&](Polarization channel) {
-        auto& cached = channel == Polarization::TE ? te : tm;
-        if (!cached) {
-            cached = isotropicFilmStack(
-                input->superstrateEpsilon,
-                input->superstrateMu,
-                input->substrateEpsilon,
-                input->substrateMu,
-                input->films,
-                input->kxNormalized,
-                input->kyNormalized,
-                wavelengthUm,
-                channel);
+    const auto [te, tm] = detail::isotropicFilmChannels(input->superstrateEpsilon, input->superstrateMu,
+        input->substrateEpsilon, input->substrateMu, input->films, input->kxNormalized,
+        input->kyNormalized, wavelengthUm);
+    const auto meanR = Real{.5} * (te.reflectance + tm.reflectance);
+    const auto meanT = Real{.5} * (te.transmittance + tm.transmittance);
+    for (auto pol : polarizations) {
+        auto& result = results.emplace_back();
+        switch (pol) {
+        case Polarization::TE: store(result, te.reflectance, te.transmittance); break;
+        case Polarization::TM: store(result, tm.reflectance, tm.transmittance); break;
+        default: store(result, meanR, meanT); break;
         }
-        return *cached;
-    };
-
-    std::vector<FresnelAmplitudes> responses;
-    responses.reserve(polarizations.size());
-    for (const Polarization polarization : polarizations) {
-        if (polarization == Polarization::TE || polarization == Polarization::TM) {
-            responses.push_back(solveChannel(polarization));
-            continue;
-        }
-        const FresnelAmplitudes teResponse = solveChannel(Polarization::TE);
-        const FresnelAmplitudes tmResponse = solveChannel(Polarization::TM);
-        FresnelAmplitudes response;
-        response.reflectance =
-            Real{0.5} * (teResponse.reflectance + tmResponse.reflectance);
-        response.transmittance =
-            Real{0.5} * (teResponse.transmittance + tmResponse.transmittance);
-        responses.push_back(response);
     }
-    return responses;
+    return results;
 }
 
-DiffractionTotals makeScalarTotals(const FresnelAmplitudes& response) {
-    return {
-        response.reflectance,
-        response.transmittance,
-        response.reflectance,
-        response.transmittance,
-        response.reflectance + response.transmittance,
-    };
+template<class Result>
+void setPower(Result& out, Real r, Real t) {
+    out.R0 = out.rTotal = r;
+    out.T0 = out.tTotal = t;
+    out.conservation = r + t;
 }
 
 }
@@ -168,29 +157,14 @@ std::optional<std::vector<DiffractionResult>> solveUniformScalarSpectra(
     Real thetaDeg,
     Real phiDeg,
     const std::vector<Polarization>& polarizations) {
-    auto responses = solveScalarResponses(
-        state, wavelengthUm, thetaDeg, phiDeg, polarizations);
-    if (!responses) {
-        return std::nullopt;
-    }
-
-    std::vector<DiffractionResult> results;
-    results.reserve(responses->size());
-    for (const FresnelAmplitudes& response : *responses) {
-        DiffractionResult result;
-        result.R.assign(static_cast<std::size_t>(geometry.totalHarmonics), Real{0});
-        result.T.assign(static_cast<std::size_t>(geometry.totalHarmonics), Real{0});
-        result.R[static_cast<std::size_t>(geometry.centerIdx)] = response.reflectance;
-        result.T[static_cast<std::size_t>(geometry.centerIdx)] = response.transmittance;
-        const DiffractionTotals totals = makeScalarTotals(response);
-        result.R0 = totals.R0;
-        result.T0 = totals.T0;
-        result.rTotal = totals.rTotal;
-        result.tTotal = totals.tTotal;
-        result.conservation = totals.conservation;
-        results.push_back(std::move(result));
-    }
-    return results;
+    return solveScalarResponses<DiffractionResult>(state, wavelengthUm, thetaDeg, phiDeg,
+        polarizations, [&](DiffractionResult& result, Real r, Real t) {
+            setPower(result, r, t);
+            result.R.resize(geometry.totalHarmonics);
+            result.T.resize(geometry.totalHarmonics);
+            result.R[geometry.centerIdx] = r;
+            result.T[geometry.centerIdx] = t;
+        });
 }
 
 std::optional<std::vector<DiffractionTotals>> solveUniformScalarTotals(
@@ -199,17 +173,8 @@ std::optional<std::vector<DiffractionTotals>> solveUniformScalarTotals(
     Real thetaDeg,
     Real phiDeg,
     const std::vector<Polarization>& polarizations) {
-    auto responses = solveScalarResponses(
-        state, wavelengthUm, thetaDeg, phiDeg, polarizations);
-    if (!responses) {
-        return std::nullopt;
-    }
-    std::vector<DiffractionTotals> results;
-    results.reserve(responses->size());
-    for (const FresnelAmplitudes& response : *responses) {
-        results.push_back(makeScalarTotals(response));
-    }
-    return results;
+    return solveScalarResponses<DiffractionTotals>(state, wavelengthUm, thetaDeg, phiDeg,
+        polarizations, setPower<DiffractionTotals>);
 }
 
 }

@@ -1,4 +1,5 @@
-"""Native invariant layers, coordinate maps and vector Maxwell modes."""
+"""Invariant layers, coordinate maps, guided slab modes and open resonances."""
+from dataclasses import dataclass
 import operator
 
 import numpy as np
@@ -6,6 +7,7 @@ import numpy as np
 from .runtime import loadBackend as _load_backend
 
 _backend = _load_backend()
+_THZ_PER_K0 = 299.792458 / (2 * np.pi)
 
 CoordinateMap = _backend.CoordinateMap
 conv1D = _backend.piecewiseConvolution
@@ -34,6 +36,7 @@ __all__ = [
     "maxwell", "MappedModes", "mapModes", "MappedStack", "sToG", "gToS", "cascadeG",
     "translateS", "translateG", "MappedFieldSolution", "ModeSolution", "ResonanceProblem",
     "ResonanceMode", "uniformFourier", "mappedBalance",
+    "ResonanceBands", "bandPath", "metasurfaceBands", "GuidedSlabBands", "guidedSlabBands",
 ]
 
 
@@ -43,12 +46,10 @@ class ResonanceBands:
     def __init__(self, data, labels):
         for name, value in data.items():
             setattr(self, name, value)
-        self.distance = np.asarray(self.distance)
-        self.vertex_indices = np.asarray(self.vertex_indices, dtype=int)
         self.status = np.asarray(self.status).reshape(self.k0.shape)
         self.quality_status = np.asarray(self.quality_status).reshape(self.k0.shape)
         self.labels = tuple(labels)
-        self.frequency_thz = self.k0.real * (299.792458 / (2 * np.pi))
+        self.frequency_thz = self.k0.real * _THZ_PER_K0
         self.wavelength_um = np.divide(2 * np.pi, self.k0.real,
                                       out=np.full(self.k0.shape, np.nan),
                                       where=self.k0.real > 0)
@@ -64,6 +65,52 @@ class ResonanceBands:
         if mode is None:
             raise ValueError("No converged mode at this point")
         return mode
+
+    def table(self):
+        """Return one row per path point and branch as a structured NumPy array."""
+        dtype = np.dtype([
+            ("point", np.int64), ("branch", np.int64),
+            ("kx_reduced", np.float64), ("ky_reduced", np.float64),
+            ("frequency_thz", np.float64), ("wavelength_um", np.float64),
+            ("imag_k0_rad_per_um", np.float64), ("Q", np.float64),
+            ("resolved", np.bool_), ("residual", np.float64),
+            ("overlap", np.float64), ("quality_status", "U24"), ("status", "U32"),
+            ("search_status", "U96"),
+        ])
+        points, branches = self.k0.shape
+        result = np.empty(points * branches, dtype=dtype)
+        flat = result.reshape(points, branches)
+        for i in range(points):
+            for j in range(branches):
+                row = flat[i, j]
+                row["point"] = i
+                row["branch"] = j
+                row["kx_reduced"], row["ky_reduced"] = self.bloch_vectors[i]
+                row["frequency_thz"] = self.frequency_thz[i, j]
+                row["wavelength_um"] = self.wavelength_um[i, j]
+                row["imag_k0_rad_per_um"] = self.k0[i, j].imag
+                row["Q"] = self.quality_factor[i, j]
+                row["resolved"] = self.resolved[i, j]
+                row["residual"] = self.residual[i, j]
+                row["overlap"] = self.overlap[i, j]
+                row["quality_status"] = self.quality_status[i, j]
+                row["status"] = self.status[i, j]
+                row["search_status"] = self.search_status[i]
+        return result.reshape(-1)
+
+    def to_csv(self, Output):
+        """Write the band table to CSV and return the output path."""
+        import csv
+        from pathlib import Path as FilePath
+
+        output = FilePath(Output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        table = self.table()
+        with output.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(table.dtype.names)
+            writer.writerows(table.tolist())
+        return output
 
     def _plot_quantity(self, quantity, length_um):
         if quantity == "frequency_thz":
@@ -100,24 +147,60 @@ class ResonanceBands:
         return ax
 
 
-def _band_path(path, labels, points_per_segment):
+_BAND_PATH_PRESETS = {
+    "Gamma-X": ([(0., 0.), (.5, 0.)], ("Γ", "X")),
+    "Γ-X": ([(0., 0.), (.5, 0.)], ("Γ", "X")),
+    "Gamma-X-M-Gamma": (
+        [(0., 0.), (.5, 0.), (.5, .5), (0., 0.)],
+        ("Γ", "X", "M", "Γ"),
+    ),
+    "Γ-X-M-Γ": (
+        [(0., 0.), (.5, 0.), (.5, .5), (0., 0.)],
+        ("Γ", "X", "M", "Γ"),
+    ),
+    "Gamma-M-X-Gamma": (
+        [(0., 0.), (.5, .5), (.5, 0.), (0., 0.)],
+        ("Γ", "M", "X", "Γ"),
+    ),
+    "Γ-M-X-Γ": (
+        [(0., 0.), (.5, .5), (.5, 0.), (0., 0.)],
+        ("Γ", "M", "X", "Γ"),
+    ),
+}
+
+
+def bandPath(Path=None, Labels=None):
+    """Resolve a common two-dimensional reduced Bloch path."""
+    if isinstance(Path, str):
+        try:
+            path, preset_labels = _BAND_PATH_PRESETS[Path]
+        except KeyError as exc:
+            choices = ", ".join(sorted(_BAND_PATH_PRESETS))
+            raise ValueError(f"unknown band path {Path!r}; choose {choices}") from exc
+        if Labels is None:
+            Labels = preset_labels
+        Path = path
+    return _band_path(Path, Labels)
+
+
+def _band_path(path, labels, dimension=2):
     if path is None:
         path = np.array([(0, 0), (.5, 0), (.5, .5), (0, 0)], dtype=float)
-        default_labels = ["\u0393", "X", "M", "\u0393"]
+        if labels is None:
+            labels = ("\u0393", "X", "M", "\u0393")
     else:
+        path = np.asarray(path)
+        if np.iscomplexobj(path):
+            raise ValueError("Path must use real reduced coordinates")
         path = np.asarray(path, dtype=float)
-        if path.ndim != 2 or path.shape[1] != 2:
-            raise ValueError("Path must have shape (vertices,2)")
-        default_labels = [str(i) for i in range(len(path))]
+    if path.ndim != 2 or path.shape[1] != dimension:
+        raise ValueError(f"Path must have shape (vertices,{dimension})")
     if len(path) < 2 or not np.isfinite(path).all() or np.any(np.all(np.diff(path, axis=0) == 0, axis=1)):
         raise ValueError("Path needs at least two finite vertices, with distinct consecutive vertices")
-    points_per_segment = operator.index(points_per_segment)
-    if not 1 <= points_per_segment <= 10000:
-        raise ValueError("PointsPerSegment must be 1..10000")
-    labels = default_labels if labels is None else list(labels)
+    labels = tuple(map(str, range(len(path)))) if labels is None else tuple(labels)
     if len(labels) != len(path):
         raise ValueError("Labels must match Path vertices")
-    return path, tuple(labels), points_per_segment
+    return path, labels
 
 
 def metasurfaceBands(simulation, FrequencyRangeTHz, *, Path=None, Labels=None,
@@ -129,7 +212,10 @@ def metasurfaceBands(simulation, FrequencyRangeTHz, *, Path=None, Labels=None,
     Without seeds each point is searched by contour integration. SeedsTHz
     selects branches to continue in both directions from SeedPoint.
     """
-    path, labels, steps = _band_path(Path, Labels, PointsPerSegment)
+    path, labels = bandPath(Path, Labels)
+    steps = operator.index(PointsPerSegment)
+    if not 1 <= steps <= 10000:
+        raise ValueError("PointsPerSegment must be 1..10000")
     freq = np.asarray(FrequencyRangeTHz, dtype=float)
     if freq.shape != (2,) or not np.isfinite(freq).all() or not 0 < freq[0] < freq[1]:
         raise ValueError("FrequencyRangeTHz must contain two increasing positive frequencies")
@@ -166,4 +252,110 @@ def metasurfaceBands(simulation, FrequencyRangeTHz, *, Path=None, Labels=None,
     return ResonanceBands(data, labels)
 
 
-__all__ += ["ResonanceBands", "metasurfaceBands"]
+def _positive_pair(value, name):
+    array = np.asarray(value, dtype=float)
+    if array.ndim == 0:
+        pair = (float(array), float(array))
+    elif array.shape == (2,):
+        pair = (float(array[0]), float(array[1]))
+    else:
+        raise ValueError(f"{name} must be a positive scalar or a length-2 sequence")
+    if not all(np.isfinite(item) and item > 0.0 for item in pair):
+        raise ValueError(f"{name} must contain finite positive values")
+    return pair
+
+
+@dataclass(frozen=True)
+class GuidedSlabBands:
+    """Guided-mode dispersion sampled on a reduced reciprocal-space path."""
+
+    normalized_frequency: dict[str, np.ndarray]
+    frequency_thz: dict[str, np.ndarray]
+    bloch_vectors: np.ndarray
+    distance: np.ndarray
+    vertex_indices: np.ndarray
+    labels: tuple[str, ...]
+    period_um: tuple[float, float]
+    reference_period_um: float
+    harmonics: tuple[tuple[int, int], ...]
+    mode_indices: dict[str, np.ndarray]
+
+    def plot(self, ax=None, *, polarization=None, quantity="normalized_frequency", **kwargs):
+        import matplotlib.pyplot as plt
+
+        if ax is None:
+            _, ax = plt.subplots()
+        selected = tuple(self.normalized_frequency) if polarization is None else (polarization,)
+        if quantity == "normalized_frequency":
+            values = self.normalized_frequency
+            ylabel = "Normalized frequency (a/λ)"
+        elif quantity == "frequency_thz":
+            values = self.frequency_thz
+            ylabel = "Frequency (THz)"
+        else:
+            raise ValueError("quantity must be normalized_frequency or frequency_thz")
+        for name in selected:
+            if name not in values:
+                raise ValueError(f"unknown polarization {name!r}")
+            for band_index, band in enumerate(values[name].T):
+                ax.plot(self.distance, band, label=name if band_index == 0 else None, **kwargs)
+        ax.set_xticks(self.distance[self.vertex_indices], self.labels)
+        ax.set_xlabel("Bloch path")
+        ax.set_ylabel(ylabel)
+        return ax
+
+
+def guidedSlabBands(*, Period, Thickness, SlabIndex, SuperstrateIndex=1.0,
+                    SubstrateIndex=1.0, Path=None, Labels=None,
+                    PointsPerSegment=20, Harmonics=1,
+                    Polarizations=("TE", "TM")):
+    """Solve TE/TM guided bands of a homogeneous asymmetric slab.
+
+    ``Path`` uses reduced reciprocal coordinates, where ``(0.5, 0)`` is X.
+    ``Harmonics`` is an integer shell used to fold the slab dispersion into the
+    selected Brillouin zone. The returned frequency is ``a/lambda`` when the
+    first period is used as the reference length. Each mode_indices row gives
+    (m, n, vertical order). Cutoff points have NaN frequency.
+    """
+
+    periods = _positive_pair(Period, "Period")
+    thickness = float(Thickness)
+    slab_index = float(SlabIndex)
+    superstrate_index = float(SuperstrateIndex)
+    substrate_index = float(SubstrateIndex)
+    for value, name in (
+        (thickness, "Thickness"), (slab_index, "SlabIndex"),
+        (superstrate_index, "SuperstrateIndex"), (substrate_index, "SubstrateIndex"),
+    ):
+        if not np.isfinite(value) or value <= 0.0:
+            raise ValueError(f"{name} must be finite and positive")
+    shell = operator.index(Harmonics)
+    if shell < 0:
+        raise ValueError("Harmonics must be nonnegative")
+    polarizations = tuple(Polarizations)
+    if not polarizations or any(name not in ("TE", "TM") for name in polarizations):
+        raise ValueError("Polarizations must contain TE and/or TM")
+    path, labels = bandPath(Path, Labels)
+    steps = operator.index(PointsPerSegment)
+    selected = tuple(dict.fromkeys(polarizations))
+    spectra, harmonics, (vectors, distance, vertices) = _backend.guidedSlabBands(
+        periods, thickness, slab_index, superstrate_index, substrate_index,
+        path, steps, shell, "Both" if len(selected) == 2 else selected[0])
+    result, result_thz, indices = {}, {}, {}
+    for name in selected:
+        k0, modes = spectra[name]
+        indices[name] = np.asarray(modes, dtype=int).reshape(-1, 3)
+        result[name] = k0 * (periods[0] / (2 * np.pi))
+        result_thz[name] = k0 * _THZ_PER_K0
+    return GuidedSlabBands(
+        normalized_frequency=result,
+        frequency_thz=result_thz,
+        bloch_vectors=vectors,
+        distance=distance,
+        vertex_indices=vertices,
+        labels=labels,
+        period_um=periods,
+        reference_period_um=periods[0],
+        harmonics=tuple(map(tuple, harmonics)),
+        mode_indices=indices,
+    )

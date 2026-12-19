@@ -22,7 +22,10 @@ void nonnegative(Real value, const char* name) {
     if (value < 0) throw std::invalid_argument(std::string(name) + " must be nonnegative");
 }
 
-Matrix hermitian(const Matrix& a) { return Real{.5} * (a + adjoint(a)); }
+Matrix hermitian(Matrix a) {
+    detail::enforceHermitian(a);
+    return a;
+}
 
 Real traceProduct(const Matrix& a, const Matrix& b) {
     Complex value{};
@@ -37,46 +40,56 @@ Matrix covariance(const Matrix& propagation, const Matrix& source) {
 }
 
 bool vacuum(const Material& material, Real wavelength) {
-    return tensorIsScalar(material.epsilonTensor(wavelength)) &&
-           tensorIsScalar(material.muTensor(wavelength)) &&
-           std::abs(material.epsilonTensor(wavelength)(0,0)-Complex{1})<1e-13 &&
-           std::abs(material.muTensor(wavelength)(0,0)-Complex{1})<1e-13;
+    const auto [eps, mu] = material.tensors(wavelength);
+    return tensorIsScalar(eps) && tensorIsScalar(mu) &&
+           std::abs(eps(0,0)-Complex{1})<1e-13 && std::abs(mu(0,0)-Complex{1})<1e-13;
 }
 
 // Canonical u=E_s,p*sqrt(|kz/k0|). Re(u^H F u) is twice the
 // impedance-normalized flux. This basis is regular away from Rayleigh cutoffs.
-SMatrix vacuumScattering(const PreparedStack& stack, const SMatrix& raw,
+SMatrix vacuumScattering(const PreparedStack& stack, SMatrix raw,
                          bool topVacuum, bool bottomVacuum, std::vector<Complex>* input = nullptr) {
     const std::size_t n=stack.basis.size(), channels=2*n;
     std::vector<Complex> ti(channels,1),to(channels,1),bi(channels,1),bo(channels,1);
     for (std::size_t h=0;h<n;++h) {
         const Complex q=outgoingSqrt(Complex{1}-stack.Kx[h]*stack.Kx[h]-stack.Ky[h]*stack.Ky[h]);
         if (std::abs(q)<1e-10) throw std::invalid_argument("thermal sample at a vacuum Rayleigh cutoff; split the integration interval");
-        for (std::size_t pol=0;pol<2;++pol) {
+        const Real norm = std::sqrt(std::abs(q));
+        for (std::size_t pol=0; pol<2; ++pol) {
             const std::size_t c=pol*n+h;
-            for (const bool top:{true,false}) {
-                if (!(top?topVacuum:bottomVacuum)) continue;
-                const auto& modes=top?stack.media.front():stack.media.back();
-                const std::size_t incoming=top?c:channels+c, outgoing=top?channels+c:c;
-                const Complex sign=top?Complex{1}:Complex{-1};
-                const auto inState=physicalPlaneWaveTangentialState(stack.Kx[h],stack.Ky[h],sign*q,1,1,pol==0);
-                const auto outState=physicalPlaneWaveTangentialState(stack.Kx[h],stack.Ky[h],-sign*q,1,1,pol==0);
-                (top?ti:bi)[c]=physicalChannelScale(modes,n,h,incoming,inState)/std::sqrt(std::abs(q));
-                (top?to:bo)[c]=physicalChannelScale(modes,n,h,outgoing,outState)/std::sqrt(std::abs(q));
+            const auto down=physicalPlaneWaveTangentialState(stack.Kx[h],stack.Ky[h],q,1,1,pol==0);
+            const auto up=physicalPlaneWaveTangentialState(stack.Kx[h],stack.Ky[h],-q,1,1,pol==0);
+            if (topVacuum) {
+                ti[c]=physicalChannelScale(stack.media.front(),n,h,c,down)/norm;
+                to[c]=physicalChannelScale(stack.media.front(),n,h,channels+c,up)/norm;
+            }
+            if (bottomVacuum) {
+                bi[c]=physicalChannelScale(stack.media.back(),n,h,channels+c,up)/norm;
+                bo[c]=physicalChannelScale(stack.media.back(),n,h,c,down)/norm;
             }
         }
     }
-    const auto convert=[](const Matrix& a,const std::vector<Complex>& input,const std::vector<Complex>& output) {
-        auto inverse=output;
-        for(auto& x:inverse) x=Complex{1}/x;
-        return leftScaleRows(inverse,rightScaleColumns(a,input));
+    const auto convert=[channels](Matrix& a, const auto& in, const auto& out) {
+        if (a.rows()!=channels || a.cols()!=channels)
+            throw std::invalid_argument("thermal scattering dimensions must match vacuum channels");
+        for (std::size_t i=0; i<channels; ++i) {
+            const Complex inverse=Complex{1}/out[i];
+            auto* row=a.data().data()+i*channels;
+            for (std::size_t j=0; j<channels; ++j) row[j]=inverse*(row[j]*in[j]);
+        }
     };
     if (input) {
         if (topVacuum) input->insert(input->end(),ti.begin(),ti.end());
         if (bottomVacuum) input->insert(input->end(),bi.begin(),bi.end());
     }
-    return {convert(raw.S11,ti,to),convert(raw.S12,bi,to),
-            convert(raw.S21,ti,bo),convert(raw.S22,bi,bo)};
+    // Only blocks connecting two vacuum ports enter the body operator.
+    if (topVacuum) convert(raw.S11,ti,to);
+    if (bottomVacuum) convert(raw.S22,bi,bo);
+    if (topVacuum && bottomVacuum) {
+        convert(raw.S12,bi,to);
+        convert(raw.S21,ti,bo);
+    }
+    return raw;
 }
 
 struct BodyPoint {
@@ -323,7 +336,7 @@ struct ThermalSystem::Data {
             raw=translateSMatrix(std::move(raw),stack.basis.orders,body.shiftUm,
                                  {lattice.periodXUm,lattice.periodYUm});
             std::vector<Complex> input;
-            const auto s=vacuumScattering(stack,raw,top,bottom,keepFields ? &input : nullptr);
+            const auto s=vacuumScattering(stack,std::move(raw),top,bottom,keepFields ? &input : nullptr);
             const std::size_t size=nc*(std::size_t(top)+std::size_t(bottom));
             BodyPoint b; b.top=top; b.bottom=bottom; b.offset=point->dimension;
             b.scattering=Matrix(size,size);
@@ -571,7 +584,7 @@ ThermalExchange integrateThermalExchange(const std::vector<Real>& omega,const st
 std::vector<Matrix> ThermalPoint::gapCorrelation(const std::vector<Real>& gaps,std::size_t gap,
     const std::vector<Vec3>& points,const std::vector<Real>& temperatures) const {
     auto result = gapCrossCorrelation(gaps,gap,points,gap,points,temperatures);
-    for (auto& matrix : result) matrix = hermitian(matrix);
+    for (auto& matrix : result) matrix = hermitian(std::move(matrix));
     return result;
 }
 
