@@ -344,88 +344,74 @@ void prepareContinuousField(FieldLayerOperators& ops, const LayerSpec& spec,
     ops.geometry = &spec;
 }
 
-FieldValue recoverLocalField(FieldValue value, const FieldLayerOperators& ops, Real x, Real y) {
-    if (ops.grid && ops.normal<0) {
-        const auto ix = gridInterval(ops.grid->x, x / ops.periodX - ops.grid->originFraction.x);
-        const auto iy = gridInterval(ops.grid->y, y / ops.periodY - ops.grid->originFraction.y);
-        const auto cell = iy * (ops.grid->x.size() - 1) + ix;
-        const auto& e = ops.grid->epsilon[cell]; const auto& m = ops.grid->mu[cell];
-        if (ops.tensorOuter>=0) {
-            const int inner = 1-ops.tensorOuter;
-            std::array<Complex*,3> electric{&value.Ex,&value.Ey,&value.Ez};
-            std::array<Complex*,3> magnetic{&value.Hx,&value.Hy,&value.Hz};
-            for (int c = 0; c < 3; ++c) if (c != inner) {
-                *electric[inner] -= e(inner,c)*(*electric[c]);
-                *magnetic[inner] -= m(inner,c)*(*magnetic[c]);
-            }
-            *electric[inner] /= e(inner,inner);
-            *magnetic[inner] /= m(inner,inner);
-            return value;
-        }
-        value.Ex /= e(0, 0); value.Ey /= e(1, 1);
-        value.Hx /= m(0, 0); value.Hy /= m(1, 1);
-        return value;
-    }
-    if (ops.normal < 0) return value;
-    const Tensor3* epsilon;
-    const Tensor3* mu;
-    if (ops.grid) {
-        const auto ix = gridInterval(ops.grid->x, x / ops.periodX - ops.grid->originFraction.x);
-        const auto iy = gridInterval(ops.grid->y, y / ops.periodY - ops.grid->originFraction.y);
-        const auto cell = iy * (ops.grid->x.size() - 1) + ix;
-        epsilon = &ops.grid->epsilon[cell];
-        mu = &ops.grid->mu[cell];
-    } else {
-        const auto& tensors = ops.normalMaterials.at(materialAt(*ops.geometry, x, y));
-        epsilon = &tensors.first;
-        mu = &tensors.second;
-    }
-    const int q = ops.normal;
-    std::array<Complex*, 3> electric{&value.Ex, &value.Ey, &value.Ez};
-    std::array<Complex*, 3> magnetic{&value.Hx, &value.Hy, &value.Hz};
-    // D_n/B_n are continuous; tangential E/H are unchanged. Retain all
-    // off-diagonal constitutive couplings in the physical local recovery.
-    for (int c = 0; c < 3; ++c) if (c != q) {
-        *electric[q] -= (*epsilon)(q, c) * (*electric[c]);
-        *magnetic[q] -= (*mu)(q, c) * (*magnetic[c]);
-    }
-    *electric[q] /= (*epsilon)(q, q);
-    *magnetic[q] /= (*mu)(q, q);
-    return value;
-}
-
 struct FieldHarmonicState {
-    Matrix Ex;
-    Matrix Ey;
-    Matrix Ez;
-    Matrix Hx;
-    Matrix Hy;
-    Matrix Hz;
+    Matrix Ex, Ey, Ez, Hx, Hy, Hz;
     std::array<std::vector<Matrix>, 4> strips{};
+
+    std::array<const Matrix*, 6> components() const {
+        return {&Ex, &Ey, &Ez, &Hx, &Hy, &Hz};
+    }
 };
 
-std::array<const Matrix*, 6> fieldComponentsAt(const FieldHarmonicState& state,
-                                               const FieldLayerOperators* ops, Real x, Real y) {
-    std::array<const Matrix*, 6> fields{&state.Ex, &state.Ey, &state.Ez, &state.Hx, &state.Hy, &state.Hz};
-    if (ops && ops->grid && ops->normal<0) {
-        const auto ix = gridInterval(ops->grid->x, x / ops->periodX - ops->grid->originFraction.x);
-        const auto iy = gridInterval(ops->grid->y, y / ops->periodY - ops->grid->originFraction.y);
-        if (ops->tensorOuter>=0) {
-            const int outer = ops->tensorOuter, inner = 1-outer;
-            const auto strip = outer == 0 ? ix : iy;
-            for (int magnetic = 0; magnetic < 2; ++magnetic) {
-                const auto index = ops->stripIndices[2*magnetic][strip];
-                fields[3*magnetic+outer] = &state.strips[2*magnetic][index];
-                fields[3*magnetic+inner] = &state.strips[2*magnetic+1][index];
-            }
-            return fields;
+// The strip coefficients and the local constitutive row belong to the same cell.
+struct LocalField {
+    std::array<const Matrix*, 6> fields;
+    const Tensor3* epsilon{};
+    const Tensor3* mu{};
+    int normal{-1};
+
+    void recover(std::array<Complex, 6>& values) const {
+        if (!epsilon) return;
+        if (normal < 0) {
+            values[0] /= (*epsilon)(0,0);
+            values[1] /= (*epsilon)(1,1);
+            values[3] /= (*mu)(0,0);
+            values[4] /= (*mu)(1,1);
+            return;
         }
-        fields[0] = &state.strips[0][ops->stripIndices[0][iy]];
-        fields[1] = &state.strips[1][ops->stripIndices[1][ix]];
-        fields[3] = &state.strips[2][ops->stripIndices[2][iy]];
-        fields[4] = &state.strips[3][ops->stripIndices[3][ix]];
+        // D_n and B_n are continuous. Both tangential couplings enter E_n and H_n.
+        const int tangent = 1 - normal;
+        const auto invert = [&](Complex* field, const Tensor3& tensor) {
+            field[normal] = (field[normal] - tensor(normal,tangent)*field[tangent]
+                             - tensor(normal,2)*field[2]) / tensor(normal,normal);
+        };
+        invert(values.data(), *epsilon);
+        invert(values.data()+3, *mu);
     }
-    return fields;
+};
+
+LocalField localFieldAt(const FieldHarmonicState& state, const FieldLayerOperators& ops, Real x, Real y) {
+    LocalField local{state.components()};
+    if (!ops.grid) {
+        if (ops.normal < 0) return local;
+        const auto& tensors = ops.normalMaterials.at(materialAt(*ops.geometry, x, y));
+        return {local.fields, &tensors.first, &tensors.second, ops.normal};
+    }
+    const auto& grid = *ops.grid;
+    const auto ix = gridInterval(grid.x, x / ops.periodX - grid.originFraction.x);
+    const auto iy = gridInterval(grid.y, y / ops.periodY - grid.originFraction.y);
+    const auto cell = iy * (grid.x.size() - 1) + ix;
+    local.epsilon = &grid.epsilon[cell];
+    local.mu = &grid.mu[cell];
+    local.normal = ops.normal;
+    if (ops.normal >= 0) return local;
+
+    if (ops.tensorOuter >= 0) {
+        const int outer = ops.tensorOuter;
+        local.normal = 1 - outer;
+        const auto strip = outer == 0 ? ix : iy;
+        for (int magnetic = 0; magnetic < 2; ++magnetic) {
+            const auto index = ops.stripIndices[2*magnetic][strip];
+            local.fields[3*magnetic+outer] = &state.strips[2*magnetic][index];
+            local.fields[3*magnetic+local.normal] = &state.strips[2*magnetic+1][index];
+        }
+        return local;
+    }
+    local.fields[0] = &state.strips[0][ops.stripIndices[0][iy]];
+    local.fields[1] = &state.strips[1][ops.stripIndices[1][ix]];
+    local.fields[3] = &state.strips[2][ops.stripIndices[2][iy]];
+    local.fields[4] = &state.strips[3][ops.stripIndices[3][ix]];
+    return local;
 }
 
 struct FieldComponentMask {
@@ -449,6 +435,8 @@ struct FieldComponentMask {
         return out;
     }
 };
+
+constexpr FieldComponentMask::Selection allFields{{0,1,2,3,4,5},6};
 
 enum class LocatedRegion {
     Superstrate,
@@ -475,7 +463,7 @@ struct ComputedDepthState {
 struct SpatialPhaseCache {
     std::size_t harmonicCount{};
     std::vector<std::size_t> uGroup;
-    std::size_t groupCount{};
+    Matrix fourierBasis;
     std::vector<Complex> uPhase;
     std::vector<Complex> vPhase;
     bool vVaries{};
@@ -940,7 +928,7 @@ void fillSpatialPhaseRow(std::vector<Complex>& phases,
 SpatialPhaseCache buildSpatialPhaseCache(const FieldPlaneRequest& request,
                                             const std::vector<Complex>& kx,
                                             const std::vector<Complex>& ky,
-                                            Real wavelengthUm, bool groupRows) {
+                                            Real wavelengthUm, bool fourier) {
     SpatialPhaseCache cache;
     cache.harmonicCount = kx.size();
     const Real phaseScale = twoPi / wavelengthUm;
@@ -949,27 +937,29 @@ SpatialPhaseCache buildSpatialPhaseCache(const FieldPlaneRequest& request,
     cache.vVaries = request.plane == FieldPlane::XY;
     const auto& uWavevectors = request.plane == FieldPlane::YZ ? ky : kx;
     const auto& vWavevectors = request.plane == FieldPlane::YZ ? kx : ky;
-    std::vector<Complex> distinct;
-    if (groupRows && uPoints > 1) {
-        std::map<std::pair<Real,Real>,std::size_t> indices;
-        for (const auto k : uWavevectors) {
-            const auto [it,added] = indices.try_emplace(std::pair{k.real(),k.imag()}, distinct.size());
-            if (added) distinct.push_back(k);
-            cache.uGroup.push_back(it->second);
+    if (fourier && uPoints > 1) {
+        // Equal ku share a basis row, including for nonrectangular truncations.
+        std::map<std::pair<Real,Real>,std::size_t> groups;
+        cache.uGroup.reserve(uWavevectors.size());
+        for (const auto k : uWavevectors)
+            cache.uGroup.push_back(groups.try_emplace(std::pair{k.real(),k.imag()}, groups.size()).first->second);
+        cache.fourierBasis = Matrix(groups.size(), uPoints);
+        for (const auto& [frequency, group] : groups) {
+            const Complex k{frequency.first, frequency.second};
+            for (std::size_t u = 0; u < uPoints; ++u) {
+                const Real coordinate = interpolateAxis(request.uMinUm,request.uMaxUm,request.uPoints,static_cast<int>(u));
+                cache.fourierBasis(group,u) = std::exp(iu * k * coordinate * phaseScale);
+            }
         }
-        // Only group when the saved products exceed the row reduction cost.
-        if (distinct.size()*uPoints >= kx.size()*(uPoints-1)) cache.uGroup.clear();
+    } else {
+        cache.uPhase.resize(checkedProduct(uPoints, cache.harmonicCount, "field u phases"));
+        for (std::size_t u = 0; u < uPoints; ++u) {
+            const Real coordinate = interpolateAxis(request.uMinUm,request.uMaxUm,request.uPoints,static_cast<int>(u));
+            fillSpatialPhaseRow(cache.uPhase, u, uWavevectors, coordinate, phaseScale);
+        }
     }
-    const auto& frequencies = cache.uGroup.empty() ? uWavevectors : distinct;
-    cache.groupCount = frequencies.size();
-    cache.uPhase.resize(uPoints * cache.groupCount);
     const std::size_t vCount = cache.vVaries ? vPoints : 1;
-    cache.vPhase.resize(vCount * cache.harmonicCount);
-    for (std::size_t i = 0; i < uPoints; ++i) {
-        const Real coordinate = interpolateAxis(
-            request.uMinUm, request.uMaxUm, request.uPoints, static_cast<int>(i));
-        fillSpatialPhaseRow(cache.uPhase, i, frequencies, coordinate, phaseScale);
-    }
+    cache.vPhase.resize(checkedProduct(vCount, cache.harmonicCount, "field v phases"));
     for (std::size_t i = 0; i < vCount; ++i) {
         const Real coordinate = cache.vVaries
             ? interpolateAxis(request.vMinUm, request.vMaxUm, request.vPoints, static_cast<int>(i))
@@ -980,18 +970,18 @@ SpatialPhaseCache buildSpatialPhaseCache(const FieldPlaneRequest& request,
 }
 
 template<class Phase,class Consume>
-void visitFieldPhases(std::size_t count,Phase&& phaseAt,const FieldLayerOperators* ops,
+void visitFieldPhases(std::size_t count,Phase&& phaseAt,const FieldLayerOperators& ops,
     Real x,Real y,Consume&& add) {
-    if (ops && !ops->retainedToEnvelope.empty()) {
+    if (!ops.retainedToEnvelope.empty()) {
         // Generate envelope phases from one retained Bloch phase. Integer-order
         // increments have unit magnitude, including for complex Bloch waves.
-        const Real u = std::remainder(x/ops->periodX,Real{1}), v = std::remainder(y/ops->periodY,Real{1});
+        const Real u = std::remainder(x/ops.periodX,Real{1}), v = std::remainder(y/ops.periodY,Real{1});
         const Complex dx = std::exp(iu*twoPi*u), dy = std::exp(iu*twoPi*v);
-        Complex row = phaseAt(0)*std::exp(iu*twoPi*((ops->stripFirstOrder[0]-ops->phaseSeed.m)*u+
-                                                  (ops->stripFirstOrder[1]-ops->phaseSeed.n)*v));
-        for (std::size_t h = 0; h < ops->orders.size();) {
+        Complex row = phaseAt(0)*std::exp(iu*twoPi*((ops.stripFirstOrder[0]-ops.phaseSeed.m)*u+
+                                                  (ops.stripFirstOrder[1]-ops.phaseSeed.n)*v));
+        for (std::size_t h = 0; h < ops.orders.size();) {
             Complex phase = row;
-            for (std::size_t c = 0; c < ops->envelopeWidth; ++c,++h) {
+            for (std::size_t c = 0; c < ops.envelopeWidth; ++c,++h) {
                 add(h,phase); phase *= dx;
             }
             row *= dy;
@@ -1003,50 +993,44 @@ void visitFieldPhases(std::size_t count,Phase&& phaseAt,const FieldLayerOperator
 
 template<class Phase>
 FieldValue synthesizeFieldValue(const FieldHarmonicState& state, std::size_t count, Phase&& phaseAt,
-    const FieldComponentMask& mask, const FieldLayerOperators* ops, Real x, Real y) {
-    const auto fields = fieldComponentsAt(state, ops, x, y);
-    const bool coupled = ops && (ops->normal >= 0 || ops->tensorOuter >= 0);
-    const auto selected = coupled ? FieldComponentMask::Selection{{0,1,2,3,4,5},6} : mask.selected();
+    const FieldComponentMask::Selection& selected, const FieldLayerOperators& ops, Real x, Real y) {
+    const auto local = localFieldAt(state, ops, x, y);
+    const auto& fields = local.fields;
     std::array<Complex,6> values{};
-    if (selected.count == 6) {
-        visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h, Complex phase) {
-            for (std::size_t i = 0; i < fields.size(); ++i)
-                values[i] += fields[i]->data()[h] * phase;
-        });
-    } else {
-        visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h, Complex phase) {
-            for (std::size_t j = 0; j < selected.count; ++j) {
-                const auto i = selected.indices[j];
-                values[i] += fields[i]->data()[h] * phase;
-            }
-        });
-    }
+    visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h, Complex phase) {
+        for (std::size_t j = 0; j < selected.count; ++j) {
+            const auto i = selected.indices[j];
+            values[i] += fields[i]->data()[h] * phase;
+        }
+    });
+    local.recover(values);
     return {values[0],values[1],values[2],values[3],values[4],values[5]};
 }
 
 template<class Phase>
 Matrix synthesizeFieldResponse(const FieldHarmonicState& state,std::size_t count,Phase&& phaseAt,
     const FieldLayerOperators& ops,Real x,Real y) {
-    const auto fields=fieldComponentsAt(state,&ops,x,y);
+    const auto local = localFieldAt(state, ops, x, y);
+    const auto& fields = local.fields;
     Matrix phases(1,fields[0]->rows());
-    visitFieldPhases(count,phaseAt,&ops,x,y,[&](std::size_t h,Complex phase) {phases(0,h)=phase;});
+    visitFieldPhases(count,phaseAt,ops,x,y,[&](std::size_t h,Complex phase) {phases(0,h)=phase;});
     Matrix response(6,fields[0]->cols());
     for (std::size_t component=0;component<fields.size();++component)
         response.setBlock(component,0,phases*(*fields[component]));
     for (std::size_t col=0;col<response.cols();++col) {
-        const auto value=recoverLocalField({response(0,col),response(1,col),response(2,col),
-            response(3,col),response(4,col),response(5,col)},ops,x,y);
-        const std::array<Complex,6> components{value.Ex,value.Ey,value.Ez,value.Hx,value.Hy,value.Hz};
+        std::array<Complex,6> components{response(0,col),response(1,col),response(2,col),
+                                         response(3,col),response(4,col),response(5,col)};
+        local.recover(components);
         for (std::size_t component=0;component<components.size();++component) response(component,col)=components[component];
     }
     return response;
 }
 
 FieldValue accumulateFieldValueAt(const FieldHarmonicState& state, const SpatialPhaseCache& phases,
-    std::size_t xIndex, std::size_t yIndex, const FieldComponentMask& mask,
-    const FieldLayerOperators* ops = nullptr, Real x = 0, Real y = 0) {
+    std::size_t xIndex, std::size_t yIndex, const FieldComponentMask::Selection& selected,
+    const FieldLayerOperators& ops, Real x, Real y) {
     return synthesizeFieldValue(state,phases.harmonicCount,
-        [&](std::size_t h) { return phases.phase(xIndex,yIndex,h); },mask,ops,x,y);
+        [&](std::size_t h) { return phases.phase(xIndex,yIndex,h); },selected,ops,x,y);
 }
 
 // Reuse separable phases in arbitrary point lists when coordinates repeat.
@@ -1217,8 +1201,7 @@ Matrix FourierFieldRecovery::sample(const Matrix& coefficients, const std::vecto
             const auto order=mData->orders[h];
             return std::exp(iu*twoPi*((Real(order.m)+bloch[0])*p.x/mData->period.x+
                                      (Real(order.n)+bloch[1])*p.y/mData->period.y));
-        },{true,true,true,true,true,true},&mData->ops,p.x,p.y);
-        value=recoverLocalField(value,mData->ops,p.x,p.y);
+        },allFields,mData->ops,p.x,p.y);
         const std::array<Complex,6> components{value.Ex,value.Ey,value.Ez,value.Hx,value.Hy,value.Hz};
         for (std::size_t c=0;c<6;++c) { requireFinite(components[c],"recovered field"); out(i,c)=components[c]; }
     }
@@ -1371,6 +1354,20 @@ FieldPlaneRequest RcwaSolver::makeFieldPlaneRequest(
 }
 
 namespace {
+Matrix synthesizeFourierRow(const FieldHarmonicState& state, const SpatialPhaseCache& phases,
+                            const FieldComponentMask::Selection& selected, std::size_t row) {
+    const auto fields = state.components();
+    const auto* v = phases.vPhase.data() + (phases.vVaries ? row*phases.harmonicCount : 0);
+    Matrix coefficients(selected.count, phases.fourierBasis.rows());
+    for (std::size_t i = 0; i < selected.count; ++i) {
+        const auto& data = fields[selected.indices[i]]->data();
+        auto* sums = coefficients.data().data() + i*coefficients.cols();
+        for (std::size_t h = 0; h < phases.harmonicCount; ++h)
+            sums[phases.uGroup[h]] += data[h]*v[h];
+    }
+    return coefficients * phases.fourierBasis;
+}
+
 FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest& request,
     const PreparedStack& stack, const StackAmplitudes& amplitudes,
     const Matrix& incident, const Matrix& bottomIncident, const PeriodicTensorCache* periodicCachePtr) {
@@ -1456,41 +1453,9 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
         return rowState;
     };
 
-    const auto writePoint = [&](const ComputedDepthState& rowState,
-                                int uIndex,
-                                int vIndex) {
-        const std::size_t linear = static_cast<std::size_t>(vIndex) *
-            static_cast<std::size_t>(request.uPoints) +
-            static_cast<std::size_t>(uIndex);
-        FieldValue value;
-        const auto& depth = rowState.depth;
-        const auto* conductor = depth.region == LocatedRegion::Layer
-            ? stack.media[depth.layerIndex + 1].conductor.get() : nullptr;
-        if (conductor != nullptr) {
-            const auto point = fieldPlanePoint(request, uIndex, vIndex);
-            const auto field = conductorFieldAt(*conductor, apertureAmplitudes[depth.layerIndex],
-                                                point.x, point.y, depth.zLocalUm);
-            value = {field[0], field[1], field[2], field[3], field[4], field[5]};
-        } else {
-            const auto point = fieldPlanePoint(request, uIndex, vIndex);
-            const auto& ops = operatorsForDepth(fieldLayers, depth, superstrateOps, substrateOps);
-            if (request.samplePoints.empty()) {
-                value = accumulateFieldValueAt(rowState.fields, phaseCache,
-                    static_cast<std::size_t>(uIndex), static_cast<std::size_t>(vIndex), componentMask,
-                    &ops, point.x, point.y);
-            } else {
-                value=synthesizeFieldValue(rowState.fields,harmonicCount,[&](std::size_t h) {
-                    return std::exp(iu*twoPi/s.wavelengthUm*(kx[h]*point.x+ky[h]*point.y));
-                },componentMask,&ops,point.x,point.y);
-            }
-            value = recoverLocalField(value, ops, point.x, point.y);
-        }
-        for (std::size_t componentIndex = 0; componentIndex < componentCount;
-             ++componentIndex) {
-            const FieldComponent component = request.components[componentIndex];
-            const std::size_t valueIndex = componentIndex * pointCount + linear;
-            out.values[valueIndex] = fieldComponentValue(value, component);
-        }
+    const auto writePoint = [&](std::size_t linear, const FieldValue& value) {
+        for (std::size_t c = 0; c < componentCount; ++c)
+            out.values[c*pointCount+linear] = fieldComponentValue(value, request.components[c]);
     };
 
     std::map<Real,std::size_t> depthLookup;
@@ -1514,38 +1479,44 @@ FieldGridResult sampleExcitedStack(const SolverState& s, const FieldPlaneRequest
         out.zLocalUmByV[static_cast<std::size_t>(vIndex)] =
             depthStates[depthIndex].depth.zLocalUm;
     }
+    const auto width = out.uUm.size();
     runIndexedJobs(rowDepth.size(), request.workers, [&](std::size_t row) {
         const auto& state = depthStates[rowDepth[row]];
-        if (phaseCache.uGroup.empty() || (state.depth.region == LocatedRegion::Layer &&
-                stack.media[state.depth.layerIndex+1].conductor)) {
-            for (int u=0; u<request.uPoints; ++u) writePoint(state,u,static_cast<int>(row));
+        const auto& depth = state.depth;
+        const auto offset = row*width;
+        const auto* conductor = depth.region == LocatedRegion::Layer
+            ? stack.media[depth.layerIndex+1].conductor.get() : nullptr;
+        if (conductor) {
+            for (int u = 0; u < request.uPoints; ++u) {
+                const auto p = fieldPlanePoint(request,u,static_cast<int>(row));
+                const auto f = conductorFieldAt(*conductor, apertureAmplitudes[depth.layerIndex],
+                                                p.x, p.y, depth.zLocalUm);
+                writePoint(offset+u, {f[0],f[1],f[2],f[3],f[4],f[5]});
+            }
             return;
         }
-        // Factor exp(i ku u) out of the sum over identical ku, with no truncation.
-        const auto fields = fieldComponentsAt(state.fields,nullptr,0,0);
-        const auto groups = phaseCache.groupCount;
-        const auto* v = phaseCache.vPhase.data() + (phaseCache.vVaries ? row*harmonicCount : 0);
-        std::vector<Complex> sums(selected.count*groups);
-        for (std::size_t i = 0; i < selected.count; ++i) {
-            const auto& data = fields[selected.indices[i]]->data();
-            for (std::size_t h=0; h<harmonicCount; ++h)
-                sums[i*groups+phaseCache.uGroup[h]] += data[h]*v[h];
-        }
-        const auto width=out.uUm.size();
-        for (std::size_t u=0; u<width; ++u) {
-            const auto* phase = phaseCache.uPhase.data()+u*groups;
-            FieldValue value;
-            const std::array targets{&value.Ex,&value.Ey,&value.Ez,&value.Hx,&value.Hy,&value.Hz};
-            const auto* coefficients=sums.data();
-            for (std::size_t i = 0; i < selected.count; ++i) {
-                const auto j = selected.indices[i];
-                Complex sum{};
-                for (std::size_t g=0; g<groups; ++g) sum+=coefficients[g]*phase[g];
-                *targets[j]=sum;
-                coefficients+=groups;
+        if (!phaseCache.fourierBasis.empty()) {
+            const auto values = synthesizeFourierRow(state.fields, phaseCache, selected, row);
+            std::array<Complex,6> f{};
+            for (std::size_t u = 0; u < width; ++u) {
+                for (std::size_t i = 0; i < selected.count; ++i)
+                    f[selected.indices[i]] = values.data()[i*width+u];
+                writePoint(offset+u, {f[0],f[1],f[2],f[3],f[4],f[5]});
             }
-            for (std::size_t j=0; j<componentCount; ++j)
-                out.values[j*pointCount+row*width+u]=fieldComponentValue(value,request.components[j]);
+            return;
+        }
+        const auto& ops = operatorsForDepth(fieldLayers, depth, superstrateOps, substrateOps);
+        const auto& needed = ops.normal >= 0 || ops.tensorOuter >= 0 ? allFields : selected;
+        if (!request.samplePoints.empty()) {
+            const auto& p = request.samplePoints[row];
+            writePoint(offset, synthesizeFieldValue(state.fields,harmonicCount,[&](std::size_t h) {
+                return std::exp(iu*twoPi/s.wavelengthUm*(kx[h]*p.x+ky[h]*p.y));
+            },needed,ops,p.x,p.y));
+            return;
+        }
+        for (int u = 0; u < request.uPoints; ++u) {
+            const auto p = fieldPlanePoint(request,u,static_cast<int>(row));
+            writePoint(offset+u, accumulateFieldValueAt(state.fields,phaseCache,u,row,needed,ops,p.x,p.y));
         }
     });
     return out;
@@ -1964,16 +1935,11 @@ struct PowerAnalysis {
             const auto v=conductorFieldAt(*stack.media[layer+1].conductor,aperture[layer],x,y,z);
             return {v[0],v[1],v[2],v[3],v[4],v[5]};
         }
-        FieldValue out;
         const auto& ops=layer<0?topOps:layer==static_cast<int>(s.layers.size())?bottomOps:operators[layer];
-        if (phases) {
-            out=accumulateFieldValueAt(f,*phases,ix,iy,{true,true,true,true,true,true},&ops,x,y);
-        } else {
-            out=synthesizeFieldValue(f,stack.basis.size(),[&](std::size_t h) {
-                return std::exp(iu*twoPi/s.wavelengthUm*(stack.Kx[h]*x+stack.Ky[h]*y));
-            },{true,true,true,true,true,true},&ops,x,y);
-        }
-        return recoverLocalField(out,ops,x,y);
+        if (phases) return accumulateFieldValueAt(f,*phases,ix,iy,allFields,ops,x,y);
+        return synthesizeFieldValue(f,stack.basis.size(),[&](std::size_t h) {
+            return std::exp(iu*twoPi/s.wavelengthUm*(stack.Kx[h]*x+stack.Ky[h]*y));
+        },allFields,ops,x,y);
     }
 
     PowerFluxResult flux(int layer,Real z) const {
@@ -2991,12 +2957,11 @@ Matrix ModeSolution::fields(std::size_t mode,const std::vector<Vec3>& points,boo
             found=depthFields.emplace(z,std::move(fields)).first;
         }
         const auto& f=found->second;
-        const auto synthesized=synthesizeFieldValue(f,n,[&](std::size_t h) {
+        const auto value=synthesizeFieldValue(f,n,[&](std::size_t h) {
             return factor*(phases.active()
                 ? phases.phases.phase(phases.xIndex[index],phases.yIndex[index],h)
                 : std::exp(iu*twoPi/wavelengthUm*(stack.Kx[h]*point.x+stack.Ky[h]*point.y)));
-        },{true,true,true,true,true,true},&ops[layer],point.x,point.y);
-        const auto value=recoverLocalField(synthesized,ops[layer],point.x,point.y);
+        },allFields,ops[layer],point.x,point.y);
         const std::array<Complex,6> physical{value.Ex,value.Ey,value.Ez,value.Hx,value.Hy,value.Hz};
         for(std::size_t c=0;c<6;++c) out(index,c)=physical[c];
         for(std::size_t c=0;c<6;++c) if(!isFinite(out(index,c))) throw std::overflow_error("mode field exceeds numeric range");

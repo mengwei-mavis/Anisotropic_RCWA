@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <tuple>
 #include <iterator>
+#include <numeric>
 
 #include "rcwa/solver.hpp"
 #include "rcwa/symmetry.hpp"
@@ -369,6 +370,16 @@ void validateModules(const std::vector<ProfileModule>& modules, std::size_t text
     }
 }
 
+std::vector<const ProfileModule*> activeModules(const std::vector<ProfileModule>& modules) {
+    std::vector<const ProfileModule*> active(modules.size());
+    std::transform(modules.begin(), modules.end(), active.begin(),
+        [](const ProfileModule& module) { return &module; });
+    std::erase_if(active, [](const ProfileModule* module) {
+        return module->repetitions == 0 || module->textures.empty();
+    });
+    return active;
+}
+
 bool moduleIsShifted(const ProfileModule& module, const StackLattice& lattice) {
     return std::remainder(module.shiftUm.x, lattice.periodXUm) != 0 ||
         std::remainder(module.shiftUm.y, lattice.periodYUm) != 0;
@@ -409,11 +420,21 @@ struct PreparedStackSolver::Data {
         ports.media = {media.front(), media.back()};
         const auto n=std::size_t(geometry.totalHarmonics),center=std::size_t(geometry.centerIdx);
         spectrumInputs={center,n+center};
-        for (std::size_t c=0;c<2*n;++c) {
-            const bool zeroOrder=c==center || c==n+center;
-            if (zeroOrder || propagatingFluxWeight(media.front(),2*n+c)>0) spectrumTopOutputs.push_back(c);
-            if (zeroOrder || propagatingFluxWeight(media.back(),c)>0) spectrumBottomOutputs.push_back(c);
-        }
+        std::vector<std::size_t> channels(2*n);
+        std::iota(channels.begin(), channels.end(), std::size_t{0});
+        spectrumTopOutputs.reserve(channels.size());
+        spectrumBottomOutputs.reserve(channels.size());
+        const auto zeroOrder = [center,n](std::size_t channel) {
+            return channel == center || channel == n + center;
+        };
+        std::copy_if(channels.begin(), channels.end(), std::back_inserter(spectrumTopOutputs),
+            [&](std::size_t channel) {
+                return zeroOrder(channel) || propagatingFluxWeight(media.front(),2*n+channel)>0;
+            });
+        std::copy_if(channels.begin(), channels.end(), std::back_inserter(spectrumBottomOutputs),
+            [&](std::size_t channel) {
+                return zeroOrder(channel) || propagatingFluxWeight(media.back(),channel)>0;
+            });
     }
 
     void validateThermal() const {
@@ -599,18 +620,18 @@ PreparedStackSolver PreparedStackSolver::withProfile(const std::vector<std::size
     const auto count=data.thicknesses.size();
     const LayerSpec topSpec = UniformLayer{data.state.superstrate, 0};
     const LayerSpec bottomSpec = UniformLayer{data.state.substrate, 0};
-    const auto spec=[&](std::size_t index)->const LayerSpec& {
-        if (index<count) return data.state.layers[index];
-        if (index==count) return topSpec;
-        if (index==count+1) return bottomSpec;
-        throw std::out_of_range("profile texture index out of range");
-    };
-    const auto modes=[&](std::size_t index)->const LayerModes& {
-        if (index<count) return data.media[index+1];
-        if (index==count) return data.media.front();
-        if (index==count+1) return data.media.back();
-        throw std::out_of_range("profile texture index out of range");
-    };
+    std::vector<const LayerSpec*> specs(count+2);
+    std::transform(data.state.layers.begin(), data.state.layers.end(), specs.begin(),
+        [](const LayerSpec& layer) { return &layer; });
+    specs[count]=&topSpec;
+    specs[count+1]=&bottomSpec;
+    const auto spec=[&](std::size_t index)->const LayerSpec& { return *specs.at(index); };
+    std::vector<const LayerModes*> modesTable(count+2);
+    std::transform(data.media.begin()+1, data.media.end()-1, modesTable.begin(),
+        [](const LayerModes& layer) { return &layer; });
+    modesTable[count]=&data.media.front();
+    modesTable[count+1]=&data.media.back();
+    const auto modes=[&](std::size_t index)->const LayerModes& { return *modesTable.at(index); };
     const auto exterior=[&](std::size_t index) {
         const auto& layer=spec(index);
         if (const auto* uniform=std::get_if<UniformLayer>(&layer)) return uniform->material;
@@ -714,13 +735,13 @@ PreparedStackSolver PreparedStackSolver::withProfile(const std::vector<std::size
 
 PreparedStackSolver PreparedStackSolver::withModules(const std::vector<ProfileModule>& modules) const {
     validateModules(modules, mData->thicknesses.size());
+    const auto active=activeModules(modules);
     std::vector<std::size_t> textures;
     std::vector<Real> heights;
     std::vector<Vec2> shifts;
     std::size_t total = 0;
-    for (const auto& module : modules) {
-        if (module.repetitions == 0 || module.textures.empty()) continue;
-        const auto count = checkedProduct(module.textures.size(), module.repetitions, "expanded profile");
+    for (const auto* module : active) {
+        const auto count = checkedProduct(module->textures.size(), module->repetitions, "expanded profile");
         if (count > std::min({textures.max_size(), heights.max_size(), shifts.max_size()}) - total)
             throw std::length_error("expanded profile too large");
         total += count;
@@ -728,12 +749,11 @@ PreparedStackSolver PreparedStackSolver::withModules(const std::vector<ProfileMo
     textures.reserve(total);
     heights.reserve(total);
     shifts.reserve(total);
-    for (const auto& module : modules) {
-        if (module.textures.empty()) continue;
-        for (std::uint64_t r = 0; r < module.repetitions; ++r) {
-            textures.insert(textures.end(), module.textures.begin(), module.textures.end());
-            heights.insert(heights.end(), module.thicknessesUm.begin(), module.thicknessesUm.end());
-            shifts.insert(shifts.end(),module.textures.size(),module.shiftUm);
+    for (const auto* module : active) {
+        for (std::uint64_t r = 0; r < module->repetitions; ++r) {
+            textures.insert(textures.end(), module->textures.begin(), module->textures.end());
+            heights.insert(heights.end(), module->thicknessesUm.begin(), module->thicknessesUm.end());
+            shifts.insert(shifts.end(),module->textures.size(),module->shiftUm);
         }
     }
     return withProfile(textures, heights,{},{},shifts);
@@ -748,21 +768,22 @@ SParameterResult PreparedStackSolver::solveModules(const std::vector<ProfileModu
     // port can lose this constraint; expand only when such seams are present.
     bool previousConductor = false;
     const auto conductor = [&](std::size_t texture) { return bool(data.media[texture+1].conductor); };
-    for (const auto& module : modules) {
-        if (module.repetitions == 0 || module.textures.empty()) continue;
-        const bool firstConductor = conductor(module.textures.front());
-        const bool lastConductor = conductor(module.textures.back());
-        if (firstConductor && (previousConductor || (module.repetitions > 1 && lastConductor))) {
+    const auto active=activeModules(modules);
+    const bool requiresExpansion = std::any_of(active.begin(), active.end(), [&](const ProfileModule* module) {
+        const bool firstConductor = conductor(module->textures.front());
+        const bool lastConductor = conductor(module->textures.back());
+        const bool seam = firstConductor && (previousConductor || (module->repetitions > 1 && lastConductor));
+        previousConductor = lastConductor;
+        return seam;
+    });
+    if (requiresExpansion) {
             const auto expanded = withModules(modules);
             return expanded.solveSParameters(expanded.thicknesses());
-        }
-        previousConductor = lastConductor;
     }
 
     auto result = ThicknessScatteringPlan({data.media.front(), data.media.back()}, data.wavelengthUm).evaluate({});
-    for (auto it = modules.rbegin(); it != modules.rend(); ++it) {
-        const auto& module = *it;
-        if (module.repetitions == 0 || module.textures.empty()) continue;
+    for (auto it = active.rbegin(); it != active.rend(); ++it) {
+        const auto& module = **it;
         std::vector<LayerModes> media;
         media.reserve(module.textures.size() + 2);
         media.push_back(data.media.front());
