@@ -198,7 +198,12 @@ sim.setMaterialModel("Graphene", "GrapheneKubo", {
 })
 ```
 
-`gamma_ev` 是论文式 Kubo 公式中的载流子散射能量（`tau=hbar/gamma`）。`gamma_ev` 与 `tau_ps` 二选一，不能同时提供。换算使用以 eV·ps 表示的 SI `hbar`。`GrapheneKubo` 当前作为有限厚度各向同性层加入，因此 `thickness_nm` 会影响结果。它是等效层近似，不等同于零厚度表面电导边界。若论文给出表面电流跃变条件，应报告厚度敏感性，不能称为精确薄片模型复现。
+`gamma_ev` 是载流子散射能量（`tau=hbar/gamma`）。`gamma_ev` 与 `tau_ps` 二选一，不能同时提供。绑定使用 ℏ = 6.582119569×10⁻¹⁶ eV·s，因此 `gamma_ev=0.010` 等价于 `tau_ps=0.06582119569`。修正前的绑定将弛豫时间放大了 1000 倍，使用过 `gamma_ev` 的历史结果需要重算。直接指定 `tau_ps` 的计算不受影响。
+
+用 `setMaterialModel` 注册的 `GrapheneKubo` 是有限厚度各向同性体层近似，`thickness_nm` 会影响结果。
+对于零厚度界面，使用 `sRCWA.catalog.grapheneConductivity(Wavelength_um, Parameters={})`
+直接取得复面电导（S）。两种模型共用 Kubo 公式，但面电导入口不接受 `thickness_nm`。
+每个波长重新求电导，再交给 [sheetResponse](field_api.md#零厚度导电片)。同一张导电片只建模一次。
 
 参数键：
 

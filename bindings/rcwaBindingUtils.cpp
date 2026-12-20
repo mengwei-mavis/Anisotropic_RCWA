@@ -135,12 +135,12 @@ GrapheneModelParameters grapheneParametersFromDict(const py::dict& dict) {
     parameters.temperatureK = getReal(dict, "T_K", parameters.temperatureK);
     parameters.relaxationTimeS = getReal(dict, "tau_ps", parameters.relaxationTimeS * Real{1e12}) * Real{1e-12};
     if (dict.contains(py::str("gamma_ev"))) {
-        constexpr Real hbarEvPs = Real{0.6582119569};
+        constexpr Real hbarEvS = Real{6.582119569e-16};
         const Real gammaEv = getReal(dict, "gamma_ev", Real{0.0});
         if (!(gammaEv > Real{0.0})) {
             throw std::invalid_argument("gamma_ev must be positive");
         }
-        parameters.relaxationTimeS = hbarEvPs / gammaEv * Real{1e-12};
+        parameters.relaxationTimeS = hbarEvS / gammaEv;
     }
     parameters.thicknessM = getReal(dict, "thickness_nm", parameters.thicknessM * Real{1e9}) * Real{1e-9};
     return parameters;
@@ -312,6 +312,12 @@ rcwa::Tensor3 tensorFromArray(py::handle obj) {
         }
     }
     return tensor;
+}
+
+rcwa::Complex grapheneConductivity(rcwa::Real wavelength,const py::dict& parameters) {
+    if(parameters.contains("thickness_nm"))
+        throw std::invalid_argument("sheet conductivity does not accept thickness_nm");
+    return rcwa::grapheneConductivity(wavelength,grapheneParametersFromDict(parameters));
 }
 
 rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {

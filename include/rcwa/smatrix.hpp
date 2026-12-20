@@ -255,6 +255,15 @@ computeStackTotalsAndTopDirectionalThermalChannels(
 
 struct PreparedStack;
 
+// Uniform tangential sheet conductivity (xx,xy,yx,yy), in siemens.
+// Interface 0 is above the first finite layer, L is below the last.
+struct ConductiveSheet {
+    std::size_t interfaceIndex{};
+    std::array<Complex,4> sigma{};
+};
+
+inline constexpr Real sheetImpedanceScale = Real{376.730313668};
+
 // Solved modal amplitudes for reflected/transmitted waves and finite layers.
 struct StackAmplitudes {
     Matrix reflected;
@@ -274,5 +283,9 @@ struct StackAmplitudes {
 // Multiple right-hand sides share one factorization; all inputs have matching columns.
 [[nodiscard]] StackAmplitudes solveStackAmplitudes(const PreparedStack& stack,
     const Matrix& topIncident, const Matrix& bottomIncident, const std::vector<Matrix>& jumps);
+
+[[nodiscard]] StackAmplitudes solveSheetAmplitudes(const PreparedStack& stack,
+    const Matrix& topIncident, const Matrix& bottomIncident,
+    const std::vector<ConductiveSheet>& sheets, SMatrix* scattering);
 
 }

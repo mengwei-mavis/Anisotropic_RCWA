@@ -15,11 +15,13 @@
 - [Python 场接口](#python-场接口)
 - [物理级次振幅与局部功率](#物理级次振幅与局部功率)
 - [不求解场的材料采样](#不求解场的材料采样)
+- [零厚度导电片](#零厚度导电片)
 - [相干波束与外加电流](#相干波束与外加电流)
 - [任意内部电流与源观测](#任意内部电流与源观测)
 - [相干光束与源的功率](#相干光束与源的功率)
 - [任意采样场、Fourier 入射与源反馈](#任意采样场fourier-入射与源反馈)
 - [连续界面场](#连续界面场)
+- [第二阶段科研计算](#第二阶段科研计算)
 
 > **阅读顺序**　先用 `fields` 或 `fieldGrid` 检查复场，再用 `powerFlux`、`powerDensity` 和 `layerAbsorption` 做功率核对。需要叠加多个波束或内部源时，改用 `excitedFieldGrid` 与 `sourceObservables`。
 
@@ -431,6 +433,48 @@ incident orders, Rayleigh cutoffs and unsupported field-reconstruction options
 do not prevent geometry inspection. 原生材料采样接口见 [C++ 场与观测约定](cpp_api.md#场与观测约定)。
 
 <a id="coherent-beams-and-impressed-currents"></a>
+## 零厚度导电片
+
+`sim.sheetResponse(Sheets, Wavelength=None, ReturnS=False)` 使用当前平面波配置求解一次散射。
+`Sheets` 为非空字典，键是从上到下的整数界面编号。L 个有限层有 L+1 个界面，
+0 在第一层上方，L 在最后一层下方。没有有限层时，0 就是两半空间之间的界面。
+值为均匀面电导 σ，单位 S，可用复标量或全局 x、y 坐标下的 2×2 复数组。
+多张同位置的纯电导片可将电导相加。该调用不改变模型，其他求解入口不会自动加入这些片。
+
+```python
+import sRCWA
+from sRCWA.catalog import grapheneConductivity
+
+sim = sRCWA.new()
+sim.setMaterial("Air", 1.)
+sim.setSuperstrate("Air")
+sim.setSubstrate("Air")
+sim.setExcitationPlanewave((0., 0.), sAmplitude=1., pAmplitude=0.)
+sigma = grapheneConductivity(10., dict(ef_ev=.3, T_K=300., gamma_ev=.01))
+result = sim.sheetResponse({0: sigma}, Wavelength=10., ReturnS=True)
+print(result["R"], result["T"], result["A"], result["balance_residual"])
+print(result["sheets"][0])
+```
+
+法向 +z 指向下方，电流 J = σ Eₜ，切向 E 连续，归一化磁场 h = Z₀H 满足
+hₓ(下)−hₓ(上) = Z₀Jᵧ，hᵧ(下)−hᵧ(上) = −Z₀Jₓ。方程中直接使用界面总场。
+对每个 Fourier 分量计算 ½ Re(Eₜ† Z₀σ Eₜ)，相加后除以入射通量得到面吸收率。
+
+| 字段 | 含义 |
+|---|---|
+| `R`, `T` | 相对入射侧的反射与透射功率比。有损出射半空间的 T 表示进入该半空间的净功率 |
+| `layer_fractions` | 按模型顺序排列的有限层吸收率，由层两端的净通量差给出 |
+| `sheets[i]["fraction"]` | 面电流做功给出的第 i 个界面吸收率 |
+| `sheets[i]["flux_difference"]` | 该界面上下两侧净通量差除以入射通量，独立核对面电流做功 |
+| `sheets[i]["electric_residual"]`, `magnetic_residual` | 各 Fourier 分量中切向 E 连续性与 h 跃变方程的最大绝对残差，随入射振幅缩放 |
+| `A`, `balance_residual` | 有限层吸收率与面吸收率之和，以及 1−R−T−A |
+| `S` | 仅 ReturnS=True 时返回原生模态基的 S11、S12、S21、S22 复矩阵。含倏逝通道，未经功率归一化 |
+
+此入口适用于局域、面内均匀的纯电导片，体层可以有周期图案。支持上下侧入射和
+相干 s/p 振幅。入射端须为正、无损、各向同性介质，入射级次须可传播。
+精确 Rayleigh 截止和理想导体孔道不在支持范围内。未加入热涨落面源。
+被动电导要求 (σ+σ†)/2 半正定；求解器保留有源输入的符号，不裁剪负吸收。
+
 ## 相干波束与外加电流
 
 `excitedFieldGrid(Excitation, Wavelength=None, Components="E", *, Plane="auto",
@@ -800,6 +844,60 @@ response = feedback(g, .1*np.eye(2), [1, 0])
 
 <a id="continuous-interface-fields"></a>
 ## 连续界面场
+
+## 第二阶段科研计算
+
+### Maxwell 应力和光力
+
+`sim.opticalForce(Wavelength=None, Upper=None, Lower=None, UpperZ=0, LowerZ=0)`
+在上下两个真空截面计算时间平均 Maxwell 应力张量。返回的 `pressure_pa` 是
+`lower_stress_pa - upper_stress_pa` 的 z 法向截面差，`force_n` 乘以一个晶胞
+`area_um2` 后得到每晶胞的力。应力张量使用 SI Pa，力使用 N。截面必须位于
+均匀真空超层、基底或真空有限层内，且 `Upper < Lower`。不在色散材料内部定义
+应力，也不把材料内部的 Minkowski、Lorentz 和 Abraham 形式混合。
+
+正入射真空理想镜的 z 压强应为 (2I/c)。周期图案可以用各传播级次的动量差独立
+复核。上下截面平移不应改变无源稳态结果。倏逝级次只影响近场应力，不作为外部远场
+动量级次输出。
+
+### 偶极角谱、收光和 Purcell
+
+`sim.dipoleRadiation(Source, Wavelength, SourceBlochPoints=(Nx,Ny), Side="top", NA=...)`
+要求点电流、无损正实各向同性外部端口和均匀源宿主。它对第一布里渊区做中点求积，
+并在光锥和 NA 边界处分段。返回 `top` / `bottom` 数组的列为
+`(m,n,kx/k0,ky/k0,theta_deg,phi_deg,solid_angle_sr,power,power_per_sr)`。
+`power` 是每单元的积分功率，`power_per_sr` 是立体角密度。
+
+`purcell = supplied_power / reference_power`，参考功率来自相同宿主、相同偶极矩
+和相同 Bloch 求积的均匀结构。它不是把奇异点自场直接采样得到的值。
+`collection_efficiency` 以源做功为分母，`radiated_fraction` 以两侧辐射功率
+为分母。有限 NA 只选择所选 `Side` 上满足 (sqrt{(k_x/k_0)^2+(k_y/k_0)^2}le NA)
+的传播级次。提高 `SourceBlochPoints` 和 Fourier 阶数分别检查角谱求积与场收敛。
+
+### 多工况联合逆向设计
+
+`sRCWA.workflow.optimizeDesign` 将波长、入射角和制造偏差组合成独立场景。
+`evaluate(x, wavelength_um, (theta_deg, phi_deg), offset)` 必须返回
+`(score, gradient_wrt_x)`。目标是权重归一化的平均分数，`beta>0` 时使用平滑
+最小值，逐渐强调最差场景。每次只保留一个场景的反向图，制造偏差由调用者作用到
+实际结构变量。
+
+```python
+from sRCWA.workflow import optimizeDesign
+
+result = optimizeDesign(
+    evaluate, initial, bounds,
+    wavelengths=[0.8, 1.0],
+    angles=[(0, 0), (30, 17)],
+    tolerances=[(-0.01,), (0.01,)],
+    beta=20, iterations=30,
+)
+print(result["design"], result["scores"].shape, result["status"])
+```
+
+`history` 记录每次接受的目标值。它是有界的一阶搜索器，不替代工艺约束、
+Fourier 收敛扫描和独立的有限差分检查。不同波长、角度或偏差共享的变量必须由
+回调显式映射。非有限分数、梯度长度不一致、初值越界和权重形状错误会直接报错。
 
 ```python
 sim.setFieldReconstruction("Continuous")

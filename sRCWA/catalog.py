@@ -13,9 +13,10 @@ tensors = _backend.materialModelTensors
 tensorsBatch = _backend.materialModelTensorsBatch
 epsRatio = _backend.materialTensorComponentRatio
 bigEps = _backend.bismuthIronGarnetEpsilonTensor
+grapheneConductivity = _backend.grapheneConductivity
 
 __all__ = ["CatalogMaterial", "TabulatedCatalogMaterial", "materialCatalog", "catalogMaterial",
-           "tensors", "tensorsBatch", "epsRatio", "bigEps"]
+           "tensors", "tensorsBatch", "epsRatio", "bigEps", "grapheneConductivity"]
 
 
 # Provenance of the sampled nodes; evaluation does not depend on the source program.

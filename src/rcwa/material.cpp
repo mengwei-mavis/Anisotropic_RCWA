@@ -1174,49 +1174,32 @@ void validateGrapheneParameters(const GrapheneModelParameters& parameters) {
         !std::isfinite(parameters.relaxationTimeS)) {
         throw std::invalid_argument("graphene relaxation_time_s must be positive and finite");
     }
-    if (!(parameters.thicknessM > Real{0.0}) || !std::isfinite(parameters.thicknessM)) {
-        throw std::invalid_argument("graphene thickness_m must be positive and finite");
-    }
 }
 
-Complex grapheneKuboEpsilon(Real wavelengthUm, GrapheneModelParameters parameters) {
+Complex grapheneKuboSigma(Real wavelengthUm, const GrapheneModelParameters& parameters) {
     validateGrapheneParameters(parameters);
-    const Real eps0 = Real{8.8541878128e-12};
-    const Real hbar = Real{1.054571817e-34};
-    const Real electronCharge = Real{1.602176634e-19};
-    const Real kB = Real{1.380649e-23};
-    const Real omega = angularFrequencyFromWavelengthUm(wavelengthUm);
-    const Real efEv = std::isfinite(parameters.fermiEnergyEv)
-        ? parameters.fermiEnergyEv
-        : Real{1.0};
-    const Real muC = efEv * electronCharge;
-    const Complex omegaTilde = Complex{omega, Real{1.0} / parameters.relaxationTimeS};
-
-    const Complex photonEnergy = hbar * omegaTilde;
-    Complex interbandLog =
-        std::log((Real{2.0} * std::abs(muC) - photonEnergy) /
-                 (Real{2.0} * std::abs(muC) + photonEnergy));
+    // Use eV throughout. Products such as hbar^2 in SI underflow in float.
+    constexpr double charge=1.602176634e-19;
+    constexpr double hbarEvS=1.054571817e-34/charge;
+    constexpr double boltzmannEvK=1.380649e-23/charge;
+    const double mu=std::isfinite(parameters.fermiEnergyEv)?std::abs(parameters.fermiEnergyEv):1.;
+    const double kT=boltzmannEvK*parameters.temperatureK;
+    const std::complex<double> energy{hbarEvS*angularFrequencyFromWavelengthUm(wavelengthUm),
+                                      hbarEvS/parameters.relaxationTimeS};
+    auto interbandLog=std::log((2*mu-energy)/(2*mu+energy));
     // Select the branch continuous with Ef>0 at the logarithm branch cut.
-    if (std::imag(interbandLog) > Real{0.0}) {
-        interbandLog -= Complex{0.0, Real{2.0} * rcwa::pi};
-    }
-    Complex sigma =
-        Complex{0.0, 1.0} * electronCharge * electronCharge /
-        (Real{4.0} * rcwa::pi * hbar) * interbandLog;
+    if(interbandLog.imag()>0) interbandLog-=std::complex<double>{0,2.*rcwa::pi};
+    const double occupation=mu+2*kT*std::log1p(std::exp(-mu/kT));
+    const auto sigma=std::complex<double>{0,charge/(rcwa::pi*hbarEvS)}*
+                     (interbandLog/4.+occupation/energy);
+    return {static_cast<Real>(sigma.real()),static_cast<Real>(sigma.imag())};
+}
 
-    const Real thermalEnergy = kB * parameters.temperatureK;
-    // 2*log(2*cosh(mu/(2*kT))) written in an overflow-safe, explicitly
-    // electron/hole symmetric form.
-    const Real absMuC = std::abs(muC);
-    const Real occupationFactor =
-        absMuC / thermalEnergy +
-        Real{2.0} * std::log1p(std::exp(-absMuC / thermalEnergy));
-    sigma +=
-        Complex{0.0, 1.0} * electronCharge * electronCharge * thermalEnergy /
-        (rcwa::pi * hbar * hbar * omegaTilde) * occupationFactor;
-
-    return Complex{1.0, 0.0} +
-        Complex{0.0, 1.0} * sigma / (eps0 * omega * parameters.thicknessM);
+Complex grapheneKuboEpsilon(Real wavelengthUm,const GrapheneModelParameters& parameters) {
+    requirePositiveFiniteParameter(parameters.thicknessM,"graphene","thickness_m");
+    const Real eps0 = Real{8.8541878128e-12};
+    return Complex{1,0}+iu*grapheneConductivity(wavelengthUm,parameters)/
+        (eps0*angularFrequencyFromWavelengthUm(wavelengthUm)*parameters.thicknessM);
 }
 
 rcwa::Tensor3 magnetoDrudeEpsilonTensor(Real wavelengthUm,
@@ -1285,6 +1268,13 @@ rcwa::Tensor3 lorentzDrudeEpsilonTensor(
     return eps;
 }
 
+}
+
+Complex grapheneConductivity(Real wavelengthUm,const GrapheneModelParameters& parameters) {
+    requirePositive(wavelengthUm,"graphene wavelength");
+    const auto sigma=grapheneKuboSigma(wavelengthUm,parameters);
+    requireFinite(sigma,"graphene surface conductivity");
+    return sigma;
 }
 
 bool isGrapheneMaterialModel(const std::string& model) {

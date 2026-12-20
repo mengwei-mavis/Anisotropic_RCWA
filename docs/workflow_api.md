@@ -860,6 +860,12 @@ Simulation.computationInfo() 固定返回下表全部 30 个键。
 
 ## 原生自动微分与磁电耦合
 
+## 第二阶段 API
+
+`Simulation.opticalForce`、`Simulation.dipoleRadiation` 和
+`sRCWA.workflow.optimizeDesign` 的物理约定与验收限制集中记录在
+[场与功率 API 的第二阶段科研计算](field_api.md#第二阶段科研计算)。
+
 `sRCWA.DifferentiableRCWA` 在 C++ 内进行反向自动微分，支持有限层的完整复数
 ε、μ、ξ、ζ 张量。Python 仅传递输入和梯度，不需要 PyTorch/JAX。
 使用 `exp(-iωt)`、`h=Z0 H` 以及无量纲本构约定：
@@ -943,6 +949,7 @@ Li 法向变换使用通用的可微主元变换节点，支持任意主元索�
 | `result.doublings` | 各有限层实际采用的散射倍增次数 |
 | `result.power(Incident=None, FromBottom=False)` | 所有传播级次的总 `R,T,A`；`A=1-R-T` |
 | `result.powerGradient(Objective="T", Incident=None, FromBottom=False)` | 实目标 `R`、`T` 或 `A` 对所有有限层参数的反向梯度 |
+| `result.orderObjective(Order, Objective="T", Polarization="both", Incident=None, FromBottom=False)` | 指定出射级次的功率效率 `value` 和 `gradient`，以字典返回 |
 | `result.powerObjective(Incidents, Weights, FromBottom=None)` | 多个入射场景的加权 R/T/A 总目标；返回 `value,powers,gradient`，只执行一次反传 |
 | `result.vjp(Cotangents)` | 任意实目标对 S 的余切反传；字典可以省略不需要的 S 块 |
 
@@ -958,6 +965,39 @@ Li 法向变换使用通用的可微主元变换节点，支持任意主元索�
 值为 `2*result.S["S21"][i,j]` 的 `S21` 数组。
 若一个设计参数同时影响 ξ 与 ζ，必须按链式法则收缩两个块的梯度。
 每次反传都使用独立的梯度工作区，同一个结果可以多次反传；构造时保存了输入快照。
+
+### 指定级次效率及梯度的收敛
+
+`Order=(m,n)` 选择基组中的出射级次。`Objective` 可取 `"T"` 或 `"R"`，方向相对入射侧定义。
+`Polarization` 选择出射 `"s"`、`"p"` 或 `"both"`（两偏振功率之和）。入射偏振由
+`Incident` 指定。每一出射通道先相干叠加入射贡献，再用该侧的纵向通量权重乘振幅模方，
+除以总入射功率。基组内倏逝出射通道的效率和梯度均为零。超出基组或精确截止会报错。
+
+下面以空气中的矩形光栅为例，同时检查透射 +1 级效率和无量纲化的厚度梯度。
+
+```python
+import numpy as np
+import sRCWA
+from sRCWA.spectrum import converge
+
+cells = np.tile(np.eye(6, dtype=complex), (1, 2, 1, 1))
+cells[0, 0, :3, :3] *= 4
+layer = dict(constitutive=cells, thickness_um=.27, x_boundaries=[-.5, -.1, .5])
+
+def evaluate(m):
+    result = sRCWA.DifferentiableRCWA([layer], Wavelength=.7, Orders=(m, 0))
+    obj = result.orderObjective((1, 0), Objective="T", Polarization="s")
+    slope = obj["gradient"]["thickness_um"][0]
+    return {"eta": obj["value"], "scaled_slope": layer["thickness_um"] * slope}
+
+report = converge(evaluate, [3, 5, 9, 13, 17, 25, 33, 41],
+                  atol=1e-6, rtol=.01, stable_steps=2, stop_on_convergence=False)
+print(report["converged"], report["level"], report["values"])
+```
+
+双精度下，本例在 M=3 和 5 时梯度符号相反，到 M=41 时两项均通过所设窗口。
+这个结论只适用于所列算例和容差。中心差分验证固定离散系统上的导数，阶数扫描检查
+观测量的数值稳定性。两者都不能给出连续问题的严格误差界。
 
 ### 迭代优化接口的性能路径
 
@@ -1001,7 +1041,7 @@ print(objective["value"], objective["gradient"]["thickness_um"])
   外介质和谐波阶数固定；色散或光轴旋转参数可在外部对本构梯度应用链式法则。
 - 不改变 `Simulation.setMaterial` 的材料契约；普通近场、热辐射、PEC/PMC、模态和
   PWEM 接口尚未接入这个磁电耦合后端。
-- 使用现有 CPU/MKL 计算，保存反向图会增加内存，不使用 GPU，也不是 PyTorch 的自动计算图。
+- 使用现有 CPU/MKL 计算，保存反向图会增加内存，也不是 PyTorch 的自动计算图。
   大网格、高阶和优化前需实际测量内存与耗时。
 - 精确外端口 Rayleigh 截止、奇异法向本构枢轴或奇异散射线性系统会报错。
   不添加人工损耗或本征梯度展宽。改变 `MinimumDoublings` 可检查纵向传播误差；

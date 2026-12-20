@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <functional>
 
 #include "rcwa/field.hpp"
 #include "rcwa/excitation.hpp"
@@ -12,6 +13,30 @@
 #include "rcwa/prepared.hpp"
 
 namespace rcwa {
+
+struct DesignResult {
+    std::vector<Real> design,gradient,values,history;
+    Real objective{};
+    std::string status;
+};
+
+using DesignEvaluation=std::function<std::pair<Real,std::vector<Real>>(
+    const std::vector<Real>&,std::size_t)>;
+[[nodiscard]] DesignResult optimizeDesign(const DesignEvaluation& evaluate,
+    std::vector<Real> initial,const std::vector<std::array<Real,2>>& bounds,
+    const std::vector<Real>& weights,Real beta,int iterations,Real tolerance);
+
+struct SheetAbsorption {
+    std::size_t interfaceIndex{};
+    Real fraction{},fluxDifference{},electricResidual{},magneticResidual{};
+};
+
+struct SheetResponse {
+    Real R{},T{},A{},balanceResidual{};
+    std::vector<SheetAbsorption> sheets;
+    std::vector<Real> layerFractions;
+    std::optional<SMatrix> scattering;
+};
 
 struct DifferentiableLayer {
     ConstitutiveGrid constitutive;
@@ -35,6 +60,11 @@ struct DifferentiablePowerObjective {
     ScatteringGradient gradient;
 };
 
+struct DifferentiableOrderObjective {
+    Real value{};
+    ScatteringGradient gradient;
+};
+
 // Native reverse-mode graph for complete epsilon/xi/zeta/mu tensors. Exterior
 // media are isotropic, positive and lossless. Wavelength, lattice, incidence,
 // exterior indices and harmonic orders are fixed during differentiation.
@@ -52,6 +82,10 @@ public:
                                            bool fromBottom = false) const;
     [[nodiscard]] ScatteringGradient powerGradient(const std::vector<Complex>& incident,
         Real reflectionWeight,Real transmissionWeight, bool fromBottom = false) const;
+    // Real weights for reflected s, reflected p, transmitted s and transmitted p.
+    [[nodiscard]] DifferentiableOrderObjective orderObjective(HarmonicIndex order,
+        const std::vector<Complex>& incident, const std::array<Real,4>& weights,
+        bool fromBottom = false) const;
     // Sum real weighted R/T/A objectives over incoherent incident scenarios;
     // all share one forward result and one reverse traversal.
     [[nodiscard]] DifferentiablePowerObjective powerObjective(
@@ -209,6 +243,12 @@ public:
     [[nodiscard]] FieldGridResult solveFieldGrid(const FieldPlaneRequest& request,
         const PlaneWaveExcitation& excitation) const;
     [[nodiscard]] SpectrumResult solveIncidentSpectrum(const PlaneWaveExcitation& excitation) const;
+    [[nodiscard]] SheetResponse solveSheetResponse(const std::vector<ConductiveSheet>& sheets,
+        const PlaneWaveExcitation& excitation, bool returnS=false) const;
+    [[nodiscard]] OpticalForce solveOpticalForce(int upper,int lower,
+        const PlaneWaveExcitation& excitation,Real upperZ=0,Real lowerZ=0) const;
+    [[nodiscard]] DipoleRadiation solveDipoleRadiation(const CurrentSource& source,
+        std::array<int,2> points,bool collectBottom,Real numericalAperture) const;
     // Pure geometry/material evaluation; no modal solve or Fourier matrices.
     [[nodiscard]] std::vector<MaterialSample> sampleMaterials(const std::vector<Vec3>& points) const;
     [[nodiscard]] FieldGridResult solveExcitedFieldGrid(const FieldPlaneRequest& request,
@@ -247,6 +287,9 @@ public:
         const FieldSamplingOptions& options = {}) const;
 
 private:
+    [[nodiscard]] SourceObservables sourceAtBloch(const std::vector<CurrentSource>& sources,
+        std::array<Real,2> bloch,const AbsorptionOptions& options,bool referenceSelf,
+        DipoleRadiation* radiation,Real weight) const;
     SolverState mState;
 };
 

@@ -1846,12 +1846,13 @@ struct PowerAnalysis {
     Real incidentFlux{};
 
     PowerAnalysis(const SolverState& state, const PlaneWaveExcitation& excitation,
-        std::optional<Vec2> periodUm = std::nullopt, bool fields = true)
+        std::optional<Vec2> periodUm = std::nullopt, bool fields = true,
+        const std::vector<ConductiveSheet>* sheets=nullptr,SMatrix* scattering=nullptr)
         : s(state), stack(ownedStack) {
         const StackBuilder builder = makeStackBuilder(s, periodUm);
         cache=builder.hasPeriodicLayers()?builder.makePeriodicTensorCache(s.wavelengthUm):PeriodicTensorCache{};
         ownedStack=builder.prepare(s.wavelengthUm,s.thetaDeg,s.phiDeg,s.superstrate,s.substrate,cache.empty()?nullptr:&cache);
-        initialize(excitation, cache, fields);
+        initialize(excitation, cache, fields,sheets,scattering);
     }
 
     PowerAnalysis(const SolverState& state, const PreparedStack& prepared,
@@ -1876,10 +1877,12 @@ struct PowerAnalysis {
     }
 
     void initialize(const PlaneWaveExcitation& excitation,
-        const PeriodicTensorCache& tensors, bool fields) {
+        const PeriodicTensorCache& tensors, bool fields,
+        const std::vector<ConductiveSheet>* sheets=nullptr,SMatrix* scattering=nullptr) {
         rejectExactRayleighCutoff(stack);
         incident=physicalIncidentPorts(stack,s,excitation);
-        amplitudes=solveStackAmplitudes(stack,incident.top,incident.bottom,{});
+        amplitudes=sheets?solveSheetAmplitudes(stack,incident.top,incident.bottom,*sheets,scattering)
+                         :solveStackAmplitudes(stack,incident.top,incident.bottom,{});
         initializeFields(tensors,fields);
         const auto& inputModes = excitation.fromBottom ? stack.media.back() : stack.media.front();
         const Matrix f=halfspaceStateCoefficients(inputModes,incident.top,incident.bottom,0,s.wavelengthUm);
@@ -2136,6 +2139,102 @@ std::vector<DiffractionAmplitude> RcwaSolver::solveDiffractionAmplitudes(const P
 
 SpectrumResult RcwaSolver::solveIncidentSpectrum(const PlaneWaveExcitation& excitation) const {
     return incidentSpectrumFromDiffraction(mState, solveDiffractionAmplitudes(excitation));
+}
+
+OpticalForce RcwaSolver::solveOpticalForce(int upper,int lower,
+    const PlaneWaveExcitation& excitation,Real upperZ,Real lowerZ) const {
+    const ComputationScope scope(mState.computation);
+    const auto count=static_cast<int>(mState.layers.size());
+    if(upper< -1 || lower>count || upper>=lower)
+        throw std::invalid_argument("force planes must be in distinct ordered media");
+    PowerAnalysis solve(mState,excitation,std::nullopt,false);
+    const auto stress=[&](int index,Real z) {
+        const Material* material=nullptr;
+        if(index==-1) material=&mState.superstrate;
+        else if(index==count) material=&mState.substrate;
+        else if(const auto* layer=std::get_if<UniformLayer>(&mState.layers[index]))
+            material=&layer->material;
+        if(!material || (index==-1 && z>0) || (index==count && z<0))
+            throw std::invalid_argument("stress plane must lie inside a uniform vacuum region");
+        const auto [eps,mu]=material->tensors(mState.wavelengthUm);
+        if(isotropicScalar(eps,"stress epsilon",0)!=Complex{1} ||
+           isotropicScalar(mu,"stress mu",0)!=Complex{1})
+            throw std::invalid_argument("Maxwell stress requires vacuum planes");
+        const auto f=solve.state(index,z,true,true);
+        const auto n=solve.stack.basis.size();
+        std::array<Real,9> tensor{};
+        for(std::size_t h=0;h<n;++h) {
+            const auto kx=solve.stack.Kx[h],ky=solve.stack.Ky[h];
+            const std::array<Complex,3> e{f(h,0),f(n+h,0),ky*f(2*n+h,0)-kx*f(3*n+h,0)};
+            const std::array<Complex,3> m{f(2*n+h,0),f(3*n+h,0),kx*e[1]-ky*e[0]};
+            Real trace{};
+            for(int i=0;i<3;++i) trace+=std::norm(e[i])+std::norm(m[i]);
+            for(int i=0;i<3;++i) for(int j=0;j<3;++j)
+                tensor[3*i+j]+=std::real(e[i]*std::conj(e[j])+m[i]*std::conj(m[j]))
+                              -(i==j?trace/2:0);
+        }
+        for(auto& value:tensor) {
+            value*=Real{.5}*Real{8.8541878128e-12};
+            requireFinite(value,"Maxwell stress");
+        }
+        return tensor;
+    };
+    OpticalForce out;
+    out.upper=stress(upper,upperZ);out.lower=stress(lower,lowerZ);
+    out.areaUm2=solve.stack.lattice.periodXUm*solve.stack.lattice.periodYUm;
+    requirePositive(out.areaUm2,"force unit-cell area");
+    for(int i=0;i<3;++i) {
+        out.pressurePa[i]=out.lower[3*i+2]-out.upper[3*i+2];
+        out.forceN[i]=out.pressurePa[i]*out.areaUm2*Real{1e-12};
+    }
+    return out;
+}
+
+SheetResponse RcwaSolver::solveSheetResponse(const std::vector<ConductiveSheet>& sheets,
+    const PlaneWaveExcitation& excitation,bool returnS) const {
+    SheetResponse result;
+    PowerAnalysis solve(mState,excitation,std::nullopt,false,&sheets,
+        returnS?&result.scattering.emplace():nullptr);
+    const Real input=solve.incidentFlux;
+    requirePositive(input,"sheet incident flux");
+    const auto count=static_cast<int>(solve.thickness.size());
+    const auto top=solve.flux(-1,0),bottom=solve.flux(count,0);
+    result.R=(excitation.fromBottom?bottom.forward:-top.backward)/input;
+    result.T=(excitation.fromBottom?-top.net:bottom.net)/input;
+    std::vector<Real> above(count+1),below(count+1);
+    above.front()=top.net;below.back()=bottom.net;
+    for(int i=0;i<count;++i) {
+        below[i]=solve.flux(i,0).net;
+        above[i+1]=solve.flux(i,solve.thickness[i]).net;
+        result.layerFractions.push_back((below[i]-above[i+1])/input);
+        result.A+=result.layerFractions.back();
+    }
+    // Parseval: integrate E_t^H sigma E_t over the cell without sampling.
+    const auto n=solve.stack.basis.size();
+    for(const auto& sheet:sheets) {
+        const auto b=sheet.interfaceIndex;
+        const auto u=solve.state(static_cast<int>(b)-1,b?solve.thickness[b-1]:0,true,true);
+        const auto v=solve.state(static_cast<int>(b),0,true,true);
+        SheetAbsorption loss;
+        loss.interfaceIndex=b;
+        loss.fluxDifference=(above[b]-below[b])/input;
+        const auto& s=sheet.sigma;
+        for(std::size_t h=0;h<n;++h) {
+            const auto x=u(h,0),y=u(n+h,0);
+            const auto jx=sheetImpedanceScale*(s[0]*x+s[1]*y);
+            const auto jy=sheetImpedanceScale*(s[2]*x+s[3]*y);
+            loss.fraction+=Real{.5}*std::real(std::conj(x)*jx+std::conj(y)*jy)/input;
+            loss.electricResidual=std::max({loss.electricResidual,std::abs(v(h,0)-x),
+                                           std::abs(v(n+h,0)-y)});
+            loss.magneticResidual=std::max({loss.magneticResidual,
+                std::abs(v(2*n+h,0)-u(2*n+h,0)-jy),std::abs(v(3*n+h,0)-u(3*n+h,0)+jx)});
+        }
+        result.A+=loss.fraction;
+        result.sheets.push_back(loss);
+    }
+    result.balanceResidual=1-result.R-result.T-result.A;
+    requireFinite(result.balanceResidual,"sheet energy balance");
+    return result;
 }
 
 PowerFluxResult RcwaSolver::solvePowerFlux(int layer,Real z,Complex a,Complex b) const {
@@ -2774,6 +2873,121 @@ SourceObservables RcwaSolver::solveSourceObservables(const std::vector<CurrentSo
         }
         return out;
     }
+    return sourceAtBloch(sources,bloch,options,referenceSelf,nullptr,1);
+}
+
+DipoleRadiation RcwaSolver::solveDipoleRadiation(const CurrentSource& source,
+    std::array<int,2> points,bool collectBottom,Real numericalAperture) const {
+    const auto [nx,ny]=points;
+    if(nx<2 || ny<2 || nx>512 || ny>512)
+        throw std::invalid_argument("dipole radiation needs 2..512 Bloch points on each axis");
+    if(source.profile!=SourceProfile::Point || source.fourierTransform ||
+       !source.orders.empty() || !source.coefficients.empty())
+        throw std::invalid_argument("dipole radiation requires a point current");
+    const auto index=[&](const Material& m) {
+        const auto [e,u]=m.tensors(mState.wavelengthUm);
+        const auto eps=isotropicScalar(e,"dipole epsilon"),mu=isotropicScalar(u,"dipole mu");
+        if(eps.imag()!=0 || mu.imag()!=0 || eps.real()<=0 || mu.real()<=0)
+            throw std::invalid_argument("dipole ports and reference host must be positive and lossless");
+        return std::sqrt(eps.real()*mu.real());
+    };
+    const auto nt=index(mState.superstrate),nb=index(mState.substrate);
+    requireFinite(numericalAperture,"numerical aperture");
+    if(numericalAperture<0 || numericalAperture>(collectBottom?nb:nt))
+        throw std::invalid_argument("numerical aperture must lie in [0, collection index]");
+    const Material* host=source.host?&*source.host:nullptr;
+    const auto thickness=finiteLayerThicknesses(mState.layers);
+    Real z=0;
+    for(std::size_t i=0;i<thickness.size();++i) {
+        if(source.positionUm.z>z && source.positionUm.z<z+thickness[i]) {
+            if(const auto* layer=std::get_if<UniformLayer>(&mState.layers[i])) {
+                index(layer->material);
+                if(host) {
+                    const auto a=host->tensors(mState.wavelengthUm);
+                    const auto b=layer->material.tensors(mState.wavelengthUm);
+                    if(a.first.v!=b.first.v || a.second.v!=b.second.v)
+                        throw std::invalid_argument("explicit dipole host disagrees with uniform source layer");
+                }
+                host=&layer->material;
+            }
+        }
+        z+=thickness[i];
+    }
+    if(!host) throw std::invalid_argument("a dipole outside a uniform layer interior needs Host");
+    const auto nh=index(*host);
+    const auto geometry=makeStackBuilder(mState).geometry();
+    const double dx=mState.wavelengthUm/geometry.lattice.periodXUm;
+    const double dy=mState.wavelengthUm/geometry.lattice.periodYUm;
+    struct Circle {double x,y,r;};
+    std::vector<Circle> circles;
+    std::vector<double> xcuts{-.5,.5};
+    const auto cut=[](auto& cuts,double v) {if(v>-.5 && v<.5) cuts.push_back(v);};
+    // Fold each retained light cone into the first Brillouin zone. Include
+    // the pupil rim so that no quadrature panel straddles the aperture.
+    for(auto h:geometry.basis.orders) {
+        for(double r:std::set<Real>{nt,nb,nh,numericalAperture}) {
+            if(r<=0) continue;
+            const double x=-double(h.m),y=-double(h.n);
+            const double a=std::max(0.,std::abs(y)-.5)*dy;
+            if(a>=r || std::hypot(std::max(0.,std::abs(x)-.5)*dx,a)>=r) continue;
+            circles.push_back({x,y,r});
+            for(double d:{a,(std::abs(y)+.5)*dy}) if(d<r) {
+                const auto extent=std::sqrt((r-d)*(r+d))/dx;
+                cut(xcuts,x-extent);cut(xcuts,x+extent);
+            }
+        }
+    }
+    // Midpoints in the transformed coordinate resolve inverse-square-root
+    // light-line singularities without ever placing a node at a panel end.
+    const auto panels=[](std::vector<double> cuts,int resolution,const auto& visit) {
+        std::sort(cuts.begin(),cuts.end());
+        for(std::size_t j=1;j<cuts.size();++j) {
+            const double width=cuts[j]-cuts[j-1];
+            if(width<=8*std::numeric_limits<Real>::epsilon()) continue;
+            const int count=std::max(4,static_cast<int>(std::ceil(width*resolution)));
+            const double dt=std::acos(-1.)/count;
+            for(int i=0;i<count;++i) {
+                const double t=(i+.5)*dt;
+                visit(cuts[j-1]+width*.5*(1-std::cos(t)),width*.5*dt*std::sin(t));
+            }
+        }
+    };
+    DipoleRadiation out;
+    AbsorptionOptions options;
+    options.quadrature.orders={1,1,1};
+    const std::vector<CurrentSource> sources{source};
+    panels(xcuts,nx,[&](double x,double wx) {
+        std::vector<double> ycuts{-.5,.5};
+        for(const auto& c:circles) {
+            const auto d=std::abs(x-c.x)*dx;
+            if(d>=c.r) continue;
+            const auto extent=std::sqrt((c.r-d)*(c.r+d))/dy;
+            cut(ycuts,c.y-extent);cut(ycuts,c.y+extent);
+        }
+        panels(std::move(ycuts),ny,[&](double y,double wy) {
+            const Real w=static_cast<Real>(wx*wy);
+            const auto sample=sourceAtBloch(sources,
+                {static_cast<Real>(x),static_cast<Real>(y)},options,true,&out,w);
+            out.supplied+=w*sample.suppliedPower;
+            out.reference-=Real{.5}*w*sample.referenceSelfResponse.front().real();
+            out.top+=w*sample.topOutgoing;out.bottom+=w*sample.bottomOutgoing;
+            out.absorbed+=w*sample.absorbed;
+        });
+    });
+    requirePositive(out.reference,"sampled homogeneous dipole reference power");
+    requirePositive(out.supplied,"dipole supplied power");
+    out.angularResidual=out.top+out.bottom;
+    for(const auto& ray:out.rays) {
+        out.angularResidual-=ray.power;
+        if(ray.bottom==collectBottom && numericalAperture>0 &&
+           std::hypot(ray.kx,ray.ky)<=numericalAperture) out.collected+=ray.power;
+    }
+    return out;
+}
+
+SourceObservables RcwaSolver::sourceAtBloch(const std::vector<CurrentSource>& sources,
+    std::array<Real,2> bloch,const AbsorptionOptions& options,bool referenceSelf,
+    DipoleRadiation* radiation,Real weight) const {
     const ComputationScope scope(mState.computation);
     auto state=mState;
     state.layers=splitLayersAtSources(mState.layers,sources);
@@ -2829,8 +3043,29 @@ SourceObservables RcwaSolver::solveSourceObservables(const std::vector<CurrentSo
     };
     PowerAnalysis analysis(state,stack,cache,select(std::nullopt));
     SourceObservables out;
-    out.topOutgoing=-area*analysis.flux(-1,0).net;
-    out.bottomOutgoing=area*analysis.flux(static_cast<int>(state.layers.size()),0).net;
+    const auto upperFlux=analysis.flux(-1,0);
+    const auto lowerFlux=analysis.flux(static_cast<int>(state.layers.size()),0);
+    out.topOutgoing=-area*upperFlux.net;
+    out.bottomOutgoing=area*lowerFlux.net;
+    if(radiation) {
+        // d(kx/k0) d(ky/k0) = n |kz/k0| dOmega for a lossless port.
+        const auto emit=[&](bool bottom,const std::vector<Real>& power,const LayerModes& modes) {
+            for(std::size_t h=0;h<n;++h) {
+                const auto kz=modes.gamma[(bottom?0:2*n)+h];
+                if(kz.imag()!=0 || kz.real()==0) continue;
+                const Real x=stack.Kx[h].real(),y=stack.Ky[h].real(),z=std::abs(kz.real());
+                const Real kt=std::hypot(x,y);
+                const Real solid=weight*state.wavelengthUm*state.wavelengthUm/(area*z*std::hypot(kt,z));
+                const Real p=(bottom?1:-1)*area*weight*power[h];
+                requirePositive(solid,"radiation quadrature solid angle");
+                requireFinite(p,"radiation angular power");
+                radiation->rays.push_back({bottom,stack.basis.orders[h],x,y,
+                    std::atan2(kt,z)*180/pi,std::atan2(y,x)*180/pi,solid,p});
+            }
+        };
+        emit(false,upperFlux.backwardOrders,stack.media.front());
+        emit(true,lowerFlux.forwardOrders,stack.media.back());
+    }
     const auto original = sourceSplitLayerMap(originalThickness, sources);
     out.layers = refineAbsorption(options, mState.layers.size(),
         [&](const AbsorptionOptions& q, const std::vector<bool>& active) {

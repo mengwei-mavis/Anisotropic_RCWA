@@ -167,6 +167,10 @@ struct GrapheneModelParameters {
     Real thicknessM = 0.34e-9;
 };
 
+// Local Kubo surface conductivity in siemens. No thickness enters this model.
+[[nodiscard]] Complex grapheneConductivity(Real wavelengthUm,
+    const GrapheneModelParameters& parameters);
+
 struct DrudeModelParameters {
     Real epsInf = 1.0;
     Real plasmaFrequencyRadS = std::numeric_limits<Real>::quiet_NaN();

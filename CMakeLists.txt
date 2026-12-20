@@ -258,6 +258,13 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
 
     if(RCWA_BUILD_TESTING)
         target_compile_definitions(rcwa_cpp PRIVATE PYBIND11_ASSERT_GIL_HELD_INCREF_DECREF)
+        rcwa_add_test_with_runtime(rcwaPythonTests Python3::Interpreter
+            -B -m unittest discover -s tests -p "test_*.py")
+        set_tests_properties(rcwaPythonTests PROPERTIES
+            LABELS "python"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_property(TEST rcwaPythonTests APPEND PROPERTY ENVIRONMENT
+            "RCWA_EXTENSION=${CMAKE_CURRENT_BINARY_DIR}/python")
     endif()
 
     install(TARGETS rcwa_cpp

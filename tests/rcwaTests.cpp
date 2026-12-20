@@ -73,7 +73,6 @@ TEST_CASE("workspace policies share one validation contract", "[computation]") {
     REQUIRE_THROWS_AS(solver.setComputationOptions(options), std::invalid_argument);
 }
 
-
 TEST_CASE("shared Matrix budget covers workers, copies and exception cleanup", "[computation]") {
     using namespace rcwa;
     ComputationOptions options;

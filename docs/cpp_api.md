@@ -37,6 +37,13 @@ complex S blocks. Empty cotangent blocks are zero. Cell gradients use
 `df=Re sum(conj(g)*dC)`; boundary/thickness gradients are real. A copied result
 shares an immutable forward graph and supports independent repeated pullbacks.
 
+`orderObjective(order, incident, weights, fromBottom=false)` 返回
+`DifferentiableOrderObjective {value, gradient}`。第一个参数为 `HarmonicIndex{m,n}`，
+四个有限实权重依次对应该级次的反射 s、反射 p、透射 s、透射 p 功率效率。
+例如 `result.orderObjective({0,0}, {1,0}, {0,0,1,1})` 在以上零阶例子中计算总透射。
+方向相对入射侧定义，各项均除以全部入射通道的总功率。倏逝出射项的权重为零，
+请求未保留的级次会抛出异常。
+
 `powerObjective(incidents, weights, fromBottom)` 接受 K 个入射向量、K 个
 `{R,T,A}` 实数权重三元组和 K 个入射侧标志。它返回
 `DifferentiablePowerObjective {value, powers, gradient}` with one reverse traversal
@@ -458,6 +465,17 @@ scattering convention:
 外部介质。各向异性外部介质的列属于求解器模态基，不能直接解释为物理 s/p Jones 振幅。
 
 ## C++ 场接口
+
+`RcwaSolver::solveOpticalForce` 返回上下真空截面的 SI Maxwell 应力和每晶胞力。
+`RcwaSolver::solveDipoleRadiation` 对点源做布里渊区角谱求积，并返回均匀宿主参考功率。
+`optimizeDesign` 是通用的带界一阶联合场景优化器，求解器只接收每个场景的分数和梯度。
+
+`RcwaSolver::solveSheetResponse(sheets, excitation, returnS=false)` 在当前波长下返回
+`SheetResponse`。每个 `ConductiveSheet` 由界面编号和按 xx、xy、yx、yy 排列的面电导（S）组成。
+例如空气两侧的单片可设 `ConductiveSheet{0, {sigma, 0, 0, sigma}}`，
+其中 `sigma = rcwa::grapheneConductivity(wavelengthUm, parameters)` 直接返回局域 Kubo 电导。
+结果含 `R,T,A,balanceResidual,layerFractions,sheets` 及可选原生模态 `scattering`。
+面吸收取自切向场的 Joule 功率，详见[边界条件和功率约定](field_api.md#零厚度导电片)。
 
 `E/Ex/Ey/Ez` 使用求解器的电场振幅尺度，`H/Hx/Hy/Hz` 使用模态求解器
 归一化后的磁场分量。没有显式完成磁场单位换算时，不应将 `|E|` 与 `|H|` 作为

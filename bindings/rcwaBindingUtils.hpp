@@ -20,6 +20,8 @@
 
 namespace rcwaPy {
 
+rcwa::Complex grapheneConductivity(rcwa::Real wavelength,const pybind11::dict& parameters);
+
 template<class T>
 T parseChoice(std::string_view text,
               std::initializer_list<std::pair<std::string_view, T>> choices,

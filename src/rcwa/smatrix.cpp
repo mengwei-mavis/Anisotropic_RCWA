@@ -2698,7 +2698,8 @@ namespace {
 
 class StackAmplitudeSolver {
 public:
-    explicit StackAmplitudeSolver(const PreparedStack& stack);
+    explicit StackAmplitudeSolver(const PreparedStack& stack,
+        const std::vector<ConductiveSheet>* sheets=nullptr);
 
     [[nodiscard]] StackAmplitudes solve(const Matrix& incidentAmplitudes,
         const Matrix& bottom = {}, const std::vector<Matrix>& jumps = {}) const;
@@ -2725,13 +2726,15 @@ private:
                                    Complex scale = {1.0, 0.0}) const;
 
     const PreparedStack& mStack;
+    const std::vector<ConductiveSheet>* mSheets;
     std::size_t mLayerCount{};
     std::size_t mStateSize{};
     std::size_t mModeCount{};
 };
 
-StackAmplitudeSolver::StackAmplitudeSolver(const PreparedStack& stack)
-    : mStack(stack) {
+StackAmplitudeSolver::StackAmplitudeSolver(const PreparedStack& stack,
+    const std::vector<ConductiveSheet>* sheets)
+    : mStack(stack),mSheets(sheets) {
     if (stack.media.size()<2) throw std::invalid_argument("stack amplitudes require two exterior media");
     mLayerCount=stack.media.size()-2;
     mStateSize=layerStateSize(stack.media.front());
@@ -2880,7 +2883,7 @@ StackAmplitudes StackAmplitudeSolver::solveIndependentOrders(
             dst.phase.resize(4);
         }
     }
-    const StackAmplitudeSolver solver(local);
+    const StackAmplitudeSolver solver(local,mSheets);
     StackAmplitudes result;
     result.reflected = Matrix(mModeCount, columns);
     result.transmitted = Matrix(mModeCount, columns);
@@ -2961,6 +2964,25 @@ StackAmplitudes StackAmplitudeSolver::solve(const Matrix& inc, const Matrix& bot
             const std::size_t tOffset = mModeCount + 2 * mLayerCount * mModeCount;
             setLayerFace(A, row, mLayerCount - 1, true);
             setModeBlock(A, row, tOffset, substrate, true, {-1.0, 0.0});
+        }
+
+        // Apply the sheet transfer to the upper trace only. The upper
+        // incident field is already negated in rhs; add lower incidence later.
+        if (mSheets) for(const auto& sheet:*mSheets) {
+            const auto b=sheet.interfaceIndex,row=b*mStateSize,n=mStateSize/4;
+            const auto first=b?layerDownOffset(b-1):0;
+            const auto last=first+(b?mStateSize:mModeCount);
+            const auto& s=sheet.sigma;
+            // +z points down: delta(hx,hy) = Z0 (Jy,-Jx).
+            const auto apply=[&](auto& matrix,std::size_t begin,std::size_t end) {
+                for(std::size_t h=0;h<n;++h) for(std::size_t j=begin;j<end;++j) {
+                    const Complex ex=matrix(row+h,j), ey=matrix(row+n+h,j);
+                    matrix(row+2*n+h,j)+=sheetImpedanceScale*(s[2]*ex+s[3]*ey);
+                    matrix(row+3*n+h,j)-=sheetImpedanceScale*(s[0]*ex+s[1]*ey);
+                }
+            };
+            apply(A,first,last);
+            if(b==0) apply(rhs,0,inc.cols());
         }
 
         if (!bottom.empty()) {
@@ -3122,6 +3144,37 @@ StackAmplitudes solveStackAmplitudes(const PreparedStack& stack, const Matrix& t
         if (!jumps[i].empty() && stack.media[i].conductor && stack.media[i+1].conductor)
             return solveApertureSourceStack(stack,top,bottom,jumps);
     return StackAmplitudeSolver(stack).solve(top,bottom,jumps);
+}
+
+StackAmplitudes solveSheetAmplitudes(const PreparedStack& stack,const Matrix& top,
+    const Matrix& bottom,const std::vector<ConductiveSheet>& sheets,SMatrix* scattering) {
+    if(stack.media.size()<2 || sheets.empty())
+        throw std::invalid_argument("sheet solve requires exterior media and at least one sheet");
+    for(const auto& medium:stack.media) if(medium.conductor || medium.scattering)
+        throw std::invalid_argument("conductive sheets require ordinary modal layers without conductor apertures");
+    std::vector<bool> used(stack.media.size()-1);
+    for(const auto& sheet:sheets) {
+        if(sheet.interfaceIndex>=used.size() || used[sheet.interfaceIndex])
+            throw std::invalid_argument("sheet interfaces must be distinct indices in [0,L]");
+        used[sheet.interfaceIndex]=true;
+        for(auto v:sheet.sigma) requireFinite(v,"sheet conductivity");
+    }
+    const StackAmplitudeSolver solver(stack,&sheets);
+    if(!scattering) return solver.solve(top,bottom);
+    const auto p=top.rows(),k=top.cols();
+    if(!k || bottom.rows()!=p || bottom.cols()!=k)
+        throw std::invalid_argument("sheet port matrices must have matching, nonempty shapes");
+    Matrix upper(p,k+2*p),lower(p,k+2*p);
+    upper.setBlock(0,0,top);lower.setBlock(0,0,bottom);
+    for(std::size_t i=0;i<p;++i) {upper(i,k+i)=1;lower(i,k+p+i)=1;}
+    auto solved=solver.solve(upper,lower);
+    *scattering={solved.reflected.block(0,k,p,p),solved.reflected.block(0,k+p,p,p),
+                 solved.transmitted.block(0,k,p,p),solved.transmitted.block(0,k+p,p,p)};
+    const auto trim=[&](Matrix& a){a=a.block(0,0,p,k);};
+    trim(solved.reflected);trim(solved.transmitted);
+    for(auto& a:solved.layerDownTop) trim(a);
+    for(auto& a:solved.layerUpBottom) trim(a);
+    return solved;
 }
 
 std::array<ThermalChannelPower, 4> projectThermalChannels(

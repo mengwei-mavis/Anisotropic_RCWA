@@ -84,7 +84,7 @@ cmake --preset release
 cmake --build --preset release --parallel 4
 ctest --preset release
 & $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA as s; print(s.new().spectrum([1.0], ['TE']))"
-& $env:RCWA_PYTHON_EXECUTABLE -m unittest discover -s tests -p "test_region_segments.py"
+& $env:RCWA_PYTHON_EXECUTABLE -B -m unittest discover -s tests -p "test_*.py"
 ```
 
 | CTest 目标 | 覆盖范围 |

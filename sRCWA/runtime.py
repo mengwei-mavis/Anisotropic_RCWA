@@ -118,7 +118,6 @@ def loadBackend():
     importlib.invalidate_caches()
     return _import_backend(binary)
 
-
 def _import_backend(binary: Path):
     try:
         module = importlib.import_module("rcwa_cpp")

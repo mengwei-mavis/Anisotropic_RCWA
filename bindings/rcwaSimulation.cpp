@@ -1582,6 +1582,101 @@ public:
         return diffractionJonesList(values);
     }
 
+    py::dict opticalForce(py::object wavelength,py::object upper,py::object lower,Real zu,Real zl) const {
+        auto solver=makeAnalysisSolver(optionalReal(wavelength,mWavelengthUm));
+        solver.setPeriod({mPeriodXUm,mPeriodYUm});
+        const int a=upper.is_none()?-1:analysisLayerIndex(upper);
+        const int b=lower.is_none()?static_cast<int>(mLayers.size()):analysisLayerIndex(lower);
+        const auto excitation=mExcitation;
+        rcwa::OpticalForce f;
+        {py::gil_scoped_release release;f=solver.solveOpticalForce(a,b,excitation,zu,zl);}
+        const auto tensor=[](const std::array<Real,9>& values) {
+            py::array_t<Real> result({3,3});
+            std::copy_n(values.data(),9,result.mutable_data());return result;
+        };
+        py::dict out;
+        out["upper_stress_pa"]=tensor(f.upper);out["lower_stress_pa"]=tensor(f.lower);
+        out["pressure_pa"]=f.pressurePa;out["force_n"]=f.forceN;out["area_um2"]=f.areaUm2;
+        return out;
+    }
+
+    py::dict dipoleRadiation(py::dict source,Real wavelength,std::array<int,2> points,
+                            const std::string& side,Real na) const {
+        if(side!="top" && side!="bottom") throw std::invalid_argument("Side must be top or bottom");
+        py::dict spec;py::list sources;sources.append(source);spec["Sources"]=sources;
+        const auto excitation=parseFieldExcitation(spec);
+        auto solver=makeAnalysisSolver(wavelength);
+        solver.setPeriod({mPeriodXUm,mPeriodYUm});
+        rcwa::DipoleRadiation r;
+        {py::gil_scoped_release release;
+         r=solver.solveDipoleRadiation(excitation.sources.at(0),points,side=="bottom",na);}
+        py::dict out;
+        out["supplied_power"]=r.supplied;out["reference_power"]=r.reference;
+        out["purcell"]=r.supplied/r.reference;out["absorbed"]=r.absorbed;
+        out["top_outgoing"]=r.top;out["bottom_outgoing"]=r.bottom;
+        out["balance_residual"]=r.supplied-r.top-r.bottom-r.absorbed;
+        out["angular_residual"]=r.angularResidual;out["collected_power"]=r.collected;
+        out["collection_efficiency"]=r.collected/r.supplied;
+        out["radiated_fraction"]=r.top+r.bottom>0?r.collected/(r.top+r.bottom):
+            std::numeric_limits<Real>::quiet_NaN();
+        out["radiative_efficiency"]=(r.top+r.bottom)/r.supplied;
+        for(bool bottom:{false,true}) {
+            const auto count=std::count_if(r.rays.begin(),r.rays.end(),[&](const auto& ray){return ray.bottom==bottom;});
+            py::array_t<Real> rays({static_cast<py::ssize_t>(count),py::ssize_t{9}});
+            auto* v=rays.mutable_data();
+            for(const auto& ray:r.rays) if(ray.bottom==bottom) {
+                *v++=ray.order.m;*v++=ray.order.n;*v++=ray.kx;*v++=ray.ky;
+                *v++=ray.thetaDeg;*v++=ray.phiDeg;*v++=ray.solidAngle;
+                *v++=ray.power;*v++=ray.power/ray.solidAngle;
+            }
+            out[bottom?"bottom":"top"]=std::move(rays);
+        }
+        out["columns"]=py::make_tuple("m","n","kx_k0","ky_k0","theta_deg","phi_deg",
+                                      "solid_angle_sr","power","power_per_sr");
+        return out;
+    }
+
+    py::dict sheetResponse(py::dict sheets,py::object wavelength,bool returnS) const {
+        std::vector<rcwa::ConductiveSheet> inputs;
+        for(auto item:sheets) {
+            if(!py::isinstance<py::int_>(item.first) || py::isinstance<py::bool_>(item.first))
+                throw std::invalid_argument("sheet interface must be a nonnegative integer");
+            const int index=py::cast<int>(item.first);
+            if(index<0) throw std::invalid_argument("sheet interface must be nonnegative");
+            auto a=py::array_t<Complex,py::array::c_style|py::array::forcecast>::ensure(item.second);
+            rcwa::ConductiveSheet sheet;
+            sheet.interfaceIndex=static_cast<std::size_t>(index);
+            if(a && a.ndim()==0) sheet.sigma[0]=sheet.sigma[3]=*a.data();
+            else if(a && a.ndim()==2 && a.shape(0)==2 && a.shape(1)==2)
+                std::copy_n(a.data(),4,sheet.sigma.begin());
+            else throw std::invalid_argument("sheet conductivity must be scalar or a 2x2 array in siemens");
+            inputs.push_back(sheet);
+        }
+        auto solver=makeAnalysisSolver(optionalReal(wavelength,mWavelengthUm));
+        const auto excitation=mExcitation;
+        rcwa::SheetResponse result;
+        {py::gil_scoped_release release;result=solver.solveSheetResponse(inputs,excitation,returnS);}
+        py::dict out,losses;
+        out["R"]=result.R;out["T"]=result.T;out["A"]=result.A;
+        out["balance_residual"]=result.balanceResidual;
+        out["layer_fractions"]=result.layerFractions;
+        for(const auto& loss:result.sheets) {
+            py::dict row;
+            row["fraction"]=loss.fraction;row["flux_difference"]=loss.fluxDifference;
+            row["electric_residual"]=loss.electricResidual;row["magnetic_residual"]=loss.magneticResidual;
+            losses[py::int_(loss.interfaceIndex)]=std::move(row);
+        }
+        out["sheets"]=std::move(losses);
+        if(result.scattering) {
+            const auto& s=*result.scattering;
+            py::dict blocks;
+            blocks["S11"]=matrixToArray(s.S11);blocks["S12"]=matrixToArray(s.S12);
+            blocks["S21"]=matrixToArray(s.S21);blocks["S22"]=matrixToArray(s.S22);
+            out["S"]=std::move(blocks);
+        }
+        return out;
+    }
+
     py::dict getPowerFluxByOrder(py::object layer,Real zOffset) const {
         auto solver=makeAnalysisSolver(mWavelengthUm);
         const int index=analysisLayerIndex(layer);
@@ -2925,6 +3020,13 @@ void bindRcwaCpp(py::module_& m) {
              py::arg("zOffset") = 0.0,
              "Signed forward/backward cell-averaged flux in Layer at zOffset.")
         .def("powerFluxByOrder",&Simulation::getPowerFluxByOrder,py::arg("Layer"),py::arg("zOffset")=0.0)
+        .def("sheetResponse",&Simulation::sheetResponse,py::arg("Sheets"),py::arg("Wavelength")=py::none(),
+             py::arg("ReturnS")=false)
+        .def("opticalForce",&Simulation::opticalForce,py::arg("Wavelength")=py::none(),
+             py::kw_only(),py::arg("Upper")=py::none(),py::arg("Lower")=py::none(),
+             py::arg("UpperZ")=0,py::arg("LowerZ")=0)
+        .def("dipoleRadiation",&Simulation::dipoleRadiation,py::arg("Source"),py::arg("Wavelength"),
+             py::kw_only(),py::arg("SourceBlochPoints"),py::arg("Side")="top",py::arg("NA")=1.)
         .def("diffractionAmplitudes",&Simulation::getDiffractionAmplitudes,py::arg("Wavelength")=py::none())
         .def("diffractionMueller",&Simulation::getDiffractionMueller,
              py::arg("Wavelength")=py::none(),py::arg("FromBottom")=false,

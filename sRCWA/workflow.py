@@ -10,12 +10,45 @@ from .runtime import loadBackend as _load_backend
 _backend = _load_backend()
 
 __all__ = [
-    "fileHash", "MaterialProvenance", "interpS",
+    "fileHash", "MaterialProvenance", "interpS", "optimizeDesign",
     "fingerprint", "ScanCheckpoint", "DiskMatrix", "DiskWorkspace", "SparseMatrix",
 ]
 
 
 fileHash = _backend.fileSha256
+
+
+def optimizeDesign(evaluate, initial, bounds, *, wavelengths, angles, tolerances,
+                   weights=None, beta=0., iterations=30, tolerance=1e-6):
+    """Maximize a joint design score. evaluate(x, wavelength, angles, offset)
+    returns (score, gradient_wrt_x) for one independently solved scenario.
+    Angles are (theta, phi) in degrees. Offset rows describe fabrication errors.
+    """
+    def array(value, ndim, name):
+        a = np.asarray(value, dtype=float)
+        if a.ndim != ndim or not a.size or not np.isfinite(a).all():
+            raise ValueError(f"{name} must be a nonempty finite {ndim}D array")
+        return a
+
+    wl = array(wavelengths, 1, "wavelengths")
+    ang = array(angles, 2, "angles")
+    offsets = array(tolerances, 2, "tolerances")
+    if np.any(wl <= 0) or ang.shape[1] != 2:
+        raise ValueError("wavelengths must be positive and angles must have two columns")
+    shape = (len(wl), len(ang), len(offsets))
+    w = np.ones(shape) if weights is None else array(weights, 3, "weights")
+    if w.shape != shape:
+        raise ValueError("weights must match (wavelengths, angles, tolerances)")
+
+    def sample(x, index):
+        i, j, k = np.unravel_index(index, shape)
+        score, gradient = evaluate(np.asarray(x), float(wl[i]), tuple(ang[j]), offsets[k].copy())
+        return float(score), array(gradient, 1, "gradient")
+
+    result = _backend.optimizeDesign(sample, array(initial, 1, "initial"), array(bounds, 2, "bounds"),
+                                     w.ravel(), beta, iterations, tolerance)
+    result["scores"] = np.asarray(result["scores"]).reshape(shape)
+    return result
 
 
 @dataclass(frozen=True)
