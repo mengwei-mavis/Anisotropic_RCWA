@@ -6,7 +6,7 @@ from . import runtime
 from .runtime import CONFIG_FILE, configPath, configPaths, configValue
 from .runtime import setupEnv, buildDir, loadBackend, extDir, timer
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 _MODULES = ("analysis", "catalog", "gds", "modes", "pwem", "spectrum", "thermal", "unit_cell", "workflow")
 _NATIVE = (
