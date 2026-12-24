@@ -1693,6 +1693,17 @@ TEST_CASE("native sampled projections distinguish rank loss and complex Bloch", 
     REQUIRE(std::abs(projection.coefficients(0, 0) - Complex{1}) < 2e-14);
     REQUIRE(std::abs(projection.coefficients(0, 1) - Complex{.2, .3}) < 2e-14);
 }
+TEST_CASE("a sub-ulp secant correction preserves a converged resonance seed", "[native]") {
+    const auto f = [](Complex z) { return (z - Real{6}) + Real{1e-16}; };
+    const auto root = findComplexRoot(f, {6});
+    REQUIRE(root.converged);
+    REQUIRE(root.root == Complex{6});
+    REQUIRE(root.error > 0);
+    REQUIRE(root.error < std::numeric_limits<Real>::epsilon());
+    RootOptions strict;
+    strict.residualTolerance = 0;
+    REQUIRE_FALSE(findComplexRoot(f, {6}, strict).converged);
+}
 TEST_CASE("native resonance algorithms certify residuals and winding", "[native]") {
     auto root = findComplexRoot([](Complex z) { return z * z - Complex{2, .3}; }, {1});
     REQUIRE(root.converged);

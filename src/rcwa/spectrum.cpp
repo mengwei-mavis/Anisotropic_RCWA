@@ -651,6 +651,7 @@ RootResult findComplexRoot(const ComplexFunction &f, std::vector<Complex> seeds,
         if (samples.size() > 3)
             samples.resize(3);
         Complex next;
+        std::optional<Real> secantError;
         if (nextSeed < seeds.size())
             next = seeds[nextSeed++];
         else if (samples.size() == 1)
@@ -701,9 +702,12 @@ RootResult findComplexRoot(const ComplexFunction &f, std::vector<Complex> seeds,
                 const auto [z1, f1] = samples[1];
                 if (!o.analytic && samples.size() < 3)
                     next = z0 + Real{1e-4} * std::max(Real{1}, std::abs(z0)) * Complex{1, -1};
-                else if (f1 != f0)
-                    next = z0 - (f0 / scale) * (z1 - z0) / (f1 / scale - f0 / scale);
-                else {
+                else if (f1 != f0) {
+                    // The secant starts at the best sample, not necessarily the last probe.
+                    const auto correction = (f0 / scale) * (z1 - z0) / (f1 / scale - f0 / scale);
+                    next = z0 - correction;
+                    secantError = std::abs(correction);
+                } else {
                     out.status = "singular_interpolation";
                     break;
                 }
@@ -711,7 +715,7 @@ RootResult findComplexRoot(const ComplexFunction &f, std::vector<Complex> seeds,
             if (samples.size() == 3)
                 samples.resize(2);
         }
-        out.error = std::abs(next - z);
+        out.error = secantError.value_or(std::abs(next - z));
         if (!isFinite(next) || !inside(next, o.bounds)) {
             out.status = isFinite(next) ? "outside_bounds" : "nonfinite_step";
             break;
