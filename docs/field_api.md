@@ -983,7 +983,7 @@ independently as well, especially for sampled or curved interfaces.
 
 | 调用 | 返回类型 / shape | 完整字段表 / 含义 |
 | --- | --- | --- |
-| `Simulation.fields(x,y,z)` | `tuple[ndarray,ndarray]`；各为 `complex128[3]`（双精度构建） | E=(Ex,Ey,Ez)，H=(Hx,Hy,Hz)；[单点复场查询](#单点复场查询) |
+| `Simulation.fields(x,y,z)` | `tuple[ndarray,ndarray]`；各为 `complex128[3]` | E=(Ex,Ey,Ez)，H=(Hx,Hy,Hz)；[单点复场查询](#单点复场查询) |
 | `Simulation.fieldGrid(...)` | `dict` | [场网格完整字段](#场网格完整字段)，含 excitation 和结构元数据 |
 | `Simulation.excitedFieldGrid(...)` | `dict` | 场网格字段，替换角度为 None；无 excitation，新增 source_representation |
 | `Simulation.diffractionAmplitudes(...)` | `list[dict]`，2N 项 | [物理振幅字段](#物理振幅字段) |

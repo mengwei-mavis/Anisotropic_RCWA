@@ -45,7 +45,7 @@ TEST_CASE("Batched field responses preserve channels depths and local tensor rec
         for (std::size_t p=0;p<points.size();++p) for (std::size_t col=0;col<3;++col) {
             const auto single=samplePreparedFieldResponse(state,stack,cache,{points[p]},
                 top.block(0,col,n,1),bottom.block(0,col,n,1));
-            const Real tolerance=sizeof(Real)==sizeof(float)?Real{3e-4}:Real{2e-10};
+            constexpr Real tolerance=2e-10;
             REQUIRE(maxAbs(batch.fields[p].block(0,col,6,1)-single.fields[0])<
                 tolerance*std::max(Real{1},maxAbs(single.fields[0])));
             REQUIRE(batch.materials[p].first.v==single.materials[0].first.v);

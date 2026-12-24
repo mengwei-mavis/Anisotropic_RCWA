@@ -16,7 +16,6 @@ option(
     RCWA_ENABLE_PYTHON_BINDINGS
     "Build Python extension bindings (defaults to ON only for a top-level build)"
     ${_top_level})
-option(RCWA_SINGLE_PRECISION "Build the solver with float/complex-float arithmetic" OFF)
 option(RCWA_ENABLE_IPO "Enable interprocedural optimization for release builds when available" ON)
 option(RCWA_ENABLE_WARNINGS "Enable compiler warnings for project implementation targets" ${_top_level})
 option(
@@ -76,7 +75,7 @@ rcwa_enable_warnings(rcwa)
 file(GLOB _cache_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/rcwa/*.hpp")
 set(_cache_inputs ${RCWA_SOURCES} ${_cache_headers}
     "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake")
-set(_cache_signature "${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${CMAKE_CXX_FLAGS}:${CMAKE_CXX_FLAGS_RELEASE}:${RCWA_SINGLE_PRECISION}")
+set(_cache_signature "${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${CMAKE_CXX_FLAGS}:${CMAKE_CXX_FLAGS_RELEASE}")
 foreach(_cache_input IN LISTS _cache_inputs)
     get_filename_component(_cache_input "${_cache_input}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_cache_input}")
@@ -160,15 +159,8 @@ function(rcwa_add_test_with_runtime test_name target_name)
         TIMEOUT 300)
 endfunction()
 
-if(RCWA_SINGLE_PRECISION)
-    target_compile_definitions(rcwa PUBLIC RCWA_SINGLE_PRECISION=1)
-endif()
-
 if(RCWA_HAS_LAPACKE)
-    target_compile_definitions(rcwa PUBLIC RCWA_HAS_LAPACKE=1)
-    if(NOT RCWA_SINGLE_PRECISION)
-        target_compile_definitions(rcwa PRIVATE LAPACK_COMPLEX_STRUCTURE=1)
-    endif()
+    target_compile_definitions(rcwa PUBLIC RCWA_HAS_LAPACKE=1 PRIVATE LAPACK_COMPLEX_STRUCTURE=1)
     target_link_libraries(rcwa PRIVATE ${RCWA_LAPACKE_TARGET})
 else()
     message(FATAL_ERROR "RCWA: LAPACKE/BLAS/LAPACK backend is required")

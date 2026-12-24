@@ -51,7 +51,6 @@ Windows wheel 可执行 `./tools/build_wheel.ps1`。脚本使用当前 Python �
 | CMake 选项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `RCWA_ENABLE_PYTHON_BINDINGS` | 顶层 `ON`，子项目 `OFF` | 构建 Python 扩展。 |
-| `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数、复数与 FFTW3f；需重新验证数值误差。 |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO。 |
 | `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 注册 `rcwaTests` 和 `rcwaKernelTests` 两个原生测试目标。 |
 | `RCWA_ENABLE_WARNINGS` | 顶层 `ON`，子项目 `OFF` | 对本项目的库和绑定启用编译器告警，不影响第三方依赖。 |
@@ -920,8 +919,7 @@ DifferentiableRCWA(Layers, Wavelength, Lattice=(1,1), Orders=(0,0),
 随后联合消去 `Ez,hz`。双精度有限层使用短步 `[13/13]` Padé 近似，
 缩放依据 `min(||G||₁, sqrt(||G²||₁ + δ))`，其中 `δ` 是平方乘积的舍入误差上界；
 将这一界缩至不超过 4，减少非正规生成矩阵的过度缩放。短步直接求 S 矩阵后反复倍增。
-单精度使用范数不超过
-0.25 的十二阶 Taylor 展开。不会对有限层进行本征分解，也不会构造整个厚层的传输矩阵。
+这一过程无需对有限层进行本征分解，也无需构造整个厚层的传输矩阵。
 这不是论文 BCM 四阶边界递推的逐式移植。
 
 Fourier 组装将 Kronecker 求和打包成 BLAS 矩阵收缩，在一个反向节点内完成，
@@ -931,7 +929,6 @@ Fourier 组装将 Kronecker 求和打包成 BLAS 矩阵收缩，在一个反向�
 双精度将 Padé 的奇偶多项式 `U,V` 与端口基底 `W` 组合，直接求解
 `(V W J - U W) X = V W J + U W`，其中 `J=diag(I,-I)`，
 从 `X` 的四个块恢复散射矩阵，省去中间传输矩阵及其端口逆变换。
-单精度保留逐项累加顺序，避免共振附近的舍入误差放大。
 Li 法向变换使用通用的可微主元变换节点，支持任意主元索引和非对称复矩阵，
 不保存多个选择、乘积和重组节点；材料单元及边界仍是独立设计变量。
 反向矩阵乘法直接使用 BLAS 共轭转置标志并累加到梯度，减少临时数组。

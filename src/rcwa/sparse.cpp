@@ -9,12 +9,11 @@
 namespace rcwa {
 namespace {
 using MklComplex=MKL_Complex16;
-// MKL sparse backend computes in double even in a float build; conversion is
-// explicit so neither std::complex ABI nor precision layout is assumed.
+// Pack MKL's complex struct without assuming a compatible std::complex ABI.
 std::vector<MklComplex> mklValues(const std::vector<Complex>& values) {
     std::vector<MklComplex> out;out.reserve(values.size());
     for (auto z : values) {
-        out.push_back({double(z.real()), double(z.imag())});
+        out.push_back({z.real(), z.imag()});
     }
     return out;
 }
@@ -50,10 +49,10 @@ public:
         if(b.cols()>static_cast<std::size_t>(std::numeric_limits<MKL_INT>::max())) throw std::invalid_argument("too many right-hand sides");
         std::vector<MklComplex> rhs(b.size()),x(b.size());
         for(std::size_t i=0;i<b.rows();++i) for(std::size_t j=0;j<b.cols();++j)
-            rhs[j*b.rows()+i]={double(b(i,j).real()),double(b(i,j).imag())};
+            rhs[j*b.rows()+i]={b(i,j).real(),b(i,j).imag()};
         run(33,static_cast<MKL_INT>(b.cols()),rhs.data(),x.data());
         for(std::size_t i=0;i<b.rows();++i) for(std::size_t j=0;j<b.cols();++j) {
-            const auto z=x[j*b.rows()+i];result(i,j)=Complex{Real(z.real),Real(z.imag)};
+            const auto z=x[j*b.rows()+i];result(i,j)={z.real,z.imag};
             if(!isFinite(result(i,j))) throw std::runtime_error("sparse solve produced nonfinite values");
         }
         return result;
@@ -144,7 +143,7 @@ Matrix sparseProduct(const SparseMatrix& sparse, const Matrix& dense, bool spars
         {0,0},result.data(),static_cast<MKL_INT>(out.cols()));
     mkl_sparse_destroy(handle);
     if(status!=SPARSE_STATUS_SUCCESS) throw std::runtime_error("MKL CSR multiplication failed");
-    for(std::size_t i=0;i<result.size();++i) out.data()[i]={Real(result[i].real),Real(result[i].imag)};
+    for(std::size_t i=0;i<result.size();++i) out.data()[i]={result[i].real,result[i].imag};
     return out;
 }
 }

@@ -164,9 +164,7 @@ TEST_CASE("Mueller conversion preserves coherent and incoherent polarization sta
 }
 
 TEST_CASE("Material loss eigenvalues retain scale without overflow or underflow", "[kernels][material]") {
-    const Real large = sizeof(Real)==sizeof(float) ? Real{1e20f} : Real(1e200);
-    const Real small = sizeof(Real)==sizeof(float) ? Real{1e-25f} : Real(1e-200);
-    for (const Real scale : {small,Real{1},large}) {
+    for (const Real scale : {1e-200,1.,1e200}) {
         Tensor3 epsilon = Tensor3::diagonal(iu*(2*scale),iu*(2*scale),iu*(3*scale));
         epsilon(0,1) = epsilon(1,0) = iu*(3*scale);
         // The loss matrix has eigenvalues {-scale,3*scale,5*scale}.
@@ -493,7 +491,7 @@ TEST_CASE("Profile allocation covers saturated budgets and sub-ulp midpoints", "
                       std::invalid_argument);
 }
 
-TEST_CASE("Alloy dispersion retains the configured arithmetic precision", "[kernels][material]") {
+TEST_CASE("Alloy dispersion retains double precision", "[kernels][material]") {
     // Afromowitz equation evaluated independently with 50-digit decimal
     // arithmetic for Al0.3Ga0.7As at 1.55 um.
     const auto material = catalogMaterial("AlGaAs", {}, Real{.3});
@@ -598,7 +596,7 @@ TEST_CASE("Direct rational scattering preserves general port transforms and deri
         Real analytic=Real{.21}*gradients[d](0,0).real();
         for(std::size_t i=0;i<state.size();++i)
             analytic+=std::real(std::conj(gradients[a].data()[i])*direction.data()[i]);
-        const Real step=sizeof(Real)==sizeof(float)?Real{.002}:Real{1e-4};
+        constexpr Real step=1e-4;
         const auto plus=reference(state+step*direction,thickness+Real{.21}*step);
         const auto minus=reference(state-step*direction,thickness-Real{.21}*step);
         const auto halfPlus=reference(state+(step/2)*direction,thickness+Real{.21}*step/2);
@@ -611,13 +609,12 @@ TEST_CASE("Direct rational scattering preserves general port transforms and deri
         numerical=(4*fine-numerical)/3;
         CAPTURE(n,thickness,analytic,numerical);
         // Relative tolerance accounts for subtraction error near port resonances.
-        const Real derivativeTolerance=sizeof(Real)==sizeof(float)?Real{5e-4}:Real{2e-8};
+        constexpr Real derivativeTolerance=2e-8;
         REQUIRE(std::abs(analytic-numerical)<derivativeTolerance*std::max(Real{1},std::abs(analytic)));
     }
 }
 
 TEST_CASE("Power-norm propagation agrees with refined nonnormal scattering", "[kernels][autodiff]") {
-    if constexpr(sizeof(Real)==sizeof(float)) SKIP("Power-norm Pade scaling uses double precision");
     for(const std::size_t n:{2,6}) for(const Real strength:{Real{1},Real{20},Real{200},Real{1000}}) {
         Matrix state(2*n,2*n);
         for(std::size_t i=0;i<n;++i) {
@@ -673,9 +670,8 @@ TEST_CASE("Principal pivot exchanges arbitrary complex variables and preserves p
                 for(std::size_t i=0;i<a.size();++i) value+=std::real(std::conj(seed.data()[i])*reference.value(result).data()[i]);
                 return value;
             };
-            const Real step=sizeof(Real)==sizeof(float)?Real{.003}:Real{1e-5};
-            REQUIRE(std::abs(analytic-(objective(step)-objective(-step))/(2*step))<
-                (sizeof(Real)==sizeof(float)?Real{.001}:Real{2e-9}));
+            constexpr Real step=1e-5;
+            REQUIRE(std::abs(analytic-(objective(step)-objective(-step))/(2*step))<2e-9);
             REQUIRE_THROWS_AS(tape.principalPivot(x,{0,0}),std::invalid_argument);
             REQUIRE_THROWS_AS(tape.principalPivot(x,{n}),std::invalid_argument);
         }
@@ -845,9 +841,6 @@ TEST_CASE("Differentiable chiral slab has analytic rotation and coupling gradien
 }
 
 TEST_CASE("Bounded rational propagation agrees with refined scattering and gradients", "[kernels][autodiff]") {
-    if constexpr(sizeof(Real)==sizeof(float)) {
-        SKIP("Rational propagation is double precision; float retains the tested Taylor kernel");
-    }
     auto c=coupledConstitutive();
     // Strong off-diagonal coupling and lossy modes exercise a nonnormal state.
     c(0,4)+=Real{.45};c(4,0)-=Real{.23};c(1,3)+=iu*Real{.31};
@@ -931,8 +924,8 @@ TEST_CASE("Native reverse mode differentiates every complex constitutive compone
         return realPairing(seed.S11,s.S11)+realPairing(seed.S21,s.S21);
     };
     const auto g=evaluate(layer).vjp(seed);
-    const Real step=sizeof(Real)==sizeof(float)?Real{.002}:Real{.000002};
-    const Real error=sizeof(Real)==sizeof(float)?Real{.003}:Real{.0000001};
+    constexpr Real step=2e-6;
+    constexpr Real error=1e-7;
     for(std::size_t i=0;i<36;++i) for(bool imaginary:{false,true}) {
         auto plus=layer,minus=layer;const Complex delta=imaginary?iu*step:Complex{step};
         plus.constitutive.cells[0].data()[i]+=delta;minus.constitutive.cells[0].data()[i]-=delta;
@@ -985,13 +978,12 @@ TEST_CASE("Patterned bianisotropic power gradients include cells and movable bou
         return DifferentiableScattering({l,l},{Real{.7},Real{.8}},1,1,Real{1.21},{Real{.11},Real{.07}},1,Real{1.2},order);
     };
     std::vector<Complex> incident(18);incident[4]=Complex{.7,.2};incident[13]=Complex{.3,-.4};
-    const Real defaultStep=sizeof(Real)==sizeof(float)?Real{.003}:Real{.000003};
-    const Real error=sizeof(Real)==sizeof(float)?Real{.004}:Real{.000002};
+    constexpr Real step=3e-6;
+    constexpr Real error=2e-6;
     for(auto order:{LiOrder::YThenX,LiOrder::XThenY}) for(bool bottom:{false,true}) {
         const auto result=evaluate(layer,order);const auto g=result.powerGradient(incident,Real{.3},Real{.7},bottom);
         const auto objective=[&](const DifferentiableLayer& l) {const auto p=evaluate(l,order).power(incident,bottom);return Real{.3}*p.R+Real{.7}*p.T;};
         for(int variable=0;variable<4;++variable) {
-            const Real step=variable==3 && sizeof(Real)==sizeof(float)?Real{.001}:defaultStep;
             auto plus=layer,minus=layer;Real analytic{};
             if(variable<2) {
                 auto& a=variable?plus.constitutive.y:plus.constitutive.x;
@@ -1003,15 +995,7 @@ TEST_CASE("Patterned bianisotropic power gradients include cells and movable bou
             } else {
                 plus.thicknessUm+=step;minus.thicknessUm-=step;analytic=g.thicknessUm[0]+g.thicknessUm[1];
             }
-            Real finiteDifference=(objective(plus)-objective(minus))/(2*step);
-            if(variable==3 && sizeof(Real)==sizeof(float)) {
-                // Thickness is resonance-sensitive: cancel the O(h^2) bias
-                // without making float subtraction dominated by roundoff.
-                plus.thicknessUm=layer.thicknessUm+step/2;
-                minus.thicknessUm=layer.thicknessUm-step/2;
-                const Real fine=(objective(plus)-objective(minus))/step;
-                finiteDifference=(4*fine-finiteDifference)/3;
-            }
+            const Real finiteDifference=(objective(plus)-objective(minus))/(2*step);
             CAPTURE(variable,bottom,static_cast<int>(order),finiteDifference,analytic);
             REQUIRE(std::abs(finiteDifference-analytic)<error);
         }

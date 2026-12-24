@@ -20,26 +20,6 @@
 #include <fftw3.h>
 #endif
 
-#ifdef RCWA_HAS_FFTW
-#ifdef RCWA_SINGLE_PRECISION
-#define RCWA_FFTW_COMPLEX fftwf_complex
-#define RCWA_FFTW_MALLOC fftwf_malloc
-#define RCWA_FFTW_FREE fftwf_free
-#define RCWA_FFTW_PLAN fftwf_plan
-#define RCWA_FFTW_PLAN_DFT fftwf_plan_dft
-#define RCWA_FFTW_EXECUTE_DFT fftwf_execute_dft
-#define RCWA_FFTW_DESTROY_PLAN fftwf_destroy_plan
-#else
-#define RCWA_FFTW_COMPLEX fftw_complex
-#define RCWA_FFTW_MALLOC fftw_malloc
-#define RCWA_FFTW_FREE fftw_free
-#define RCWA_FFTW_PLAN fftw_plan
-#define RCWA_FFTW_PLAN_DFT fftw_plan_dft
-#define RCWA_FFTW_EXECUTE_DFT fftw_execute_dft
-#define RCWA_FFTW_DESTROY_PLAN fftw_destroy_plan
-#endif
-#endif
-
 namespace rcwa {
 
 namespace detail {
@@ -842,20 +822,19 @@ std::size_t periodicIndex(int k, int size) {
 #ifdef RCWA_HAS_FFTW
 
 struct FftwComplexDeleter {
-    void operator()(RCWA_FFTW_COMPLEX* ptr) const {
-        RCWA_FFTW_FREE(ptr);
+    void operator()(fftw_complex* ptr) const {
+        fftw_free(ptr);
     }
 };
 
-using FftwBuffer = std::unique_ptr<RCWA_FFTW_COMPLEX, FftwComplexDeleter>;
+using FftwBuffer = std::unique_ptr<fftw_complex, FftwComplexDeleter>;
 
 FftwBuffer makeFftwBuffer(std::size_t size) {
     const std::size_t bytes = checkedProduct(
         size,
-        sizeof(RCWA_FFTW_COMPLEX),
+        sizeof(fftw_complex),
         "FFTW buffer byte");
-    FftwBuffer buffer(reinterpret_cast<RCWA_FFTW_COMPLEX*>(
-        RCWA_FFTW_MALLOC(bytes)));
+    FftwBuffer buffer(reinterpret_cast<fftw_complex*>(fftw_malloc(bytes)));
     if (!buffer) {
         throw std::runtime_error("FFTW allocation failed");
     }
@@ -881,7 +860,7 @@ public:
         }
         const auto scratchIn = makeFftwBuffer(count);
         const auto scratchOut = key.inPlace ? FftwBuffer{} : makeFftwBuffer(count);
-        mPlan = RCWA_FFTW_PLAN_DFT(
+        mPlan = fftw_plan_dft(
             static_cast<int>(key.shape.size()), key.shape.data(), scratchIn.get(),
             key.inPlace ? scratchIn.get() : scratchOut.get(), FFTW_FORWARD, FFTW_ESTIMATE);
         if (mPlan == nullptr) {
@@ -892,19 +871,19 @@ public:
 
     ~CachedFftwPlan() {
         if (mPlan != nullptr) {
-            RCWA_FFTW_DESTROY_PLAN(mPlan);
+            fftw_destroy_plan(mPlan);
         }
     }
 
     CachedFftwPlan(const CachedFftwPlan&) = delete;
     CachedFftwPlan& operator=(const CachedFftwPlan&) = delete;
 
-    void execute(RCWA_FFTW_COMPLEX* in, RCWA_FFTW_COMPLEX* out) const {
-        RCWA_FFTW_EXECUTE_DFT(mPlan, in, out);
+    void execute(fftw_complex* in, fftw_complex* out) const {
+        fftw_execute_dft(mPlan, in, out);
     }
 
 private:
-    RCWA_FFTW_PLAN mPlan{};
+    fftw_plan mPlan{};
 };
 
 struct FftwCoeffMap1D {

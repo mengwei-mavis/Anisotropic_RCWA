@@ -11,8 +11,8 @@
 namespace {
 using namespace rcwa;
 
-Real accuracy() {
-    return sizeof(Real) == sizeof(float) ? Real{2e-3} : Real{1e-8};
+constexpr Real accuracy() {
+    return 1e-8;
 }
 
 Real bilayerDiscriminant(Real k0) {

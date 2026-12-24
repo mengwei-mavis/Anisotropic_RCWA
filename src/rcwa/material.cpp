@@ -228,12 +228,7 @@ MaterialPassivityResult materialPassivity(const Tensor3& epsilon,
     validateMaterialTensor(mu, "passivity input", "mu");
     const Tensor3 epsilonLoss = hermitianLossOperator(epsilon);
     const Tensor3 muLoss = hermitianLossOperator(mu);
-    const Real tolerance = passivityScale(epsilonLoss, muLoss) *
-#ifdef RCWA_SINGLE_PRECISION
-        Real{5e-5f};
-#else
-        Real{1e-11};
-#endif
+    const Real tolerance = passivityScale(epsilonLoss, muLoss) * Real{1e-11};
     const Real epsilonMinimum = minimumHermitianEigenvalue(epsilonLoss);
     const Real muMinimum = minimumHermitianEigenvalue(muLoss);
     return {
@@ -1178,7 +1173,7 @@ void validateGrapheneParameters(const GrapheneModelParameters& parameters) {
 
 Complex grapheneKuboSigma(Real wavelengthUm, const GrapheneModelParameters& parameters) {
     validateGrapheneParameters(parameters);
-    // Use eV throughout. Products such as hbar^2 in SI underflow in float.
+    // Use eV throughout to keep intermediate scales well conditioned.
     constexpr double charge=1.602176634e-19;
     constexpr double hbarEvS=1.054571817e-34/charge;
     constexpr double boltzmannEvK=1.380649e-23/charge;

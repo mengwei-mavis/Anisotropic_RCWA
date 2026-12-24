@@ -427,7 +427,7 @@ TEST_CASE("perfect boundary termination imposes exact tangential fields") {
 
 TEST_CASE("planar surface plasmon satisfies TM boundary and attenuation conventions") {
     using namespace rcwa;
-    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
+    constexpr Real tolerance = 1e-12;
     const Real wavelength = 0.8, k0 = twoPi / wavelength;
     const auto lossless = planarSurfacePlasmon(-10, 1, wavelength);
     REQUIRE(lossless.bound);
@@ -479,7 +479,7 @@ TEST_CASE("planar surface plasmon satisfies TM boundary and attenuation conventi
 
 TEST_CASE("canonical isotropic wave formulas use the outgoing branch") {
     using namespace rcwa;
-    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
+    constexpr Real tolerance = 1e-12;
 
     REQUIRE(outgoingSqrt(Complex{4.0, 0.0}) == Complex{2.0, 0.0});
     REQUIRE(std::real(outgoingSqrt(Complex{4.0, -1e-15})) < 0.0);
@@ -1764,7 +1764,7 @@ TEST_CASE("1D lamellar smoke point matches RETICOLO V9") {
     solver.setPolarization(Polarization::TM);
 
     const SpectrumResult result = solver.solveSpectrumOnly();
-    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{3e-12};
+    constexpr Real tolerance = 3e-12;
     REQUIRE(result.N == 11);
     REQUIRE(result.tOrders[5] == Catch::Approx(0.9108230459339913).margin(tolerance));
     REQUIRE(result.rTotal == Catch::Approx(0.0329121778206903).margin(tolerance));
@@ -5566,12 +5566,8 @@ TEST_CASE("stack builder reuses only exactly equal thickness-independent modal b
     using namespace rcwa;
 
     constexpr Real wavelengthUm = 0.94;
-    const Real modalTolerance = sizeof(Real) == sizeof(float)
-        ? Real{2e-4f}
-        : Real{2e-12};
-    const Real powerTolerance = sizeof(Real) == sizeof(float)
-        ? Real{3e-4f}
-        : Real{3e-11};
+    constexpr Real modalTolerance = 2e-12;
+    constexpr Real powerTolerance = 3e-11;
     const Material air = Material::vacuum();
     const Material dielectric = Material::constant("modal cache dielectric", {3.1, 0.04});
     PatternedLayer2D first;
@@ -8951,9 +8947,7 @@ TEST_CASE("Lanczos smoothing preserves DC and damps nonzero Fourier orders") {
 
     Matrix convolution(basis.size(), basis.size(), Complex{1.0, 0.0});
     applyLanczosSmoothing(convolution, basis, 1.0, 1.0, options);
-    const Real smoothingTolerance = sizeof(Real) == sizeof(float)
-        ? Real{2e-5f}
-        : Real{1e-14};
+    constexpr Real smoothingTolerance = 1e-14;
     for (std::size_t row = 0; row < basis.size(); ++row) {
         for (std::size_t column = 0; column < basis.size(); ++column) {
             const int dm = basis.orders[row].m - basis.orders[column].m;

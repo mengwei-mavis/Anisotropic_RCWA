@@ -66,89 +66,71 @@ DifferentiableSBlocks differentiableLayerScattering(MatrixTape& t,MatrixTape::Id
     }
     const Real extent=norm*std::abs(t.value(thickness)(0,0))*twoPi/wavelength;
     requireFinite(extent,"propagation norm");
-    // Double uses [13/13] Pade below its backward-error threshold (5.37).
-    // Use 4 rather than 5.37 to retain margin in the backward-error bound.
-    constexpr Real shortStepNorm=sizeof(Real)==sizeof(float)?Real{.25}:Real{4};
-    Real required=extent>shortStepNorm ? std::ceil(std::log2(extent/shortStepNorm)) : Real{0};
-    if(required>40) throw std::invalid_argument("propagation requires more than 40 scattering doublings");
-    MatrixTape::Id unscaled{},squared{};
-    if constexpr(sizeof(Real)!=sizeof(float)) {
-        unscaled=t.scale(t.scalarProduct(state,thickness),iu*(twoPi/wavelength));
-        squared=t.product(unscaled,unscaled);
-        Real squareNorm{};
-        const auto& square=t.value(squared);
-        for(std::size_t j=0;j<square.cols();++j) {
-            Real column{};for(std::size_t i=0;i<square.rows();++i) column+=std::abs(square(i,j));
-            squareNorm=std::max(squareNorm,column);
-        }
-        // Bound rounding in G^2 by gamma * || |G| |G| ||_1. The latter needs
-        // only weighted column sums, not another dense product. Normalize by
-        // ||state||_1 to avoid overflowing for large states with tiny thickness.
-        Real absoluteSquareRatio{};
-        if(norm>0) {
-            const auto& stateValue=t.value(state);
-            for(std::size_t j=0;j<stateSize;++j) {
-                Real column{};
-                for(std::size_t i=0;i<stateSize;++i)
-                    column+=(columnNorms[i]/norm)*(std::abs(stateValue(i,j))/norm);
-                absoluteSquareRatio=std::max(absoluteSquareRatio,column);
-            }
-        }
-        const Real roundoff=Real{8}*stateSize*std::numeric_limits<Real>::epsilon();
-        squareNorm+=(roundoff/(1-roundoff))*absoluteSquareRatio*extent*extent;
-        // The [13/13] Pade backward-error series is G times a series in G^2.
-        // Submultiplicativity bounds it using sqrt(||G^2||_1), which can be
-        // much smaller than ||G||_1 for nonnormal generators. Reuse this square
-        // in the polynomial; powers-of-two scaling introduces no extra product.
-        const Real bound=std::min(extent,std::sqrt(squareNorm));
-        required=bound>shortStepNorm ? std::ceil(std::log2(bound/shortStepNorm)) : Real{0};
+    // Keep a margin below the [13/13] Pade backward-error threshold of 5.37.
+    const auto requiredDoublings=[](Real size) {
+        constexpr Real shortStepNorm=4;
+        return size>shortStepNorm ? std::ceil(std::log2(size/shortStepNorm)) : Real{0};
+    };
+    if(requiredDoublings(extent)>40)
+        throw std::invalid_argument("propagation requires more than 40 scattering doublings");
+    const auto unscaled=t.scale(t.scalarProduct(state,thickness),iu*(twoPi/wavelength));
+    const auto squared=t.product(unscaled,unscaled);
+    Real squareNorm{};
+    const auto& square=t.value(squared);
+    for(std::size_t j=0;j<square.cols();++j) {
+        Real column{};for(std::size_t i=0;i<square.rows();++i) column+=std::abs(square(i,j));
+        squareNorm=std::max(squareNorm,column);
     }
-    usedDoublings=std::max(minimumDoublings,static_cast<int>(required));
-    const auto generator=sizeof(Real)==sizeof(float)
-        ?t.scale(t.scalarProduct(state,thickness),iu*std::ldexp(twoPi/wavelength,-usedDoublings))
-        :t.scale(unscaled,std::ldexp(Real{1},-usedDoublings));
+    // Bound rounding in G^2 by gamma * || |G| |G| ||_1. The latter needs
+    // only weighted column sums, not another dense product. Normalize by
+    // ||state||_1 to avoid overflowing for large states with tiny thickness.
+    Real absoluteSquareRatio{};
+    if(norm>0) {
+        const auto& stateValue=t.value(state);
+        for(std::size_t j=0;j<stateSize;++j) {
+            Real column{};
+            for(std::size_t i=0;i<stateSize;++i)
+                column+=(columnNorms[i]/norm)*(std::abs(stateValue(i,j))/norm);
+            absoluteSquareRatio=std::max(absoluteSquareRatio,column);
+        }
+    }
+    const Real roundoff=Real{8}*stateSize*std::numeric_limits<Real>::epsilon();
+    squareNorm+=(roundoff/(1-roundoff))*absoluteSquareRatio*extent*extent;
+    // The [13/13] Pade backward-error series is G times a series in G^2.
+    // Submultiplicativity bounds it using sqrt(||G^2||_1), which can be
+    // much smaller than ||G||_1 for nonnormal generators. Reuse this square
+    // in the polynomial; powers-of-two scaling introduces no extra product.
+    const Real bound=std::min(extent,std::sqrt(squareNorm));
+    usedDoublings=std::max(minimumDoublings,static_cast<int>(requiredDoublings(bound)));
+    const auto generator=t.scale(unscaled,std::ldexp(Real{1},-usedDoublings));
     const auto identity=t.input(Matrix::identity(stateSize),false);
-    // Only this bounded short transfer is formed; thick evanescent layers use S doubling.
-    DifferentiableSBlocks result;
-    if constexpr(sizeof(Real)==sizeof(float)) {
-        // Preserve float accumulation order: regrouping the polynomial can
-        // amplify roundoff in resonance-sensitive thickness derivatives.
-        auto term=identity,exponential=identity;
-        for(int k=1;k<=12;++k) {
-            term=t.scale(t.product(term,generator),Real{1}/k);
-            exponential=t.add(exponential,term);
-        }
-        const auto basis=t.input(ports,false);
-        result=differentiableTransferToScattering(t,t.solve(basis,t.product(exponential,basis)));
-    } else {
-        // Normalize Pade coefficients by b0 to keep intermediate norms modest.
-        constexpr std::array<Real,14> b{
-            64764752532480000.,32382376266240000.,7771770303897600.,
-            1187353796428800.,129060195264000.,10559470521600.,670442572800.,
-            33522128640.,1323241920.,40840800.,960960.,16380.,182.,1.};
-        const auto g2=t.scale(squared,std::ldexp(Real{1},-2*usedDoublings));
-        const auto g4=t.product(g2,g2),g6=t.product(g4,g2);
-        const auto oddHigh=t.linearCombination({g6,g4,g2},{b[13]/b[0],b[11]/b[0],b[9]/b[0]});
-        const auto oddLow=t.linearCombination({g6,g4,g2,identity},{b[7]/b[0],b[5]/b[0],b[3]/b[0],b[1]/b[0]});
-        const auto evenHigh=t.linearCombination({g6,g4,g2},{b[12]/b[0],b[10]/b[0],b[8]/b[0]});
-        const auto evenLow=t.linearCombination({g6,g4,g2,identity},{b[6]/b[0],b[4]/b[0],b[2]/b[0],1});
-        const auto u=t.product(generator,t.add(t.product(g6,oddHigh),oddLow));
-        const auto v=t.add(t.product(g6,evenHigh),evenLow);
-        // (V-U) F_bottom=(V+U) F_top. In port coordinates the unknowns
-        // are [a_bottom,b_top] and the inputs are [a_top,b_bottom]. With
-        // J=diag(I,-I), solve (V W J-U W) X=(V W J+U W) directly. This
-        // eliminates both the intermediate transfer solve and W^-1 conversion.
-        std::vector<Complex> signs(stateSize,1);
-        const auto n=stateSize/2;
-        std::fill(signs.begin()+n,signs.end(),Complex{-1});
-        const auto even=t.product(v,t.input(rightScaleColumns(ports,signs),false));
-        const auto odd=t.product(u,t.input(ports,false));
-        const auto solved=t.solve(t.add(even,odd,-1),t.add(even,odd));
-        std::vector<std::size_t> first(n),second(n);
-        for(std::size_t i=0;i<n;++i) {first[i]=i;second[i]=n+i;}
-        result={t.select(solved,second,first),t.select(solved,second,second),
-            t.select(solved,first,first),t.select(solved,first,second)};
-    }
+    // Normalize Pade coefficients by b0 to keep intermediate norms modest.
+    constexpr std::array<Real,14> b{
+        64764752532480000.,32382376266240000.,7771770303897600.,
+        1187353796428800.,129060195264000.,10559470521600.,670442572800.,
+        33522128640.,1323241920.,40840800.,960960.,16380.,182.,1.};
+    const auto g2=t.scale(squared,std::ldexp(Real{1},-2*usedDoublings));
+    const auto g4=t.product(g2,g2),g6=t.product(g4,g2);
+    const auto oddHigh=t.linearCombination({g6,g4,g2},{b[13]/b[0],b[11]/b[0],b[9]/b[0]});
+    const auto oddLow=t.linearCombination({g6,g4,g2,identity},{b[7]/b[0],b[5]/b[0],b[3]/b[0],b[1]/b[0]});
+    const auto evenHigh=t.linearCombination({g6,g4,g2},{b[12]/b[0],b[10]/b[0],b[8]/b[0]});
+    const auto evenLow=t.linearCombination({g6,g4,g2,identity},{b[6]/b[0],b[4]/b[0],b[2]/b[0],1});
+    const auto u=t.product(generator,t.add(t.product(g6,oddHigh),oddLow));
+    const auto v=t.add(t.product(g6,evenHigh),evenLow);
+    // (V-U) F_bottom=(V+U) F_top. In port coordinates the unknowns
+    // are [a_bottom,b_top] and the inputs are [a_top,b_bottom]. With
+    // J=diag(I,-I), solve (V W J-U W) X=(V W J+U W) directly. This
+    // eliminates both the intermediate transfer solve and W^-1 conversion.
+    std::vector<Complex> signs(stateSize,1);
+    const auto n=stateSize/2;
+    std::fill(signs.begin()+n,signs.end(),Complex{-1});
+    const auto even=t.product(v,t.input(rightScaleColumns(ports,signs),false));
+    const auto odd=t.product(u,t.input(ports,false));
+    const auto solved=t.solve(t.add(even,odd,-1),t.add(even,odd));
+    std::vector<std::size_t> first(n),second(n);
+    for(std::size_t i=0;i<n;++i) {first[i]=i;second[i]=n+i;}
+    DifferentiableSBlocks result{t.select(solved,second,first),t.select(solved,second,second),
+        t.select(solved,first,first),t.select(solved,first,second)};
     for(int i=0;i<usedDoublings;++i) result=differentiableCascade(t,result,result);
     return result;
 }
@@ -329,12 +311,7 @@ Matrix stackUnknownBlocks(const Matrix& first, const Matrix& second) {
     return out;
 }
 
-inline constexpr Real schurMinimumReciprocalCondition =
-#ifdef RCWA_SINGLE_PRECISION
-    Real{1e-6f};
-#else
-    Real{1e-13};
-#endif
+inline constexpr Real schurMinimumReciprocalCondition = Real{1e-13};
 
 std::optional<Matrix> solveInterfaceWithRightCompact(
     const Matrix& leftBlock,

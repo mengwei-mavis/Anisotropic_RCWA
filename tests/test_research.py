@@ -5,8 +5,7 @@ import sRCWA
 from sRCWA.workflow import optimizeDesign
 
 
-SINGLE = sRCWA.DifferentiableRCWA([], Wavelength=1.).S["S11"].dtype == np.complex64
-TOL = 2e-4 if SINGLE else 2e-10
+TOL = 2e-10
 EPS0 = 8.8541878128e-12
 
 
@@ -93,10 +92,10 @@ class ResearchTests(unittest.TestCase):
                                   beta=beta, iterations=iterations)
 
         for beta in (0., 20.):
-            h = 2e-4 if SINGLE else 1e-6
+            h = 1e-6
             start = solve(.065, beta, 0)
             fd = (solve(.065+h, beta, 0)["value"]-solve(.065-h, beta, 0)["value"])/(2*h)
-            np.testing.assert_allclose(start["gradient"][0], fd, rtol=.003 if SINGLE else 1e-7)
+            np.testing.assert_allclose(start["gradient"][0], fd, rtol=1e-7)
             result = solve(.065, beta, 6)
             self.assertTrue(np.all(np.diff(result["history"]) > 0))
             self.assertGreater(result["value"], start["value"]+.01)

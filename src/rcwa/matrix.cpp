@@ -16,7 +16,6 @@
 
 #ifdef RCWA_HAS_LAPACKE
 #ifdef RCWA_HAS_MKL
-#define lapack_complex_float std::complex<float>
 #define lapack_complex_double std::complex<double>
 #include <mkl_lapacke.h>
 #else
@@ -344,19 +343,12 @@ void denseProduct(Matrix& target, const Matrix& a, const Matrix& b,
     const auto* lhs = a.data().data() + offset;
     const auto* rhs = b.data().data();
     auto* dst = target.data().data();
-#ifdef RCWA_SINGLE_PRECISION
-    constexpr auto gemv = cblas_cgemv;
-    constexpr auto gemm = cblas_cgemm;
-#else
-    constexpr auto gemv = cblas_zgemv;
-    constexpr auto gemm = cblas_zgemm;
-#endif
     if (cols == 1) {
-        gemv(CblasRowMajor, CblasNoTrans, rows, inner, &alpha, lhs, stride, rhs, 1, &beta, dst, 1);
+        cblas_zgemv(CblasRowMajor, CblasNoTrans, rows, inner, &alpha, lhs, stride, rhs, 1, &beta, dst, 1);
         return;
     }
-    gemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, rows, cols, inner,
-         &alpha, lhs, stride, rhs, cols, &beta, dst, cols);
+    cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, rows, cols, inner,
+                &alpha, lhs, stride, rhs, cols, &beta, dst, cols);
 }
 
 }
@@ -505,35 +497,21 @@ Real maxAbs(const DiagonalOperator& a) {
 
 namespace {
 
-typedef
-#ifdef RCWA_SINGLE_PRECISION
-    lapack_complex_float
-#else
-    lapack_complex_double
-#endif
-        LapackComplex;
+using LapackComplex = lapack_complex_double;
 
 Real lapackReal(LapackComplex z) {
 #ifdef RCWA_HAS_MKL
-    return static_cast<Real>(z.real());
-#else
-#ifdef RCWA_SINGLE_PRECISION
-    return lapack_complex_float_real(z);
+    return z.real();
 #else
     return lapack_complex_double_real(z);
-#endif
 #endif
 }
 
 Real lapackImag(LapackComplex z) {
 #ifdef RCWA_HAS_MKL
-    return static_cast<Real>(z.imag());
-#else
-#ifdef RCWA_SINGLE_PRECISION
-    return lapack_complex_float_imag(z);
+    return z.imag();
 #else
     return lapack_complex_double_imag(z);
-#endif
 #endif
 }
 
@@ -543,11 +521,7 @@ lapack_int lapackGetrf(int matrixLayout,
                         LapackComplex* a,
                         lapack_int lda,
                         lapack_int* ipiv) {
-#ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgetrf(matrixLayout, m, n, a, lda, ipiv);
-#else
     return LAPACKE_zgetrf(matrixLayout, m, n, a, lda, ipiv);
-#endif
 }
 
 lapack_int lapackGetrs(int matrixLayout,
@@ -559,13 +533,8 @@ lapack_int lapackGetrs(int matrixLayout,
                         LapackComplex* b,
                         lapack_int ldb,
                         char transpose = 'N') {
-#ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgetrs(
-        matrixLayout, transpose, n, nrhs, a, lda, ipiv, b, ldb);
-#else
     return LAPACKE_zgetrs(
         matrixLayout, transpose, n, nrhs, a, lda, ipiv, b, ldb);
-#endif
 }
 
 lapack_int lapackGecon(int matrixLayout,
@@ -574,13 +543,8 @@ lapack_int lapackGecon(int matrixLayout,
                         lapack_int lda,
                         Real anorm,
                         Real* reciprocalCondition) {
-#ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgecon(
-        matrixLayout, '1', n, a, lda, anorm, reciprocalCondition);
-#else
     return LAPACKE_zgecon(
         matrixLayout, '1', n, a, lda, anorm, reciprocalCondition);
-#endif
 }
 
 lapack_int lapackGeevWork(lapack_int n,
@@ -592,23 +556,6 @@ lapack_int lapackGeevWork(lapack_int n,
                            LapackComplex* work,
                            lapack_int lwork,
                            Real* rwork) {
-#ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_cgeev_work(
-        LAPACK_COL_MAJOR,
-        'N',
-        'V',
-        n,
-        a,
-        lda,
-        w,
-        nullptr,
-        n,
-        vr,
-        ldvr,
-        work,
-        lwork,
-        rwork);
-#else
     return LAPACKE_zgeev_work(
         LAPACK_COL_MAJOR,
         'N',
@@ -624,7 +571,6 @@ lapack_int lapackGeevWork(lapack_int n,
         work,
         lwork,
         rwork);
-#endif
 }
 
 lapack_int lapackRealGeevWork(lapack_int n,
@@ -634,23 +580,6 @@ lapack_int lapackRealGeevWork(lapack_int n,
                               Real* vectors,
                               Real* work,
                               lapack_int lwork) {
-#ifdef RCWA_SINGLE_PRECISION
-    return LAPACKE_sgeev_work(
-        LAPACK_COL_MAJOR,
-        'N',
-        'V',
-        n,
-        a,
-        n,
-        realValues,
-        imagValues,
-        nullptr,
-        n,
-        vectors,
-        n,
-        work,
-        lwork);
-#else
     return LAPACKE_dgeev_work(
         LAPACK_COL_MAJOR,
         'N',
@@ -666,7 +595,6 @@ lapack_int lapackRealGeevWork(lapack_int n,
         n,
         work,
         lwork);
-#endif
 }
 
 void copyToColMajorLapack(const Matrix& source,
@@ -688,13 +616,8 @@ void copyToColMajorLapack(const Matrix& source,
 #ifdef RCWA_HAS_MKL
                     destination[c * rows + r] = z;
 #else
-#ifdef RCWA_SINGLE_PRECISION
-                    destination[c * rows + r] =
-                        lapack_make_complex_float(std::real(z), std::imag(z));
-#else
                     destination[c * rows + r] =
                         lapack_make_complex_double(std::real(z), std::imag(z));
-#endif
 #endif
                 }
             }
@@ -1102,11 +1025,7 @@ Matrix solveLinear(const BandMatrix& A,const Matrix& B) {
     copyToColMajorLapack(B,workspace.b);
     const auto n=static_cast<lapack_int>(A.rows());
     workspace.pivots.resize(A.rows());
-#ifdef RCWA_SINGLE_PRECISION
-    const auto info=LAPACKE_cgbsv(
-#else
     const auto info=LAPACKE_zgbsv(
-#endif
         LAPACK_COL_MAJOR,n,static_cast<lapack_int>(A.lowerBandwidth()),
         static_cast<lapack_int>(A.upperBandwidth()),static_cast<lapack_int>(B.cols()),
         workspace.a.data(),static_cast<lapack_int>(A.storage().rows()),
@@ -1180,13 +1099,8 @@ Matrix solveConsistentLinear(const Matrix& A, const Matrix& B) {
     const auto rhs = static_cast<lapack_int>(B.cols());
     std::vector<Real> singular(A.rows());
     lapack_int rank{};
-#ifdef RCWA_SINGLE_PRECISION
-    const auto info = LAPACKE_cgelsd(LAPACK_COL_MAJOR, n, n, rhs, a.data(), n,
-        b.data(), n, singular.data(), tolerance, &rank);
-#else
     const auto info = LAPACKE_zgelsd(LAPACK_COL_MAJOR, n, n, rhs, a.data(), n,
         b.data(), n, singular.data(), tolerance, &rank);
-#endif
     if (info != 0) { throw std::runtime_error("minimum-norm modal constraint solve failed"); }
     Matrix result = fromColMajorLapack(b, A.rows(), B.cols());
     const Real residual = maxAbs(balanced * result - rhsBalanced);
@@ -1209,11 +1123,7 @@ LuPanel factorLuPanel(const Matrix &panel) {
     copyToColMajorLapack(panel, a);
     std::vector<lapack_int> piv(panel.cols());
     const auto m = static_cast<lapack_int>(panel.rows()), n = static_cast<lapack_int>(panel.cols());
-#ifdef RCWA_SINGLE_PRECISION
-    auto info = LAPACKE_cgetrf(LAPACK_COL_MAJOR, m, n, a.data(), m, piv.data());
-#else
     auto info = LAPACKE_zgetrf(LAPACK_COL_MAJOR, m, n, a.data(), m, piv.data());
-#endif
     if (info > 0)
         throw std::runtime_error("singular disk LU panel");
     if (info < 0)
@@ -1236,13 +1146,8 @@ Matrix solveTriangular(const Matrix &a, const Matrix &rhs, bool lower, bool unit
     copyToColMajorLapack(a, aa);
     copyToColMajorLapack(rhs, bb);
     const auto n = static_cast<lapack_int>(a.rows()), nrhs = static_cast<lapack_int>(rhs.cols());
-#ifdef RCWA_SINGLE_PRECISION
-    const auto info = LAPACKE_ctrtrs(LAPACK_COL_MAJOR, lower ? 'L' : 'U', 'N', unitDiagonal ? 'U' : 'N',
-                                     n, nrhs, aa.data(), n, bb.data(), n);
-#else
     const auto info = LAPACKE_ztrtrs(LAPACK_COL_MAJOR, lower ? 'L' : 'U', 'N', unitDiagonal ? 'U' : 'N',
                                      n, nrhs, aa.data(), n, bb.data(), n);
-#endif
     if (info != 0)
         throw std::runtime_error("triangular solve failed or is singular");
     return fromColMajorLapack(bb, a.rows(), rhs.cols());
@@ -1256,13 +1161,8 @@ SingularSystem singularSystem(const Matrix& a) {
     SingularSystem result{Matrix(a.rows(),a.rows()),Matrix(a.cols(),a.cols()),
         std::vector<Real>(std::min(m,n))};
     std::vector<Real> superb(std::max(1,std::min(m,n)-1));
-#ifdef RCWA_SINGLE_PRECISION
-    const auto info=LAPACKE_cgesvd(LAPACK_ROW_MAJOR,'A','A',m,n,input.data().data(),n,
-        result.values.data(),result.left.data().data(),m,result.rightAdjoint.data().data(),n,superb.data());
-#else
     const auto info=LAPACKE_zgesvd(LAPACK_ROW_MAJOR,'A','A',m,n,input.data().data(),n,
         result.values.data(),result.left.data().data(),m,result.rightAdjoint.data().data(),n,superb.data());
-#endif
     if (info!=0) throw std::runtime_error("singular vector decomposition failed");
     return result;
 }
@@ -1277,13 +1177,8 @@ Matrix leftNullspace(const Matrix& a, Real rcond) {
     std::vector<LapackComplex> values, u(checkedProduct(a.rows(), a.rows(), "left nullspace")), unused(1);
     copyToColMajorLapack(a, values);
     std::vector<Real> singular(std::min(m, n)), superb(std::max(1, std::min(m, n)-1));
-#ifdef RCWA_SINGLE_PRECISION
-    const auto info = LAPACKE_cgesvd(LAPACK_COL_MAJOR, 'A', 'N', m, n, values.data(), m,
-        singular.data(), u.data(), m, unused.data(), 1, superb.data());
-#else
     const auto info = LAPACKE_zgesvd(LAPACK_COL_MAJOR, 'A', 'N', m, n, values.data(), m,
         singular.data(), u.data(), m, unused.data(), 1, superb.data());
-#endif
     if (info != 0) throw std::runtime_error("left nullspace SVD failed");
     if (rcond < 0) rcond = std::numeric_limits<Real>::epsilon() * std::max(m, n);
     const auto rank = static_cast<std::size_t>(std::count_if(singular.begin(), singular.end(),
@@ -1354,13 +1249,8 @@ LeastSquaresResult leastSquares(const Matrix &a, const Matrix &b, Real rcond) {
     lapack_int rank = 0;
     if (rcond < 0)
         rcond = std::numeric_limits<Real>::epsilon() * std::max(m, n);
-#ifdef RCWA_SINGLE_PRECISION
-    const auto info = LAPACKE_cgelsd(LAPACK_COL_MAJOR, m, n, nrhs, aa.data(), m, bb.data(), ldb,
-                                     out.singularValues.data(), rcond, &rank);
-#else
     const auto info = LAPACKE_zgelsd(LAPACK_COL_MAJOR, m, n, nrhs, aa.data(), m, bb.data(), ldb,
                                      out.singularValues.data(), rcond, &rank);
-#endif
     if (info != 0)
         throw std::runtime_error("least squares SVD failed");
     out.coefficients = fromColMajorLapack(bb, ldb, nrhs).block(0, 0, n, nrhs);
@@ -1468,19 +1358,10 @@ std::vector<Real> hermitianEigenvalues(const Matrix& a, const Matrix* b, Matrix*
     lapack_int info{};
     if (b) {
         copyToColMajorLapack(*b, bc);
-#ifdef RCWA_SINGLE_PRECISION
-        info = LAPACKE_chegvd(LAPACK_COL_MAJOR, 1, job, 'U', n, ac.data(), n,
-                             bc.data(), n, values.data());
-#else
         info = LAPACKE_zhegvd(LAPACK_COL_MAJOR, 1, job, 'U', n, ac.data(), n,
                              bc.data(), n, values.data());
-#endif
     } else {
-#ifdef RCWA_SINGLE_PRECISION
-        info = LAPACKE_cheevd(LAPACK_COL_MAJOR, job, 'U', n, ac.data(), n, values.data());
-#else
         info = LAPACKE_zheevd(LAPACK_COL_MAJOR, job, 'U', n, ac.data(), n, values.data());
-#endif
     }
     if (info > n && b)
         throw std::invalid_argument("Hermitian eigenproblem metric is not positive definite");
@@ -1503,13 +1384,8 @@ GeneralizedEigensystem generalizedEig(const Matrix& a,const Matrix& b) {
     std::vector<LapackComplex> ac,bc,alpha(n),beta(n),vectors(a.size());
     LapackComplex unused{};
     copyToColMajorLapack(a,ac);copyToColMajorLapack(b,bc);
-#ifdef RCWA_SINGLE_PRECISION
-    const auto info=LAPACKE_cggev(LAPACK_COL_MAJOR,'N','V',n,ac.data(),n,bc.data(),n,
-        alpha.data(),beta.data(),&unused,1,vectors.data(),n);
-#else
     const auto info=LAPACKE_zggev(LAPACK_COL_MAJOR,'N','V',n,ac.data(),n,bc.data(),n,
         alpha.data(),beta.data(),&unused,1,vectors.data(),n);
-#endif
     if(info) throw std::runtime_error("generalized QZ eigensolver failed: "+std::to_string(info));
     GeneralizedEigensystem out;out.vectors=fromColMajorLapack(vectors,a.rows(),a.rows());
     if(!allFinite(out.vectors))
@@ -1543,11 +1419,7 @@ void accumulateProduct(Matrix& target,const Matrix& a,const Matrix& b,
     const Complex beta=empty?Complex{}:Complex{1};
     const auto left=adjointA?CblasConjTrans:CblasNoTrans;
     const auto right=adjointB?CblasConjTrans:CblasNoTrans;
-#ifdef RCWA_SINGLE_PRECISION
-    cblas_cgemm(
-#else
     cblas_zgemm(
-#endif
         CblasRowMajor,left,right,static_cast<int>(rows),static_cast<int>(columns),
         static_cast<int>(inner),&alpha,a.data().data(),static_cast<int>(a.cols()),
         b.data().data(),static_cast<int>(b.cols()),&beta,target.data().data(),static_cast<int>(columns));

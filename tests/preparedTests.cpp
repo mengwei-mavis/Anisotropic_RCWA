@@ -606,12 +606,9 @@ TEST_CASE("prepared profiles match full mixed-stack solves and concurrent batche
 }
 
 TEST_CASE("prepared port selection preserves arbitrary exterior channels and internal modes", "[prepared][selected-ports]") {
-    const Real tolerance=sizeof(Real)==sizeof(float)?Real{3e-4}:Real{2e-10};
+    constexpr Real tolerance=2e-10;
     const std::vector<Real> heights{.1,.2,.3,.13,.4,.2};
     for (int route=0;route<4;++route) {
-        // This fixture's mirror basis uses double-precision projection tolerances.
-        // Mirror selection is checked in the double build; float checks dense and uniform routes.
-        if (sizeof(Real)==sizeof(float) && route==2) continue;
         auto solver=mixedStack(heights,route==1,route==2);
         if (route==3) {
             solver.clearLayers();
@@ -699,7 +696,7 @@ TEST_CASE("Fourier grid rows agree with direct point synthesis on all planes", "
         }
         const auto expected=prepared.solveFieldGrid(heights,points,excitation);
         REQUIRE(actual.values.size()==expected.values.size());
-        const Real tolerance=sizeof(Real)==sizeof(float) ? Real{3e-4} : Real{2e-11};
+        constexpr Real tolerance=2e-11;
         for (std::size_t i=0; i<actual.values.size(); ++i)
             REQUIRE(std::abs(actual.values[i]-expected.values[i])<tolerance*(1+std::abs(expected.values[i])));
     }

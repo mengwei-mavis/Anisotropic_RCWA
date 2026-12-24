@@ -323,11 +323,7 @@ Complex validatedIncidentIndex(const Material& superstrate, Real wavelengthUm) {
 
 Complex detail::validatedScalarIncidentIndex(Complex epsilonScalar, Complex muScalar) {
     const Real materialScale = std::max({Real{1}, std::abs(epsilonScalar), std::abs(muScalar)});
-#ifdef RCWA_SINGLE_PRECISION
-    const Real lossTolerance = Real{1e-5f};
-#else
     const Real lossTolerance = Real{1e-12};
-#endif
     if (std::abs(std::imag(epsilonScalar)) > lossTolerance * materialScale ||
         std::abs(std::imag(muScalar)) > lossTolerance * materialScale) {
         throw std::invalid_argument(

@@ -30,6 +30,14 @@ def reference(thickness, order):
 
 
 class BindingTests(unittest.TestCase):
+    def test_double_precision_outputs(self):
+        result = grating(.27)
+        for block in result.S.values():
+            self.assertEqual(block.dtype, np.complex128)
+        gradient = result.orderObjective((1, 0))["gradient"]["layers"][0]
+        self.assertEqual(gradient["constitutive"].dtype, np.complex128)
+        self.assertEqual(np.asarray(gradient["x_boundaries"]).dtype, np.float64)
+
     def test_graphene_scattering_energy(self):
         hbar_ev_s = 6.62607015e-34 / (2 * np.pi * 1.602176634e-19)
         params = dict(ef_ev=.3, T_K=300., thickness_nm=.34)
@@ -56,16 +64,12 @@ class BindingTests(unittest.TestCase):
         def evaluate(m):
             h = .27
             result = grating(h, (m, 0))
-            single = result.S["S21"].dtype == np.complex64
-            step = 1e-3 if single else 1e-6
+            step = 1e-6
             obj = result.orderObjective((1, 0), Polarization="s")
             grad = obj["gradient"]["thickness_um"][0]
             fd = (reference(h+step, m) - reference(h-step, m)) / (2*step)
-            # Repeated single-precision scatterer doubling accumulates roundoff
-            # with increasing order. Bound the relative error as well as the floor.
-            np.testing.assert_allclose(obj["value"], reference(h, m),
-                                       rtol=3e-4 if single else 1e-11, atol=1e-6 if single else 1e-11)
-            np.testing.assert_allclose(grad, fd, atol=3e-3 if single else 1e-7)
+            np.testing.assert_allclose(obj["value"], reference(h, m), rtol=1e-11, atol=1e-11)
+            np.testing.assert_allclose(grad, fd, atol=1e-7)
             return dict(eta=obj["value"], dh=grad)
 
         scan = converge(evaluate, [3, 5, 9, 13, 17], atol=1e-6, rtol=.01,
@@ -83,8 +87,7 @@ class BindingTests(unittest.TestCase):
             result = solve(-.13)
             incident = np.zeros(18, dtype=complex)
             incident[[3, 4, 13]] = (.2+.1j, 1j, -.4+.3j)
-            single = result.S["S21"].dtype == np.complex64
-            step = 1e-3 if single else 1e-6
+            step = 1e-6
             plus, minus = solve(-.13+step), solve(-.13-step)
             for port in ("R", "T"):
                 total = result.power(incident, bottom)[port]
@@ -93,13 +96,13 @@ class BindingTests(unittest.TestCase):
                           for order in result.orders]
                 np.testing.assert_allclose(sum(v["value"] for v in values), total, atol=1e-6)
                 np.testing.assert_allclose(sum(v["gradient"]["thickness_um"][0] for v in values),
-                                           grad[0], atol=1e-4 if single else 1e-10)
+                                           grad[0], atol=1e-10)
                 for pol in ("s", "p"):
                     def measure(r):
                         return r.orderObjective((1, 0), port, pol, incident, bottom)
                     fd = (measure(plus)["value"] - measure(minus)["value"]) / (2*step)
                     slope = measure(result)["gradient"]["layers"][0]["x_boundaries"][1]
-                    np.testing.assert_allclose(slope, fd, atol=2e-3 if single else 1e-7)
+                    np.testing.assert_allclose(slope, fd, atol=1e-7)
 
     def test_two_dimensional_loss_gradient(self):
         cells = np.tile(np.eye(6, dtype=complex), (2, 2, 1, 1))
@@ -112,15 +115,14 @@ class BindingTests(unittest.TestCase):
                 Wavelength=.61, Orders=(1, 1), BlochVector=(.07, -.08))
 
         result = solve(.12)
-        single = result.S["S21"].dtype == np.complex64
-        step = 2e-3 if single else 1e-6
+        step = 1e-6
         obj = result.orderObjective((1, -1))
         grad = obj["gradient"]["layers"][0]["constitutive"][1, 1, 1, 1].imag
         def value(loss):
             return solve(loss).orderObjective((1, -1))["value"]
         fd = (value(.12+step) - value(.12-step)) / (2*step)
         self.assertGreater(abs(fd), 1e-5)
-        np.testing.assert_allclose(grad, fd, atol=1e-4 if single else 1e-8)
+        np.testing.assert_allclose(grad, fd, atol=1e-8)
 
     def test_invalid_and_evanescent_channels(self):
         result = grating(.27)

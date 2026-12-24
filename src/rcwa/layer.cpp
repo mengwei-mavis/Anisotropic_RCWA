@@ -46,19 +46,8 @@ Complex physicalChannelScale(const LayerModes& superstrateModes,
 
 namespace {
 
-inline constexpr Real matrixScalarCheckTol =
-#ifdef RCWA_SINGLE_PRECISION
-    Real{1e-5f};
-#else
-    Real{1e-12};
-#endif
-
-inline constexpr Real mirrorSymmetryCheckTol =
-#ifdef RCWA_SINGLE_PRECISION
-    Real{3e-4f};
-#else
-    Real{3e-11};
-#endif
+inline constexpr Real matrixScalarCheckTol = Real{1e-12};
+inline constexpr Real mirrorSymmetryCheckTol = Real{3e-11};
 
 std::uint64_t tensorFourierFingerprint(const TensorFourierMatrices& tensors,
                                        std::size_t harmonicCount) noexcept {
@@ -1825,12 +1814,7 @@ bool tryReducedBerremanEigensystem(const Tensor3& eps,
                 std::abs(magneticFromElectric[2] * Ex +
                          magneticFromElectric[3] * Ey - gamma * minusHx),
             });
-            const Real residualLimit =
-#ifdef RCWA_SINGLE_PRECISION
-                Real{2e-4f} * coefficientScale;
-#else
-                Real{5e-11} * coefficientScale;
-#endif
+            const Real residualLimit = Real{5e-11} * coefficientScale;
             if (!std::isfinite(residual) || residual > residualLimit) {
                 return false;
             }
@@ -1985,12 +1969,7 @@ bool tryYGyrotropicBerremanEigensystem(
                 std::abs(residual[0]),
                 std::abs(residual[1]),
                 std::abs(residual[2])});
-            const Real residualLimit =
-#ifdef RCWA_SINGLE_PRECISION
-                Real{3e-4f} * equationScale;
-#else
-                Real{8e-11} * equationScale;
-#endif
+            const Real residualLimit = Real{8e-11} * equationScale;
             if (!std::isfinite(residualMagnitude) ||
                 residualMagnitude > residualLimit) {
                 return false;

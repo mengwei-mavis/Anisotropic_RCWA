@@ -101,9 +101,10 @@ CTest 注册上述两个原生目标，固定 BLAS/OMP 单线程。Python 命令
 ctest --test-dir build --output-on-failure -L native
 ```
 
-单精度使用独立构建目录，设置 `RCWA_SINGLE_PRECISION=ON`，构建
-`rcwaKernelTests` 后运行 `ctest -L kernels`。集成测试仍包含双精度容差。
+求解器仅支持 IEEE 754 双精度。C++ 的 `Real` 和 `Complex` 分别为
+`double` 和 `std::complex<double>`，对应 NumPy 的 `float64` 和 `complex128`。
+单独运行数值内核测试可执行 `ctest --test-dir build --output-on-failure -L kernels`。
 
-Linux 构建和单精度内核检查见
+Linux 的 Release 和 Debug 构建及测试见
 [GitHub Actions 配置](../.github/workflows/ci.yml)。依赖由工作流安装，
 CMake 不自动下载源码。打包和构建选项见[工作流 API](workflow_api.md#构建与验证)。
