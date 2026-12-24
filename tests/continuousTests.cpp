@@ -847,6 +847,21 @@ TEST_CASE("generalized cascade keeps dark internal degeneracies and rejects exte
         Matrix(2,1,std::vector<Complex>{1,1}),1,0,1,0}));
 }
 
+TEST_CASE("left nullspace isolates uncoupled rows without discarding small couplings", "[native][gmatrix]") {
+    Matrix a(5, 2);
+    a(1, 0) = -1; a(1, 1) = 1;
+    a(2, 0) = 1; a(2, 1) = -1;
+    a(4, 1) = 1e-10;
+    const auto n = leftNullspace(a);
+    REQUIRE(n.rows() == 3);
+    REQUIRE(maxAbs(n * a) < 1e-14);
+    REQUIRE(maxAbs(n * adjoint(n) - Matrix::identity(3)) < 1e-14);
+    for (std::size_t c = 0; c < a.rows(); ++c) {
+        REQUIRE(n(0, c) == Complex(c == 0));
+        REQUIRE(n(1, c) == Complex(c == 3));
+    }
+}
+
 TEST_CASE("complex left nullspace preserves conjugation and numerical rank", "[native][gmatrix]") {
     Matrix a(4,2);
     for (std::size_t r=0; r<4; ++r) {

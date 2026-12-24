@@ -1174,13 +1174,35 @@ Matrix leftNullspace(const Matrix& a, Real rcond) {
     }
     if (a.empty()) return Matrix::identity(a.rows());
     const auto m = static_cast<lapack_int>(a.rows()), n = static_cast<lapack_int>(a.cols());
+    if (rcond < 0) rcond = std::numeric_limits<Real>::epsilon() * std::max(m, n);
+    // Each zero row supplies an exact coordinate vector in the left kernel.
+    // Mixing it into the SVD can leak roundoff into otherwise decoupled ports.
+    std::vector<std::size_t> active, zero;
+    for (std::size_t row = 0; row < a.rows(); ++row) {
+        const auto first = a.data().begin() + row * a.cols();
+        const bool empty = std::all_of(first, first + a.cols(), [](Complex x) { return x == Complex{}; });
+        (empty ? zero : active).push_back(row);
+    }
+    if (active.empty()) return Matrix::identity(a.rows());
+    if (!zero.empty()) {
+        Matrix compact(active.size(), a.cols());
+        for (std::size_t i = 0; i < active.size(); ++i)
+            std::copy_n(a.data().begin() + active[i] * a.cols(), a.cols(),
+                        compact.data().begin() + i * a.cols());
+        const Matrix kernel = leftNullspace(compact, rcond);
+        Matrix result(zero.size() + kernel.rows(), a.rows());
+        for (std::size_t i = 0; i < zero.size(); ++i) result(i, zero[i]) = 1;
+        for (std::size_t i = 0; i < kernel.rows(); ++i)
+            for (std::size_t j = 0; j < active.size(); ++j)
+                result(zero.size() + i, active[j]) = kernel(i, j);
+        return result;
+    }
     std::vector<LapackComplex> values, u(checkedProduct(a.rows(), a.rows(), "left nullspace")), unused(1);
     copyToColMajorLapack(a, values);
     std::vector<Real> singular(std::min(m, n)), superb(std::max(1, std::min(m, n)-1));
     const auto info = LAPACKE_zgesvd(LAPACK_COL_MAJOR, 'A', 'N', m, n, values.data(), m,
         singular.data(), u.data(), m, unused.data(), 1, superb.data());
     if (info != 0) throw std::runtime_error("left nullspace SVD failed");
-    if (rcond < 0) rcond = std::numeric_limits<Real>::epsilon() * std::max(m, n);
     const auto rank = static_cast<std::size_t>(std::count_if(singular.begin(), singular.end(),
         [&](Real value) { return value > rcond * singular.front(); }));
     Matrix result(a.rows()-rank, a.rows());
