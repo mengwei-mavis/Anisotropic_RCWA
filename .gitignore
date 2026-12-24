@@ -29,8 +29,7 @@ nonreciprocal_case/images/Ag-wsm-ge-gesquare.png
 nonreciprocal_case/images/Ag-wsm-ge-square-hole.png
 nonreciprocal_case/images/Ag-wsm-ge-square-hole-local-period.png
 
-# Generated numeric outputs
-nonreciprocal_case/images/*.csv
+# Temporary files
 tmp/
 
 # Claude Code skills

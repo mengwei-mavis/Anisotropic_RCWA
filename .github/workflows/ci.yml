@@ -47,21 +47,11 @@ jobs:
           -DRCWA_ENABLE_PYTHON_BINDINGS=ON -DPython3_EXECUTABLE=$(which python)
       - name: Build
         run: cmake --build build-ci --parallel 2
-      - name: Test native algorithms
+      - name: Test double-precision solver and Python bindings
         run: ctest --test-dir build-ci --output-on-failure
-      - name: Check single precision kernels
-        if: matrix.build_type == 'Release'
-        run: |
-          cmake -S . -B build-ci-single -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DRCWA_ENABLE_IPO=OFF -DRCWA_ENABLE_PYTHON_BINDINGS=OFF \
-            -DRCWA_BUILD_TESTING=ON -DRCWA_SINGLE_PRECISION=ON
-          cmake --build build-ci-single --target rcwaKernelTests --parallel 2
-          ctest --test-dir build-ci-single --output-on-failure -L kernels
       - name: Upload test log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: ctest-log-${{ matrix.build_type }}
-          path: |
-            build-ci/Testing/Temporary/LastTest.log
-            build-ci-single/Testing/Temporary/LastTest.log
+          path: build-ci/Testing/Temporary/LastTest.log

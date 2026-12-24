@@ -19,7 +19,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import peak
 
@@ -91,9 +92,7 @@ paper_cd_peak = 0.99
 paper_fwhm_um = 0.31
 paper_q_factor = 64.10
 
-plot_path = (
-    sRCWA.configPath("rcwa_images_dir") / "wu_2024_twisted_moo3_spin_thermal_fig3.png"
-)
+plot_path = root / "nonreciprocal_case/images/wu_2024_twisted_moo3_spin_thermal_fig3.png"
 figure_size = (12.2, 8.0)
 figure_dpi = 240
 show_plot = False

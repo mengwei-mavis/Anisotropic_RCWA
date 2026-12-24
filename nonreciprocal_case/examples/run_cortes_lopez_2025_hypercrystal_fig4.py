@@ -15,7 +15,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -44,8 +45,8 @@ kappa_point_count = 801
 workers = 10
 
 output_stem = "cortes_lopez_2025_hypercrystal_fig4"
-data_dir = Path(__file__).resolve().parents[1] / "data"
-plot_path = sRCWA.configPath("rcwa_images_dir") / f"{output_stem}.png"
+data_path = root / f"data/{output_stem}.npz"
+plot_path = root / f"nonreciprocal_case/images/{output_stem}.png"
 figure_size = (10.8, 3.6)
 figure_dpi = 240
 save_csv = True
@@ -126,8 +127,8 @@ def plot_transmission(data: dict[str, np.ndarray]) -> None:
 
 
 def save_data(data: dict[str, np.ndarray]) -> None:
-    data_dir.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(data_dir / f"{output_stem}.npz", **data)
+    data_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(data_path, **data)
     if save_csv:
         for panel, _, _ in panel_ranges:
             omega, kappa = np.meshgrid(
@@ -137,7 +138,7 @@ def save_data(data: dict[str, np.ndarray]) -> None:
             )
             rows = np.column_stack((omega.ravel(), kappa.ravel(), data[f"{panel}_tau_p"].ravel()))
             np.savetxt(
-                data_dir / f"{output_stem}_{panel}.csv", rows,
+                root / f"data/{output_stem}_{panel}.csv", rows,
                 delimiter=",", header="omega_over_omega0,kappa_over_k0,tau_p",
                 comments="", fmt="%.12g",
             )

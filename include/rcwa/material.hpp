@@ -142,8 +142,6 @@ private:
     Material(std::string n, TensorDispersionFn fn);
 
     std::string mName{"unnamed"};
-    Complex mEps{1.0, 0.0};
-    Complex mMu{1.0, 0.0};
     std::shared_ptr<const DispersionData> mDispersion;
     Tensor3 mEpsTensor{Tensor3::isotropic({1.0, 0.0})};
     Tensor3 mMuTensor{Tensor3::isotropic({1.0, 0.0})};
@@ -168,6 +166,10 @@ struct GrapheneModelParameters {
     Real relaxationTimeS = 0.5e-12;
     Real thicknessM = 0.34e-9;
 };
+
+// Local Kubo surface conductivity in siemens. No thickness enters this model.
+[[nodiscard]] Complex grapheneConductivity(Real wavelengthUm,
+    const GrapheneModelParameters& parameters);
 
 struct DrudeModelParameters {
     Real epsInf = 1.0;

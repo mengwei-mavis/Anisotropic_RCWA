@@ -1,26 +1,25 @@
-# sRCWA 光谱、散射与共振 API
+# sRCWA · 光谱、散射与共振
 
-本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+本文说明 Python 光谱、衍射、散射参数、峰值搜索和复频共振接口。每个公开调用的返回类型、字段和嵌套结构，集中列在[返回值逐项表](#前端调用返回值逐项表)中。C++ 类型与原生签名见 [C++ API](cpp_api.md)。
 
-[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
-
-反射、透射、吸收、衍射、散射参数、峰值与复频共振分析。
-
-[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
+[API 总览](rcwa_api_reference.md) · [使用指南](../README.md) · [仿真与建模](simulation_api.md) · [材料](materials_api.md) · [场与功率](field_api.md)
 
 除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。片段中的 `sim` 为已配置的 `Simulation`，`np` 为 NumPy；省略建模的片段需接在相应示例之后。
 
 ## 目录
 
-- [Python Spectrum API](#python-spectrum-api)
-- [Python peak-search API](#python-peak-search-api)
-- [Python S-Parameter API](#python-s-parameter-api)
+- [Python 光谱接口](#python-光谱接口)
+- [Python 峰值搜索](#python-峰值搜索)
+- [Python S 参数接口](#python-s-参数接口)
 - [`sRCWA.spectrum`](#srcwaspectrum)
 - [通用收敛扫描](#通用收敛扫描)
 - [复根、零极点与 Q](#复根零极点与-q)
 - [复频率谐振](#复频率谐振)
 
-## Python Spectrum API
+> **阅读顺序**　先用 `spectrum` 验证总反射、透射和吸收，再按需要展开到 `diffractionOrders`、`S` 或零级振幅。需要热辐射时使用 `directionalThermalChannels` 或融合接口 `spectrumAndThermalForAngles`。
+
+<a id="python-spectrum-api"></a>
+## Python 光谱接口
 
 ```python
 rows = sim.spectrum(
@@ -30,35 +29,23 @@ rows = sim.spectrum(
 )
 ```
 
-`spectrum(Wavelengths, Polarizations=None, Workers=1)` returns a NumPy
-structured array. `Wavelengths` must be one-dimensional. `Polarizations` may be
-`None`, a string, or a sequence containing `"TE"`, `"TM"`, `"Both"`, `"LCP"`,
-or `"RCP"`. Names are case-sensitive. `None` uses the polarization label inferred from
-`setExcitationPlanewave`; the initial default is `["TE"]`. This API and the
-named polarization/angle scans evaluate top, zero-order illumination. They
-do not preserve an arbitrary complex s/p vector, `Order`, or `FromBottom`.
-Use `incidentSpectrum` for the configured physical excitation.
+`spectrum(Wavelengths, Polarizations=None, Workers=1)` 返回 NumPy 结构化数组。
+`Wavelengths` 必须是一维序列。`Polarizations` 可以是 `None`、单个字符串或字符串序列，允许值为 `"TE"`、`"TM"`、`"Both"`、`"LCP"` 和 `"RCP"`，并区分大小写。`None` 使用 `setExcitationPlanewave` 推导出的命名偏振，初始值为 `["TE"]`。
 
-Rows are wavelength-major and preserve the requested polarization order.
+该接口以及按名称偏振或角度扫描的接口，均计算顶部入射、零级入射的标准问题，不保留任意复数 s/p 振幅、`Order` 或 `FromBottom`。需要严格复现当前激励状态时，请使用 `incidentSpectrum`。
 
-`incidentSpectrum(Wavelengths, Workers=1)` returns a dictionary containing
-one-dimensional arrays `lambda_um`, `R0`, `T0`, `R`, `T`, `A`, and an
-`excitation` dictionary. Every wavelength uses the stored complex amplitudes,
-port and incident order. `R`/`T` sum all outgoing diffraction orders relative
-to that incident side; `R0`/`T0` always refer to outgoing `(0,0)`, even for a
-nonzero incident order. `A=1-R-T` is the finite-stack power deficit; power
-entering an absorbing substrate is counted in T. Zero input power is rejected
-because normalized efficiencies are undefined. `Workers=0` chooses available
-CPU concurrency; wavelength results preserve input order.
+行顺序为波长主序，并保留请求中的偏振顺序。
+
+`incidentSpectrum(Wavelengths, Workers=1)` 返回字典，包含一维数组 `lambda_um`、`R0`、`T0`、`R`、`T`、`A` 和 `excitation` 元数据。每个波长都使用当前保存的复数振幅、入射端口和入射级次。`R`/`T` 汇总相对于入射侧的所有出射级次，`R0`/`T0` 始终指向出射 `(0,0)` 级次，即使入射级次不是零级。`A=1-R-T` 是有限堆栈的功率亏损，进入有损基底的功率计入 `T`。入射功率为零时会报错，因为无法定义归一化效率。`Workers=0` 表示自动选择可用并发数，返回顺序与输入波长一致。
 
 ```python
-sim.setExcitationPlanewave((17, 0), .7+.2j, .3-.1j,
+incident = sRCWA.new(Lattice=1.5, Orders=(1, 0))
+incident.setExcitationPlanewave((17, 0), .7+.2j, .3-.1j,
                           Order=(-1, 0), FromBottom=True)
-spectrum = sim.incidentSpectrum([.81, .83, .85], Workers=2)
+spectrum = incident.incidentSpectrum([.81, .83, .85], Workers=2)
 ```
 
-For high-throughput forward/reverse angle sweeps, prefer the multi-angle batch
-API:
+需要批量扫描多个入射角时，使用多角度批量接口：
 
 ```python
 rows = sim.spectrumForAngles(
@@ -73,11 +60,9 @@ rows = sim.spectrumForAngles(
 `spectrumForAngles(Wavelengths, Angles, Polarizations=None, Phi=0.0,
 Workers=1)` returns the same structured dtype as `spectrum`. Rows are
 angle-major, then wavelength-major, then polarization-major. The method keeps
-one C++ work queue for all angle/wavelength jobs and lets one `Simulation`
-share cached patterned-layer Fourier blocks across the requested angles.
+一次调用共享角度扫描的工作队列，并复用图案层的 Fourier 缓存。
 
-When both spectra and exact directional thermal channels are required, use
-the fused backend call:
+同时需要光谱和精确方向热通道时，使用融合接口：
 
 ```python
 spectrum, thermal = sim.spectrumAndThermalForAngles(
@@ -89,17 +74,12 @@ spectrum, thermal = sim.spectrumAndThermalForAngles(
 )
 ```
 
-This returns the same spectrum and thermal dtypes as the standalone APIs, but
-prepares each wavelength/angle stack once and performs one exact scattering
-cascade. The backend retains every internal diffraction/Maxwell mode and
-solves only the exterior radiative incident columns and observable outgoing
-rows required by the requested spectrum and complete two-port thermal
-row/column deficits. This is an exact projection of the finite-order RCWA
-system; it does not discard an internal mode or replace emissivity by a
-reverse-angle approximation. The high-level `solveFr` helper uses this fused
-path exclusively.
+输入波长可以重复。相同波长仅计算一次，返回时恢复输入顺序及重复项。
+光谱按角度、波长、偏振排列。热通道的布局见下方字段说明。`solveFr` 另有波长唯一性要求。
 
-For per-angle polarization requests, use:
+该接口返回类型与独立调用相同，但每个波长/角度只准备一次堆栈并完成一次散射级联。后端保留有限阶 RCWA 的全部内部 Fourier/Maxwell 模态，只投影所需的外部辐射端口。它不会丢弃内部模态，也不会用反向角度的吸收率近似发射率。高层 `solveFr` 始终使用这条融合路径。
+
+若每个角度需要不同偏振，请使用按请求配对的接口：
 
 ```python
 angles = np.r_[np.linspace(-10.0, 0.0, 21), np.linspace(0.0, 10.0, 21)]
@@ -114,14 +94,9 @@ rows = sim.spectrumForPairs(
 )
 ```
 
-`spectrumForPairs(Wavelengths, Angles, Polarizations,
-Phi=0.0, Workers=1)` accepts one polarization string for all angles or one
-polarization per angle. Rows are request-major, then wavelength-major. Matching
-angles are solved once with the union of requested polarizations, which avoids
-duplicate normal-incidence solves in LCP/RCP half-angle scans. This is a
-general batch API; it is not tied to any particular example.
+`spectrumForPairs(Wavelengths, Angles, Polarizations, Phi=0.0, Workers=1)` 接受一个供所有角度使用的偏振字符串，或一个与角度等长的偏振序列。行顺序为请求、波长。相同角度会合并为一次求解，并使用该角度所需偏振的并集，适合 LCP/RCP 等逐角度请求。这是通用批量接口，不绑定具体算例。
 
-Structured-array fields:
+光谱结构化数组字段：
 
 | Field | Meaning |
 | --- | --- |
@@ -187,7 +162,7 @@ amplitude queries share this selection, while `S` continues to
 return the complete complex S matrix. Ill-conditioned cases retain the full
 solve and continuity fallback.
 
-For circular-dichroism spectra, request both handednesses explicitly:
+计算圆二色性光谱时，请显式请求两种旋向：
 
 ```python
 rows = sim.spectrum(
@@ -198,13 +173,12 @@ rows = sim.spectrum(
 cd = rows[rows["pol"] == "LCP"]["A"] - rows[rows["pol"] == "RCP"]["A"]
 ```
 
-For angle-resolved circular dichroism where LCP and RCP are sampled at
-different angle sets, prefer `spectrumForPairs` so shared
-angles reuse one S-matrix solve.
+当角分辨圆二色性在不同角度集合采样 LCP 与 RCP 时，优先使用 `spectrumForPairs`，让相同角度复用一次 S 矩阵求解。
 
-For diffraction-order-resolved output, use the matching order APIs:
+需要按衍射级次展开的输出时，使用对应的逐级次接口：
 
 ```python
+polarizations = ["TE"] * len(angles)
 orders = sim.diffractionOrders(wavelengths, ["TE", "TM"], Workers=20)
 orders_by_angle = sim.diffractionOrdersForAngles(
     wavelengths,
@@ -222,18 +196,14 @@ orders_by_pair = sim.diffractionOrdersForPairs(
 )
 ```
 
-These methods use the same solve ordering as the corresponding total-spectrum
-methods, but expand each solve row into one row per retained diffraction order.
-Returned fields are `lambda_um`, `pol`, `theta_deg`, `phi_deg`, `harmonics`,
-`order_index`, `m`, `n`, `R`, and `T`.
+这些接口沿用对应总光谱接口的求解顺序，但将每条光谱记录展开为每个保留衍射级次一行。返回字段为 `lambda_um`、`pol`、`theta_deg`、`phi_deg`、`harmonics`、`order_index`、`m`、`n`、`R` 和 `T`。
 
-The minimal spectrum example in `../README.md` and the paper-reproduction
-scripts in `../nonreciprocal_case/examples/` and `../isotropic_case/exmaples/` show complete structure construction and result
-post-processing.
+`../README.md` 中的最小光谱示例，以及 `../nonreciprocal_case/examples/` 和 `../isotropic_case/exmaples/` 中的论文复现脚本，展示了完整的结构构造和结果后处理流程。
 
-## Python peak-search API
+<a id="python-peak-search-api"></a>
+## Python 峰值搜索
 
-For an independent RCWA peak in a narrow bracket, use:
+要在狭窄波长区间内独立搜索 RCWA 吸收峰，可使用：
 
 ```python
 peak = sim.findAbsorptivityPeak(
@@ -247,25 +217,16 @@ peak = sim.findAbsorptivityPeak(
 )
 ```
 
-The backend refines the complete wavelength bracket at every level, so a peak
-between the initial samples is not discarded and multiple resonances compete
-at the final resolution. It returns the final `R`, `T`, `A`, and wavelength.
-If the maximum is on a bracket boundary, that sampled boundary result is
-returned; enlarge the bracket when an interior resonance is required. For a
-resonance with linewidth `Delta lambda`, choose a final grid spacing well below
-`Delta lambda` (for example `GridPoints=129, Refinements=6` over a bracket that
-is known to contain one peak), then repeat with a finer setting to verify the
-peak position and height are stable.
+后端每一级都细化完整波长区间，因此初始采样点之间的峰不会被丢弃，多个共振会在最终分辨率下竞争。返回最终的 `R`、`T`、`A` 和峰值波长。若最大值位于区间边界，则返回该边界采样结果。需要内部峰时应扩大区间。若共振线宽为 `Delta lambda`，最终网格间距应明显小于它，例如在已知包含单个峰的区间使用 `GridPoints=129, Refinements=6`，再用更细设置复核峰位和峰高是否稳定。
 
-## Python S-Parameter API
+<a id="python-s-parameter-api"></a>
+## Python S 参数接口
 
 ```python
 s = sim.S(16.9, Theta=5.0, Phi=0.0)
 ```
 
-`S(Wavelength, Theta=None, Phi=None)` returns one structured row
-per complex matrix entry in `S11`, `S12`, `S21`, and `S22`. If `Theta` or `Phi`
-is omitted, the current `setExcitationPlanewave` angles are used.
+`S(Wavelength, Theta=None, Phi=None)` 为 `S11`、`S12`、`S21` 和 `S22` 中的每个复矩阵元素返回一行结构化记录。省略 `Theta` 或 `Phi` 时，使用当前 `setExcitationPlanewave` 的角度。
 
 `sParametersAnalyticContinuation(Wavelength, BlochWavevector=(0,0))` provides the same full
 amplitude matrix at the Gamma point while intentionally bypassing real-power
@@ -276,7 +237,7 @@ region's relative epsilon and mu, including both exterior half spaces, by the
 complex frequency ratio before calling this method. Ordinary spectra must keep
 using `S` or `spectrum`.
 
-Structured-array fields:
+S 参数结构化数组字段：
 
 | Field | Meaning |
 | --- | --- |
@@ -289,10 +250,7 @@ Structured-array fields:
 | `value_re`, `value_im` | Complex amplitude coefficient. |
 | `magnitude`, `phase_rad` | Magnitude and phase of the coefficient. |
 
-These values are amplitudes. To compare with `spectrum`, convert amplitudes
-to power with the appropriate incident/reflected/transmitted flux weights; do
-not treat `|S|^2` as a transmission efficiency when the two ports have
-different media.
+这些字段表示振幅。与 `spectrum` 比较时，必须乘以相应的入射、反射和透射通量权重换算为功率。当两侧介质不同，不能直接把 `|S|^2` 当作透射效率。
 
 `Wavelength` 是有限正实数标量；`Theta/Phi` 为可选实数角度（度），省略时沿用
 当前激励。返回值是一维结构化数组，不是四个二维 NumPy 矩阵：若保留 `N` 个级次，
@@ -301,12 +259,12 @@ different media.
 `in_m/in_n` 是整数级次，`out_pol/in_pol` 为 `"TE"` 或 `"TM"`；复数值必须由
 `value_re + 1j*value_im` 重建。
 
-### Bottom perfect boundary
+### 底部理想边界
 
-`spectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`,
+`spectrumWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`、
 `diffractionOrdersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
-and `sParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
-terminate the bottom interface with `sRCWA.PerfectBoundary.PEC` or `.PMC`.
+和 `sParametersWithPerfectBoundary(Wavelength, Boundary, Theta=None, Phi=None)`
+使用 `sRCWA.PerfectBoundary.PEC` 或 `.PMC` 终止底部界面。
 PEC enforces zero tangential electric field; PMC enforces zero tangential
 magnetic field. These are ideal conductor terminations, not perfectly matched
 layers (PML). Use `setPMLMaterial` for coordinate-stretched absorbing material.
@@ -315,7 +273,7 @@ The methods return the ordinary spectrum, diffraction or S-parameter dtype;
 the spectrum has one row, uses the current named polarization, and has zero T.
 For S parameters only S11 is nonzero; the bottom port is removed physically,
 although all four square blocks remain in the returned array. To insert a
-plate inside the stack, use `addConductorLayer` as described under [Layer Types](cpp_api.md#layer-types).
+plate inside the stack, use `addConductorLayer` as described under [层类型](cpp_api.md#层类型)。
 
 For wavelength sweeps that only need the zero diffraction order, use the lighter
 batch helper:
@@ -335,7 +293,7 @@ TE/TM blocks. Rows are wavelength-major, then block-major, then output/input
 polarization. The block convention is row=`out_pol`, column=`in_pol`, with
 polarization order `TE`, `TM`.
 
-Structured-array fields:
+零级振幅结构化数组字段：
 
 | Field | Meaning |
 | --- | --- |
@@ -346,17 +304,11 @@ Structured-array fields:
 | `value_re`, `value_im` | Complex amplitude coefficient. |
 | `magnitude`, `phase_rad` | Magnitude and phase of the coefficient. |
 
-This helper is intended for Jones-matrix spectra, circular conversion plots,
-phase retardance, and paper reproduction workflows. It avoids materializing the
-full `S11/S12/S21/S22` matrices for every wavelength.
+该接口适合 Jones 矩阵光谱、圆偏振换算图、相位延迟和论文复现工作流。它避免为每个波长物化完整的 `S11/S12/S21/S22` 矩阵。
 
-For directional thermal radiation, use the power-normalized complete two-port
-channel deficits rather than substituting reverse-angle absorptivity for
-emissivity:
+方向热辐射应使用功率归一化的完整双端口通道亏损，不要用反向角吸收率代替发射率：
 
-For near-field exchange between multiple thermal reservoirs, including evanescent
-waves, use [ThermalSystem](thermal_api.md#近场热交换). It shares the existing Maxwell/S-matrix
-solver; the directional far-field APIs below retain their original scope.
+多热库近场交换（包括倏逝波）请使用 [ThermalSystem](thermal_api.md#近场热交换)。它复用同一 Maxwell/S 矩阵求解器，下面的方向性接口仍只负责远场问题。
 
 ```python
 channels = sim.directionalThermalChannels(
@@ -368,17 +320,9 @@ channels = sim.directionalThermalChannels(
 )
 ```
 
-`directionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1,
-Polarizations=None)` returns the upward zero-order channels requested through
-`Polarizations`. The default is `TE` and `TM`; request
-`LCP` or `RCP` explicitly when needed. Circular rows retain the coherent TE-TM
-cross term; they are not an incoherent average. `absorptivity` is the column deficit and `emissivity` is the row
-deficit of the flux-normalized complete scattering matrix. Both sums include
-every propagating diffraction and polarization channel at both lossless
-exterior ports. A lossy semi-infinite substrate is part of the absorbing body,
-so its complex-`kz` modes are excluded from the radiative-port sum.
+`directionalThermalChannels(Wavelengths, Theta=None, Phi=None, Workers=1, Polarizations=None)` 返回 `Polarizations` 请求的向上零级通道。默认偏振为 `TE` 和 `TM`，需要圆偏振时显式请求 `LCP` 或 `RCP`。圆偏振行保留 TE-TM 相干交叉项，不是非相干平均。`absorptivity` 是通量归一化完整散射矩阵的列亏损，`emissivity` 是行亏损。两者都汇总两侧无损外部端口的所有传播衍射级次和偏振通道。有损半无限基底属于吸收体，其复数 kz 模态不计入辐射端口总和。
 
-The thermal APIs require a passive, local, linear stack. Under the project-wide
+热辐射接口要求堆栈是被动、局域、线性的。在全项目统一的
 `exp(-i*omega*t)` convention, every material is checked using the complete
 Hermitian loss operators `(epsilon-epsilon^H)/(2i)` and
 `(mu-mu^H)/(2i)`, including off-diagonal tensor terms. A materially negative
@@ -395,7 +339,7 @@ electrodynamics trace formulation (DOI `10.1103/PhysRevB.86.115423`), and the
 adjoint Kirchhoff law for nonreciprocal emitters (DOI
 `10.1103/PhysRevX.12.021023`).
 
-Returned fields are `lambda_um`, `pol`, `theta_deg`, `phi_deg`, `harmonics`,
+返回字段为 `lambda_um`、`pol`、`theta_deg`、`phi_deg`、`harmonics`、
 `absorptivity`, `emissivity`, `incident_scattering`, and
 `outgoing_scattering`. The identities are
 `absorptivity = 1 - incident_scattering` and
@@ -404,8 +348,7 @@ direction `(+theta, phi)`, evaluate the emissivity rows at the time-reversed
 wavevector, represented by `(-theta, phi)` or equivalently
 `(+theta, phi + 180 deg)`.
 
-The high-level `sRCWA.spectrum.solveFr` helper performs these forward and
-reverse calls automatically. Its `A` and `emissivity_same_channel` fields are
+高层 `sRCWA.spectrum.solveFr` 会自动完成正向和反向调用。它的 `A` 和 `emissivity_same_channel` 字段是
 therefore thermal channel deficits, not the generally invalid shortcut
 `A(-theta)`. The paired `A_reverse` and `emissivity_reverse_channel` fields
 expose the exact opposite physical channel without reconstructing it from
@@ -427,7 +370,7 @@ radiative far-field transmission; power entering that substrate contributes to
 
 `solveFr` 是 Python 层的高层封装，完整签名为：
 
-```python
+```text
 solveFr(
     *,
     rcwa,
@@ -638,7 +581,7 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 
 `problem.solve(initial, *, tolerance=1e-10, residual_tolerance=1e-8, max_iterations=80, bounds=None)`
 用固定增广边界向量建立标量复根，并独立检查出射矩阵最小/最大奇异值比。
-返回 ResonanceMode 的 k0、residual、quality_factor、derivative_pairing、singular_values；
+返回 ResonanceMode 的 k0、residual、Qfactor、derivative_pairing、singular_values；
 `mode.fields(points)` 返回有限层内六分量规则 Fourier 场，幅度按边界未知量二范数为 1 定标，
 该定标与 QNM 归一化独立。derivative_pairing 是左右奇异向量与矩阵频率导数的配对。
 `mode.normalization(quadrature=24, derivative_step=None, tolerance=2e-6)` 返回含材料频率导数的
@@ -650,7 +593,7 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 模态列表；半单简并时 `mode.multiplicity>1`，使用投影频率导数检查零空间配对是否可逆。
 
 `ResonanceMode` 的公开属性完整为：`k0: complex`、`residual: float`、
-`quality_factor: float`、`derivative_pairing: complex`、`singular_values: list[float]`、
+`Qfactor: float`、`Qstatus: str`、`k0_error: float`、`derivative_pairing: complex`、`singular_values: list[float]`、
 `multiplicity: int`、`matching_size: int`、`derivative_error: float`、
 `qnm_normalization: complex`、`qnm_normalization_factor: complex`；方法返回值分别列在[逐调用表](#前端调用返回值逐项表)。
 其中 `fields`/`qnmFields` 输入 `(P,3)` 点并返回 `complex128[P,6]`（列为
@@ -660,11 +603,11 @@ top=(1,1), bottom=(1,1), bloch=(0,0), subdivisions=1)` 定义复频出射匹配�
 `solve` 仍要求简单极点；简并模态不能调用简单极点 residue 或 QNM normalization。
 `problem.matrix(k0)` 暴露出射矩阵；单点极点使用 `solve` / `solveModes`。
 沿面内 Bloch 路径的复频扫描使用
-[`sRCWA.modes.resonanceBands(simulation, Seeds, Path=...)`](modes_api.md#开放超表面复频能带)，复用这里的出射求根并进行模式匹配；
-首参也可传入 `ResonanceProblem`： `sRCWA.modes.resonanceBands(problem, Seeds, Path=...)`，走同一实现。
+[`sRCWA.metasurfaceBands(simulation, FrequencyRangeTHz, Path=...)`](modes_api.md#开放超表面复频能带)。首参也可传入 `ResonanceProblem`，可选 `SeedsTHz` 用于指定分支。
 初值指定的分支扫描不保证自动找齐所有极点。
-内部使用 13 阶 Padé 分段传播及驻留稠密匹配；subdivisions 必须固定，厚强衰减层需加密分段
-并检查条件性，不宣称整个复频平面无支路/溢出或已提供一般曲线 QNM 归一化。
+双精度求解使用短步 13 阶 Padé、散射矩阵倍增和双端切向场匹配。改变 subdivisions
+可交叉检查分段稳定性。不同分段的匹配矩阵维数和边界向量定标不同。
+Q 的判据和局部误差估计见[开放超表面复频能带](modes_api.md#开放超表面复频能带)。
 
 ```python
 import numpy as np
@@ -715,9 +658,10 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 | `qThickness(...)` | `dict` | 3 个字段 | [厚度极点字段](#厚度极点字段) |
 | `ResonanceProblem(...)` | `ResonanceProblem` | 无公开数据属性 | 调用 matrix/solve/solveModes |
 | `ResonanceProblem.matrix(k0)` | `complex128[M,M]` | M 为出射匹配系统大小 | 出射匹配矩阵 |
-| `ResonanceProblem.solve(...)` | `ResonanceMode` | 10 个属性 | [共振模态对象字段](#共振模态对象字段) |
+| `ResonanceProblem.solve(...)` | `ResonanceMode` | 12 个属性 | [共振模态对象字段](#共振模态对象字段) |
 | `ResonanceProblem.solveModes(...)` | `list[ResonanceMode]` | 每个独立模态一项 | [共振模态对象字段](#共振模态对象字段) |
 | `ResonanceMode.fields(points)` | `complex128[K,6]` | K=len(points) | Ex,Ey,Ez,Hx,Hy,Hz |
+| `ResonanceMode.radiationChannels()` | `list[dict]` | 每个开放级一行 | [上下包层辐射通道](modes_api.md#开放超表面复频能带) |
 | `ResonanceMode.qnmFields(points)` | `complex128[K,6]` | K=len(points) | QNM 归一化的 Ex,Ey,Ez,Hx,Hy,Hz |
 | `ResonanceMode.normalization(...)` | `dict` | 5 个字段 | [QNM 归一化字段](#qnm-归一化字段) |
 | `ResonanceMode.residue(rhs)` | `complex128[M]` 或 `complex128[M,K]` | 与 rhs 维数一致 | 简单极点留数作用于右端项 |
@@ -934,7 +878,9 @@ fields = mode.fields([(0, 0, .1), (0, 0, .3)])
 | `k0` | `complex` | omega/c |
 | `multiplicity` | `int` | 模态重数 |
 | `residual` | `float` | 匹配残差 |
-| `quality_factor` | `float` | Q |
+| `Qfactor` | `float` | Q |
+| `Qstatus` | `str` | 衰减判定 |
+| `k0_error` | `float` | 局部复频误差估计，rad/µm |
 | `derivative_pairing` | `complex` | 左右模态的频率导数配对 |
 | `derivative_error` | `float` | 导数误差 |
 | `singular_values` | `list[float]` | 出射匹配矩阵奇异值 |

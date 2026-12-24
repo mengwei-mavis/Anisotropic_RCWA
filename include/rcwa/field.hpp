@@ -131,6 +131,24 @@ struct SourceObservables {
     std::vector<Real> emissionEnhancement;
 };
 
+struct OpticalForce {
+    // Row-major, time and unit-cell averaged, vacuum Maxwell stress (Pa).
+    std::array<Real,9> upper{},lower{};
+    std::array<Real,3> pressurePa{},forceN{};
+    Real areaUm2{};
+};
+
+struct RadiationRay {
+    bool bottom{};
+    HarmonicIndex order;
+    Real kx{},ky{},thetaDeg{},phiDeg{},solidAngle{},power{};
+};
+
+struct DipoleRadiation {
+    std::vector<RadiationRay> rays;
+    Real supplied{},reference{},absorbed{},top{},bottom{},collected{},angularResidual{};
+};
+
 [[nodiscard]] Complex fieldComponentValue(const FieldValue& value, FieldComponent component);
 
 struct FieldPlaneRequest {

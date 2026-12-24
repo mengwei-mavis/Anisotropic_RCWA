@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <tuple>
 #include <iterator>
+#include <numeric>
 
 #include "rcwa/solver.hpp"
 #include "rcwa/symmetry.hpp"
@@ -84,6 +85,144 @@ template<class A,class T> void archiveValues(A& a,T* values,std::size_t count) {
     }
 }
 
+constexpr auto archiveLimit(Polarization) { return Polarization::RCP; }
+constexpr auto archiveLimit(LatticeTruncation) { return LatticeTruncation::Parallelogramic; }
+constexpr auto archiveLimit(FieldReconstruction) { return FieldReconstruction::Continuous; }
+constexpr auto archiveLimit(PolarizationBasis) { return PolarizationBasis::Jones; }
+constexpr auto archiveLimit(LiOrder) { return LiOrder::Auto; }
+constexpr auto archiveLimit(FourierFormulation) { return FourierFormulation::Kottke; }
+constexpr auto archiveLimit(TensorFactorizationApplicability) { return TensorFactorizationApplicability::CurvedOrOblique; }
+constexpr auto archiveLimit(PatternRegionShape) { return PatternRegionShape::Trapezoid; }
+constexpr auto archiveLimit(PerfectBoundary) { return PerfectBoundary::PMC; }
+constexpr auto archiveLimit(LayerComputationKind) { return LayerComputationKind::Conductor; }
+
+// Reader and writer visit the same fields in the same order.
+template<class A, class T>
+using ArchiveRef = std::conditional_t<A::reading, T&, const T&>;
+
+template<class A> void archiveFields(A& a, ArchiveRef<A, Vec2> v) { a(v.x,v.y); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, HarmonicIndex> v) { a(v.m,v.n); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, HarmonicRanges> v) { a(v.minX,v.maxX,v.minY,v.maxY); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, HarmonicBasis> v) { a(v.orders,v.orderX,v.orderY,v.truncation); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, StackLattice> v) { a(v.periodXUm,v.periodYUm,v.hasPeriodicLayer); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, Tensor3> v) { a(v.v); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, Material> v) {
+    if constexpr (A::reading) {
+        std::string name; Tensor3 eps,mu; a(name,eps,mu); v=Material::anisotropic(std::move(name),eps,mu);
+    } else {
+        if (v.isDispersive()) throw std::logic_error("prepared archive material must be frozen");
+        const auto [eps,mu]=v.tensors(); a(v.name(),eps,mu);
+    }
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, FourierConvergenceOptions> v) {
+    a(v.polarizationDecomposition,v.polarizationBasis,v.subpixelSmoothing,
+      v.lanczosSmoothing,v.lanczosPower,v.lanczosWidth,v.resolution,
+      v.analyticCircularGeometry,v.liOrder,v.liOperatorOrders);
+    if constexpr (A::reading) validateFourierConvergenceOptions(v);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, PiecewiseMaterialGrid> v) {
+    a(v.x,v.y,v.epsilon,v.mu,v.midpointQuadrature);
+    a(v.originFraction);
+    if constexpr (A::reading) validateMaterialGrid(v);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, TensorFourierMatrices> v) {
+    a(v.fieldGrid,v.eps,v.mu,v.liEpsQ,v.liEpsQZzInverse,v.liMuQ,v.liMuQZzInverse,v.metadata);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, TensorFourierMatrices::Metadata> v) {
+    a(v.valid,v.harmonicCount,v.factorizationComplete,v.scalarEpsilonBlocks,
+      v.commonScalarMuIdentity,v.commonScalarMu,v.diagonalEpsilonBlocks,
+      v.sequentialLiFactorization2d,v.liOrder,v.liOperatorOrders,
+      v.tensorFactorizationApplicability,v.analyticDirectConvolution,
+      v.factorizationUsesSampledGeometry,v.requiresJointConvergence,v.formulation,
+      v.lanczosSmoothingApplied,v.formulationResolution,v.fingerprint);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, PatternRegion> v) {
+    a(v.shape,v.material,v.center,v.angleDeg,v.radiusUm,v.radiusXUm,v.radiusYUm,
+      v.innerRadiusUm,v.cornerRadiusUm,v.lengthUm,v.crossArmHalfwidthsUm,
+      v.halfwidthXUm,v.halfwidthYUm,v.reticoloRectangleCount,v.boundaryVertices,
+      v.verticesPerCorner,v.verticesPerCap,v.vertices);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, UniformLayer> v) { a(v.material,v.thicknessUm); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, GratingLayer> v) {
+    a(v.materialRidge,v.materialGroove,v.fillFactor,v.periodUm,v.periodYUm,
+      v.ridgeOffsetUm,v.thicknessUm,v.fourierOptions);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, PeriodicLayer2D> v) {
+    a(v.cells,v.sampleCountX,v.sampleCountY,v.periodXUm,v.periodYUm,v.thicknessUm,v.fourierOptions);
+    a(v.originUm);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, PatternedLayer2D> v) {
+    // geometryCache is an optional sampling accelerator, not physical state.
+    a(v.background,v.regions,v.periodXUm,v.periodYUm,v.thicknessUm,
+      v.sampleCountX,v.sampleCountY,v.preferAnalytic,v.fourierOptions);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, PrecomputedPeriodicLayer2D> v) {
+    a(v.tensors,v.sourceMaterials,v.periodXUm,v.periodYUm,v.thicknessUm);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, ConductorAperture> v) {
+    a(v.material,v.center,v.widthsUm,v.modeOrderX,v.modeOrderY);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, ConductorLayer> v) {
+    a(v.periodXUm,v.periodYUm,v.thicknessUm,v.boundary,v.apertures);
+    if constexpr (A::reading) validateConductorLayer(v);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, LayerSpec> v) {
+    std::uint8_t index=static_cast<std::uint8_t>(v.index()); a(index);
+    if constexpr (A::reading) {
+        switch(index) {
+            case 0: v=UniformLayer{}; break;
+            case 1: v=GratingLayer{}; break;
+            case 2: v=PeriodicLayer2D{}; break;
+            case 3: v=PatternedLayer2D{}; break;
+            case 4: v=ConductorLayer{}; break;
+            case 5: v=PrecomputedPeriodicLayer2DPtr{}; break;
+            default: throw std::runtime_error("invalid prepared layer type");
+        }
+    }
+    std::visit([&](auto& layer){a(layer);},v);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, ComputationOptions> v) {
+    // Process-local cache locations and counters intentionally start fresh.
+    a(v.symmetry.automatic,v.symmetry.xUm,v.symmetry.yUm,v.sparseProducts);
+    a(v.scatteringMemory.budgetBytes,v.scatteringMemory.blockSize);
+    a(v.fieldMemory.budgetBytes,v.fieldMemory.blockSize);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, SolverState> v) {
+    a(v.wavelengthUm,v.thetaDeg,v.phiDeg,v.harmonicCount,v.orderX,v.orderY,
+      v.harmonicCountMode,v.truncation,v.pol,v.fourierOptions,v.fieldReconstruction,
+      v.computation,v.harmonicRanges,v.periodUm,v.superstrate,v.substrate,v.layers);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, UniformModeBlock> v) {
+    a(v.values,v.inverse,v.inverseReliable);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, MirrorPortData::Sector> v) {
+    a(v.down,v.up,v.downColumns,v.upColumns);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, MirrorPortData> v) {
+    a(v.sectors,v.toOriginalDown,v.toOriginalUp);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, SMatrix> v) { a(v.S11,v.S12,v.S21,v.S22); }
+template<class A> void archiveFields(A& a, ArchiveRef<A, ConductorMode> v) {
+    a(v.aperture,v.te,v.tem,v.mx,v.my,v.kx,v.ky,v.normalization,v.epsilon,v.mu,v.gamma);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, ConductorCoupling> v) {
+    a(v.overlap,v.dual,v.upOverlap,v.downOverlap,v.admittance,v.plusRhs,v.minusRhs,
+      v.wallTop,v.wallBottom,v.portModes);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, ConductorModalData> v) {
+    a(v.layer,v.wavelengthUm,v.blochKx,v.blochKy,v.basis,v.kx,v.ky,v.modes,
+      v.propagationThicknessUm,v.coupling,v.plus,v.minus);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, LayerModes> v) {
+    a(v.W,v.phase,v.gamma,v.kind,v.usesAnalyticScalarBasis,v.usedYMirrorSymmetrySplit,
+      v.uniformBlocks,v.propagationSubsteps,v.scattering,v.conductor,
+      v.conductorGroupOffset,v.mirrorPorts);
+}
+template<class A> void archiveFields(A& a, ArchiveRef<A, PreparedStack> v) {
+    a(v.Kx,v.Ky,v.media,v.basis,v.totalHarmonics,v.centerIdx,v.lattice,
+      v.finiteLayerModalBasisBuilds,v.finiteLayerModalBasisReuses);
+}
+
 template<class A, class T> void archive(A& a, T& v) {
     using U = std::remove_cv_t<T>;
     if constexpr (std::is_same_v<U,bool>) {
@@ -95,19 +234,7 @@ template<class A, class T> void archive(A& a, T& v) {
     } else if constexpr (std::is_enum_v<U>) {
         std::int32_t value = static_cast<std::int32_t>(v); a(value);
         if constexpr (A::reading) {
-            constexpr int maximum=[] {
-                if constexpr (std::is_same_v<U,Polarization>) return int(Polarization::RCP);
-                else if constexpr (std::is_same_v<U,LatticeTruncation>) return int(LatticeTruncation::Parallelogramic);
-                else if constexpr (std::is_same_v<U,FieldReconstruction>) return int(FieldReconstruction::Continuous);
-                else if constexpr (std::is_same_v<U,PolarizationBasis>) return int(PolarizationBasis::Jones);
-                else if constexpr (std::is_same_v<U,LiOrder>) return int(LiOrder::Auto);
-                else if constexpr (std::is_same_v<U,FourierFormulation>) return int(FourierFormulation::Kottke);
-                else if constexpr (std::is_same_v<U,TensorFactorizationApplicability>) return int(TensorFactorizationApplicability::CurvedOrOblique);
-                else if constexpr (std::is_same_v<U,PatternRegionShape>) return int(PatternRegionShape::Trapezoid);
-                else if constexpr (std::is_same_v<U,PerfectBoundary>) return int(PerfectBoundary::PMC);
-                else if constexpr (std::is_same_v<U,LayerComputationKind>) return int(LayerComputationKind::Conductor);
-                else { static_assert(sizeof(U)==0,"missing archive enum range"); return 0; }
-            }();
+            constexpr int maximum = static_cast<int>(archiveLimit(U{}));
             if (value < 0 || value > maximum) throw std::runtime_error("invalid prepared archive enum");
             v = static_cast<U>(value);
         }
@@ -170,112 +297,9 @@ template<class A, class T> void archive(A& a, T& v) {
     } else if constexpr (std::is_same_v<U,DiagonalOperator>) {
         if constexpr (A::reading) { std::vector<Complex> values; a(values); v=DiagonalOperator(std::move(values)); }
         else a(v.values());
-    } else if constexpr (std::is_same_v<U,Vec2>) a(v.x,v.y);
-    else if constexpr (std::is_same_v<U,HarmonicIndex>) a(v.m,v.n);
-    else if constexpr (std::is_same_v<U,HarmonicRanges>) a(v.minX,v.maxX,v.minY,v.maxY);
-    else if constexpr (std::is_same_v<U,HarmonicBasis>) a(v.orders,v.orderX,v.orderY,v.truncation);
-    else if constexpr (std::is_same_v<U,StackLattice>) a(v.periodXUm,v.periodYUm,v.hasPeriodicLayer);
-    else if constexpr (std::is_same_v<U,Tensor3>) a(v.v);
-    else if constexpr (std::is_same_v<U,Material>) {
-        if constexpr (A::reading) {
-            std::string name; Tensor3 eps,mu; a(name,eps,mu); v=Material::anisotropic(std::move(name),eps,mu);
-        } else {
-            if (v.isDispersive()) throw std::logic_error("prepared archive material must be frozen");
-            const auto [eps,mu]=v.tensors(); a(v.name(),eps,mu);
-        }
-    } else if constexpr (std::is_same_v<U,FourierConvergenceOptions>) {
-        a(v.polarizationDecomposition,v.polarizationBasis,v.subpixelSmoothing,
-          v.lanczosSmoothing,v.lanczosPower,v.lanczosWidth,v.resolution,
-          v.analyticCircularGeometry,v.liOrder,v.liOperatorOrders);
-        if constexpr (A::reading) validateFourierConvergenceOptions(v);
-    } else if constexpr (std::is_same_v<U,PiecewiseMaterialGrid>) {
-        a(v.x,v.y,v.epsilon,v.mu,v.midpointQuadrature);
-        a(v.originFraction);
-        if constexpr (A::reading) {
-            if (v.x.size()<2 || v.y.size()<2 ||
-                v.epsilon.size()!=checkedProduct(v.x.size()-1,v.y.size()-1,"archive material grid") ||
-                v.epsilon.size()!=v.mu.size() ||
-                !std::is_sorted(v.x.begin(),v.x.end()) || !std::is_sorted(v.y.begin(),v.y.end()))
-                throw std::runtime_error("invalid prepared material grid");
-        }
-    } else if constexpr (std::is_same_v<U,TensorFourierMatrices>) {
-        a(v.fieldGrid,v.eps,v.mu,v.liEpsQ,v.liEpsQZzInverse,v.liMuQ,v.liMuQZzInverse,v.metadata);
-    } else if constexpr (std::is_same_v<U,TensorFourierMatrices::Metadata>) {
-        a(v.valid,v.harmonicCount,v.factorizationComplete,v.scalarEpsilonBlocks,
-          v.commonScalarMuIdentity,v.commonScalarMu,v.diagonalEpsilonBlocks,
-          v.sequentialLiFactorization2d,v.liOrder,v.liOperatorOrders,
-          v.tensorFactorizationApplicability,v.analyticDirectConvolution,
-          v.factorizationUsesSampledGeometry,v.requiresJointConvergence,v.formulation,
-          v.lanczosSmoothingApplied,v.formulationResolution,v.fingerprint);
-    } else if constexpr (std::is_same_v<U,PatternRegion>) {
-        a(v.shape,v.material,v.center,v.angleDeg,v.radiusUm,v.radiusXUm,v.radiusYUm,
-          v.innerRadiusUm,v.cornerRadiusUm,v.lengthUm,v.crossArmHalfwidthsUm,
-          v.halfwidthXUm,v.halfwidthYUm,v.reticoloRectangleCount,v.boundaryVertices,
-          v.verticesPerCorner,v.verticesPerCap,v.vertices);
-    } else if constexpr (std::is_same_v<U,UniformLayer>) a(v.material,v.thicknessUm);
-    else if constexpr (std::is_same_v<U,GratingLayer>) {
-        a(v.materialRidge,v.materialGroove,v.fillFactor,v.periodUm,v.periodYUm,
-          v.ridgeOffsetUm,v.thicknessUm,v.fourierOptions);
-    } else if constexpr (std::is_same_v<U,PeriodicLayer2D>) {
-        a(v.cells,v.sampleCountX,v.sampleCountY,v.periodXUm,v.periodYUm,v.thicknessUm,v.fourierOptions);
-        a(v.originUm);
-    } else if constexpr (std::is_same_v<U,PatternedLayer2D>) {
-        // geometryCache is an optional sampling accelerator, not physical state.
-        a(v.background,v.regions,v.periodXUm,v.periodYUm,v.thicknessUm,
-          v.sampleCountX,v.sampleCountY,v.preferAnalytic,v.fourierOptions);
-    } else if constexpr (std::is_same_v<U,PrecomputedPeriodicLayer2D>) {
-        a(v.tensors,v.sourceMaterials,v.periodXUm,v.periodYUm,v.thicknessUm);
-    } else if constexpr (std::is_same_v<U,ConductorAperture>) {
-        a(v.material,v.center,v.widthsUm,v.modeOrderX,v.modeOrderY);
-    } else if constexpr (std::is_same_v<U,ConductorLayer>) {
-        a(v.periodXUm,v.periodYUm,v.thicknessUm,v.boundary,v.apertures);
-        if constexpr (A::reading) validateConductorLayer(v);
-    } else if constexpr (std::is_same_v<U,LayerSpec>) {
-        std::uint8_t index=static_cast<std::uint8_t>(v.index()); a(index);
-        if constexpr (A::reading) {
-            switch(index) {
-                case 0: v=UniformLayer{}; break;
-                case 1: v=GratingLayer{}; break;
-                case 2: v=PeriodicLayer2D{}; break;
-                case 3: v=PatternedLayer2D{}; break;
-                case 4: v=ConductorLayer{}; break;
-                case 5: v=PrecomputedPeriodicLayer2DPtr{}; break;
-                default: throw std::runtime_error("invalid prepared layer type");
-            }
-        }
-        std::visit([&](auto& layer){a(layer);},v);
-    } else if constexpr (std::is_same_v<U,ComputationOptions>) {
-        // Process-local cache locations and counters intentionally start fresh.
-        a(v.symmetry.automatic,v.symmetry.xUm,v.symmetry.yUm,v.sparseProducts);
-        a(v.scatteringMemory.budgetBytes,v.scatteringMemory.blockSize);
-        a(v.fieldMemory.budgetBytes,v.fieldMemory.blockSize);
-    } else if constexpr (std::is_same_v<U,SolverState>) {
-        a(v.wavelengthUm,v.thetaDeg,v.phiDeg,v.harmonicCount,v.orderX,v.orderY,
-          v.harmonicCountMode,v.truncation,v.pol,v.fourierOptions,v.fieldReconstruction,
-          v.computation,v.harmonicRanges,v.periodUm,v.superstrate,v.substrate,v.layers);
-    } else if constexpr (std::is_same_v<U,UniformModeBlock>) {
-        a(v.values,v.inverse,v.inverseReliable);
-    } else if constexpr (std::is_same_v<U,MirrorPortData::Sector>) {
-        a(v.down,v.up,v.downColumns,v.upColumns);
-    } else if constexpr (std::is_same_v<U,MirrorPortData>) {
-        a(v.sectors,v.toOriginalDown,v.toOriginalUp);
-    } else if constexpr (std::is_same_v<U,SMatrix>) a(v.S11,v.S12,v.S21,v.S22);
-    else if constexpr (std::is_same_v<U,ConductorMode>) {
-        a(v.aperture,v.te,v.tem,v.mx,v.my,v.kx,v.ky,v.normalization,v.epsilon,v.mu,v.gamma);
-    } else if constexpr (std::is_same_v<U,ConductorCoupling>) {
-        a(v.overlap,v.dual,v.upOverlap,v.downOverlap,v.admittance,v.plusRhs,v.minusRhs,
-          v.wallTop,v.wallBottom,v.portModes);
-    } else if constexpr (std::is_same_v<U,ConductorModalData>) {
-        a(v.layer,v.wavelengthUm,v.blochKx,v.blochKy,v.basis,v.kx,v.ky,v.modes,
-          v.propagationThicknessUm,v.coupling,v.plus,v.minus);
-    } else if constexpr (std::is_same_v<U,LayerModes>) {
-        a(v.W,v.phase,v.gamma,v.kind,v.usesAnalyticScalarBasis,v.usedYMirrorSymmetrySplit,
-          v.uniformBlocks,v.propagationSubsteps,v.scattering,v.conductor,
-          v.conductorGroupOffset,v.mirrorPorts);
-    } else if constexpr (std::is_same_v<U,PreparedStack>) {
-        a(v.Kx,v.Ky,v.media,v.basis,v.totalHarmonics,v.centerIdx,v.lattice,
-          v.finiteLayerModalBasisBuilds,v.finiteLayerModalBasisReuses);
-    } else static_assert(sizeof(U)==0,"missing prepared archive field codec");
+    } else {
+        archiveFields(a,v);
+    }
 }
 
 constexpr std::uint64_t preparedMagic=UINT64_C(0x5243574150525031);
@@ -346,6 +370,16 @@ void validateModules(const std::vector<ProfileModule>& modules, std::size_t text
     }
 }
 
+std::vector<const ProfileModule*> activeModules(const std::vector<ProfileModule>& modules) {
+    std::vector<const ProfileModule*> active(modules.size());
+    std::transform(modules.begin(), modules.end(), active.begin(),
+        [](const ProfileModule& module) { return &module; });
+    std::erase_if(active, [](const ProfileModule* module) {
+        return module->repetitions == 0 || module->textures.empty();
+    });
+    return active;
+}
+
 bool moduleIsShifted(const ProfileModule& module, const StackLattice& lattice) {
     return std::remainder(module.shiftUm.x, lattice.periodXUm) != 0 ||
         std::remainder(module.shiftUm.y, lattice.periodYUm) != 0;
@@ -386,11 +420,21 @@ struct PreparedStackSolver::Data {
         ports.media = {media.front(), media.back()};
         const auto n=std::size_t(geometry.totalHarmonics),center=std::size_t(geometry.centerIdx);
         spectrumInputs={center,n+center};
-        for (std::size_t c=0;c<2*n;++c) {
-            const bool zeroOrder=c==center || c==n+center;
-            if (zeroOrder || propagatingFluxWeight(media.front(),2*n+c)>0) spectrumTopOutputs.push_back(c);
-            if (zeroOrder || propagatingFluxWeight(media.back(),c)>0) spectrumBottomOutputs.push_back(c);
-        }
+        std::vector<std::size_t> channels(2*n);
+        std::iota(channels.begin(), channels.end(), std::size_t{0});
+        spectrumTopOutputs.reserve(channels.size());
+        spectrumBottomOutputs.reserve(channels.size());
+        const auto zeroOrder = [center,n](std::size_t channel) {
+            return channel == center || channel == n + center;
+        };
+        std::copy_if(channels.begin(), channels.end(), std::back_inserter(spectrumTopOutputs),
+            [&](std::size_t channel) {
+                return zeroOrder(channel) || propagatingFluxWeight(media.front(),2*n+channel)>0;
+            });
+        std::copy_if(channels.begin(), channels.end(), std::back_inserter(spectrumBottomOutputs),
+            [&](std::size_t channel) {
+                return zeroOrder(channel) || propagatingFluxWeight(media.back(),channel)>0;
+            });
     }
 
     void validateThermal() const {
@@ -412,26 +456,32 @@ struct PreparedStackSolver::Data {
             ports, wavelengthUm, thetaDeg, phiDeg);
     }
 
-    SMatrix spectrumScattering(const std::vector<Real>& heights) const {
-        auto selected=plan.tryEvaluateSelected(heights,spectrumInputs,{},spectrumTopOutputs,spectrumBottomOutputs);
-        if (!selected) return plan.evaluate(heights);
-        const auto n=2*std::size_t(geometry.totalHarmonics);
-        SMatrix result{Matrix(n,n),Matrix(n,n),Matrix(n,n),Matrix(n,n)};
-        const auto restore=[&](Matrix& target,const Matrix& source,const std::vector<std::size_t>& outputs) {
-            for (std::size_t r=0;r<outputs.size();++r) for (std::size_t c=0;c<spectrumInputs.size();++c)
-                target(outputs[r],spectrumInputs[c])=source(r,c);
-        };
-        restore(result.S11,selected->S11,spectrumTopOutputs);
-        restore(result.S21,selected->S21,spectrumBottomOutputs);
-        return result;
+    std::vector<DiffractionResult> spectrumEfficiencies(const std::vector<Real>& heights,
+        const std::vector<Polarization>& polarizations) const {
+        if (auto selected = plan.tryEvaluateSelected(heights, spectrumInputs, {},
+                spectrumTopOutputs, spectrumBottomOutputs)) {
+            return detail::selectedEfficiencies(media, geometry.totalHarmonics, geometry.centerIdx,
+                polarizations, *selected, spectrumTopOutputs, spectrumBottomOutputs);
+        }
+        const auto s = plan.evaluate(heights);
+        // Only direct continuity needs interior eigenvectors with updated phases.
+        std::vector<LayerModes> fallback;
+        if (requiresStackAmplitudeSolve(s)) fallback = stackFor(heights).media;
+        return computeStackEfficienciesForPolarizations(fallback.empty() ? media : fallback,
+            geometry.totalHarmonics, geometry.centerIdx, polarizations, s);
     }
 
-    SolverState stateFor(const std::vector<Real>& heights) const {
-        if (heights.size() != thicknesses.size()) throw std::invalid_argument("profile thickness count mismatch");
-        auto result = state;
+    template<class Result, class... Params, class... Args>
+    Result sample(const std::vector<Real>& heights,
+        Result (*evaluate)(const SolverState&, const PreparedStack&, const PeriodicTensorCache&, Params...),
+        const Args&... args) const {
+        const ComputationScope scope(computation);
+        const auto stack = stackFor(heights);
+        if (heights == thicknesses) return evaluate(state, stack, cache, args...);
+        auto profile = state;
         for (std::size_t i = 0; i < heights.size(); ++i)
-            result.layers[i] = layerWithThickness(std::move(result.layers[i]), heights[i]);
-        return result;
+            profile.layers[i] = layerWithThickness(std::move(profile.layers[i]), heights[i]);
+        return evaluate(profile, stack, cache, args...);
     }
 
     PreparedStack stackFor(const std::vector<Real>& heights) const {
@@ -570,18 +620,18 @@ PreparedStackSolver PreparedStackSolver::withProfile(const std::vector<std::size
     const auto count=data.thicknesses.size();
     const LayerSpec topSpec = UniformLayer{data.state.superstrate, 0};
     const LayerSpec bottomSpec = UniformLayer{data.state.substrate, 0};
-    const auto spec=[&](std::size_t index)->const LayerSpec& {
-        if (index<count) return data.state.layers[index];
-        if (index==count) return topSpec;
-        if (index==count+1) return bottomSpec;
-        throw std::out_of_range("profile texture index out of range");
-    };
-    const auto modes=[&](std::size_t index)->const LayerModes& {
-        if (index<count) return data.media[index+1];
-        if (index==count) return data.media.front();
-        if (index==count+1) return data.media.back();
-        throw std::out_of_range("profile texture index out of range");
-    };
+    std::vector<const LayerSpec*> specs(count+2);
+    std::transform(data.state.layers.begin(), data.state.layers.end(), specs.begin(),
+        [](const LayerSpec& layer) { return &layer; });
+    specs[count]=&topSpec;
+    specs[count+1]=&bottomSpec;
+    const auto spec=[&](std::size_t index)->const LayerSpec& { return *specs.at(index); };
+    std::vector<const LayerModes*> modesTable(count+2);
+    std::transform(data.media.begin()+1, data.media.end()-1, modesTable.begin(),
+        [](const LayerModes& layer) { return &layer; });
+    modesTable[count]=&data.media.front();
+    modesTable[count+1]=&data.media.back();
+    const auto modes=[&](std::size_t index)->const LayerModes& { return *modesTable.at(index); };
     const auto exterior=[&](std::size_t index) {
         const auto& layer=spec(index);
         if (const auto* uniform=std::get_if<UniformLayer>(&layer)) return uniform->material;
@@ -685,13 +735,13 @@ PreparedStackSolver PreparedStackSolver::withProfile(const std::vector<std::size
 
 PreparedStackSolver PreparedStackSolver::withModules(const std::vector<ProfileModule>& modules) const {
     validateModules(modules, mData->thicknesses.size());
+    const auto active=activeModules(modules);
     std::vector<std::size_t> textures;
     std::vector<Real> heights;
     std::vector<Vec2> shifts;
     std::size_t total = 0;
-    for (const auto& module : modules) {
-        if (module.repetitions == 0 || module.textures.empty()) continue;
-        const auto count = checkedProduct(module.textures.size(), module.repetitions, "expanded profile");
+    for (const auto* module : active) {
+        const auto count = checkedProduct(module->textures.size(), module->repetitions, "expanded profile");
         if (count > std::min({textures.max_size(), heights.max_size(), shifts.max_size()}) - total)
             throw std::length_error("expanded profile too large");
         total += count;
@@ -699,12 +749,11 @@ PreparedStackSolver PreparedStackSolver::withModules(const std::vector<ProfileMo
     textures.reserve(total);
     heights.reserve(total);
     shifts.reserve(total);
-    for (const auto& module : modules) {
-        if (module.textures.empty()) continue;
-        for (std::uint64_t r = 0; r < module.repetitions; ++r) {
-            textures.insert(textures.end(), module.textures.begin(), module.textures.end());
-            heights.insert(heights.end(), module.thicknessesUm.begin(), module.thicknessesUm.end());
-            shifts.insert(shifts.end(),module.textures.size(),module.shiftUm);
+    for (const auto* module : active) {
+        for (std::uint64_t r = 0; r < module->repetitions; ++r) {
+            textures.insert(textures.end(), module->textures.begin(), module->textures.end());
+            heights.insert(heights.end(), module->thicknessesUm.begin(), module->thicknessesUm.end());
+            shifts.insert(shifts.end(),module->textures.size(),module->shiftUm);
         }
     }
     return withProfile(textures, heights,{},{},shifts);
@@ -719,21 +768,22 @@ SParameterResult PreparedStackSolver::solveModules(const std::vector<ProfileModu
     // port can lose this constraint; expand only when such seams are present.
     bool previousConductor = false;
     const auto conductor = [&](std::size_t texture) { return bool(data.media[texture+1].conductor); };
-    for (const auto& module : modules) {
-        if (module.repetitions == 0 || module.textures.empty()) continue;
-        const bool firstConductor = conductor(module.textures.front());
-        const bool lastConductor = conductor(module.textures.back());
-        if (firstConductor && (previousConductor || (module.repetitions > 1 && lastConductor))) {
+    const auto active=activeModules(modules);
+    const bool requiresExpansion = std::any_of(active.begin(), active.end(), [&](const ProfileModule* module) {
+        const bool firstConductor = conductor(module->textures.front());
+        const bool lastConductor = conductor(module->textures.back());
+        const bool seam = firstConductor && (previousConductor || (module->repetitions > 1 && lastConductor));
+        previousConductor = lastConductor;
+        return seam;
+    });
+    if (requiresExpansion) {
             const auto expanded = withModules(modules);
             return expanded.solveSParameters(expanded.thicknesses());
-        }
-        previousConductor = lastConductor;
     }
 
     auto result = ThicknessScatteringPlan({data.media.front(), data.media.back()}, data.wavelengthUm).evaluate({});
-    for (auto it = modules.rbegin(); it != modules.rend(); ++it) {
-        const auto& module = *it;
-        if (module.repetitions == 0 || module.textures.empty()) continue;
+    for (auto it = active.rbegin(); it != active.rend(); ++it) {
+        const auto& module = **it;
         std::vector<LayerModes> media;
         media.reserve(module.textures.size() + 2);
         media.push_back(data.media.front());
@@ -751,29 +801,17 @@ SParameterResult PreparedStackSolver::solveModules(const std::vector<ProfileModu
 
 FieldGridResult PreparedStackSolver::solveFieldGrid(const std::vector<Real>& heights,
     const FieldPlaneRequest& request, const PlaneWaveExcitation& excitation) const {
-    const auto& data = *mData;
-    const ComputationScope scope(data.computation);
-    const auto stack = data.stackFor(heights);
-    const auto state = data.stateFor(heights);
-    return samplePreparedFieldGrid(state, stack, data.cache, request, excitation);
+    return mData->sample(heights, samplePreparedFieldGrid, request, excitation);
 }
 
 PowerFluxResult PreparedStackSolver::solvePowerFlux(const std::vector<Real>& heights,
     int layer, Real z, const PlaneWaveExcitation& excitation) const {
-    const auto& data = *mData;
-    const ComputationScope scope(data.computation);
-    const auto state = data.stateFor(heights);
-    const auto stack = data.stackFor(heights);
-    return samplePreparedPowerFlux(state, stack, data.cache, layer, z, excitation);
+    return mData->sample(heights, samplePreparedPowerFlux, layer, z, excitation);
 }
 
 std::vector<PowerDensity> PreparedStackSolver::solvePowerDensity(const std::vector<Real>& heights,
     const std::vector<Vec3>& points, const PlaneWaveExcitation& excitation) const {
-    const auto& data = *mData;
-    const ComputationScope scope(data.computation);
-    const auto state = data.stateFor(heights);
-    const auto stack = data.stackFor(heights);
-    return samplePreparedPowerDensity(state, stack, data.cache, points, excitation);
+    return mData->sample(heights, samplePreparedPowerDensity, points, excitation);
 }
 
 std::vector<LayerAbsorption> PreparedStackSolver::solveLayerAbsorption(const std::vector<Real>& heights,
@@ -783,11 +821,8 @@ std::vector<LayerAbsorption> PreparedStackSolver::solveLayerAbsorption(const std
 
 std::vector<LayerAbsorption> PreparedStackSolver::solveLayerAbsorption(const std::vector<Real>& heights,
     const AbsorptionOptions& options, const PlaneWaveExcitation& excitation) const {
-    const auto& data = *mData;
-    const ComputationScope scope(data.computation);
-    const auto state = data.stateFor(heights);
-    const auto stack = data.stackFor(heights);
-    return samplePreparedLayerAbsorption(state, stack, data.cache, options, excitation);
+    return mData->sample<std::vector<LayerAbsorption>, const AbsorptionOptions&, const PlaneWaveExcitation&>(
+        heights, samplePreparedLayerAbsorption, options, excitation);
 }
 
 SParameterResult PreparedStackSolver::solveSParameters(const std::vector<Real>& thicknessesUm) const {
@@ -861,16 +896,7 @@ std::vector<SpectrumResult> PreparedStackSolver::solveSpectrum(
     const std::vector<Real>& thicknessesUm, const std::vector<Polarization>& polarizations) const {
     const auto& data = *mData;
     const ComputationScope scope(data.computation);
-    const auto s = data.spectrumScattering(thicknessesUm);
-    // Preserve the existing conditioning fallback. Only that exceptional
-    // branch needs a copy of interior eigenvectors with updated phases.
-    std::vector<LayerModes> fallback;
-    if (requiresStackAmplitudeSolve(s)) {
-        fallback = data.stackFor(thicknessesUm).media;
-    }
-    auto diffraction = computeStackEfficienciesForPolarizations(
-        fallback.empty() ? data.media : fallback,
-        data.geometry.totalHarmonics, data.geometry.centerIdx, polarizations, s);
+    auto diffraction = data.spectrumEfficiencies(thicknessesUm, polarizations);
     std::vector<SpectrumResult> results;
     results.reserve(diffraction.size());
     for (auto& item : diffraction) {

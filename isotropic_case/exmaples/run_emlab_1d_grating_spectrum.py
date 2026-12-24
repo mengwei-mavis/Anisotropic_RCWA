@@ -15,7 +15,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -42,7 +43,7 @@ theta_deg = 0.0
 phi_deg = 0.0
 polarization = "TE"
 
-plot_path = sRCWA.configPath("rcwa_isotropic_images_dir") / "emlab_1d_grating_spectrum.png"
+plot_path = root / "isotropic_case/images/emlab_1d_grating_spectrum.png"
 figure_dpi = 240
 show_plot = True
 

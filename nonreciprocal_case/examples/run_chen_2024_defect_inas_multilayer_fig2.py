@@ -9,7 +9,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -53,7 +54,7 @@ paper_reference_wavelengths_um = {
     "without_defect": (15.760, 16.035),
     "with_defect": (14.750, 16.295),
 }
-plot_path = sRCWA.configPath("rcwa_images_dir") / "chen_2024_defect_inas_multilayer_fig2.png"
+plot_path = root / "nonreciprocal_case/images/chen_2024_defect_inas_multilayer_fig2.png"
 figure_size = (10.5, 4.4)
 figure_dpi = 240
 show_plot = True

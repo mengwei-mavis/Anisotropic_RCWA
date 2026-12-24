@@ -1,5 +1,6 @@
 #include "rcwa/excitation.hpp"
 #include "rcwa/solver.hpp"
+#include "rcwa/physics.hpp"
 #include <limits>
 
 #include <algorithm>
@@ -51,23 +52,17 @@ std::vector<IncidentWave> beamAngularSpectrum(const BeamExcitation& b, Real wave
         directions[a] = {std::cos(phi), std::sin(phi)};
     }
     // Gauss-Legendre in radius and periodic trapezoidal quadrature in azimuth.
-    for (int j=0; j<b.radialPoints; ++j) {
-        Real t = std::cos(pi*(j+0.75)/(b.radialPoints+0.5)), derivative{};
-        for (int iteration=0; iteration<32; ++iteration) {
-            Real p=1, previous=0;
-            for (int n=1; n<=b.radialPoints; ++n) { const Real old=p; p=((2*n-1)*t*p-(n-1)*previous)/n; previous=old; }
-            derivative=b.radialPoints*(t*p-previous)/(t*t-1);
-            const Real step=p/derivative; t-=step;
-            if (std::abs(step)<4e-15) { break; }
-        }
-        const Real r=b.numericalAperture*(1+t)/2;
-        const Real weight=b.numericalAperture/((1-t*t)*derivative*derivative);
+    const auto [nodes, weights] = detail::gaussLegendre(b.radialPoints);
+    for (int j=b.radialPoints-1; j>=0; --j) {
+        const Real r=b.numericalAperture*(1+nodes[j])/2;
+        const Real weight=b.numericalAperture*weights[j]/2;
+        const Real scale=k0*k0*r*weight/(twoPi*b.azimuthalPoints);
         for (int a=0; a<b.azimuthalPoints; ++a) {
             const Real kx=r*directions[a].x, ky=r*directions[a].y;
             const Real qx=k0*(kx-b.carrierNormalized.x), qy=k0*(ky-b.carrierNormalized.y);
             const Complex amplitude=area*envelope(b.profile,b.widthsUm,qx,qy)*
                 std::exp(-iu*k0*(kx*b.centerUm.x+ky*b.centerUm.y))*
-                (k0*k0*r*weight/(twoPi*b.azimuthalPoints));
+                scale;
             result.push_back({kx,ky,b.centerUm.z,b.ex*amplitude,b.ey*amplitude,b.fromBottom});
         }
     }

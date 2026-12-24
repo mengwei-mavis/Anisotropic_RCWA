@@ -1,11 +1,13 @@
 #include "rcwa/modes.hpp"
 #include "rcwa/solver.hpp"
 #include "rcwa/fourier.hpp"
+#include "rcwa/physics.hpp"
 #include <set>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <random>
 #include <map>
 
 namespace rcwa {
@@ -121,7 +123,7 @@ ModeSolution solveLayerEigenmodes(const SolverState &state, std::size_t layer, V
     return out;
 }
 ModeSolution solveCellBlochModes(const SolverState &state, Vec2 period, Complex bx, Complex by,
-                                 int branch, bool fieldData, bool derivatives) {
+                                 int branch, bool fieldData) {
     const ComputationScope scope(state.computation);
     ModeSolution out;
     out.wavelengthUm = state.wavelengthUm;
@@ -134,10 +136,7 @@ ModeSolution solveCellBlochModes(const SolverState &state, Vec2 period, Complex 
     PeriodicTensorCache cache;
     out.stack = prepare(state, period, bx, by, cache);
     out.basis = out.stack.basis;
-    auto modes = computeBlochModes(computeStackSmatrix(out.stack.media), derivatives);
-    out.leftPortModes = std::move(modes.leftVectors);
-    out.pencilA = std::move(modes.pencilA);
-    out.pencilB = std::move(modes.pencilB);
+    auto modes = computeBlochModes(computeStackSmatrix(out.stack.media));
     out.portModes = std::move(modes.vectors);
     out.multipliers = std::move(modes.multipliers);
     out.residuals = std::move(modes.residuals);
@@ -165,21 +164,6 @@ ModeSolution solveCellBlochModes(const SolverState &state, Vec2 period, Complex 
         materialOperators(out, cache);
     return out;
 }
-std::pair<Matrix, Matrix> cellBlochPencil(const SolverState &state, Vec2 period, Complex bx, Complex by,
-                                          const LayerModes *referencePorts) {
-    const ComputationScope scope(state.computation);
-    PeriodicTensorCache cache;
-    auto stack = prepare(state, period, bx, by, cache);
-    // Auxiliary zero-thickness ports may use any nonsingular field basis.
-    // Hold it fixed for differentiation, including at normal incidence where
-    // a physical TE/TM basis rotates discontinuously with transverse k.
-    if (referencePorts) {
-        stack.media.front() = *referencePorts;
-        stack.media.back() = *referencePorts;
-    }
-    return blochPencil(computeStackSmatrix(stack.media));
-}
-
 namespace {
 Real sincMap(Real x) {
     return x == 0 ? Real{1} : std::sin(pi * x) / (pi * x);
@@ -969,33 +953,6 @@ Real MappedFieldSolution::flux(const std::vector<Vec3>& points, const std::vecto
     return result;
 }
 
-namespace {
-std::pair<std::vector<Real>, std::vector<Real>> gaussRule(int order) {
-    std::vector<Real> nodes(order), weights(order);
-    for (int i=0; i<(order+1)/2; ++i) {
-        Real root=std::cos(pi*(i+Real{.75})/(order+Real{.5}));
-        Real derivative{};
-        for (int iteration=0; iteration<32; ++iteration) {
-            Real p0=1, p1=root;
-            for (int j=2; j<=order; ++j) {
-                const Real next=((2*j-1)*root*p1-(j-1)*p0)/j;
-                p0=p1; p1=next;
-            }
-            if (order==1) { p0=1; p1=root; }
-            derivative=order*(root*p1-p0)/(root*root-1);
-            const Real change=p1/derivative;
-            root-=change;
-            if (std::abs(change)<Real{8}*std::numeric_limits<Real>::epsilon()) break;
-            if (iteration==31) throw std::runtime_error("Gauss-Legendre quadrature did not converge");
-        }
-        const Real weight=Real{2}/((Real{1}-root*root)*derivative*derivative);
-        nodes[i]=-root; nodes[order-1-i]=root;
-        weights[i]=weights[order-1-i]=weight;
-    }
-    return {std::move(nodes),std::move(weights)};
-}
-}
-
 MappedBalanceResult MappedFieldSolution::balance(
     const std::array<std::array<Real,2>,3>& bounds, std::array<int,3> order,
     const std::array<std::vector<Real>,3>& splits) const {
@@ -1021,7 +978,7 @@ MappedBalanceResult MappedFieldSolution::balance(
             return value<bounds[axis][0] || value>bounds[axis][1];
         }),e.end());
         std::sort(e.begin(),e.end());e.erase(std::unique(e.begin(),e.end()),e.end());
-        const auto [root,weight]=gaussRule(order[axis]);
+        const auto [root,weight]=detail::gaussLegendre(order[axis]);
         for (std::size_t segment=1; segment<e.size(); ++segment) {
             const Real center=(e[segment-1]+e[segment])/2;
             const Real half=(e[segment]-e[segment-1])/2;
@@ -1110,7 +1067,7 @@ struct ResonanceData {
     std::array<Complex,2> bloch;
     std::vector<std::array<Complex,2>> transverse;
     std::array<std::vector<Complex>,2> referenceQ;
-    Matrix kx,ky;
+    Matrix kx,ky,ports;
 };
 struct ResonanceModeData {
     std::shared_ptr<const ResonanceData> problem;
@@ -1222,6 +1179,136 @@ struct ResonanceAssembly {
     std::vector<Matrix> operators;
     std::vector<TensorFourierMatrices> tensors;
 };
+// Unitary auxiliary channels a,b for the tangential state W [a;b].
+// A complex reference admittance separates the poles of the auxiliary
+// scattering problem from e.g. a film radiating into identical vacuum ports.
+Matrix resonancePorts(std::size_t n) {
+    Matrix w(4*n,4*n);
+    const Real e=std::sqrt(Real{.5});
+    const Complex h{.5,.5};
+    for (std::size_t j=0;j<n;++j) {
+        w(j,j)=w(j,2*n+j)=w(n+j,n+j)=w(n+j,3*n+j)=e;
+        w(3*n+j,j)=w(2*n+j,3*n+j)=h;
+        w(3*n+j,2*n+j)=w(2*n+j,n+j)=-h;
+    }
+    return w;
+}
+
+SMatrix resonanceScattering(const ResonanceData& p,const Matrix& op,Real height) {
+    detail::MatrixTape tape;
+    const auto state=tape.input(op,false),thickness=tape.input(Matrix(1,1,height),false);
+    int doublings{};
+    const auto s=detail::differentiableLayerScattering(tape,state,thickness,
+        twoPi/p.referenceK0,p.ports,0,doublings);
+    return {tape.value(s[0]),tape.value(s[1]),tape.value(s[2]),tape.value(s[3])};
+}
+
+// Constrain the two faces without propagating growing evanescent solutions.
+// [b_top; a_bottom] = S [a_top; b_bottom]. The unknowns at interior
+// interfaces remain physical tangential fields, also used for reconstruction.
+std::pair<Matrix,Matrix> resonanceConstraints(const SMatrix& s,const Matrix& ports) {
+    const auto h=s.S11.rows();
+    const auto a=adjoint(ports.block(0,0,2*h,h)),b=adjoint(ports.block(0,h,2*h,h));
+    Matrix top(2*h,2*h),bottom(2*h,2*h);
+    top.setBlock(0,0,b-s.S11*a);
+    top.setBlock(h,0,-(s.S21*a));
+    bottom.setBlock(0,0,-(s.S12*b));
+    bottom.setBlock(h,0,a-s.S22*b);
+    return {std::move(top),std::move(bottom)};
+}
+
+Matrix resonanceState(const ResonanceModeData& data,std::size_t segment,Real z) {
+    const auto& p=*data.problem;
+    const auto [layer,height]=p.segments[segment];
+    if (z<=0) return data.states[segment];
+    if (z>=height) return data.states[segment+1];
+    const auto& op=data.operators[layer];
+    const auto upper=resonanceScattering(p,op,z);
+    std::optional<SMatrix> lower;
+    if (z!=height/2) lower=resonanceScattering(p,op,height-z);
+    const auto& bottom=lower ? *lower : upper;
+    const auto h=op.rows()/2;
+    const Matrix down=p.ports.block(0,0,2*h,h),up=p.ports.block(0,h,2*h,h);
+    const Matrix incident=upper.S21*(adjoint(down)*data.states[segment]);
+    const Matrix returning=bottom.S12*(adjoint(up)*data.states[segment+1]);
+    const Matrix a=solveLinear(Matrix::identity(h)-upper.S22*bottom.S11,
+                               incident+upper.S22*returning);
+    return down*a+up*(bottom.S11*a+returning);
+}
+
+std::optional<std::vector<RadiationChannel>> openChannels(const ResonanceModeData& data,Real k) {
+    const auto& p=*data.problem;
+    if (p.bloch[0].imag()!=0 || p.bloch[1].imag()!=0 || k<=0) return {};
+    std::vector<RadiationChannel> channels;
+    const auto n=p.orders.size();
+    for (int side=0;side<2;++side) {
+        const auto& port=side?p.bottom:p.top;
+        const auto e=port[0](k),mu=port[1](k);
+        if (!isFinite(e) || !isFinite(mu) || e.imag()!=0 || mu.imag()!=0 || e.real()<=0 || mu.real()<=0)
+            return {};
+        const auto& state=side?data.states.back():data.states.front();
+        const Real scale=maxAbs(state),bulk=e.real()*mu.real()*k*k;
+        if (!(scale>0)) return {};
+        for (std::size_t j=0;j<n;++j) {
+            const auto [x,y]=p.transverse[j];
+            const Real q2=bulk-std::norm(x)-std::norm(y);
+            if (std::abs(q2)<=Real{128}*std::numeric_limits<Real>::epsilon()*bulk ||
+                (q2>0)!=(p.referenceQ[side][j].real()>0)) return {};
+            if (q2<0) continue;
+            // Rotate tangential fields to (p,s). At normal incidence p=x.
+            const Real r=std::hypot(x.real(),y.real());
+            const Real c=r>0?x.real()/r:1,s=r>0?y.real()/r:0;
+            const auto ex=state(j,0),ey=state(n+j,0),hx=state(2*n+j,0),hy=state(3*n+j,0);
+            const auto ep=c*ex+s*ey,es=c*ey-s*ex,hp=c*hx+s*hy,hs=c*hy-s*hx;
+            const Real normal=side?Real{.5}:Real{-.5};
+            const Real amplitude=std::max({std::abs(ex),std::abs(ey),std::abs(hx),std::abs(hy)});
+            channels.push_back({side==0,p.orders[j],-normal*std::real(es*std::conj(hp)),
+                                normal*std::real(ep*std::conj(hs)),amplitude/scale});
+        }
+    }
+    return channels;
+}
+
+void classifyQuality(ResonanceMode& mode,const ResonanceModeData& data) {
+    const auto k=mode.k0;
+    mode.qualityFactor=std::numeric_limits<Real>::quiet_NaN();
+    if (k.real()<=0 || k.imag()>mode.k0Error) {
+        mode.qualityStatus="nondecaying";
+        return;
+    }
+    if (-k.imag()>mode.k0Error) {
+        mode.qualityFactor=qualityFactor(k);
+        mode.qualityStatus="finite";
+        return;
+    }
+    mode.qualityStatus="unresolved_decay";
+    const auto& p=*data.problem;
+    if (p.bloch[0].imag()!=0 || p.bloch[1].imag()!=0) return;
+    // A tiny imaginary part alone is not evidence of a bound state. Check
+    // losslessness at real frequency and the full propagating Fourier traces.
+    constexpr Real eps=std::numeric_limits<Real>::epsilon();
+    for (const auto& layer:p.layers) {
+        const auto t=layer(k.real());
+        // Preserve explicitly supplied loss even below the rounding noise of
+        // the factorized matrices. The diagonal zeroth Fourier term is a mean.
+        for (const auto* blocks:{&t.eps,&t.mu})
+            for (std::size_t axis=0;axis<3;++axis) {
+                const auto& mean=(*blocks)[axis][axis];
+                if (!mean.empty() && mean(0,0).imag()!=0) return;
+            }
+        for (bool electric:{true,false}) {
+            const Matrix c=constitutiveBlock(t,electric);
+            if (maxAbs(c-adjoint(c))>Real{16}*eps*maxAbs(c)) return;
+        }
+    }
+    const auto channels=openChannels(data,k.real());
+    if (!channels) return;
+    for (const auto& channel:*channels)
+        if (channel.relativeAmplitude>Real{1024}*eps) return;
+    mode.qualityStatus=channels->empty()?"guided":"bic_candidate";
+    mode.qualityFactor=std::numeric_limits<Real>::infinity();
+}
+
 ResonanceAssembly assembleResonance(const ResonanceData& p,Complex k) {
     checkFrequency(k);
     ResonanceAssembly out;
@@ -1233,13 +1320,15 @@ ResonanceAssembly assembleResonance(const ResonanceData& p,Complex k) {
     }
     const auto count=p.segments.size(),d=4*p.orders.size(),half=d/2;
     out.matching=Matrix(d*count,d*count);
+    std::pair<Matrix,Matrix> faces;
     for (std::size_t segment=0;segment<count;++segment) {
         const auto [layer,height]=p.segments[segment];
-        const Matrix prop=matrixExponential(iu*p.referenceK0*height*out.operators[layer]);
-        if (segment==0) out.matching.setBlock(0,0,prop*out.top);
-        else out.matching.setBlock(d*segment,half+d*(segment-1),prop);
-        if (segment+1==count) out.matching.setBlock(d*segment,d*count-half,-out.bottom);
-        else out.matching.setBlock(d*segment,half+d*segment,-Matrix::identity(d));
+        if (!segment || layer!=p.segments[segment-1].first)
+            faces=resonanceConstraints(resonanceScattering(p,out.operators[layer],height),p.ports);
+        if (segment==0) out.matching.setBlock(0,0,faces.first*out.top);
+        else out.matching.setBlock(d*segment,half+d*(segment-1),faces.first);
+        if (segment+1==count) out.matching.setBlock(d*segment,d*count-half,faces.second*out.bottom);
+        else out.matching.setBlock(d*segment,half+d*segment,faces.second);
     }
     return out;
 }
@@ -1261,6 +1350,7 @@ ResonanceProblem::ResonanceProblem(std::vector<Layer> layers,std::vector<Real> t
     for (Complex b:bloch) requireFinite(b,"resonance Bloch coordinate");
     auto data=std::make_shared<ResonanceData>();
     data->layers=std::move(layers);data->orders=std::move(orders);
+    data->ports=resonancePorts(data->orders.size());
     data->period=period;data->referenceK0=referenceK0;data->bloch=bloch;
     data->top=std::move(top);data->bottom=std::move(bottom);
     data->boundaries.push_back(0);
@@ -1287,7 +1377,8 @@ ResonanceProblem::ResonanceProblem(std::vector<Layer> layers,std::vector<Real> t
             std::abs(eps.imag())+std::abs(mu.imag())>Real{1e-13})
             throw std::invalid_argument("radiation anchor requires positive lossless isotropic ports");
         for (const auto& [x,y]:data->transverse) {
-            const Complex q=std::sqrt(radiationRadicand(eps*mu*referenceK0*referenceK0,x,y));
+            Complex q=std::sqrt(radiationRadicand(eps*mu*referenceK0*referenceK0,x,y));
+            if (q.real()==0 && q.imag()<0) q=-q;
             if (std::abs(q)<Real{1e-12}*referenceK0)
                 throw std::invalid_argument("radiation anchor is at a Rayleigh threshold");
             data->referenceQ[side].push_back(q);
@@ -1306,8 +1397,10 @@ std::vector<ResonanceMode> ResonanceProblem::solveModes(Complex initial,RootOpti
     // Border the complete smallest singular subspace. This keeps the root
     // objective finite at symmetry-enforced semisimple degeneracies.
     std::size_t border=1;
-    while (border<size && std::abs(svd.values[size-1-border]-svd.values.back()) <=
-           Real{1e-7}*svd.values.front()) ++border;
+    constexpr Real eps=std::numeric_limits<Real>::epsilon();
+    const Real singularFloor=Real{64}*eps*svd.values.front();
+    while (border<size && svd.values[size-1-border]-svd.values.back()<=singularFloor)
+        ++border;
     std::size_t selected=size-1;
     if (previous && border==1) {
         if (previous->matchingSize()!=size) throw std::invalid_argument("continuation matching basis changed");
@@ -1327,7 +1420,8 @@ std::vector<ResonanceMode> ResonanceProblem::solveModes(Complex initial,RootOpti
     }
     const auto objective=[&](Complex k) {
         Matrix bordered(size+border,size+border),rhs(size+border,border);
-        bordered.setBlock(0,0,matrix(k));
+        if (k==initial) bordered.setBlock(0,0,anchor);
+        else bordered.setBlock(0,0,matrix(k));
         bordered.setBlock(0,size,u);
         for (std::size_t c=0;c<border;++c) {
             for (std::size_t j=0;j<size;++j) bordered(size+c,j)=std::conj(v(j,c));
@@ -1343,11 +1437,13 @@ std::vector<ResonanceMode> ResonanceProblem::solveModes(Complex initial,RootOpti
     auto assembled=assembleResonance(*mData,found.root);
     const auto final=singularSystem(assembled.matching);
     const Real residual=final.values.back()/final.values.front();
-    if (residual>options.residualTolerance)
+    if (!std::isfinite(residual) || residual>options.residualTolerance)
         throw std::runtime_error("resonance failed independent outgoing singular check");
+    // A residual acceptance threshold is not a numerical rank tolerance:
+    // nearby but distinct roots must not be averaged into a multiple pole.
+    const Real rankFloor=std::max(Real{64}*eps*final.values.front(),Real{4}*final.values.back());
     std::size_t multiplicity=1;
-    while (multiplicity<size && final.values[size-1-multiplicity] <=
-        std::max(options.residualTolerance,Real{100}*std::numeric_limits<Real>::epsilon())*final.values.front())
+    while (multiplicity<size && final.values[size-1-multiplicity]<=rankFloor)
         ++multiplicity;
     const auto [derivative,error]=analyticDerivative([&](Complex k) {return matrix(k);},found.root);
     Matrix leftAdjoint(multiplicity,size),right(size,multiplicity);
@@ -1388,10 +1484,14 @@ std::vector<ResonanceMode> ResonanceProblem::solveModes(Complex initial,RootOpti
             data->states.push_back(data->right.block(half+d*j,0,d,1));
         data->states.push_back(assembled.bottom*data->right.block(size-half,0,half,1));
         ResonanceMode mode;
-        mode.k0=found.root;mode.residual=residual;mode.derivativePairing=pairing;
+        mode.k0=found.root;mode.derivativePairing=pairing;
+        const Real sigma=final.values[size-1-column];
+        mode.residual=sigma/final.values.front();
         mode.derivativeError=error;mode.singularValues=final.values;
-        mode.qualityFactor=found.root.real()>0 && found.root.imag()<0 ?
-            -found.root.real()/(2*found.root.imag()):std::numeric_limits<Real>::quiet_NaN();
+        // First-order frequency sensitivity of the projected nonlinear pencil.
+        mode.k0Error=Real{8}*eps*std::abs(mode.k0)+
+            (sigma+Real{8}*eps*final.values.front())/pairingValues.back();
+        classifyQuality(mode,*data);
         mode.mData=std::move(data);
         mode.multiplicity=multiplicity;
         modes.push_back(std::move(mode));
@@ -1418,14 +1518,277 @@ ResonanceProblem ResonanceProblem::withBloch(std::array<Complex,2> bloch,
         referenceK0.value_or(mData->referenceK0),mData->top,mData->bottom,bloch,subdivisions);
 }
 
+namespace {
+// Block moments of L^H M(k)^-1 R. Higher moments separate multiple poles
+// with linearly dependent boundary fields (e.g. successive film resonances).
+struct PoleBox {
+    Real lo,hi,shallow,depth,left,right;
+    bool leftCut,rightCut;
+    Complex center;
+    Real scale;
+};
+
+struct PoleEstimate {
+    std::vector<Complex> roots;
+    bool saturated{};
+};
+
+Matrix contourProbe(std::size_t n,std::size_t width,unsigned seed) {
+    if (width==n) return Matrix::identity(n);
+    std::mt19937 random(seed);
+    const Real norm=Real{1}/std::sqrt(Real(n));
+    Matrix result(n,width);
+    for (auto& value:result.data())
+        value=std::polar(norm,twoPi*Real(random())/Real(random.max()));
+    return result;
+}
+
+PoleEstimate contourEstimate(const ResonanceProblem& p,const PoleBox& box,
+    const Matrix& left,const Matrix& right,int order,std::size_t& evaluations) {
+    const auto width=right.cols();
+    constexpr std::size_t blocks=3;
+    std::array<Matrix,2*blocks> moments;
+    for (auto& m:moments) m=Matrix(width,width);
+    const auto [nodes,weights]=detail::gaussLegendre(order);
+    const auto edge=[&](Complex start,Complex end,bool branch=false,Real sign=1) {
+        // A grazing order varies on a much smaller scale than the panel.
+        // Keep a quadratic term so the innermost point stays distinguishable
+        // from the branch point when increasing the quadrature order.
+        const Real t0=(nodes.front()+1)/2;
+        const Real floor=Real{256}*std::numeric_limits<Real>::epsilon()*std::abs(start);
+        const Real blend=branch?std::clamp(floor/(std::abs(end-start)*t0*t0),Real{.0025},Real{1}):1;
+        for (int i=0;i<order;++i) {
+            const Real t=(nodes[i]+1)/2;
+            const Real u=branch?t*t*(blend+(1-blend)*t*t):t;
+            const Real jac=branch?t*(blend+2*(1-blend)*t*t):Real{.5};
+            const Complex k=start+(end-start)*u;
+            const Complex z=(k-box.center)/box.scale;
+            Complex weight=sign*(end-start)*weights[i]*jac/(iu*twoPi*box.scale);
+            ++evaluations;
+            const Matrix sample=left*solveLinear(p.matrix(k),right);
+            for (auto& m:moments) {
+                for (std::size_t j=0;j<m.size();++j) m.data()[j]+=weight*sample.data()[j];
+                weight*=z;
+            }
+        }
+    };
+    const Real upper=-box.shallow+box.scale*Real{.45},lower=-box.depth-box.scale*Real{.45};
+    edge({box.left,lower},{box.right,lower});
+    edge({box.right,upper},{box.left,upper});
+    // At a Rayleigh endpoint smooth the square root on each half separately.
+    const auto vertical=[&](Real x,bool cut,bool up) {
+        const Real from=up?lower:upper,to=up?upper:lower;
+        if (!cut || upper<=0) { edge({x,from},{x,to});return; }
+        // Both halves start at the branch point. Reverse the first weight.
+        edge(x,{x,from},true,-1);
+        edge(x,{x,to},true);
+    };
+    vertical(box.right,box.rightCut,true);
+    vertical(box.left,box.leftCut,false);
+    const auto dim=width*blocks;
+    Matrix h0(dim,dim),h1(dim,dim);
+    for (std::size_t i=0;i<blocks;++i) for (std::size_t j=0;j<blocks;++j) {
+        h0.setBlock(i*width,j*width,moments[i+j]);
+        h1.setBlock(i*width,j*width,moments[i+j+1]);
+    }
+    const auto svd=singularSystem(h0);
+    const Real cutoff=std::max(Real{1},svd.values.front())*
+        std::max(Real{1e-9},Real{64}*std::numeric_limits<Real>::epsilon());
+    std::size_t rank=0;
+    while (rank<dim && svd.values[rank]>cutoff) ++rank;
+    if (!rank) return {};
+    auto reduced=adjoint(svd.left.block(0,0,dim,rank))*h1*
+                 adjoint(svd.rightAdjoint.block(0,0,rank,dim));
+    for (std::size_t i=0;i<rank;++i) for (std::size_t j=0;j<rank;++j)
+        reduced(i,j)/=svd.values[j];
+    PoleEstimate result;
+    result.saturated=rank==dim;
+    const Real margin=box.scale*Real{.001};
+    for (const auto z:eig(reduced).values) {
+        const Complex root=box.center+box.scale*z;
+        if (root.real()>=box.lo-margin && root.real()<=box.hi+margin &&
+            root.imag()>=-box.depth-margin && root.imag()<=-box.shallow+margin)
+            result.roots.push_back(root);
+    }
+    return result;
+}
+
+bool sameEstimates(const PoleEstimate& coarse,const PoleEstimate& fine,Real tolerance) {
+    if (fine.saturated || coarse.roots.size()!=fine.roots.size()) return false;
+    auto remaining=coarse.roots;
+    for (auto k:fine.roots) {
+        const auto best=std::min_element(remaining.begin(),remaining.end(),
+            [k](Complex a,Complex b){return std::abs(a-k)<std::abs(b-k);});
+        if (std::abs(*best-k)>tolerance) return false;
+        remaining.erase(best);
+    }
+    return true;
+}
+}
+
+PoleSearch ResonanceProblem::search(Vec2 bloch,std::array<Real,2> range,Real depth,
+                                     int quadrature,RootOptions options) const {
+    validateRootOptions(options);
+    requirePositive(range[0],"minimum k0");
+    requirePositive(range[1],"maximum k0");
+    requirePositive(depth,"search depth");
+    requireFinite(bloch.x,"Bloch x");
+    requireFinite(bloch.y,"Bloch y");
+    if (!(range[1]>range[0]) || quadrature<4 || quadrature>64 || options.bounds)
+        throw std::invalid_argument("pole search requires increasing k0 bounds, 4..64 nodes and no root bounds");
+    const auto& data=*mData;
+    std::vector<Real> cuts{0};
+    for (const auto* port:{&data.top,&data.bottom}) {
+        const auto index=[&](Real k) {
+            const auto eps=(*port)[0](k),mu=(*port)[1](k);
+            if (!isFinite(eps) || !isFinite(mu) || eps.imag()!=0 || mu.imag()!=0 ||
+                eps.real()<=0 || mu.real()<=0)
+                throw std::invalid_argument("automatic search requires positive lossless exterior media");
+            return std::sqrt(eps.real()*mu.real());
+        };
+        const Real n=index(range[0]);
+        if (index(range[1])!=n || index(std::midpoint(range[0],range[1]))!=n)
+            throw std::invalid_argument("automatic Rayleigh partition requires constant exterior indices");
+        for (auto order:data.orders)
+            cuts.push_back(twoPi*std::hypot((order.m+bloch.x)/data.period.x,
+                                            (order.n+bloch.y)/data.period.y)/n);
+    }
+    cuts.push_back(std::numeric_limits<Real>::infinity());
+    std::sort(cuts.begin(),cuts.end());
+    // Equivalent diffraction thresholds can differ by a few ulps.
+    cuts.erase(std::unique(cuts.begin(),cuts.end(),[](Real a,Real b) {
+        return b-a<=Real{64}*std::numeric_limits<Real>::epsilon()*a;
+    }),cuts.end());
+    const auto size=4*data.orders.size()*data.segments.size();
+    const auto width=std::min<std::size_t>(12,size);
+    const Matrix left=adjoint(contourProbe(size,width,137)),right=contourProbe(size,width,953);
+    PoleSearch out;
+    std::vector<ResonanceMode> provisional;
+    const auto duplicate=[](auto begin,auto end,const ResonanceMode& root) {
+        return std::any_of(begin,end,[&](const auto& old){
+            return std::abs(old.k0-root.k0)<=Real{4}*(old.k0Error+root.k0Error);
+        });
+    };
+    struct Window { Real lo,hi,shallow,deep; std::size_t interval; int level; };
+    std::vector<Window> pending;
+    for (std::size_t i=1;i<cuts.size();++i) {
+        const Real lo=std::max(range[0],cuts[i-1]),hi=std::min(range[1],cuts[i]);
+        if (hi-lo>Real{64}*std::numeric_limits<Real>::epsilon()*hi)
+            pending.push_back({lo,hi,0,depth,i,0});
+    }
+    while (!pending.empty()) {
+        const auto [lo,hi,shallow,deep,i,level]=pending.back();
+        pending.pop_back();
+        const Real scale=std::max(hi-lo,deep-shallow);
+        const Real pad=Real{.35}*scale;
+        const Real a=std::max({lo-pad,lo/2,cuts[i-1]}),b=std::min(hi+pad,cuts[i]);
+        const PoleBox box{lo,hi,shallow,deep,a,b,a==cuts[i-1],b==cuts[i],
+                          {std::midpoint(a,b),-std::midpoint(shallow,deep)},scale};
+        try {
+            const auto local=withBloch({bloch.x,bloch.y},std::midpoint(lo,hi));
+            auto estimate=contourEstimate(local,box,left,right,quadrature,out.evaluations);
+            bool stable=false;
+            for (int factor:{2,4,8}) {
+                auto fine=contourEstimate(local,box,left,right,quadrature*factor,out.evaluations);
+                stable=sameEstimates(estimate,fine,scale*Real{1e-5});
+                estimate=std::move(fine);
+                if (stable) break;
+            }
+            const auto subdivide=[&] {
+                if (hi-lo>=deep-shallow) {
+                    const Real mid=std::midpoint(lo,hi);
+                    pending.push_back({lo,mid,shallow,deep,i,level+1});
+                    pending.push_back({mid,hi,shallow,deep,i,level+1});
+                } else {
+                    const Real mid=std::midpoint(shallow,deep);
+                    pending.push_back({lo,hi,shallow,mid,i,level+1});
+                    pending.push_back({lo,hi,mid,deep,i,level+1});
+                }
+            };
+            // Near grazing incidence a small pole-to-branch-point separation
+            // can require extra resolution in both frequency and decay.
+            const int maxLevel=(box.leftCut || box.rightCut) && shallow==0 ? 12 : 8;
+            if (!stable && level<maxLevel) {
+                subdivide();
+                continue;
+            }
+            if (!stable) out.status=estimate.saturated?"rank_limit":"quadrature_unstable";
+            const auto before=out.modes.size();
+            std::size_t expected=0;
+            bool failed=false;
+            for (auto seed:estimate.roots) {
+                const Real allowance=Real{1e-5}*scale;
+                if (seed.real()<lo-allowance || seed.real()>hi+allowance ||
+                    seed.imag()<-deep-allowance || seed.imag()>-shallow+allowance) continue;
+                ++expected;
+                try {
+                    auto found=local.solveModes(seed,options);
+                    const auto& root=found.front();
+                    const Real margin=Real{4}*root.k0Error;
+                    if (root.k0.real()<lo-margin || root.k0.real()>hi+margin ||
+                        root.k0.imag()<-deep-margin || root.k0.imag()>-shallow+margin) {
+                        --expected;
+                        continue;
+                    }
+                    if (duplicate(out.modes.begin(),out.modes.begin()+before,root)) {
+                        --expected;
+                        continue;
+                    }
+                    if (duplicate(out.modes.begin()+before,out.modes.end(),root)) continue;
+                    for (auto& mode:found) out.modes.push_back(std::move(mode));
+                } catch (const std::runtime_error&) {
+                    failed=true;
+                } catch (const std::invalid_argument&) {
+                    failed=true;
+                }
+            }
+            if (failed || expected!=out.modes.size()-before) {
+                if (level<maxLevel) {
+                    for (std::size_t j=before;j<out.modes.size();++j)
+                        provisional.push_back(std::move(out.modes[j]));
+                    out.modes.resize(before);
+                    subdivide();
+                    continue;
+                }
+                out.status=failed?"root_refinement_failed":"multiplicity_mismatch";
+            }
+            out.candidates+=expected;
+        } catch (const std::runtime_error& error) {
+            out.status=error.what();
+        } catch (const std::invalid_argument& error) {
+            out.status=error.what();
+        }
+    }
+    for (std::size_t j=0;j<provisional.size();) {
+        const auto& root=provisional[j];
+        const auto count=root.multiplicity;
+        if (!duplicate(out.modes.begin(),out.modes.end(),root)) {
+            out.status="subdivision_mismatch";
+            for (std::size_t l=0;l<count;++l) out.modes.push_back(std::move(provisional[j+l]));
+        }
+        j+=count;
+    }
+    std::stable_sort(out.modes.begin(),out.modes.end(),[](const auto& a,const auto& b){
+        return a.k0.real()<b.k0.real();
+    });
+    return out;
+}
+
+std::vector<RadiationChannel> ResonanceMode::radiationChannels() const {
+    auto channels=openChannels(*mData,k0.real());
+    if (!channels) throw std::invalid_argument(
+        "open channels require real Bloch and lossless ports on the same side of each threshold as the anchor");
+    return std::move(*channels);
+}
+
 Matrix ResonanceMode::trackingVector() const {
     const auto& p=*mData->problem;
     const auto n=4*p.orders.size();
     Matrix out(n*p.segments.size(),1);
     Real norm=0;
     for (std::size_t j=0;j<p.segments.size();++j) {
-        const auto [layer,height]=p.segments[j];
-        const auto state=matrixExponential(iu*p.referenceK0*(height/2)*mData->operators[layer])*mData->states[j];
+        const Real height=p.segments[j].second;
+        const auto state=resonanceState(*mData,j,height/2);
         for (std::size_t r=0;r<n;++r) {
             out(j*n+r,0)=std::sqrt(height)*state(r,0);
             norm+=std::norm(out(j*n+r,0));
@@ -1464,8 +1827,7 @@ Matrix ResonanceMode::fields(const std::vector<Vec3>& points) const {
         const std::size_t segment=std::min(p.segments.size()-1,
             static_cast<std::size_t>(it-p.boundaries.begin()-1));
         const auto layer=p.segments[segment].first;
-        const auto state=matrixExponential(iu*p.referenceK0*(point.z-p.boundaries[segment])*
-            mData->operators[layer])*mData->states[segment];
+        const auto state=resonanceState(*mData,segment,point.z-p.boundaries[segment]);
         const auto [e,h]=resonanceComponents(state,mData->tensors[layer],p);
         for (std::size_t j=0;j<p.orders.size();++j) {
             const auto order=p.orders[j];
@@ -1518,14 +1880,13 @@ QnmNormalization ResonanceMode::normalization(int quadrature,
             derivative[layer][kind]=std::move(value);error=std::max(error,estimate);
         }
     const auto integrate=[&](int order) {
-        const auto [nodes,weights]=gaussRule(order);
+        const auto [nodes,weights]=detail::gaussLegendre(order);
         Complex total{};
         for (std::size_t segment=0;segment<p.segments.size();++segment) {
             const auto [layer,height]=p.segments[segment];
             for (int j=0;j<order;++j) {
                 const Real z=height*(nodes[j]+1)/2;
-                const auto state=matrixExponential(iu*p.referenceK0*z*mData->operators[layer])*
-                    mData->states[segment];
+                const auto state=resonanceState(*mData,segment,z);
                 const auto [e,h]=resonanceComponents(state,mData->tensors[layer],p);
                 const Matrix de=derivative[layer][0]*e,dm=derivative[layer][1]*h;
                 Complex value{};
@@ -1583,8 +1944,8 @@ Matrix ResonanceMode::qnmFields(const std::vector<Vec3>& points) const {
 ModeSolution RcwaSolver::layerEigenmodes(std::size_t layer,Vec2 period,Complex bx,Complex by) const {
     return solveLayerEigenmodes(mState,layer,period,bx,by);
 }
-ModeSolution RcwaSolver::blochModes(Vec2 period,Complex bx,Complex by,int branch,bool fieldData,bool derivatives) const {
-    return solveCellBlochModes(mState,period,bx,by,branch,fieldData,derivatives);
+ModeSolution RcwaSolver::blochModes(Vec2 period,Complex bx,Complex by,int branch,bool fieldData) const {
+    return solveCellBlochModes(mState,period,bx,by,branch,fieldData);
 }
 
 }

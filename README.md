@@ -8,9 +8,12 @@ sRCWA 是面向周期光学结构的 C++20 电磁求解器，提供 Python 接�
 
 ## 实现了什么
 
+- **零厚度导电片**支持在多个界面设置均匀标量或 2×2 张量面电导，输出面电流做功、体层吸收和能量残差。[平面波示例](docs/field_api.md#零厚度导电片)包含直接求取石墨烯 Kubo 面电导的方法。
+- **科研后处理与联合优化**支持真空截面 Maxwell 应力、周期点偶极角谱与 NA 收光、Purcell 参考功率，以及波长/角度/制造偏差联合目标。[科研计算 API](docs/field_api.md#第二阶段科研计算)。
+
 - **结构与材料：** 均匀层使用 TMM/Berreman，周期图案层使用 RCWA；支持标量及完整 ε/μ 张量、材料色散、三列 NK 数据、矩形/圆形/多边形等二维区域，以及有限层内的 PEC/PMC 导体孔道。
 - **求解与输出：** Li Fourier 分解和稳定散射矩阵级联；支持 TE/TM/圆偏振、波长与角度扫描、逐级次效率、S 参数、Jones 振幅、近场、局部功率与分层吸收。
-- **近场热辐射：** 多体热交换、热流与热导、两点热场关联、介质内部净热沉积；`ThermalModel` 联立温度相关光学响应、导热和热容，求稳态与瞬态温度。见 [热辐射 API](docs/thermal_api.md)及[文献依据](docs/thermal_references.md)。
+- **近场热辐射：** 多体热交换、热流与热导、两点热场关联、介质内部净热沉积；`ThermalModel` 联立温度相关光学响应、导热和热容，求稳态与瞬态温度。见 [热辐射 API](docs/thermal_api.md)及[热交换计算工作流](docs/thermal_api.md#热交换计算工作流)。
 - **高级计算：** 相干光束与内部电/磁流、固定纹理的厚度扫描、Bloch 模态与能带、复频谐振及受限 QNM 归一化、磁盘缓存和部分求解工作区的内存预算。
 - **原生自动微分：** `DifferentiableRCWA` 支持完整 ε/μ/ξ/ζ 磁电耦合有限层，通过 C++ 反向传播计算 S 矩阵或 R/T/A 对材料、层厚、矩形分区边界的梯度；使用 CPU/MKL，外介质限于正实各向同性折射率。见[使用方法与限制](docs/workflow_api.md#原生自动微分与磁电耦合)。
 - **GDSII 导入：** `readGDS` 检查和展开版图，`Simulation.GDS` 将指定 layer/datatype 原子映射到已有材料层；支持层级、阵列、路径、单位转换和裁剪。需安装可选依赖 `pip install 'sRCWA[gds]'`，详见 [GDSII 导入](docs/simulation_api.md#gdsii-导入)。
@@ -38,10 +41,19 @@ PWEM 中 TE 求 Hz、TM 求 Ez，`vector` 求全矢量 H；建模、能带和 Be
 | 各向同性结构 | `isotropic_case/exmaples/` | `isotropic_case/images/` |
 | 光子晶体能带 | `pwem_case/example/` | `pwem_case/images/` |
 
-示例可从仓库根目录或脚本所在目录启动，多数示例只保存图片；计算数据保留在内存中，
-诊断结果输出到终端。材料输入使用 `config.json` 中的 `rcwa_materials_dir`。
-近场热交换示例还可导出 NPZ/CSV 数据，具体开关在脚本顶部。
-图像路径设置为 `rcwa_images_dir` 和 `rcwa_isotropic_images_dir`，分别对应非互易和各向同性图片目录。
+新增示例从脚本位置确定项目根目录。图片写入各案例的 `images/`，CSV、NPZ 和 JSON
+写入项目根目录下的 `data/`。在脚本中直接声明完整相对路径，写文件前创建父目录。
+仅绘图的示例可以省略数据路径。以下示例适用于上表的两层脚本目录。
+
+```python
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+output = root / "pwem_case/images/bands.png"
+data_output = root / "data/bands.csv"
+output.parent.mkdir(parents=True, exist_ok=True)
+data_output.parent.mkdir(parents=True, exist_ok=True)
+```
 
 ## 安装
 
@@ -59,18 +71,18 @@ Windows 源码安装使用本机已有的 Python、CMake、支持 C++20 的编�
 
 项目的外部路径统一维护在根目录 `config.json`，Python、CMake、示例和 wheel 打包脚本共用此文件：
 
-- `paths`：MKL、oneAPI 编译器运行库、MinGW、Python、扩展、材料表、公共数据及结果输出目录。
+- `paths` 包含 MKL、oneAPI 编译器运行库、MinGW、Python、构建目录、扩展、材料表和 wheel 输出目录。
 - `search_paths`：本机 oneAPI / FFTW 搜索目录。当前 FFTW 使用本地源码，因此 `fftw_roots` 为空。扩展只从配置指定的目录加载，不扫描其他构建目录。
 - `paths.fetchcontent_source_dir_fftw3` / `paths.fetchcontent_source_dir_catch2`：已下载的本地源码，当前分别为 `build/_deps/fftw3-src` 和 `build/_deps/catch2-src`。依赖缺失时直接报错，不自动下载。
 - `runtime`：BLAS 线程数与 MKL 线程层默认值。
 
-配置键使用小写，相对路径以配置文件所在目录为基准。对应的大写环境变量可覆盖 `paths` 设置，例如 `RCWA_BUILD_DIR` 覆盖 `paths.rcwa_build_dir`；环境变量中的路径建议填写绝对路径。`RCWA_BLAS_THREADS` 和 `MKL_THREADING_LAYER` 分别覆盖线程数和线程层。
+配置键使用小写，相对路径以配置文件所在目录为基准。对应的大写环境变量可覆盖 `paths` 设置，例如 `RCWA_EXTENSION` 覆盖 `paths.rcwa_extension`。环境变量中的路径建议填写绝对路径。`RCWA_BLAS_THREADS` 和 `MKL_THREADING_LAYER` 分别覆盖线程数和线程层。
 
 独立本机配置可通过 `$env:RCWA_CONFIG_FILE = "D:/local/rcwa-config.json"` 指定，CMake 也支持 `-DRCWA_CONFIG_FILE=...`。修改配置后重启 Python；构建依赖路径变更后重新配置 CMake，需要清除旧缓存时运行 `cmake --fresh --preset release`（CMake 3.24+）。
 
-Python 中使用 `sRCWA.configPath("rcwa_materials_dir") / "Ag_Johnson.txt"` 获取材料路径，`sRCWA.CONFIG_FILE` 可检查实际配置文件。已有显式文件参数（例如 `setMaterialNK` 的文件名、命令行 `--output` 和缓存目录）仍由调用者指定，不会被全局配置强制覆盖。
+Python 中使用 `sRCWA.configPath("rcwa_materials") / "Ag_Johnson.txt"` 获取材料路径，`sRCWA.CONFIG_FILE` 可检查实际配置文件。材料文件名和缓存目录等显式参数仍由调用者指定。
 
-配置读取逻辑位于现有的 `sRCWA/runtime.py`、`cmake/deps.cmake` 和 `tools/build_wheel.ps1` 中。PowerShell 工具或 VS Code 调试需继承配置中的运行库环境时，执行 `. ./tools/build_wheel.ps1 -EnvironmentOnly`，再从该终端启动 `code .`；此选项仅加载环境，不执行打包。wheel 会携带包内配置及材料、公共数据，安装后无需原仓库目录。
+配置读取逻辑位于 `sRCWA/runtime.py`、`cmake/deps.cmake` 和 `tools/build_wheel.ps1` 中。PowerShell 工具或 VS Code 调试需继承配置中的运行库环境时，执行 `. ./tools/build_wheel.ps1 -EnvironmentOnly`，再从该终端启动 `code .`。打包脚本默认将 wheel 写入 `paths.rcwa_dist`。wheel 携带包内配置和材料表，安装后无需原仓库目录。
 
 ## 三个基础案例
 
@@ -151,6 +163,7 @@ for row in rows:
 下面的片段接续上面三个案例。方孔结构的 `Continuous` 场重建给出复数 `Ex[z, x]`，并画出幅值；横坐标为 x，纵坐标为 z。保存图像需要 Matplotlib。
 
 ```python
+from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -165,7 +178,10 @@ mesh = ax.pcolormesh(field["x_um"], field["z_um"],
                      np.abs(field["Ex"]), shading="auto")
 ax.set(xlabel="x (µm)", ylabel="z (µm)", title="|Ex|")
 fig.colorbar(mesh, ax=ax)
-fig.savefig("field_ex.png", dpi=160)
+root = Path(__file__).resolve().parent  # demo.py 位于项目根目录
+output = root / "isotropic_case/images/field_ex.png"
+output.parent.mkdir(parents=True, exist_ok=True)
+fig.savefig(output, dpi=160)
 plt.close(fig)
 ```
 

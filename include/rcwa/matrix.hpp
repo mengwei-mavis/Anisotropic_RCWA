@@ -105,6 +105,7 @@ namespace detail {
 
 // Structural zero only: never discard small but nonzero tensor couplings.
 [[nodiscard]] bool isZeroMatrix(const Matrix& matrix) noexcept;
+void enforceHermitian(Matrix& matrix);
 
 class Fingerprint64 {
 public:
@@ -279,11 +280,10 @@ struct Eigensystem {
     const Matrix& a, const Matrix* b = nullptr, Matrix* vectors = nullptr);
 struct GeneralizedEigensystem {
     std::vector<Complex> alpha, beta;
-    Matrix vectors, leftVectors;
+    Matrix vectors;
 };
 // Homogeneous eigenvalues: beta*A*v = alpha*B*v, including infinite roots.
-[[nodiscard]] GeneralizedEigensystem generalizedEig(const Matrix &a, const Matrix &b,
-                                                    bool leftVectors = false);
+[[nodiscard]] GeneralizedEigensystem generalizedEig(const Matrix &a, const Matrix &b);
 
 [[nodiscard]] Real maxAbs(const Matrix &a);
 [[nodiscard]] Real maxAbs(const DiagonalOperator &a);

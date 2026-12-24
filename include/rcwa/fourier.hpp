@@ -25,7 +25,6 @@ struct HarmonicBasis {
     LatticeTruncation truncation{LatticeTruncation::Circular};
 
     [[nodiscard]] std::size_t size() const noexcept { return orders.size(); }
-    [[nodiscard]] bool is1dX() const noexcept;
     [[nodiscard]] int centerIndex() const;
 };
 
@@ -122,8 +121,6 @@ bool fourierUsesFftw();
 [[nodiscard]] std::vector<Complex> periodicSampleFourier(
     const std::vector<Real>& samples, const std::vector<int>& shape);
 
-std::vector<Complex> fourierCoeffsUniform(Complex value, int harmonicCount);
-
 std::vector<Complex> fourierCoeffsBinaryGrating(
     Real fillFactor,
     Complex ridgeValue,
@@ -136,8 +133,6 @@ std::vector<Complex> fourierCoeffsFromSamples(
     const std::vector<Complex>& samples,
     int harmonicCount
 );
-
-std::vector<HarmonicIndex> harmonicIndices2d(int Nx, int Ny);
 
 // Circular selection follows the physical reciprocal-lattice metric
 // |m*b1+n*b2|.  The current lattice model is orthogonal, with
@@ -288,17 +283,6 @@ TensorFourierMatrices tensorFourierMatricesBinaryGratingY(
     const Tensor3& muRidge,
     const Tensor3& muGroove,
     const HarmonicBasis& basis,
-    Real centerOffsetFraction = 0.0
-);
-
-TensorFourierMatrices tensorFourierMatricesBinaryGrating2d(
-    Real fillFactor,
-    const Tensor3& epsRidge,
-    const Tensor3& epsGroove,
-    const Tensor3& muRidge,
-    const Tensor3& muGroove,
-    int retainedCountX,
-    int retainedCountY,
     Real centerOffsetFraction = 0.0
 );
 

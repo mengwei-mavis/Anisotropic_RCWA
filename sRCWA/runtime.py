@@ -4,6 +4,7 @@ import importlib
 from importlib.machinery import EXTENSION_SUFFIXES
 import json
 import os
+import struct
 import sys
 import time
 from contextlib import contextmanager
@@ -89,7 +90,7 @@ _REQUIRED_SIMULATION_METHODS = (
 )
 _REQUIRED_MODULE_FUNCTIONS = (
     "DifferentiableRCWA",
-    "resonanceBands",
+    "metasurfaceBands",
     "reciprocalPath",
     "materialModelTensors",
     "materialModelTensorsBatch",
@@ -107,21 +108,24 @@ def loadBackend():
     binary = _extension_file(path)
     if binary is None:
         raise RuntimeError(f"rcwa_cpp extension is missing from configured directory {path}; build rcwa_cpp first")
+    if binary.stat().st_size == 0:
+        raise RuntimeError(
+            f"Empty rcwa_cpp extension at {binary}. Wait for linking to finish or rebuild target rcwa_cpp."
+        )
     _apply_runtime_environment(_runtime_dirs(path))
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
     importlib.invalidate_caches()
     return _import_backend(binary)
 
-
 def _import_backend(binary: Path):
     try:
         module = importlib.import_module("rcwa_cpp")
     except ImportError as exc:
         raise RuntimeError(
-            "rcwa_cpp Python extension is not available. Build target rcwa_cpp first, "
-            "run `python -m pip install -e .` from the project root, or configure "
-            "paths.rcwa_build_dir / paths.rcwa_extension_dir in config.json."
+            f"Could not load {binary} with {sys.executable} (Python {sys.version.split()[0]}, "
+            f"{8 * struct.calcsize('P')}-bit). {exc} "
+            "Check the extension and its native dependencies."
         ) from exc
     if Path(module.__file__).resolve() != binary.resolve():
         raise RuntimeError(f"rcwa_cpp was loaded from {module.__file__}, expected {binary}; restart with the configured build")
@@ -130,7 +134,7 @@ def _import_backend(binary: Path):
 
 
 def extDir() -> Path:
-    path = configPath("rcwa_extension_dir")
+    path = configPath("rcwa_extension")
     if path is not None:
         return path
     if _extension_file(PACKAGE_DIR) is not None:
@@ -139,9 +143,9 @@ def extDir() -> Path:
 
 
 def buildDir() -> Path:
-    path = configPath("rcwa_build_dir")
+    path = configPath("rcwa_build")
     if path is None:
-        raise ValueError("paths.rcwa_build_dir is not configured; installed wheels do not define a source build directory")
+        raise ValueError("paths.rcwa_build is not configured; installed wheels do not define a source build directory")
     return path
 
 

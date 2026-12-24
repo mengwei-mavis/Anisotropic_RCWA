@@ -17,11 +17,12 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
-output_dir = sRCWA.configPath("rcwa_isotropic_images_dir")
+output = root / "isotropic_case/images/photonic_crystal_slab_rta.png"
 period = 1.0
 slab_epsilon = 3.464**2
 air_epsilon = 1.0
@@ -93,8 +94,8 @@ def main() -> None:
     axes[1].set_ylim(-0.03, 1.05)
     axes[1].grid(True, alpha=0.28)
     axes[1].legend(loc="best", fontsize=8, ncol=2)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    figure.savefig(output_dir / "photonic_crystal_slab_rta.png", dpi=180)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(output, dpi=180)
     plt.close(figure)
 
 

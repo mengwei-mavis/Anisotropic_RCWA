@@ -19,7 +19,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -95,7 +96,7 @@ paper_reference_peaks_um = {
     "TM": paper_absorption_peaks_um["TM"] + paper_emission_peaks_um["TM"],
 }
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "peng_2026_graphene_znse_ge_inas_ag_fig2.png"
+plot_path = root / "nonreciprocal_case/images/peng_2026_graphene_znse_ge_inas_ag_fig2.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

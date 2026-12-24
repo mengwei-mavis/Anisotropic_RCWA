@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +19,19 @@
 #include "rcwa/types.hpp"
 
 namespace rcwaPy {
+
+rcwa::Complex grapheneConductivity(rcwa::Real wavelength,const pybind11::dict& parameters);
+
+template<class T>
+T parseChoice(std::string_view text,
+              std::initializer_list<std::pair<std::string_view, T>> choices,
+              const char* error) {
+    for (const auto& [name, value] : choices)
+        if (text == name) return value;
+    throw std::invalid_argument(error);
+}
+
+rcwa::MaterialExtrapolation parseExtrapolation(std::string_view text);
 
 // Native callback copies share ownership; only final destruction touches Python reference counts.
 template<class T>

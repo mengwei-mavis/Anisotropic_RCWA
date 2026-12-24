@@ -33,14 +33,13 @@ Complex phaseDifference(Complex g, Real k0, Real z, Complex d) {
 
 struct AxisTransform { Complex value, derivative; };
 
-AxisTransform axisTransform(Real width, Real period, Real center, int index,
+AxisTransform axisTransform(Real width, Real period, Real center, Complex phase,
                             Complex k, Complex q, bool cosine) {
     if (width > period) {
         // Infinite direction uses a Bloch plane wave, with exact orthogonality.
         const Complex value = std::abs(k - q) < 1e-10 / period ? Complex{period} : Complex{};
         return {value, iu * k * value};
     }
-    const Complex phase = std::exp(iu * (index * pi / Real{2}));
     const Complex positive = phase * sinc((q - k) * width / Real{2});
     const Complex negative = std::conj(phase) * sinc((q + k) * width / Real{2});
     const Complex common = width / Real{2} * std::exp(-iu * q * center);
@@ -128,11 +127,13 @@ Matrix electricOverlap(const ConductorModalData& data, const HarmonicBasis& basi
         const auto& mode = data.modes[j];
         const auto& hole = data.layer.apertures[mode.aperture];
         const Complex normalization = mode.normalization / area;
+        const Complex phaseX = std::exp(iu * (mode.mx * pi / Real{2}));
+        const Complex phaseY = std::exp(iu * (mode.my * pi / Real{2}));
         for (std::size_t h = 0; h < n; ++h) {
             const auto x = axisTransform(hole.widthsUm.x, data.layer.periodXUm, hole.center.x,
-                mode.mx, mode.kx, kx[h] * k0, mode.te);
+                phaseX, mode.kx, kx[h] * k0, mode.te);
             const auto y = axisTransform(hole.widthsUm.y, data.layer.periodYUm, hole.center.y,
-                mode.my, mode.ky, ky[h] * k0, mode.te);
+                phaseY, mode.ky, ky[h] * k0, mode.te);
             if (mode.tem) {
                 result(hole.widthsUm.x > data.layer.periodXUm ? n + h : h, j) =
                     normalization * x.value * y.value;

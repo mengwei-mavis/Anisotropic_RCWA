@@ -135,12 +135,12 @@ GrapheneModelParameters grapheneParametersFromDict(const py::dict& dict) {
     parameters.temperatureK = getReal(dict, "T_K", parameters.temperatureK);
     parameters.relaxationTimeS = getReal(dict, "tau_ps", parameters.relaxationTimeS * Real{1e12}) * Real{1e-12};
     if (dict.contains(py::str("gamma_ev"))) {
-        constexpr Real hbarEvPs = Real{0.6582119569};
+        constexpr Real hbarEvS = Real{6.582119569e-16};
         const Real gammaEv = getReal(dict, "gamma_ev", Real{0.0});
         if (!(gammaEv > Real{0.0})) {
             throw std::invalid_argument("gamma_ev must be positive");
         }
-        parameters.relaxationTimeS = hbarEvPs / gammaEv * Real{1e-12};
+        parameters.relaxationTimeS = hbarEvS / gammaEv;
     }
     parameters.thicknessM = getReal(dict, "thickness_nm", parameters.thicknessM * Real{1e9}) * Real{1e-9};
     return parameters;
@@ -267,15 +267,7 @@ rcwa::Material tabulatedIndexMaterialFromDict(const std::string& name,
     }
 
     const std::string extrapolation = getOr(dict, "extrapolation", std::string{"error"});
-    rcwa::MaterialExtrapolation extrapolationMode;
-    if (extrapolation == "error") {
-        extrapolationMode = rcwa::MaterialExtrapolation::Error;
-    } else if (extrapolation == "clamp") {
-        extrapolationMode = rcwa::MaterialExtrapolation::Clamp;
-    } else {
-        throw std::invalid_argument(
-            "tabulated_index extrapolation must be 'error' or 'clamp'");
-    }
+    const auto extrapolationMode = parseExtrapolation(extrapolation);
 
     return rcwa::Material::tabulatedIndex(
         name,
@@ -320,6 +312,12 @@ rcwa::Tensor3 tensorFromArray(py::handle obj) {
         }
     }
     return tensor;
+}
+
+rcwa::Complex grapheneConductivity(rcwa::Real wavelength,const py::dict& parameters) {
+    if(parameters.contains("thickness_nm"))
+        throw std::invalid_argument("sheet conductivity does not accept thickness_nm");
+    return rcwa::grapheneConductivity(wavelength,grapheneParametersFromDict(parameters));
 }
 
 rcwa::Material materialFromObject(py::handle obj, std::string defaultName) {
@@ -401,60 +399,44 @@ bool materialsIdenticalAtReferenceWavelength(const rcwa::Material& a,
            tensorsIdentical(a.muTensor(Real{1.0}), b.muTensor(Real{1.0}));
 }
 
-rcwa::Polarization parsePolarization(std::string_view text) {
-    const auto value = text;
-    if (value == "TE") {
-        return rcwa::Polarization::TE;
-    }
-    if (value == "TM") {
-        return rcwa::Polarization::TM;
-    }
-    if (value == "Both") {
-        return rcwa::Polarization::Both;
-    }
-    if (value == "LCP") {
-        return rcwa::Polarization::LCP;
-    }
-    if (value == "RCP") {
-        return rcwa::Polarization::RCP;
-    }
+rcwa::MaterialExtrapolation parseExtrapolation(std::string_view text) {
+    using Mode = rcwa::MaterialExtrapolation;
+    return parseChoice<Mode>(text, {{"error", Mode::Error}, {"clamp", Mode::Clamp}},
+        "Extrapolation must be 'error' or 'clamp'");
+}
+
+namespace {
+
+constexpr std::pair<const char*, Polarization> polarizations[] = {
+    {"TE", Polarization::TE}, {"TM", Polarization::TM}, {"Both", Polarization::Both},
+    {"LCP", Polarization::LCP}, {"RCP", Polarization::RCP},
+};
+
+}
+
+Polarization parsePolarization(std::string_view text) {
+    for (const auto& [name, value] : polarizations)
+        if (text == name) return value;
     throw std::invalid_argument("polarization must be TE, TM, Both, LCP, or RCP");
 }
 
-const char* polarizationName(rcwa::Polarization pol) {
-    switch (pol) {
-    case rcwa::Polarization::TE:
-        return "TE";
-    case rcwa::Polarization::TM:
-        return "TM";
-    case rcwa::Polarization::Both:
-        return "Both";
-    case rcwa::Polarization::LCP:
-        return "LCP";
-    case rcwa::Polarization::RCP:
-        return "RCP";
-    }
+const char* polarizationName(Polarization pol) {
+    for (const auto& [name, value] : polarizations)
+        if (pol == value) return name;
     return "Unknown";
 }
 
 rcwa::FieldComponent parseFieldComponent(std::string_view text) {
-    if (text == "Ex") return rcwa::FieldComponent::Ex;
-    if (text == "Ey") return rcwa::FieldComponent::Ey;
-    if (text == "Ez") return rcwa::FieldComponent::Ez;
-    if (text == "E") return rcwa::FieldComponent::E;
-    if (text == "Hx") return rcwa::FieldComponent::Hx;
-    if (text == "Hy") return rcwa::FieldComponent::Hy;
-    if (text == "Hz") return rcwa::FieldComponent::Hz;
-    if (text == "H") return rcwa::FieldComponent::H;
-    throw std::invalid_argument(
-        "field component must be E, Ex, Ey, Ez, H, Hx, Hy, or Hz");
+    using C = rcwa::FieldComponent;
+    for (const auto component : {C::Ex, C::Ey, C::Ez, C::E, C::Hx, C::Hy, C::Hz, C::H})
+        if (text == rcwa::fieldComponentName(component)) return component;
+    throw std::invalid_argument("field component must be E, Ex, Ey, Ez, H, Hx, Hy, or Hz");
 }
 
 rcwa::FieldPlane parseFieldPlane(std::string_view text) {
-    const auto value = text;
-    if (value == "xy") return rcwa::FieldPlane::XY;
-    if (value == "xz") return rcwa::FieldPlane::XZ;
-    if (value == "yz") return rcwa::FieldPlane::YZ;
+    using Plane = rcwa::FieldPlane;
+    for (const auto plane : {Plane::XY, Plane::XZ, Plane::YZ})
+        if (text == rcwa::fieldPlaneName(plane)) return plane;
     throw std::invalid_argument("field plane must be xy, xz, or yz");
 }
 

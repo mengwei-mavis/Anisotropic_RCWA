@@ -13,6 +13,89 @@
 
 namespace rcwa {
 
+DesignResult optimizeDesign(const DesignEvaluation& evaluate,std::vector<Real> initial,
+    const std::vector<std::array<Real,2>>& bounds,const std::vector<Real>& weights,
+    Real beta,int iterations,Real tolerance) {
+    requireFinite(beta,"soft minimum beta");requirePositive(tolerance,"design tolerance");
+    if(initial.empty() || bounds.size()!=initial.size() || weights.empty() || beta<0 || iterations<0)
+        throw std::invalid_argument("invalid design dimensions, beta or iteration count");
+    const auto n=initial.size();
+    std::vector<Real> span(n);
+    for(std::size_t j=0;j<n;++j) {
+        const auto [lo,hi]=bounds[j];
+        requireFinite(initial[j],"initial design");
+        span[j]=hi-lo;
+        requirePositive(span[j],"design bound width");
+        if(initial[j]<lo || initial[j]>hi) throw std::invalid_argument("initial design outside bounds");
+    }
+    double total=0;
+    for(auto w:weights) {requirePositive(w,"scenario weight");total+=w;}
+    if(!std::isfinite(total)) throw std::invalid_argument("scenario weight sum overflow");
+    // Maintain the exponential sum relative to the worst score seen so far.
+    // Each scenario's reverse graph can be released before evaluating the next.
+    const auto sample=[&](const std::vector<Real>& x) {
+        DesignResult out;out.design=x;
+        std::vector<double> grad(n);
+        double worst=0,sum=0,mean=0;
+        for(std::size_t i=0;i<weights.size();++i) {
+            const auto [value,g]=evaluate(x,i);
+            requireFinite(value,"design score");
+            if(g.size()!=n) throw std::invalid_argument("scenario gradient length must match design");
+            out.values.push_back(value);
+            if(!i) worst=value;
+            if(value<worst) {
+                const double scale=std::exp(beta*(value-worst));
+                sum*=scale;
+                for(auto& v:grad) v*=scale;
+                worst=value;
+            }
+            const double w=weights[i]*std::exp(beta*(worst-value));
+            sum+=w;mean+=double(weights[i])/total*value;
+            for(std::size_t j=0;j<n;++j) {
+                requireFinite(g[j],"design gradient");
+                grad[j]+=w*g[j];
+            }
+        }
+        out.objective=static_cast<Real>(beta==0?mean:worst-std::log(sum/total)/beta);
+        requireFinite(out.objective,"joint design objective");
+        for(double v:grad) {
+            out.gradient.push_back(static_cast<Real>(v/sum));
+            requireFinite(out.gradient.back(),"joint design gradient");
+        }
+        return out;
+    };
+    auto result=sample(initial);
+    std::vector<Real> history{result.objective},trial(n);
+    result.status=iterations?"iteration_limit":"evaluated";
+    for(int iter=0;iter<iterations;++iter) {
+        Real projected{};
+        for(std::size_t j=0;j<n;++j) {
+            const auto [lo,hi]=bounds[j];
+            const auto q=(result.design[j]-lo)/span[j];
+            projected=std::max(projected,std::abs(std::clamp(q+span[j]*result.gradient[j],Real{0},Real{1})-q));
+        }
+        if(projected<=tolerance) {result.status="converged";break;}
+        bool accepted=false;
+        for(Real step=1;step>std::numeric_limits<Real>::epsilon();step/=2) {
+            double gain=0;
+            for(std::size_t j=0;j<n;++j) {
+                const auto [lo,hi]=bounds[j];
+                trial[j]=std::clamp(result.design[j]+step*span[j]*span[j]*result.gradient[j],lo,hi);
+                gain+=double(trial[j]-result.design[j])*result.gradient[j];
+            }
+            if(!(gain>0)) break;
+            auto next=sample(trial);
+            if(next.objective>result.objective && next.objective-result.objective>=1e-4*gain) {
+                result=std::move(next);history.push_back(result.objective);
+                result.status="iteration_limit";accepted=true;break;
+            }
+        }
+        if(!accepted) {result.status="stalled";break;}
+    }
+    result.history=std::move(history);
+    return result;
+}
+
 struct DifferentiableScattering::Data {
     detail::MatrixTape tape;
     detail::DifferentiableSBlocks outputs;
@@ -62,6 +145,16 @@ Real incidentPower(const std::vector<Complex>& incident,const std::vector<Real>&
         power+=weights[i]*std::norm(incident[i]);
     }
     requirePositive(power,"incident power");return power;
+}
+
+// For a = S_i u and f = w |a|^2, df = Re tr(seed^H dS).
+void addPowerSeed(Matrix& seed,std::size_t i,Real weight,Complex amplitude,
+    const std::vector<Complex>& incident) {
+    if(weight==0 || amplitude==Complex{}) return;
+    if(seed.empty()) seed.reset(incident.size(),incident.size());
+    const auto factor=2*weight*amplitude;
+    for(std::size_t j=0;j<incident.size();++j) if(incident[j]!=Complex{})
+        seed(i,j)+=factor*std::conj(incident[j]);
 }
 
 }
@@ -225,6 +318,39 @@ ScatteringGradient DifferentiableScattering::powerGradient(const std::vector<Com
     return powerObjective({incident},{{reflectionWeight,transmissionWeight,0}},{fromBottom}).gradient;
 }
 
+DifferentiableOrderObjective DifferentiableScattering::orderObjective(HarmonicIndex order,
+    const std::vector<Complex>& incident,const std::array<Real,4>& weights,bool fromBottom) const {
+    const auto& d=*mData;
+    const auto it=std::find_if(d.orders.begin(),d.orders.end(),[&](HarmonicIndex h) {
+        return h.m==order.m && h.n==order.n;
+    });
+    if(it==d.orders.end()) throw std::invalid_argument("diffraction order outside the retained basis");
+    const auto index=static_cast<std::size_t>(it-d.orders.begin());
+    const auto& in=fromBottom?d.bottomWeights:d.topWeights;
+    const auto& out=fromBottom?d.topWeights:d.bottomWeights;
+    const Real normalization=incidentPower(incident,in);
+    SMatrix seed;
+    Real value{};
+    const auto accumulate=[&](const Matrix& block,Matrix& target,const std::vector<Real>& flux,
+                              std::size_t offset) {
+        for(std::size_t pol=0;pol<2;++pol) {
+            const auto i=index+pol*d.orders.size();
+            const Real weight=weights[offset+pol];
+            requireFinite(weight,"order objective weight");
+            if(weight==0 || flux[i]==0) continue;
+            Complex amplitude{};
+            for(std::size_t j=0;j<incident.size();++j)
+                amplitude+=block(i,j)*incident[j];
+            value+=weight*flux[i]*std::norm(amplitude)/normalization;
+            addPowerSeed(target,i,weight*flux[i]/normalization,amplitude,incident);
+        }
+    };
+    accumulate(fromBottom?d.scattering.S22:d.scattering.S11,fromBottom?seed.S22:seed.S11,in,0);
+    accumulate(fromBottom?d.scattering.S12:d.scattering.S21,fromBottom?seed.S12:seed.S21,out,2);
+    requireFinite(value,"order objective value");
+    return {value,vjp(seed)};
+}
+
 DifferentiablePowerObjective DifferentiableScattering::powerObjective(
     const std::vector<std::vector<Complex>>& incidents,
     const std::vector<std::array<Real,3>>& weights,const std::vector<bool>& fromBottom) const {
@@ -255,12 +381,8 @@ DifferentiablePowerObjective DifferentiableScattering::powerObjective(
         const auto accumulateSeed=[&](Matrix& target,const Matrix& amplitude,
             const std::vector<Real>& flux,Real weight) {
             if(weight==0) return;
-            if(target.empty()) target.reset(n,n);
-            for(std::size_t i=0;i<n;++i) if(flux[i]!=0) {
-                const auto factor=2*weight*flux[i]*amplitude(i,0)/normalization;
-                for(std::size_t j=0;j<n;++j) if(incident[j]!=Complex{})
-                    target(i,j)+=factor*std::conj(incident[j]);
-            }
+            for(std::size_t i=0;i<n;++i) if(flux[i]!=0)
+                addPowerSeed(target,i,weight*flux[i]/normalization,amplitude(i,0),incident);
         };
         accumulateSeed(bottom?seed.S22:seed.S11,r,in,wr);
         accumulateSeed(bottom?seed.S12:seed.S21,t,out,wt);
@@ -303,9 +425,10 @@ void assignFourierOptions(LayerSpec& layer,
         layer);
 }
 
-void appendLayer(SolverState& state, LayerSpec layer) {
-    assignFourierOptions(layer, state.fourierOptions);
-    state.layers.push_back(std::move(layer));
+template<class Layer>
+void appendLayer(SolverState& state, Layer&& layer) {
+    auto& stored = state.layers.emplace_back(std::forward<Layer>(layer));
+    assignFourierOptions(stored, state.fourierOptions);
 }
 
 SMatrix makePerfectBoundarySmatrix(const PreparedStack& stack,
@@ -468,10 +591,8 @@ SParameterResult RcwaSolver::solveSParameters() const {
 SParameterResult RcwaSolver::solveRepeatedSParameters(std::uint64_t repetitions) const {
     const auto [topEps, topMu] = mState.superstrate.tensors(mState.wavelengthUm);
     const auto [bottomEps, bottomMu] = mState.substrate.tensors(mState.wavelengthUm);
-    for (std::size_t r=0; r<3; ++r) for (std::size_t c=0; c<3; ++c) {
-        if (topEps(r,c) != bottomEps(r,c) || topMu(r,c) != bottomMu(r,c))
-            throw std::invalid_argument("repeated S parameters require identical exterior material tensors");
-    }
+    if (topEps.v != bottomEps.v || topMu.v != bottomMu.v)
+        throw std::invalid_argument("repeated S parameters require identical exterior material tensors");
     auto result = solveSParameters();
     auto repeated = repeatSMatrix({std::move(result.S11), std::move(result.S12),
                                   std::move(result.S21), std::move(result.S22)}, repetitions);

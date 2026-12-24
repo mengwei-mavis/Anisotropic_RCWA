@@ -606,12 +606,9 @@ TEST_CASE("prepared profiles match full mixed-stack solves and concurrent batche
 }
 
 TEST_CASE("prepared port selection preserves arbitrary exterior channels and internal modes", "[prepared][selected-ports]") {
-    const Real tolerance=sizeof(Real)==sizeof(float)?Real{3e-4}:Real{2e-10};
+    constexpr Real tolerance=2e-10;
     const std::vector<Real> heights{.1,.2,.3,.13,.4,.2};
     for (int route=0;route<4;++route) {
-        // This fixture's mirror basis uses double-precision projection tolerances.
-        // Mirror selection is checked in the double build; float checks dense and uniform routes.
-        if (sizeof(Real)==sizeof(float) && route==2) continue;
         auto solver=mixedStack(heights,route==1,route==2);
         if (route==3) {
             solver.clearLayers();
@@ -642,6 +639,66 @@ TEST_CASE("prepared port selection preserves arbitrary exterior channels and int
         REQUIRE_THROWS_AS(plan.tryEvaluateSelected({},topIn,bottomIn,topOut,bottomOut),std::invalid_argument);
         auto invalid=heights;invalid[0]=-1;
         REQUIRE_THROWS_AS(plan.tryEvaluateSelected(invalid,topIn,bottomIn,topOut,bottomOut),std::invalid_argument);
+    }
+}
+
+TEST_CASE("compact spectra preserve independent output ordering and coherent incidence",
+          "[prepared][selected-ports]") {
+    const std::vector<Real> heights{.1,.2,.3,.13,.4,.2};
+    const auto solver = mixedStack(heights,true,false);
+    const auto stack = StackEngine(solver.state()).prepare();
+    const auto full = ThicknessScatteringPlan(stack.media,solver.state().wavelengthUm).evaluate(heights);
+    const auto n = stack.basis.size();
+    const auto center = static_cast<std::size_t>(stack.centerIdx);
+    std::vector<std::size_t> reflected, transmitted;
+    for (std::size_t c=0; c<2*n; ++c) {
+        if (propagatingFluxWeight(stack.media.front(),2*n+c)>0) reflected.push_back(c);
+        if (propagatingFluxWeight(stack.media.back(),c)>0) transmitted.push_back(c);
+    }
+    std::reverse(reflected.begin(),reflected.end());
+    const auto selected = selectScatteringPorts(full,{center,n+center},{},reflected,transmitted);
+    const std::vector<Polarization> pols{Polarization::LCP,Polarization::TM,Polarization::RCP,Polarization::TE};
+    const auto expected = computeStackEfficienciesForPolarizations(
+        stack.media,stack.totalHarmonics,stack.centerIdx,pols,full);
+    const auto actual = detail::selectedEfficiencies(
+        stack.media,stack.totalHarmonics,stack.centerIdx,pols,selected,reflected,transmitted);
+    REQUIRE(actual.size()==expected.size());
+    for (std::size_t i=0; i<actual.size(); ++i) {
+        REQUIRE(actual[i].R==expected[i].R);
+        REQUIRE(actual[i].T==expected[i].T);
+        REQUIRE(actual[i].R0==expected[i].R0);
+        REQUIRE(actual[i].T0==expected[i].T0);
+    }
+}
+
+TEST_CASE("Fourier grid rows agree with direct point synthesis on all planes", "[prepared][field]") {
+    const std::vector<Real> heights{.1,.2,.3,.13,.4,.2};
+    const auto prepared = mixedStack(heights,true,false).prepareStackSolver();
+    const auto excitation = planeWavePolarization(Polarization::LCP);
+    for (const auto plane : {FieldPlane::XY,FieldPlane::XZ,FieldPlane::YZ}) {
+        FieldPlaneRequest grid;
+        grid.plane=plane;
+        grid.uMinUm=-.32; grid.uMaxUm=.48; grid.uPoints=11;
+        grid.vMinUm=-.08; grid.vMaxUm=.57; grid.vPoints=7;
+        grid.fixedUm=.42;
+        grid.workers=2;
+        grid.components={FieldComponent::Ex,FieldComponent::Ey,FieldComponent::Ez,FieldComponent::E,
+                         FieldComponent::Hx,FieldComponent::Hy,FieldComponent::Hz,FieldComponent::H};
+        const auto actual=prepared.solveFieldGrid(heights,grid,excitation);
+        FieldPlaneRequest points;
+        points.plane=FieldPlane::XZ;
+        points.components=grid.components;
+        points.vPoints=grid.uPoints*grid.vPoints;
+        for (auto v : actual.vUm) for (auto u : actual.uUm) {
+            if (plane==FieldPlane::XY) points.samplePoints.push_back({u,v,grid.fixedUm});
+            if (plane==FieldPlane::XZ) points.samplePoints.push_back({u,grid.fixedUm,v});
+            if (plane==FieldPlane::YZ) points.samplePoints.push_back({grid.fixedUm,u,v});
+        }
+        const auto expected=prepared.solveFieldGrid(heights,points,excitation);
+        REQUIRE(actual.values.size()==expected.values.size());
+        constexpr Real tolerance=2e-11;
+        for (std::size_t i=0; i<actual.values.size(); ++i)
+            REQUIRE(std::abs(actual.values[i]-expected.values[i])<tolerance*(1+std::abs(expected.values[i])));
     }
 }
 

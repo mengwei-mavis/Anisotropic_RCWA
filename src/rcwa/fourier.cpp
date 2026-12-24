@@ -20,26 +20,6 @@
 #include <fftw3.h>
 #endif
 
-#ifdef RCWA_HAS_FFTW
-#ifdef RCWA_SINGLE_PRECISION
-#define RCWA_FFTW_COMPLEX fftwf_complex
-#define RCWA_FFTW_MALLOC fftwf_malloc
-#define RCWA_FFTW_FREE fftwf_free
-#define RCWA_FFTW_PLAN fftwf_plan
-#define RCWA_FFTW_PLAN_DFT fftwf_plan_dft
-#define RCWA_FFTW_EXECUTE_DFT fftwf_execute_dft
-#define RCWA_FFTW_DESTROY_PLAN fftwf_destroy_plan
-#else
-#define RCWA_FFTW_COMPLEX fftw_complex
-#define RCWA_FFTW_MALLOC fftw_malloc
-#define RCWA_FFTW_FREE fftw_free
-#define RCWA_FFTW_PLAN fftw_plan
-#define RCWA_FFTW_PLAN_DFT fftw_plan_dft
-#define RCWA_FFTW_EXECUTE_DFT fftw_execute_dft
-#define RCWA_FFTW_DESTROY_PLAN fftw_destroy_plan
-#endif
-#endif
-
 namespace rcwa {
 
 namespace detail {
@@ -49,6 +29,7 @@ using Id=MatrixTape::Id;
 
 std::vector<std::size_t> constitutiveIndices(std::size_t h,const std::vector<int>& components) {
     std::vector<std::size_t> indices;
+    indices.reserve(h*components.size());
     for(auto c:components) for(std::size_t i=0;i<h;++i) indices.push_back(c*h+i);
     return indices;
 }
@@ -64,13 +45,18 @@ Id intervalConvolution(MatrixTape& t,Id left,Id right,int order) {
     const auto count=std::size_t(2*order+1);
     const Real a=t.value(left)(0,0).real(),b=t.value(right)(0,0).real();
     Matrix weights(count,count),da(count,count),db(count,count);
-    for(std::size_t r=0;r<count;++r) for(std::size_t c=0;c<count;++c) {
-        const int m=static_cast<int>(r)-static_cast<int>(c);
+    // Only the order difference enters each weight and boundary derivative.
+    for (std::size_t d=0;d<count;++d) {
+        const Real m=static_cast<Real>(d);
         const Real argument=pi*m*(b-a);
-        const Real sinc=m==0 ? Real{1} : std::sin(argument)/argument;
-        weights(r,c)=(b-a)*sinc*std::exp(-iu*(pi*m*(a+b)));
-        da(r,c)=-std::exp(-iu*(twoPi*m*a));
-        db(r,c)= std::exp(-iu*(twoPi*m*b));
+        const Real sinc=argument==0 ? Real{1} : std::sin(argument)/argument;
+        const Complex w=(b-a)*sinc*std::exp(-iu*(pi*m*(a+b)));
+        const Complex dl=-std::exp(-iu*(twoPi*m*a)), dr=std::exp(-iu*(twoPi*m*b));
+        for (std::size_t c=0;c<count-d;++c) {
+            const auto r=c+d;
+            weights(r,c)=w; da(r,c)=dl; db(r,c)=dr;
+            weights(c,r)=std::conj(w); da(c,r)=std::conj(dl); db(c,r)=std::conj(dr);
+        }
     }
     return t.record(std::move(weights),t.tracked(left)||t.tracked(right),
         [left,right,da=std::move(da),db=std::move(db)](const Matrix& g,const MatrixTape& tape,std::vector<Matrix>& out) {
@@ -81,10 +67,6 @@ Id intervalConvolution(MatrixTape& t,Id left,Id right,int order) {
             }
             tape.accumulate(out,left,Matrix(1,1,ga));tape.accumulate(out,right,Matrix(1,1,gb));
         });
-}
-
-Id fourierConstitutiveSum(MatrixTape& t,const std::vector<Id>& cells,const std::vector<Id>& weights) {
-    return t.kroneckerSum(cells,weights);
 }
 
 }
@@ -136,11 +118,11 @@ MatrixTape::Id differentiableConstitutiveFourier(MatrixTape& tape,const Constitu
             inner.push_back(normalConstitutiveTransform(tape,cell,innerAxis));
         }
         auto recovered=normalConstitutiveTransform(tape,
-            fourierConstitutiveSum(tape,inner,yFirst?wy:wx),innerAxis);
+            tape.kroneckerSum(inner,yFirst?wy:wx),innerAxis);
         outer.push_back(normalConstitutiveTransform(tape,recovered,outerAxis));
     }
     auto result=normalConstitutiveTransform(tape,
-        fourierConstitutiveSum(tape,outer,yFirst?wx:wy),outerAxis);
+        tape.kroneckerSum(outer,yFirst?wx:wy),outerAxis);
     if(!yFirst) {
         const auto nx=std::size_t(2*orderX+1),ny=std::size_t(2*orderY+1);
         std::vector<std::size_t> permutation;
@@ -240,11 +222,6 @@ std::size_t coeffIndex2d(int p, int q, int Nx, int Ny) {
     const int My = halfOrder(Ny);
     return static_cast<std::size_t>(q + My) * static_cast<std::size_t>(Nx) +
         static_cast<std::size_t>(p + Mx);
-}
-
-std::size_t harmonicIndex2d(int ix, int iy, int Nx) {
-    return static_cast<std::size_t>(iy) * static_cast<std::size_t>(Nx) +
-        static_cast<std::size_t>(ix);
 }
 
 void storeLiFactorization(detail::LiTensorBlocks& blocks,
@@ -484,16 +461,6 @@ std::vector<MetricHarmonicIndex> circularMetricCandidates(
     }
 }
 
-std::vector<Complex> binaryComposite(Real fillFactor,
-                                       const Tensor3& a,
-                                       const Tensor3& b,
-                                       const detail::LiTensorFunction& fn,
-                                      int N,
-                                      Real centerOffsetFraction) {
-    return fourierCoeffsBinaryGrating(
-        fillFactor, fn(a), fn(b), N, centerOffsetFraction);
-}
-
 std::vector<Complex> lift1dCoeffsTo2d(const std::vector<Complex>& coeffs1d,
                                           int coeffCountX,
                                           int coeffCountY) {
@@ -532,28 +499,6 @@ std::vector<Complex> lift1dYCoeffsTo2d(
             coeffs1d[static_cast<std::size_t>(q + My)];
     }
     return out;
-}
-
-Matrix liftedBinaryConvMatrix(Real fillFactor,
-                                  const Tensor3& ridge,
-                                  const Tensor3& groove,
-                                  const detail::LiTensorFunction& component,
-                                 int coeffCountX,
-                                 int coeffCountY,
-                                 int retainedCountX,
-                                 int retainedCountY,
-                                 Real centerOffsetFraction) {
-    const auto coeffs = lift1dCoeffsTo2d(
-        fourierCoeffsBinaryGrating(
-            fillFactor,
-            component(ridge),
-            component(groove),
-            coeffCountX,
-            centerOffsetFraction),
-        coeffCountX,
-        coeffCountY);
-    return convMatrix2d(
-        coeffs, coeffCountX, coeffCountY, retainedCountX, retainedCountY);
 }
 
 std::vector<Complex> tensorComponentSamples(const std::vector<Tensor3>& samples,
@@ -635,29 +580,20 @@ bool complexDependencyClose(Complex a, Complex b) {
     return std::abs(a - b) <= Real{1e-12} * scale;
 }
 
-enum class SampleDependenceAxis { X, Y };
-
 template <typename Sample, typename Equal>
-bool samplesDependOnlyAlong(const std::vector<Sample>& samples,
-                            int sampleCountX,
-                            int sampleCountY,
-                            SampleDependenceAxis axis,
-                            Equal&& equal) {
-    for (int y = 0; y < sampleCountY; ++y) {
-        for (int x = 0; x < sampleCountX; ++x) {
-            const std::size_t index = static_cast<std::size_t>(y) *
-                static_cast<std::size_t>(sampleCountX) +
-                static_cast<std::size_t>(x);
-            const std::size_t reference = axis == SampleDependenceAxis::X
-                ? static_cast<std::size_t>(x)
-                : static_cast<std::size_t>(y) *
-                    static_cast<std::size_t>(sampleCountX);
-            if (!equal(samples[index], samples[reference])) {
-                return false;
-            }
-        }
+std::pair<bool,bool> sampleAxes(const std::vector<Sample>& samples, int nx, int ny,
+                                bool factorizeX, bool factorizeY, Equal equal) {
+    const auto begin = samples.begin();
+    bool constantY = true, constantX = true;
+    for (int y = 1; y < ny && constantY; ++y) {
+        const auto row = begin + static_cast<std::size_t>(y) * nx;
+        constantY = std::equal(row, row + nx, begin, equal);
     }
-    return true;
+    for (int y = 0; y < ny && constantX; ++y) {
+        const auto row = begin + static_cast<std::size_t>(y) * nx;
+        constantX = std::all_of(row + 1, row + nx, [&](const Sample& s) { return equal(s, *row); });
+    }
+    return {factorizeX && constantY && !constantX, factorizeY && constantX && !constantY};
 }
 
 std::vector<Complex> reciprocalSamples(const std::vector<Complex>& samples,
@@ -687,12 +623,10 @@ void fillSampledMaterialFactorization(
     bool factorizeY,
     const char* tensorName,
     ConvFromSamples& convFromSamples,
-    bool* sequentialLiApplied,
+    bool& sequentialLiApplied,
     LiOrder order,
     const std::optional<detail::LiComponentOrders>& componentOrders) {
-    if (sequentialLiApplied != nullptr) {
-        *sequentialLiApplied = false;
-    }
+    sequentialLiApplied = false;
     if (order == LiOrder::Auto || componentOrders) {
         for (const auto& tensor : samples)
             detail::validateLiOrderMaterial(tensor, order, componentOrders.has_value());
@@ -712,7 +646,7 @@ void fillSampledMaterialFactorization(
                     : Matrix(retainedSize, retainedSize);
         storeLiFactorization(q, zzInverse, detail::liFactorizeTensor2dReticolo(
             samples, sampleCountX, sampleCountY, basis, tensorName, order, componentOrders));
-        if (sequentialLiApplied != nullptr) *sequentialLiApplied = true;
+        sequentialLiApplied = true;
         return;
     }
 
@@ -720,23 +654,8 @@ void fillSampledMaterialFactorization(
     if (allScalarTensors(samples, &scalarSamples)) {
         const Matrix materialConv = convFromSamples(scalarSamples);
         detail::assignIsotropicTensorBlocks(direct, materialConv);
-        const auto scalarEqual = [](Complex left, Complex right) {
-            return complexDependencyClose(left, right);
-        };
-        const bool dependsOnlyOnX = samplesDependOnlyAlong(
-            scalarSamples,
-            sampleCountX,
-            sampleCountY,
-            SampleDependenceAxis::X,
-            scalarEqual);
-        const bool dependsOnlyOnY = samplesDependOnlyAlong(
-            scalarSamples,
-            sampleCountX,
-            sampleCountY,
-            SampleDependenceAxis::Y,
-            scalarEqual);
-        const bool xOnly = factorizeX && dependsOnlyOnX && !dependsOnlyOnY;
-        const bool yOnly = factorizeY && dependsOnlyOnY && !dependsOnlyOnX;
+        const auto [xOnly, yOnly] = sampleAxes(scalarSamples, sampleCountX, sampleCountY,
+            factorizeX, factorizeY, complexDependencyClose);
         if (!xOnly && !yOnly && factorizeX && factorizeY) {
             storeLiFactorization(
                 q,
@@ -748,9 +667,7 @@ void fillSampledMaterialFactorization(
                     basis,
                     tensorName,
                     order));
-            if (sequentialLiApplied != nullptr) {
-                *sequentialLiApplied = true;
-            }
+            sequentialLiApplied = true;
         } else if (xOnly || yOnly) {
             const Matrix reciprocalConv = convFromSamples(
                 reciprocalSamples(scalarSamples, tensorName));
@@ -782,23 +699,8 @@ void fillSampledMaterialFactorization(
     detail::LiConvolutionBuilder tensorConv = [&](const detail::LiTensorFunction& fn) {
         return convFromSamples(tensorFunctionSamples(samples, fn));
     };
-    const auto tensorEqual = [](const Tensor3& left, const Tensor3& right) {
-        return left.v == right.v;
-    };
-    const bool dependsOnlyOnX = samplesDependOnlyAlong(
-        samples,
-        sampleCountX,
-        sampleCountY,
-        SampleDependenceAxis::X,
-        tensorEqual);
-    const bool dependsOnlyOnY = samplesDependOnlyAlong(
-        samples,
-        sampleCountX,
-        sampleCountY,
-        SampleDependenceAxis::Y,
-        tensorEqual);
-    const bool xOnly = factorizeX && dependsOnlyOnX && !dependsOnlyOnY;
-    const bool yOnly = factorizeY && dependsOnlyOnY && !dependsOnlyOnX;
+    const auto [xOnly, yOnly] = sampleAxes(samples, sampleCountX, sampleCountY,
+        factorizeX, factorizeY, [](const Tensor3& a, const Tensor3& b) { return a.v == b.v; });
     if (xOnly || yOnly) {
         storeLiFactorization(
             q,
@@ -820,9 +722,7 @@ void fillSampledMaterialFactorization(
                 basis,
                 tensorName,
                 order));
-        if (sequentialLiApplied != nullptr) {
-            *sequentialLiApplied = true;
-        }
+        sequentialLiApplied = true;
     } else {
         storeLiFactorization(
             q,
@@ -873,7 +773,7 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
         factorizeY,
         "epsilon",
         convFromSamples,
-        &sequentialEpsilon,
+        sequentialEpsilon,
         order, detail::materialLiOrders(operatorOrders, false));
     fillSampledMaterialFactorization(
         out.mu,
@@ -888,7 +788,7 @@ TensorFourierMatrices tensorFourierMatricesFromSamples2dImpl(
         factorizeY,
         "mu",
         convFromSamples,
-        &sequentialMu,
+        sequentialMu,
         order, detail::materialLiOrders(operatorOrders, true));
     out.metadata.sequentialLiFactorization2d = sequentialEpsilon || sequentialMu;
     out.metadata.liOrder = order;
@@ -922,20 +822,19 @@ std::size_t periodicIndex(int k, int size) {
 #ifdef RCWA_HAS_FFTW
 
 struct FftwComplexDeleter {
-    void operator()(RCWA_FFTW_COMPLEX* ptr) const {
-        RCWA_FFTW_FREE(ptr);
+    void operator()(fftw_complex* ptr) const {
+        fftw_free(ptr);
     }
 };
 
-using FftwBuffer = std::unique_ptr<RCWA_FFTW_COMPLEX, FftwComplexDeleter>;
+using FftwBuffer = std::unique_ptr<fftw_complex, FftwComplexDeleter>;
 
 FftwBuffer makeFftwBuffer(std::size_t size) {
     const std::size_t bytes = checkedProduct(
         size,
-        sizeof(RCWA_FFTW_COMPLEX),
+        sizeof(fftw_complex),
         "FFTW buffer byte");
-    FftwBuffer buffer(reinterpret_cast<RCWA_FFTW_COMPLEX*>(
-        RCWA_FFTW_MALLOC(bytes)));
+    FftwBuffer buffer(reinterpret_cast<fftw_complex*>(fftw_malloc(bytes)));
     if (!buffer) {
         throw std::runtime_error("FFTW allocation failed");
     }
@@ -961,7 +860,7 @@ public:
         }
         const auto scratchIn = makeFftwBuffer(count);
         const auto scratchOut = key.inPlace ? FftwBuffer{} : makeFftwBuffer(count);
-        mPlan = RCWA_FFTW_PLAN_DFT(
+        mPlan = fftw_plan_dft(
             static_cast<int>(key.shape.size()), key.shape.data(), scratchIn.get(),
             key.inPlace ? scratchIn.get() : scratchOut.get(), FFTW_FORWARD, FFTW_ESTIMATE);
         if (mPlan == nullptr) {
@@ -972,19 +871,19 @@ public:
 
     ~CachedFftwPlan() {
         if (mPlan != nullptr) {
-            RCWA_FFTW_DESTROY_PLAN(mPlan);
+            fftw_destroy_plan(mPlan);
         }
     }
 
     CachedFftwPlan(const CachedFftwPlan&) = delete;
     CachedFftwPlan& operator=(const CachedFftwPlan&) = delete;
 
-    void execute(RCWA_FFTW_COMPLEX* in, RCWA_FFTW_COMPLEX* out) const {
-        RCWA_FFTW_EXECUTE_DFT(mPlan, in, out);
+    void execute(fftw_complex* in, fftw_complex* out) const {
+        fftw_execute_dft(mPlan, in, out);
     }
 
 private:
-    RCWA_FFTW_PLAN mPlan{};
+    fftw_plan mPlan{};
 };
 
 struct FftwCoeffMap1D {
@@ -1219,20 +1118,9 @@ std::vector<Complex> fftwCoeffsFromSamples2d(
 
 constexpr std::size_t missingConvIndex = std::numeric_limits<std::size_t>::max();
 
-struct RectangularConvIndexKey {
-    int coeffCountX{};
-    int coeffCountY{};
-    int retainedCountX{};
-    int retainedCountY{};
-
-    bool operator<(const RectangularConvIndexKey& other) const {
-        return std::tie(coeffCountX, coeffCountY, retainedCountX, retainedCountY) <
-            std::tie(
-                other.coeffCountX,
-                other.coeffCountY,
-                other.retainedCountX,
-                other.retainedCountY);
-    }
+struct BasisConvIndices {
+    std::vector<std::size_t> indices;
+    bool complete = true;
 };
 
 struct BasisConvIndexKey {
@@ -1245,77 +1133,6 @@ struct BasisConvIndexKey {
             std::tie(other.coeffCountX, other.coeffCountY, other.orderPairs);
     }
 };
-
-std::mutex& convIndexCacheMutex() {
-    static std::mutex mutex;
-    return mutex;
-}
-
-std::map<RectangularConvIndexKey, std::shared_ptr<const std::vector<std::size_t>>>&
-rectangularConvIndexCache() {
-    static std::map<RectangularConvIndexKey, std::shared_ptr<const std::vector<std::size_t>>> cache;
-    return cache;
-}
-
-std::map<BasisConvIndexKey, std::shared_ptr<const std::vector<std::size_t>>>&
-basisConvIndexCache() {
-    static std::map<BasisConvIndexKey, std::shared_ptr<const std::vector<std::size_t>>> cache;
-    return cache;
-}
-
-std::shared_ptr<const std::vector<std::size_t>> cachedRectangularConvIndices(
-    int coeffCountX,
-    int coeffCountY,
-    int retainedCountX,
-    int retainedCountY) {
-    const RectangularConvIndexKey key{
-        coeffCountX,
-        coeffCountY,
-        retainedCountX,
-        retainedCountY};
-    {
-        std::lock_guard<std::mutex> lock(convIndexCacheMutex());
-        auto& cache = rectangularConvIndexCache();
-        const auto found = cache.find(key);
-        if (found != cache.end()) {
-            return found->second;
-        }
-    }
-
-    const int coeffHalfX = halfOrder(coeffCountX);
-    const int coeffHalfY = halfOrder(coeffCountY);
-    const auto total = checkedGridSize(retainedCountX, retainedCountY, "retained harmonic");
-    auto map = std::make_shared<std::vector<std::size_t>>(
-        checkedProduct(total, total, "convolution index"),
-        missingConvIndex);
-    for (int ry = 0; ry < retainedCountY; ++ry) {
-        const int firstY = std::max(0, ry - coeffHalfY);
-        const int lastY = ry + std::min(coeffHalfY, retainedCountY - 1 - ry);
-        for (int rx = 0; rx < retainedCountX; ++rx) {
-            const int firstX = std::max(0, rx - coeffHalfX);
-            const int lastX = rx + std::min(coeffHalfX, retainedCountX - 1 - rx);
-            const auto r = harmonicIndex2d(rx, ry, retainedCountX);
-            const auto rowBase = r * total;
-            // Equal basis origins cancel in r-c; unavailable coefficients keep their sentinel.
-            for (int cy = firstY; cy <= lastY; ++cy) {
-                const auto coefficientRow = static_cast<std::size_t>(ry - cy + coeffHalfY) * coeffCountX;
-                for (int cx = firstX; cx <= lastX; ++cx) {
-                    const auto c = harmonicIndex2d(cx, cy, retainedCountX);
-                    (*map)[rowBase + c] = coefficientRow + static_cast<std::size_t>(rx - cx + coeffHalfX);
-                }
-            }
-        }
-    }
-
-    std::lock_guard<std::mutex> lock(convIndexCacheMutex());
-    auto& cache = rectangularConvIndexCache();
-    const auto found = cache.find(key);
-    if (found != cache.end()) {
-        return found->second;
-    }
-    cache.emplace(key, map);
-    return map;
-}
 
 BasisConvIndexKey basisConvIndexKey(int coeffCountX,
                                        int coeffCountY,
@@ -1331,46 +1148,55 @@ BasisConvIndexKey basisConvIndexKey(int coeffCountX,
     return key;
 }
 
-std::shared_ptr<const std::vector<std::size_t>> cachedBasisConvIndices(
-    int coeffCountX,
-    int coeffCountY,
-    const HarmonicBasis& basis) {
-    const BasisConvIndexKey key = basisConvIndexKey(coeffCountX, coeffCountY, basis);
+std::shared_ptr<const BasisConvIndices> cachedBasisConvIndices(
+    int coeffCountX, int coeffCountY, const HarmonicBasis& basis) {
+    static std::mutex mutex;
+    static std::map<BasisConvIndexKey, std::shared_ptr<const BasisConvIndices>> cache;
+    auto key = basisConvIndexKey(coeffCountX, coeffCountY, basis);
     {
-        std::lock_guard<std::mutex> lock(convIndexCacheMutex());
-        auto& cache = basisConvIndexCache();
+        std::lock_guard lock(mutex);
         const auto found = cache.find(key);
-        if (found != cache.end()) {
-            return found->second;
-        }
+        if (found != cache.end()) return found->second;
     }
 
-    const int coeffHalfX = halfOrder(coeffCountX);
-    const int coeffHalfY = halfOrder(coeffCountY);
-    const auto total = basis.orders.size();
-    auto map = std::make_shared<std::vector<std::size_t>>(
-        checkedProduct(total, total, "convolution index"),
-        missingConvIndex);
-    for (std::size_t r = 0; r < total; ++r) {
-        const auto rowBase = r * total;
-        for (std::size_t c = 0; c < total; ++c) {
-            const int dp = basis.orders[r].m - basis.orders[c].m;
-            const int dq = basis.orders[r].n - basis.orders[c].n;
-            if (std::abs(dp) <= coeffHalfX && std::abs(dq) <= coeffHalfY) {
-                (*map)[rowBase + c] = static_cast<std::size_t>(
-                    (dq + coeffHalfY) * coeffCountX + (dp + coeffHalfX));
-            }
-        }
+    const int halfX = coeffCountX / 2, halfY = coeffCountY / 2;
+    auto map = std::make_shared<BasisConvIndices>();
+    map->indices.reserve(checkedProduct(basis.size(), basis.size(), "convolution index"));
+    for (const auto r : basis.orders) for (const auto c : basis.orders) {
+        const auto x = std::int64_t{r.m} - c.m + halfX;
+        const auto y = std::int64_t{r.n} - c.n + halfY;
+        const bool valid = x >= 0 && x < coeffCountX && y >= 0 && y < coeffCountY;
+        map->complete &= valid;
+        map->indices.push_back(valid ? static_cast<std::size_t>(y * coeffCountX + x) : missingConvIndex);
     }
+    std::lock_guard lock(mutex);
+    return cache.try_emplace(std::move(key), map).first->second;
+}
 
-    std::lock_guard<std::mutex> lock(convIndexCacheMutex());
-    auto& cache = basisConvIndexCache();
-    const auto found = cache.find(key);
-    if (found != cache.end()) {
-        return found->second;
-    }
-    cache.emplace(key, map);
-    return map;
+void validateConvolutionGrid(const std::vector<Complex>& coeffs, int nx, int ny) {
+    halfOrder(nx);
+    halfOrder(ny);
+    if (coeffs.size() != checkedGridSize(nx, ny, "2D Fourier coefficient"))
+        throw std::invalid_argument("2D Fourier coefficient count must match coefficient grid");
+}
+
+// The order list is public and can be permuted independently of truncation.
+// Check both shape and row-major order before using contiguous coefficient runs.
+bool rectangularOrder(const HarmonicBasis& basis, int& nx, int& ny) {
+    if (basis.orders.empty()) return false;
+    const auto first = basis.orders.front(), last = basis.orders.back();
+    const auto width = std::int64_t{last.m} - first.m + 1;
+    const auto height = std::int64_t{last.n} - first.n + 1;
+    if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() ||
+        height > std::numeric_limits<int>::max() || width % 2 == 0 || height % 2 == 0 ||
+        static_cast<std::size_t>(width * height) != basis.size()) return false;
+    nx = static_cast<int>(width);
+    ny = static_cast<int>(height);
+    auto it = basis.orders.begin();
+    for (int y = 0; y < ny; ++y)
+        for (int x = 0; x < nx; ++x, ++it)
+            if (it->m != first.m + x || it->n != first.n + y) return false;
+    return true;
 }
 
 }
@@ -1581,14 +1407,6 @@ bool fourierUsesFftw() {
 #endif
 }
 
-std::vector<Complex> fourierCoeffsUniform(Complex eps, int numHarmonics) {
-    requireFinite(eps, "uniform Fourier value");
-    const int M = halfOrder(numHarmonics);
-    std::vector<Complex> coeffs(static_cast<std::size_t>(numHarmonics), Complex{});
-    coeffs[static_cast<std::size_t>(M)] = eps;
-    return coeffs;
-}
-
 std::vector<Complex> fourierCoeffsBinaryGrating(
     Real fillFactor,
     Complex epsRidge,
@@ -1631,31 +1449,6 @@ std::vector<Complex> fourierCoeffsFromSamples(
     }
     return coeffs;
 #endif
-}
-
-std::vector<HarmonicIndex> harmonicIndices2d(int Nx, int Ny) {
-    const int Mx = halfOrder(Nx);
-    const int My = halfOrder(Ny);
-    std::vector<HarmonicIndex> out;
-    out.reserve(checkedGridSize(Nx, Ny, "2D harmonic"));
-    for (int ny = -My; ny <= My; ++ny) {
-        for (int mx = -Mx; mx <= Mx; ++mx) {
-            out.push_back({mx, ny});
-        }
-    }
-    return out;
-}
-
-bool HarmonicBasis::is1dX() const noexcept {
-    if (orders.empty()) {
-        return false;
-    }
-    for (const auto& order : orders) {
-        if (order.n != 0) {
-            return false;
-        }
-    }
-    return true;
 }
 
 HarmonicRanges harmonicRanges(const HarmonicBasis& basis) {
@@ -1903,33 +1696,25 @@ Matrix convMatrix2d(
     int coeffCountY,
     int retainedCountX,
     int retainedCountY) {
-    halfOrder(coeffCountX);
-    halfOrder(coeffCountY);
+    validateConvolutionGrid(coeffs, coeffCountX, coeffCountY);
     halfOrder(retainedCountX);
     halfOrder(retainedCountY);
-    const auto expected = checkedGridSize(
-        coeffCountX,
-        coeffCountY,
-        "2D Fourier coefficient");
-    if (coeffs.size() != expected) {
-        throw std::invalid_argument("2D Fourier coefficient count must match coefficient grid");
-    }
-    const auto total = checkedGridSize(
-        retainedCountX,
-        retainedCountY,
-        "retained harmonic");
-    const auto indexMap = cachedRectangularConvIndices(
-        coeffCountX,
-        coeffCountY,
-        retainedCountX,
-        retainedCountY);
+    const auto total = checkedGridSize(retainedCountX, retainedCountY, "retained harmonic");
     Matrix out(total, total);
-    const auto& indices = *indexMap;
-    auto& dst = out.data();
-    for (std::size_t i = 0; i < indices.size(); ++i) {
-        const std::size_t coeffIndex = indices[i];
-        if (coeffIndex != missingConvIndex) {
-            dst[i] = coeffs[coeffIndex];
+    const int hx = coeffCountX / 2, hy = coeffCountY / 2;
+    // Each nonzero block row is a reversed contiguous interval of coefficients.
+    auto* dst = out.data().data();
+    for (int y = 0; y < retainedCountY; ++y) {
+        const int firstY = std::max(0, y - hy);
+        const int lastY = y + std::min(hy, retainedCountY - 1 - y);
+        for (int x = 0; x < retainedCountX; ++x, dst += total) {
+            const int firstX = std::max(0, x - hx);
+            const int lastX = x + std::min(hx, retainedCountX - 1 - x);
+            for (int cy = firstY; cy <= lastY; ++cy) {
+                const auto* row = coeffs.data() + std::size_t(y - cy + hy) * coeffCountX;
+                std::reverse_copy(row + (x - lastX + hx), row + (x - firstX + hx) + 1,
+                    dst + std::size_t(cy) * retainedCountX + firstX);
+            }
         }
     }
     return out;
@@ -1940,36 +1725,27 @@ Matrix convMatrix2d(
     int coeffCountX,
     int coeffCountY,
     const HarmonicBasis& basis) {
-    halfOrder(coeffCountX);
-    halfOrder(coeffCountY);
-    const auto expected = checkedGridSize(
-        coeffCountX,
-        coeffCountY,
-        "2D Fourier coefficient");
-    if (coeffs.size() != expected) {
-        throw std::invalid_argument("2D Fourier coefficient count must match coefficient grid");
-    }
-    const auto total = basis.orders.size();
-    const auto indexMap = cachedBasisConvIndices(coeffCountX, coeffCountY, basis);
-    Matrix out(total, total);
-    const auto& indices = *indexMap;
+    int nx{}, ny{};
+    if (rectangularOrder(basis, nx, ny))
+        return convMatrix2d(coeffs, coeffCountX, coeffCountY, nx, ny);
+    validateConvolutionGrid(coeffs, coeffCountX, coeffCountY);
+    const auto map = cachedBasisConvIndices(coeffCountX, coeffCountY, basis);
+    Matrix out(basis.size(), basis.size());
+    const auto& indices = map->indices;
     auto& dst = out.data();
-    for (std::size_t i = 0; i < indices.size(); ++i) {
-        const std::size_t coeffIndex = indices[i];
-        if (coeffIndex != missingConvIndex) {
-            dst[i] = coeffs[coeffIndex];
-        }
+    if (map->complete) {
+        for (std::size_t i = 0; i < indices.size(); ++i) dst[i] = coeffs[indices[i]];
+    } else {
+        for (std::size_t i = 0; i < indices.size(); ++i)
+            if (indices[i] != missingConvIndex) dst[i] = coeffs[indices[i]];
     }
     return out;
 }
 
-TensorFourierMatrices tensorFourierMatricesUniform(
-    const Tensor3& eps,
-    const Tensor3& mu,
-    int N) {
-    halfOrder(N);
+namespace {
+
+TensorFourierMatrices uniformTensors(const Tensor3& eps, const Tensor3& mu, std::size_t size) {
     TensorFourierMatrices out;
-    const auto size = static_cast<std::size_t>(N);
     buildUniformMaterial(
         out.eps, out.liEpsQ, out.liEpsQZzInverse, eps, size, "epsilon");
     buildUniformMaterial(
@@ -1982,145 +1758,35 @@ TensorFourierMatrices tensorFourierMatricesUniform(
     return out;
 }
 
-TensorFourierMatrices tensorFourierMatricesUniform(
-    const Tensor3& eps,
-    const Tensor3& mu,
-    const HarmonicBasis& basis) {
-    TensorFourierMatrices out;
-    buildUniformMaterial(
-        out.eps,
-        out.liEpsQ,
-        out.liEpsQZzInverse,
-        eps,
-        basis.size(),
-        "epsilon");
-    buildUniformMaterial(
-        out.mu,
-        out.liMuQ,
-        out.liMuQZzInverse,
-        mu,
-        basis.size(),
-        "mu");
-    out.metadata.tensorFactorizationApplicability =
-        TensorFactorizationApplicability::NotApplicable;
-    auto grid=std::make_shared<PiecewiseMaterialGrid>();
-    grid->x={-.5,.5}; grid->y={-.5,.5}; grid->epsilon={eps}; grid->mu={mu};
-    out.fieldGrid=std::move(grid);
-    return out;
-}
-
-TensorFourierMatrices tensorFourierMatricesBinaryGrating(
-    Real fillFactor,
-    const Tensor3& epsRidge,
-    const Tensor3& epsGroove,
-    const Tensor3& muRidge,
-    const Tensor3& muGroove,
-    int N,
-    Real centerOffsetFraction) {
-    TensorFourierMatrices out;
-    const int Nc = convolutionCoeffCount(N);
-    detail::LiConvolutionBuilder epsConvolution =
-        [&](const detail::LiTensorFunction& function) {
-            return toeplitzConvMatrix(
-                binaryComposite(
-                    fillFactor,
-                    epsRidge,
-                    epsGroove,
-                    function,
-                    Nc,
-                    centerOffsetFraction),
-                N);
+// All direct and Li components share the same interval. Only its geometric
+// weights have conjugate symmetry, not the complex material contrast.
+template<class Assemble>
+TensorFourierMatrices binaryTensors(Real fillFactor,
+    const Tensor3& epsRidge, const Tensor3& epsGroove,
+    const Tensor3& muRidge, const Tensor3& muGroove,
+    int count, Real offset, detail::LiInterfaceAxis axis, Assemble assemble) {
+    const auto weights = coeffsForBinary(fillFactor, 1, 0, count, offset);
+    std::vector<Complex> coeffs(weights.size());
+    const auto convolution = [&](const Tensor3& ridge, const Tensor3& groove) {
+        return [&](const detail::LiTensorFunction& component) {
+            const Complex a = component(ridge), b = component(groove);
+            requireFinite(a, "binary grating ridge value");
+            requireFinite(b, "binary grating groove value");
+            const Complex contrast = a - b;
+            for (std::size_t i = 0; i < weights.size(); ++i) coeffs[i] = contrast * weights[i];
+            coeffs[count / 2] = b + contrast * fillFactor;
+            return assemble(coeffs);
         };
-    detail::LiConvolutionBuilder muConvolution =
-        [&](const detail::LiTensorFunction& function) {
-            return toeplitzConvMatrix(
-                binaryComposite(
-                    fillFactor,
-                    muRidge,
-                    muGroove,
-                    function,
-                    Nc,
-                    centerOffsetFraction),
-                N);
-        };
-    buildLamellarMaterial(
-        out.eps,
-        out.liEpsQ,
-        out.liEpsQZzInverse,
-        detail::LiInterfaceAxis::X,
-        epsConvolution,
-        "epsilon");
-    buildLamellarMaterial(
-        out.mu,
-        out.liMuQ,
-        out.liMuQZzInverse,
-        detail::LiInterfaceAxis::X,
-        muConvolution,
-        "mu");
+    };
+    TensorFourierMatrices out;
+    buildLamellarMaterial(out.eps, out.liEpsQ, out.liEpsQZzInverse, axis,
+        convolution(epsRidge, epsGroove), "epsilon");
+    buildLamellarMaterial(out.mu, out.liMuQ, out.liMuQZzInverse, axis,
+        convolution(muRidge, muGroove), "mu");
     annotateAnalyticLamellarApplicability(
         out, fillFactor, epsRidge, epsGroove, muRidge, muGroove);
     return out;
 }
-
-TensorFourierMatrices tensorFourierMatricesBinaryGrating2d(
-    Real fillFactor,
-    const Tensor3& epsRidge,
-    const Tensor3& epsGroove,
-    const Tensor3& muRidge,
-    const Tensor3& muGroove,
-    int retainedCountX,
-    int retainedCountY,
-    Real centerOffsetFraction) {
-    const int coeffCountX = convolutionCoeffCount(retainedCountX);
-    const int coeffCountY = convolutionCoeffCount(retainedCountY);
-
-    TensorFourierMatrices out;
-    detail::LiConvolutionBuilder epsConvolution =
-        [&](const detail::LiTensorFunction& function) {
-            return liftedBinaryConvMatrix(
-                fillFactor,
-                epsRidge,
-                epsGroove,
-                function,
-                coeffCountX,
-                coeffCountY,
-                retainedCountX,
-                retainedCountY,
-                centerOffsetFraction);
-        };
-    detail::LiConvolutionBuilder muConvolution =
-        [&](const detail::LiTensorFunction& function) {
-            return liftedBinaryConvMatrix(
-                fillFactor,
-                muRidge,
-                muGroove,
-                function,
-                coeffCountX,
-                coeffCountY,
-                retainedCountX,
-                retainedCountY,
-                centerOffsetFraction);
-        };
-    buildLamellarMaterial(
-        out.eps,
-        out.liEpsQ,
-        out.liEpsQZzInverse,
-        detail::LiInterfaceAxis::X,
-        epsConvolution,
-        "epsilon");
-    buildLamellarMaterial(
-        out.mu,
-        out.liMuQ,
-        out.liMuQZzInverse,
-        detail::LiInterfaceAxis::X,
-        muConvolution,
-        "mu");
-    annotateAnalyticLamellarApplicability(
-        out, fillFactor, epsRidge, epsGroove, muRidge, muGroove);
-    return out;
-}
-
-namespace {
 
 TensorFourierMatrices binaryGratingAlongAxis(
     Real fillFactor,
@@ -2133,52 +1799,43 @@ TensorFourierMatrices binaryGratingAlongAxis(
     detail::LiInterfaceAxis axis) {
     const int coeffCountX = coeffCountForSpan(2 * basis.orderX);
     const int coeffCountY = coeffCountForSpan(2 * basis.orderY);
-
-    TensorFourierMatrices out;
-    const auto convolution = [&](const Tensor3& ridge,
-                                 const Tensor3& groove,
-                                 const detail::LiTensorFunction& function) {
-        const bool alongX = axis == detail::LiInterfaceAxis::X;
-        const auto lift = alongX ? lift1dCoeffsTo2d : lift1dYCoeffsTo2d;
-        const auto coefficients = lift(
-            fourierCoeffsBinaryGrating(
-                fillFactor,
-                function(ridge),
-                function(groove),
-                alongX ? coeffCountX : coeffCountY,
-                centerOffsetFraction),
-            coeffCountX,
-            coeffCountY);
-        return convMatrix2d(
-            coefficients, coeffCountX, coeffCountY, basis);
-    };
-    detail::LiConvolutionBuilder epsConvolution =
-        [&](const detail::LiTensorFunction& function) {
-            return convolution(epsRidge, epsGroove, function);
-        };
-    detail::LiConvolutionBuilder muConvolution =
-        [&](const detail::LiTensorFunction& function) {
-            return convolution(muRidge, muGroove, function);
-        };
-    buildLamellarMaterial(
-        out.eps,
-        out.liEpsQ,
-        out.liEpsQZzInverse,
-        axis,
-        epsConvolution,
-        "epsilon");
-    buildLamellarMaterial(
-        out.mu,
-        out.liMuQ,
-        out.liMuQZzInverse,
-        axis,
-        muConvolution,
-        "mu");
-    annotateAnalyticLamellarApplicability(
-        out, fillFactor, epsRidge, epsGroove, muRidge, muGroove);
-    return out;
+    const bool alongX = axis == detail::LiInterfaceAxis::X;
+    const auto lift = alongX ? lift1dCoeffsTo2d : lift1dYCoeffsTo2d;
+    return binaryTensors(fillFactor, epsRidge, epsGroove, muRidge, muGroove,
+        alongX ? coeffCountX : coeffCountY, centerOffsetFraction, axis,
+        [&](const auto& coeffs) {
+            return convMatrix2d(lift(coeffs, coeffCountX, coeffCountY), coeffCountX, coeffCountY, basis);
+        });
 }
 
+}
+
+TensorFourierMatrices tensorFourierMatricesUniform(
+    const Tensor3& eps,
+    const Tensor3& mu,
+    int N) {
+    halfOrder(N);
+    return uniformTensors(eps, mu, static_cast<std::size_t>(N));
+}
+
+TensorFourierMatrices tensorFourierMatricesUniform(
+    const Tensor3& eps,
+    const Tensor3& mu,
+    const HarmonicBasis& basis) {
+    return uniformTensors(eps, mu, basis.size());
+}
+
+TensorFourierMatrices tensorFourierMatricesBinaryGrating(
+    Real fillFactor,
+    const Tensor3& epsRidge,
+    const Tensor3& epsGroove,
+    const Tensor3& muRidge,
+    const Tensor3& muGroove,
+    int N,
+    Real centerOffsetFraction) {
+    return binaryTensors(fillFactor, epsRidge, epsGroove, muRidge, muGroove,
+        convolutionCoeffCount(N), centerOffsetFraction, detail::LiInterfaceAxis::X,
+        [N](const auto& coeffs) { return toeplitzConvMatrix(coeffs, N); });
 }
 
 TensorFourierMatrices tensorFourierMatricesBinaryGrating(
@@ -2434,27 +2091,20 @@ Matrix piecewiseConvolution(const std::vector<Real> &boundaries, const std::vect
     for (Complex value : values)
         requireFinite(value, "piecewise values");
 
-    const std::size_t count = static_cast<std::size_t>(2 * order + 1);
-    Matrix result(count, count);
+    const int center = 2 * order;
     std::vector<Complex> coefficients(static_cast<std::size_t>(4 * order + 1));
-    for (int difference = -2 * order; difference <= 2 * order; ++difference) {
-        Complex coefficient{};
-        for (std::size_t interval = 0; interval < values.size(); ++interval) {
-            const Real left = boundaries[interval] / period;
-            const Real right = boundaries[interval + 1] / period;
-            const Real width = right - left;
-            const Real center = (left + right) / Real{2};
-            const Real phase = -twoPi * static_cast<Real>(difference) * center;
-            coefficient += values[interval] *
-                           (width * normalizedSinc(static_cast<Real>(difference) * width)) *
-                           std::exp(Complex{0, phase});
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const Real left = boundaries[i] / period, right = boundaries[i+1] / period;
+        const Real width = right - left, midpoint = (left + right) / Real{2};
+        coefficients[center] += values[i] * width;
+        for (int d = 1; d <= center; ++d) {
+            const Complex phase = std::exp(Complex{0, -twoPi * d * midpoint});
+            const Complex amplitude = values[i] * (width * normalizedSinc(d * width));
+            coefficients[center + d] += amplitude * phase;
+            coefficients[center - d] += amplitude * std::conj(phase);
         }
-        coefficients[static_cast<std::size_t>(difference + 2 * order)] = coefficient;
     }
-    for (std::size_t row = 0; row < count; ++row)
-        for (std::size_t col = 0; col < count; ++col)
-            result(row, col) = coefficients[row + count - 1 - col];
-    return result;
+    return toeplitzConvMatrix(coefficients, center + 1);
 }
 
 }

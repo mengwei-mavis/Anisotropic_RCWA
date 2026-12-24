@@ -9,12 +9,11 @@
 namespace rcwa {
 namespace {
 using MklComplex=MKL_Complex16;
-// MKL sparse backend computes in double even in a float build; conversion is
-// explicit so neither std::complex ABI nor precision layout is assumed.
+// Pack MKL's complex struct without assuming a compatible std::complex ABI.
 std::vector<MklComplex> mklValues(const std::vector<Complex>& values) {
     std::vector<MklComplex> out;out.reserve(values.size());
     for (auto z : values) {
-        out.push_back({double(z.real()), double(z.imag())});
+        out.push_back({z.real(), z.imag()});
     }
     return out;
 }
@@ -50,10 +49,10 @@ public:
         if(b.cols()>static_cast<std::size_t>(std::numeric_limits<MKL_INT>::max())) throw std::invalid_argument("too many right-hand sides");
         std::vector<MklComplex> rhs(b.size()),x(b.size());
         for(std::size_t i=0;i<b.rows();++i) for(std::size_t j=0;j<b.cols();++j)
-            rhs[j*b.rows()+i]={double(b(i,j).real()),double(b(i,j).imag())};
+            rhs[j*b.rows()+i]={b(i,j).real(),b(i,j).imag()};
         run(33,static_cast<MKL_INT>(b.cols()),rhs.data(),x.data());
         for(std::size_t i=0;i<b.rows();++i) for(std::size_t j=0;j<b.cols();++j) {
-            const auto z=x[j*b.rows()+i];result(i,j)=Complex{Real(z.real),Real(z.imag)};
+            const auto z=x[j*b.rows()+i];result(i,j)={z.real,z.imag};
             if(!isFinite(result(i,j))) throw std::runtime_error("sparse solve produced nonfinite values");
         }
         return result;
@@ -91,15 +90,29 @@ SparseMatrix::SparseMatrix(std::size_t r,std::size_t c,std::vector<int> p,std::v
         }
     }
 }
-SparseMatrix SparseMatrix::fromDense(const Matrix& a) {
-    std::vector<int> p{0},j;std::vector<Complex> v;
-    if(a.rows()>INT_MAX||a.cols()>INT_MAX||a.size()>INT_MAX) throw std::invalid_argument("matrix exceeds CSR integer range");
-    p.reserve(a.rows() + 1);
-    for(std::size_t r=0;r<a.rows();++r) {
-        for(std::size_t c=0;c<a.cols();++c) if(a(r,c)!=Complex{}) {j.push_back(static_cast<int>(c));v.push_back(a(r,c));}
-        p.push_back(static_cast<int>(j.size()));
+namespace {
+SparseMatrix denseToCsr(const Matrix& a, std::size_t knownNonzeros) {
+    if (a.rows()>INT_MAX || a.cols()>INT_MAX || a.size()>INT_MAX)
+        throw std::invalid_argument("matrix exceeds CSR integer range");
+    std::vector<int> pointers(a.rows()+1), indices;
+    std::vector<Complex> values;
+    indices.reserve(knownNonzeros);
+    values.reserve(knownNonzeros);
+    for (std::size_t r=0; r<a.rows(); ++r) {
+        for (std::size_t c=0; c<a.cols(); ++c) {
+            const Complex value = a(r,c);
+            if (value == Complex{}) continue;
+            indices.push_back(static_cast<int>(c));
+            values.push_back(value);
+        }
+        pointers[r+1] = static_cast<int>(indices.size());
     }
-    return SparseMatrix(a.rows(),a.cols(),std::move(p),std::move(j),std::move(v));
+    return SparseMatrix(a.rows(),a.cols(),std::move(pointers),std::move(indices),std::move(values));
+}
+}
+
+SparseMatrix SparseMatrix::fromDense(const Matrix& a) {
+    return denseToCsr(a, 0);
 }
 Matrix SparseMatrix::dense() const {
     Matrix a(rows,columns);for(std::size_t i=0;i<rows;++i) for(int k=pointers[i];k<pointers[i+1];++k) a(i,indices[k])=values[k];return a;
@@ -130,7 +143,7 @@ Matrix sparseProduct(const SparseMatrix& sparse, const Matrix& dense, bool spars
         {0,0},result.data(),static_cast<MKL_INT>(out.cols()));
     mkl_sparse_destroy(handle);
     if(status!=SPARSE_STATUS_SUCCESS) throw std::runtime_error("MKL CSR multiplication failed");
-    for(std::size_t i=0;i<result.size();++i) out.data()[i]={Real(result[i].real),Real(result[i].imag)};
+    for(std::size_t i=0;i<result.size();++i) out.data()[i]={result[i].real,result[i].imag};
     return out;
 }
 }
@@ -213,6 +226,6 @@ std::optional<Matrix> trySparseMultiply(const Matrix& a,const Matrix& b) {
     const auto limit=a.size()/8;std::size_t nonzero=0;
     for(auto z:a.data()) if(z!=Complex{}&&++nonzero>limit) return std::nullopt;
     if(auto stats=computationOptions().statistics) ++stats->sparseProducts;
-    return SparseMatrix::fromDense(a).multiply(b);
+    return denseToCsr(a,nonzero).multiply(b);
 }
 }

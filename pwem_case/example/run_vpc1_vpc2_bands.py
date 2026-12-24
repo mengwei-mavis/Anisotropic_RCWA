@@ -30,7 +30,7 @@ def main():
         cell.plot(ax=axes[row, 0], title=name, cmap="Blues", colorbar=False)
         bands.plot(ax=axes[row, 1], title=f"{name}: TE (Hz)", x_axis="segments",
                    frequency_unit="THz", length_unit="um", gap_after=1, ylim=(0, 140), color="black")
-    output = root/"pwem_case/images/vpc1_vpc2_bands.png"
+    output = root / "pwem_case/images/vpc1_vpc2_bands.png"
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=240)
     plt.close(fig)

@@ -45,7 +45,7 @@ TEST_CASE("Batched field responses preserve channels depths and local tensor rec
         for (std::size_t p=0;p<points.size();++p) for (std::size_t col=0;col<3;++col) {
             const auto single=samplePreparedFieldResponse(state,stack,cache,{points[p]},
                 top.block(0,col,n,1),bottom.block(0,col,n,1));
-            const Real tolerance=sizeof(Real)==sizeof(float)?Real{3e-4}:Real{2e-10};
+            constexpr Real tolerance=2e-10;
             REQUIRE(maxAbs(batch.fields[p].block(0,col,6,1)-single.fields[0])<
                 tolerance*std::max(Real{1},maxAbs(single.fields[0])));
             REQUIRE(batch.materials[p].first.v==single.materials[0].first.v);
@@ -845,6 +845,21 @@ TEST_CASE("generalized cascade keeps dark internal degeneracies and rejects exte
     REQUIRE_THROWS(gMatrixToSMatrix({scalar(1),Matrix(1,0),1,0,0,0}));
     REQUIRE_THROWS(gMatrixToSMatrix({Matrix(2,1,std::vector<Complex>{1,2}),
         Matrix(2,1,std::vector<Complex>{1,1}),1,0,1,0}));
+}
+
+TEST_CASE("left nullspace isolates uncoupled rows without discarding small couplings", "[native][gmatrix]") {
+    Matrix a(5, 2);
+    a(1, 0) = -1; a(1, 1) = 1;
+    a(2, 0) = 1; a(2, 1) = -1;
+    a(4, 1) = 1e-10;
+    const auto n = leftNullspace(a);
+    REQUIRE(n.rows() == 3);
+    REQUIRE(maxAbs(n * a) < 1e-14);
+    REQUIRE(maxAbs(n * adjoint(n) - Matrix::identity(3)) < 1e-14);
+    for (std::size_t c = 0; c < a.rows(); ++c) {
+        REQUIRE(n(0, c) == Complex(c == 0));
+        REQUIRE(n(1, c) == Complex(c == 3));
+    }
 }
 
 TEST_CASE("complex left nullspace preserves conjugation and numerical rank", "[native][gmatrix]") {
@@ -1692,6 +1707,17 @@ TEST_CASE("native sampled projections distinguish rank loss and complex Bloch", 
         projectFieldSamples(xy, e, {{0, 0}}, {1, 1}, {bx, 0}, std::vector<Real>(9, Real{1} / 9), true);
     REQUIRE(std::abs(projection.coefficients(0, 0) - Complex{1}) < 2e-14);
     REQUIRE(std::abs(projection.coefficients(0, 1) - Complex{.2, .3}) < 2e-14);
+}
+TEST_CASE("a sub-ulp secant correction preserves a converged resonance seed", "[native]") {
+    const auto f = [](Complex z) { return (z - Real{6}) + Real{1e-16}; };
+    const auto root = findComplexRoot(f, {6});
+    REQUIRE(root.converged);
+    REQUIRE(root.root == Complex{6});
+    REQUIRE(root.error > 0);
+    REQUIRE(root.error < std::numeric_limits<Real>::epsilon());
+    RootOptions strict;
+    strict.residualTolerance = 0;
+    REQUIRE_FALSE(findComplexRoot(f, {6}, strict).converged);
 }
 TEST_CASE("native resonance algorithms certify residuals and winding", "[native]") {
     auto root = findComplexRoot([](Complex z) { return z * z - Complex{2, .3}; }, {1});

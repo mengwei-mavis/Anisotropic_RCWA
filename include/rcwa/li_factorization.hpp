@@ -15,6 +15,11 @@ enum class LiInterfaceAxis : std::size_t {
     Y = 1,
 };
 
+[[nodiscard]] Complex uniformZzInverse(const Tensor3& tensor, std::string_view tensorName);
+
+[[nodiscard]] std::vector<std::vector<Complex>> piecewiseFourierWeights(
+    const std::vector<Real>& boundaries, int coefficientCount);
+
 using LiTensorBlocks = std::array<std::array<Matrix, 3>, 3>;
 using LiTensorFunction = std::function<Complex(const Tensor3&)>;
 using LiConvolutionBuilder = std::function<Matrix(const LiTensorFunction&)>;

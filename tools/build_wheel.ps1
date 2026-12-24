@@ -43,7 +43,7 @@ $env:PATH = (@($runtimeDirs) + @($env:PATH -split [IO.Path]::PathSeparator) | Se
 
 if ($EnvironmentOnly) { return }
 if (-not $OutputDirectory) {
-    $OutputDirectory = $env:RCWA_DIST_DIR
+    $OutputDirectory = $env:RCWA_DIST
 }
 $pythonCommand = "python"
 if ($env:RCWA_PYTHON_EXECUTABLE -and (Test-Path -LiteralPath $env:RCWA_PYTHON_EXECUTABLE)) {

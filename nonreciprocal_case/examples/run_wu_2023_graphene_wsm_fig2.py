@@ -9,7 +9,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import plotFr, solveFr, summarizeFr
 
@@ -62,7 +63,7 @@ paper_emissivity_min = 0.9989
 paper_eta_min = 0.976
 paper_markers = {"TM": (paper_peak_um,)}
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "wu_2023_graphene_wsm_fig2.png"
+plot_path = root / "nonreciprocal_case/images/wu_2023_graphene_wsm_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

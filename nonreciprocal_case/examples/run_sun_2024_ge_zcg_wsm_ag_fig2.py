@@ -9,7 +9,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import plotFr, solveFr, summarizeFr
 
@@ -62,7 +63,7 @@ paper_absorptivity = 0.18
 paper_eta_at_emission = 0.59
 paper_markers = {"TE": (paper_eta_peak_um, paper_emission_reference_um)}
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "sun_2024_ge_zcg_wsm_ag_fig2.png"
+plot_path = root / "nonreciprocal_case/images/sun_2024_ge_zcg_wsm_ag_fig2.png"
 figure_size = (7.2, 4.8)
 figure_dpi = 240
 show_plot = True

@@ -74,6 +74,17 @@ py::array_t<rcwa::Complex> catalogValues(
 }
 
 void bindRcwaAnalysis(py::module_ &module) {
+    module.def("optimizeDesign",[](const rcwa::DesignEvaluation& evaluate,
+        std::vector<rcwa::Real> initial,const std::vector<std::array<rcwa::Real,2>>& bounds,
+        const std::vector<rcwa::Real>& weights,rcwa::Real beta,int iterations,rcwa::Real tolerance) {
+        const auto result=rcwa::optimizeDesign(evaluate,std::move(initial),bounds,weights,beta,iterations,tolerance);
+        py::dict out;
+        out["design"]=result.design;out["value"]=result.objective;out["gradient"]=result.gradient;
+        out["scores"]=result.values;out["history"]=result.history;out["status"]=result.status;
+        return out;
+    });
+    module.def("grapheneConductivity",&rcwaPy::grapheneConductivity,
+        py::arg("Wavelength_um"),py::arg("Parameters")=py::dict());
     const auto incidentAmplitudes=[](const rcwa::DifferentiableScattering& result,py::object incident) {
         if(!incident.is_none()) return incident.cast<std::vector<rcwa::Complex>>();
         std::vector<rcwa::Complex> values(2*result.orders().size());
@@ -124,10 +135,10 @@ void bindRcwaAnalysis(py::module_ &module) {
                     native.constitutive.cells.emplace_back(6,6,std::vector<rcwa::Complex>(array.data()+36*i,array.data()+36*(i+1)));
                 layers.push_back(std::move(native));
             }
-            rcwa::LiOrder order;
-            if(liOrder=="YThenX") order=rcwa::LiOrder::YThenX;
-            else if(liOrder=="XThenY") order=rcwa::LiOrder::XThenY;
-            else throw std::invalid_argument("LiOrder must be YThenX or XThenY");
+            using Order = rcwa::LiOrder;
+            const auto order = rcwaPy::parseChoice<Order>(liOrder,
+                {{"YThenX", Order::YThenX}, {"XThenY", Order::XThenY}},
+                "LiOrder must be YThenX or XThenY");
             py::gil_scoped_release release;
             return rcwa::DifferentiableScattering(layers,{period[0],period[1]},orders[0],orders[1],wavelength,
                 {bloch[0],bloch[1]},top,bottom,order,doublings);
@@ -165,13 +176,31 @@ void bindRcwaAnalysis(py::module_ &module) {
         },py::arg("Incident")=py::none(),py::arg("FromBottom")=false)
         .def("powerGradient",[incidentAmplitudes,gradientDictionary](const rcwa::DifferentiableScattering& result,
             const std::string& objective,py::object incident,bool bottom) {
-            rcwa::Real r{},t{};
-            if(objective=="R") r=1;else if(objective=="T") t=1;else if(objective=="A") r=t=-1;
-            else throw std::invalid_argument("Objective must be R, T or A");
+            const auto [r, t] = rcwaPy::parseChoice<std::pair<rcwa::Real, rcwa::Real>>(
+                objective, {{"R", {1, 0}}, {"T", {0, 1}}, {"A", {-1, -1}}},
+                "Objective must be R, T or A");
             const auto amplitudes=incidentAmplitudes(result,incident);rcwa::ScatteringGradient gradient;
             {py::gil_scoped_release release;gradient=result.powerGradient(amplitudes,r,t,bottom);}
             return gradientDictionary(gradient);
         },py::arg("Objective")="T",py::arg("Incident")=py::none(),py::arg("FromBottom")=false)
+        .def("orderObjective",[incidentAmplitudes,gradientDictionary](const rcwa::DifferentiableScattering& result,
+            std::array<int,2> order,const std::string& objective,const std::string& polarization,
+            py::object incident,bool bottom) {
+            if(objective!="R" && objective!="T") throw std::invalid_argument("Objective must be R or T");
+            if(polarization!="s" && polarization!="p" && polarization!="both")
+                throw std::invalid_argument("Polarization must be s, p or both");
+            std::array<rcwa::Real,4> weights{};
+            const auto offset=objective=="R"?0:2;
+            if(polarization!="p") weights[offset]=1;
+            if(polarization!="s") weights[offset+1]=1;
+            const auto amplitudes=incidentAmplitudes(result,incident);
+            rcwa::DifferentiableOrderObjective value;
+            {py::gil_scoped_release release;value=result.orderObjective({order[0],order[1]},amplitudes,weights,bottom);}
+            py::dict out;out["value"]=value.value;out["gradient"]=gradientDictionary(value.gradient);
+            return out;
+        },py::arg("Order"),py::arg("Objective")="T",py::arg("Polarization")="both",
+           py::arg("Incident")=py::none(),py::arg("FromBottom")=false,
+           "Power efficiency and design gradient for one retained outgoing diffraction order.")
         .def("powerObjective",[gradientDictionary](const rcwa::DifferentiableScattering& result,
             const std::vector<std::vector<rcwa::Complex>>& incidents,
             const std::vector<std::array<rcwa::Real,3>>& weights,py::object sides) {

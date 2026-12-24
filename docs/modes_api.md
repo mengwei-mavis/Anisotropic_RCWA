@@ -1,12 +1,10 @@
-# sRCWA 模态与坐标映射 API
+# sRCWA · 模态与坐标映射 API
 
-本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+[API 总索引](rcwa_api_reference.md) · [C++ API](cpp_api.md) ·
+[PWEM API](pwem_api.md) · [使用指南](../README.md)
 
-[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
-
-Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约束。
-
-[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
+本文说明 Bloch 本征模、层栈能带、开放超表面复频率、坐标映射和广义散射约束。
+完整返回字段见[前端调用返回值逐项表](#前端调用返回值逐项表)。
 
 除参数另有说明外，长度和波长使用微米（um），角度使用度（deg），时间约定为 `exp(-i omega t)`。片段中的 `sim` 为已配置的 `Simulation`，`np` 为 NumPy；省略建模的片段需接在相应示例之后。
 
@@ -14,70 +12,113 @@ Bloch 本征模、能带跟踪、坐标映射、倾斜传播及广义散射约�
 
 - [坐标映射与专用倾斜传播](#坐标映射与专用倾斜传播)
 - [开放超表面复频能带](#开放超表面复频能带)
-- [Asymmetric Fourier ranges and Bloch eigenmodes](#asymmetric-fourier-ranges-and-bloch-eigenmodes)
+- [非对称 Fourier 范围与 Bloch 模态](#非对称-fourier-范围与-bloch-模态)
 
 ## 开放超表面复频能带
 
-按求解目标选择入口：
+先确定 z 方向的边界条件，再确定已知量和待求量。三维几何本身不能决定使用哪一种求解器。
 
 | 调用 | 边界条件与结果 |
 | --- | --- |
-| `cell.pwem(...).bands(vertices, ...)` | 无损无色散周期晶体，给定实波矢求实频率 `k0=omega/c`。 |
-| `sim.bandStructure(Wavelengths, BlochVectors, ...)` | 将有限层栈沿 z 周期重复，给定频率和面内波矢求 `kz/k0`，支持复传播常数。 |
-| `sRCWA.modes.resonanceBands(sim, Seeds, Path=..., ...)` | z 向开放的有限厚度结构，给定面内波矢求满足出射条件的复频率。 |
+| `cell.pwem(...).bands(vertices, ...)` | 无损无色散周期晶体。三维时 x、y、z 均周期，给定实波矢求实频率 `k0=omega/c`。 |
+| `sim.bandStructure(Wavelengths, BlochVectors, ...)` | 沿 z 周期重复层栈，给定频率和面内波矢求 `kz/k0`，支持复传播常数。 |
+| `sRCWA.metasurfaceBands(sim, FrequencyRangeTHz, Path=..., ...)` | 有限厚度、z 向开放。给定面内波矢，按出射条件求复频率和 Q。默认搜索频窗，指定 `SeedsTHz` 时跟踪分支。 |
+| `sRCWA.guidedSlabBands(...)` | 均匀无损各向同性介质板。用相位方程枚举两侧倏逝的 TE/TM 束缚态，可验证开放求解器在无辐射极限的结果。 |
 
-`sim.blochModes(...)` 计算周期层栈的单点模态，`bandStructure(...)` 调用同一求解器并跟踪路径。
-`sim.groupVelocity(...)` 在该 Bloch 问题上计算导数。`UnitCell2D/3D` 只负责几何采样，
-`PWEM.solve(...)` 和 `PWEM.bands(...)` 共享同一个 C++ 本征求解器。
-PWEM 与开放共振路径共用路径采样实现；各自的边界条件、未知量和模态匹配规则不同。
+例如给 LiNbO₃ 圆盘阵列增加空气间隔并沿 z 周期重复，会引入相邻阵列之间的耦合。
+此时三维 PWEM 得到的是堆叠晶体实频谱。单层阵列的辐射 Q 需要开放边界和复频极点。
 
-`sRCWA.modes.resonanceBands(sim, Seeds, **options)` 求有限厚度、x/y 周期、z 向开放结构的
-复频色散 `omega(kx,ky)`。它复用现有复频出射匹配、Li Fourier 本构块和全局一对一
-模态匹配，不需要重新描述 `Simulation` 中的层、图案和谐波基。
-沿 z 周期重复单胞的 `blochModes/bandStructure` 仍见下文；两者使用不同的边界条件。
+三类扫频带路径共用 C++ `reciprocalPath` 及 NumPy 数组转换。闭合路径上，PWEM
+按频率排序，可复用首点本征值。开放模的分支编号与前一步匹配有关，仍逐点跟踪。
+
+**按结构选择维度**
+
+一维、二维、三维无损周期晶体用同一个 [PWEM 求解器](pwem_api.md)。介电常数数组的空间维数决定周期维度，路径坐标为倒格矢系数。
 
 ```python
 import numpy as np
-import matplotlib.pyplot as plt
-import sRCWA
+from sRCWA.pwem import PWEM
 
-sim = sRCWA.new(Lattice=(.6, .7), Orders=(1, 1))
-sim.setMaterial('film', np.diag([4., 4.41, 4.]))
-sim.setMaterial('hole', 1.)
-sim.addLayer('slab', .5, 'film')
-sim.setRegionRectangle('slab', 'hole', Center=(.04, -.03),
-                       Angle=0, Halfwidths=(.04, .06))
-
-# Seeds 是 k0=omega/c 的复初值，单位 rad/um；每个初值对应一条候选能带。
-bands = sRCWA.modes.resonanceBands(sim, [6.3-1.1j, 6.-1.j],
-                            PointsPerSegment=20, StoreModes=True,
-                            Subdivisions=2)
-bands.plot(quantity='frequency_thz')
-plt.show()
-mode = bands.mode(Point=1, Band=0)
-fields = mode.fields([(0., 0., .1), (0., 0., .3)])  # (2,6): Ex,Ey,Ez,Hx,Hy,Hz
+for d in (1, 2, 3):
+    eps = np.ones((16,) * d)
+    eps[(slice(4, 12),) * d] = 4.
+    crystal = PWEM(eps, periods=(1.,) * d, orders=2)
+    path = [(0.,) * d, (.5,) + (0.,) * (d-1)]
+    bands = crystal.bands(path, polarization="vector" if d == 3 else "TE", num_bands=4)
+    print(d, bands.frequencies())
 ```
 
-统一使用 `sRCWA.modes.resonanceBands(sim, Seeds, **options)`；首参接受 `Simulation` 或已准备的 `ResonanceProblem`。
-前端无需选择入射角或偏振，共振满足无入射的出射边界条件。
+若 z 方向开放，用 `Simulation` 建模。均匀膜、沿 x 周期的光栅、xy 双周期的超表面分别使用
+`Orders=(0,0)`、`(N,0)`、`(Nx,Ny)`。光栅沿 x 扫描可设 `Path=[(0,0),(.5,0)]`。
+若层栈沿 z 无限重复，用 `sim.blochModes` 计算单点，或用 `sim.bandStructure` 沿路径跟踪。
 
-| 参数 | 默认值与含义 |
-| --- | --- |
-| `Seeds` | 必填；一个复数或一维复数组，实部须正且所有值有限；数量确定返回列数。 |
-| `Path` | 默认 `[(0,0),(.5,0),(.5,.5),(0,0)]`，矩形倒空间的 Γ–X–M–Γ；坐标是 `kx*Px/(2*pi), ky*Py/(2*pi)`，不是入射角。至少两个顶点，相邻顶点不能重合。 |
-| `PointsPerSegment` | `20`；每段的等分区间数，共 `(顶点数-1)*PointsPerSegment+1` 个点，共享端点只存一次。 |
-| `Labels` | 默认路径为 Γ/X/M/Γ，自定义路径默认顶点编号；标签数须匹配顶点数。 |
-| `ReferenceWavelength` | `2*pi/median(real(Seeds))` µm；固定出射平方根的正实频锚点。 |
-| `MaterialModels` | `None`；材料名到解析复 `k0` 回调的映射，见下文。 |
-| `Subdivisions` | `1`；每个有限层的传播分段数，可以是整数或逐层整数列表。 |
-| `MinimumOverlap` | `.5`；相邻模态加权 Fourier 切向场的归一化内积模平方阈值，范围 `[0,1]`。 |
-| `DuplicateTolerance` | `1e-6`；按 `abs(delta k0) <= tolerance*max(1,abs(k0))` 合并重复根。 |
-| `StoreModes` | `False`；为 `True` 时保留场快照，供 `mode` 使用，增加内存占用。 |
-| `Tolerance`, `ResidualTolerance`, `MaxIterations` | `1e-10`, `1e-8`, `80`；求根步长、独立出射矩阵奇异值比检查及最大迭代数。 |
-| `Bounds` | `None` 或 `(real_min,real_max,imag_min,imag_max)`；求根的有限矩形边界，初值须在边界内。 |
-| `SeedPoint` | `0`；初值所在的采样点下标，从 0 开始。底层从该点沿路径向两侧跟踪，返回顺序仍与 `Path` 一致。 |
-| `AdaptiveReference` | `False`；启用后，每次尝试使用初值实部重设出射锚点，并在预测根附近自动重试，适用于跨较宽频段的被动结构。未设置 `Bounds` 时，初值会略移到复频下半平面。 |
-| `SearchRange` | `None` 或 `(k0_min,k0_max)`，单位 rad/µm，须满足 `0 < k0_min < k0_max`；每条分支在预测或求得的实部越界后停止该方向的跟踪。初值必须在范围内；这不是绘图范围，也不是区间内全部极点搜索。 |
+**按频窗自动搜索**
+
+建好 `Simulation` 后，频率用 THz，路径为面内约化坐标。示例见
+[三维方孔板](../isotropic_case/exmaples/run_metasurface_bands.py)。
+
+```python
+from sRCWA import metasurfaceBands
+bands = metasurfaceBands(sim, FrequencyRangeTHz=(160., 260.),
+                         Path="Gamma-X-M-Gamma", PointsPerSegment=12)
+print(bands.root_counts, bands.search_status)
+print(bands.frequency_thz, bands.Qfactor)
+bands.plot()
+bands.to_csv("data/open_bands.csv")
+```
+
+`Path` 支持 `Gamma-X`、`Gamma-X-M-Gamma` 和 `Gamma-M-X-Gamma`，
+也可以继续传入二维顶点数组。默认路径为 Γ–X–M–Γ，默认每段 20 个区间。
+`bands.table()` 返回包含路径坐标、频率、Q、残差和状态的结构化 NumPy 数组，
+`bands.to_csv(Output)` 直接导出同一张表。
+也可以传入已准备的 `ResonanceProblem`。求解域为
+`f_min <= Re(f) <= f_max` 且 `-MaxDecayTHz <= Im(f) <= 0`。
+默认深度为频窗中心值的四分之一，对应中心频率 Q≥2。搜索更宽的共振时加大深度。
+时间因子为 exp(-iωt)。上下半空间须有正实、恒定折射率。有限层可用
+`MaterialModels` 提供解析复频回调，须在轮廓及其内部有效。积分轮廓会略超出目标频窗。
+精确 Rayleigh 截止点处的分支奇点不作为独立模态。极点靠近截止、材料奇点或异常点时，
+需用更窄的窗口和更密的积分独立验证。
+
+底层参考 [NEP-PACK 的 Beyn 轮廓方法](https://github.com/nep-pack/NonlinearEigenproblems.jl/blob/master/src/method_beyncontour.jl)，
+按各级辐射截止频率分区，在轮廓上求解投影匹配方程，利用分块矩矩阵提取候选极点。
+`Quadrature` 是每条边起始的 Gauss 节点数，默认 8，可选 4 到 64。
+逐次加倍比较候选根，在数值秩饱和、候选不稳定或精化根数不符时对区域进行有限次细分。
+候选极点按出射方程精化并检验奇异值。相邻点按切向场子空间投影一对一匹配。
+`MinimumOverlap` 默认 0.5，达不到时开新列。单条带进入或离开频窗均允许，
+空位置标记 `not_present`，全部点均为空时数组形状是 (Nk,0)。`StoreModes` 默认 False，
+可设为 True 保留快照。`Subdivisions` 与指定初值接口相同。
+
+返回同一个 `ResonanceBands`，另含 `frequency_range_thz`、`max_decay_thz` 及四个长度为 Nk 的数组。
+
+| 字段 | 含义 |
+|---|---|
+| `root_counts` | 通过复根检验的模态数，半单简并计入多重度 |
+| `candidate_counts` | 末级搜索区域的候选数 |
+| `contour_evaluations` | 轮廓上的匹配矩阵求值次数 |
+| `search_status` | `stable` 表示积分加密和根数检查通过，不能证明数学上的完备性 |
+
+`rank_limit`、`quadrature_unstable`、`root_refinement_failed`、`multiplicity_mismatch`、
+`subdivision_mismatch` 或异常原因表示本点仍需复查。返回值保留已确认根，不能据此断言带隙。
+搜索收敛、分支身份 `resolved`、衰减判据 `Qstatus` 与 Fourier 截断收敛须分别检查。
+
+**按复频初值跟踪**
+
+同一入口接受 `SeedsTHz`，传入一个复数或非空的一维复数组。初值和频窗都使用 THz。
+`SeedPoint` 为采样点下标，默认为 0。返回列数等于初值个数，顺序与初值一致。
+下面从方孔板的非零波矢开始向两侧追踪。两条初值适用于上文链接的方孔板示例。
+
+```python
+bands = metasurfaceBands(sim, (186., 193.), SeedsTHz=[189.97, 190.94],
+                         Path=[(0,0),(.004,0)], PointsPerSegment=2,
+                         SeedPoint=1, StoreModes=True)
+fields = bands.mode(1, 0).fields([(0., 0., .1), (0., 0., .3)])
+```
+
+每个局部初值的实部确定出射分支。初值必须在搜索域内。沿路径预测复频率，以切向场重叠匹配，
+仅保留窗口内的根。`search_status="seeded"` 表示采用初值追踪，求根异常时记录错误信息。
+`candidate_counts` 统计求根尝试次数，`contour_evaluations` 为零。此模式不检查全窗谱完备性。
+若外部仅有复波数初值 `k0`（rad/µm），先换算为 `SeedsTHz=k0*299.792458/(2*np.pi)`。
+
 
 `ResonanceBands` 的数值结果按 `(路径点,能带)` 排列：
 
@@ -85,30 +126,91 @@ fields = mode.fields([(0., 0., .1), (0., 0., .3)])  # (2,6): Ex,Ey,Ez,Hx,Hy,Hz
 | --- | --- |
 | `k0` | 复 `omega/c`，rad/µm；失败点为复 NaN。 |
 | `frequency_thz`, `wavelength_um` | `real(k0)*c/(2*pi)` THz 和 `2*pi/real(k0)` µm。 |
-| `quality_factor` | 衰减极点 `-real(k0)/(2*imag(k0))`；包含辐射及材料损耗，非衰减根为 NaN。 |
+| `Qfactor` | 可分辨衰减极点的总 Q 为 `-real(k0)/(2*imag(k0))`，包含辐射及材料损耗。导模与 BIC 候选为正无穷，其余情形见 `Qstatus`。 |
+| `k0_error` | 单位 rad/µm。由残差奇异值、浮点误差和零空间投影导数估计的局部复频误差尺度。 |
+| `Qstatus` | `finite`、`guided`、`bic_candidate`、`unresolved_decay`、`nondecaying` 或 `missing_root`。 |
 | `residual` | 出射匹配矩阵最小/最大奇异值比；不代表 Fourier 截断误差。 |
 | `overlap`, `resolved`, `status` | 本点的模态匹配置信信息；首个成功模态的 overlap 为 1。 |
 | `bloch_vectors`, `distance`, `vertex_indices`, `labels`, `period_um` | 约化 Bloch 路径、按实际倒空间度量的累计距离 rad/µm、顶点位置、标签和周期。 |
 | `mode(Point,Band)` | 取保留的 `ResonanceMode`；要求 `StoreModes=True`，失败点抛出异常。 |
-| `plot(ax=None, quantity="frequency_thz", length_um=None, show_unresolved=True, **kwargs)` | 返回 Matplotlib Axes；也支持 `normalized_frequency` 和 `quality_factor`。归一化频率为 `real(k0)*length_um/(2*pi)`，默认长度为 Px。 |
+| `plot(ax=None, quantity="frequency_thz", length_um=None, show_unresolved=True, **kwargs)` | 返回 Matplotlib Axes；也支持 `normalized_frequency` 和 `Qfactor`。归一化频率为 `real(k0)*length_um/(2*pi)`，默认长度为 Px。 |
 
 `ResonanceBands` 对象的数组字段完整为 `k0`、`frequency_thz`、`wavelength_um`、
-`quality_factor`、`residual`、`overlap`、`resolved`、`status`、`bloch_vectors`、
-`distance`、`vertex_indices`、`labels`、`period_um`；前八项 shape 为
+`Qfactor`、`k0_error`、`Qstatus`、`residual`、`overlap`、`resolved`、`status`、`bloch_vectors`、
+`distance`、`vertex_indices`、`labels`、`period_um`。前十项 shape 为
 `(Nk,Nb)`（`resolved` 为 bool、`status` 为字符串），`bloch_vectors.shape==(Nk,2)`，
 `distance.shape==(Nk,)`，`vertex_indices.shape==(P,)`，`labels` 为 `tuple[str,...]`，
 `period_um` 为长度 2 的 tuple。`StoreModes=True` 时另有 `modes: list`，长度
 `Nk*Nb`，元素为 `ResonanceMode` 或失败点的 `None`；否则 `modes` 为空列表。
 
-`status="ok"` 表示本点求根和局部匹配通过；`low_overlap`、`ambiguous_assignment`
-和 `degenerate_subspace` 对应有限根但分支身份未确认，`resolved=False`。
-`missing_or_duplicate_root` 表示未找到独立候选根；其他状态保存该点的异常原因。
-`outside_search_range` 表示分支已离开 `SearchRange`，该方向的后续点保留 NaN。
-`root_left_search_neighborhood` 表示自动重试未找到预测根附近的候选；可增加路径采样密度。
-扫描在失败点后继续。`resolved` 是局部标志，不保证跨过失败点或简并点后仍保持全局分支身份。
+`status="ok"` 表示本点求根和局部匹配通过。`ambiguous_assignment` 和 `degenerate_subspace`
+表示存在有限根，但分支身份未确认。`not_present` 表示该列在本点无匹配根。
+`resolved` 是局部标志，跨过缺根或简并点后需要检查分支身份。
 绘图仅连接 resolved 点，未确认的有限根使用叉号；NaN 和未确认点会断开曲线。
 半单简并根返回独立零空间基及 `mode.multiplicity`，但单个向量的带号没有唯一意义；
 当前不提供简并子空间的全路径平行输运，也不对缺陷极点作简单极点归一化。
+
+**高 Q 的判读**
+
+分支匹配和衰减分辨率是两个独立判断。绘制有限 Q 时使用
+`bands.resolved & (bands.Qstatus == "finite")`。当虚部的绝对值小于等于
+`k0_error`，求解器保留原始复根，另在实频检查实 Bloch 波矢、无损本构和上下半空间的传播级。
+没有开放通道时标为 `guided`，存在开放通道但全部传播级切向场在舍入精度内为零时标为
+`bic_candidate`。其余无法分辨的衰减标为 `unresolved_decay`。此时以及增长根
+（`nondecaying`）、缺根（`missing_root`）均给出 NaN。
+局部误差估计不含谐波截断、几何离散或材料模型误差。验证 BIC 时应加密 Fourier 阶数，
+改变分段，并沿邻近波矢检查辐射泄漏趋势。仅凭单点正无穷不能证明存在 BIC。
+
+**上下包层辐射通道**
+
+用 `StoreModes=True` 保存快照，再调用 `bands.mode(i, j).radiationChannels()`。
+只列出 `real(k0)` 处开放的级次。要求实 Bloch、正实无损端口且各级在锚点和
+实频处的开闭状态一致。截止处或不满足条件时抛出异常，所有通道关闭时返回空列表。
+每行包含 `side`（top 或 bottom）、`order`（m,n）、`te_flux`、`tm_flux` 和
+`relative_amplitude`（该级切向场最大模与所在表面全部级次最大模之比）。
+后两种偏振的能流来自复频模态在界面上的外向 Poynting 投影，磁场按真空阻抗归一化。
+以横向波矢方向为 p 轴，法向入射取 p=x、s=y。能流随模式幅度定标变化，
+可对同一模式比较通道强弱，不宜直接当作分通道 Q 或远场绝对功率。
+
+**三维开放板的独立对照**
+
+仓库的 [Legume 对照脚本](../isotropic_case/exmaples/compare_legume_slab.py) 使用
+1 µm 方晶格、0.35 µm 厚的 ε=4 均匀介质和贯穿的 0.32 µm 方形空气孔，两侧为空气。
+运行脚本需要可选的 `legume-gme==1.0.3`。结果写入 `data/compare_legume_slab.csv`。
+
+1. [Legume 的导模展开与辐射耦合](https://github.com/fancompute/legume/blob/master/legume/gme/gme.py)
+   分别统计上下包层的 TE、TM 辐射。这里在约化 kx=0.002、0.004 计算两个低频泄漏模，
+   取 gmax=7.1、导模序号 0 到 3。Legume 的虚部是正损耗率，本例周期为 1 µm，
+   故用 `299.792458*(freqs - 1j*freqs_im)` 得到 THz 初值，从第一个非零波矢双向延拓。
+2. [GME_Cpp](https://github.com/jpvasco/GME_Cpp) 描述了基于微扰的辐射损耗计算。
+   [S4 的复频散射矩阵文档](https://github.com/victorliu/S4/blob/master/doc/source/python_api.rst)
+   说明了散射极点与开放模态的关系。sRCWA 直接求无入射的出射匹配矩阵零空间，
+   以奇异值、通道分量及阶数收敛分别检查复根、泄漏和离散误差。
+3. 比较相同几何和波矢。两种方法的基组和辐射近似不同。本例在 RCWA 5 阶时四个
+   非零波矢样本的实频差均在 0.06% 内，Q 相对 Legume 的差异约为 2.9% 到 11.4%。
+   Γ 点仅作开放通道检查。此对照没有覆盖有损、色散或非互易材料。
+
+**均匀介质板的解析对照**
+
+```python
+import sRCWA
+
+slab = sRCWA.guidedSlabBands(Period=(0.6, 0.8), Thickness=0.4, SlabIndex=2.2,
+    SuperstrateIndex=1., SubstrateIndex=1.5, Harmonics=1, PointsPerSegment=30)
+print(slab.mode_indices["TE"], slab.frequency_thz["TE"].shape)
+slab.plot(polarization="TE")
+```
+
+返回 `sRCWA.GuidedSlabBands`。`Polarizations` 默认为 `("TE", "TM")`。
+`frequency_thz` 与 `normalized_frequency` 均按偏振索引，每个数组的行对应路径点，列对应模式。
+`bloch_vectors`、`distance`、`vertex_indices`、`labels` 描述采样路径。
+`period_um` 保存两个周期，`reference_period_um` 是归一化所用的第一周期，`harmonics` 保存保留的整数级次对。
+
+适用于无损、非磁性、各向同性的均匀板。厚度和周期使用 µm，标量周期代表方形晶格。
+路径坐标、默认路径、距离和顶点索引与开放能带一致。`Harmonics=H` 包含
+`-H..H` 的所有 (m,n)，含 (0,0)。每个偏振的 `mode_indices` 按列记录 (m,n,垂直阶数)，
+`normalized_frequency` 为 Px/λ。程序在两侧均倏逝的区间逐阶解相位方程，截止处填 NaN，
+图案化或有损结构的复频和 Q 请使用 `metasurfaceBands`。
 
 **材料与快照。** 常数标量、各向异性 epsilon/mu 张量直接复用。
 凡实际使用的色散材料，必须通过 `MaterialModels` 提供解析复频模型，回调输入为复
@@ -121,8 +223,8 @@ wp, gamma, eps_inf = 9., .08, 2.
 analytic_models = {'film': lambda k0: eps_inf-wp**2/(k0*(k0+1j*gamma))}
 problem = sim.prepareResonance(ReferenceWavelength=1.,
                                MaterialModels=analytic_models, Subdivisions=2)
-bands = sRCWA.modes.resonanceBands(problem, [6.3-1.1j],
-                            Path=[(0,0),(.1,0)], Labels=['Γ','X'])
+bands = sRCWA.metasurfaceBands(problem, (230., 360.), SeedsTHz=[300.-52j],
+                               Path=[(0,0),(.1,0)], Labels=['Γ','X'])
 ```
 
 `prepareResonance` 复制几何、材料、谐波基和 Fourier 设置；之后修改原 Simulation
@@ -426,7 +528,7 @@ disk_field_bypasses。秩亏理想导体约束仍使用驻留秩揭示求解并�
 Prepared 归档只写入和读取当前 v3 格式，其他版本直接报错；临时目录不跨进程保存。
 原生映射栈、面源和内存策略见 [C++ 映射与 Bloch 模态](cpp_api.md#映射与-bloch-模态)。
 
-## Asymmetric Fourier ranges and Bloch eigenmodes
+## 非对称 Fourier 范围与 Bloch 模态
 
 ```python
 S.setHarmonicRanges(X=(-10, 20), Y=(-1, 2))  # inclusive bounds
@@ -541,8 +643,6 @@ bands = S.bandStructure(
     Wavelengths=np.linspace(.7, 1.6, 101), BlochVectors=[(0, 0), (.1, 0)],
     Track=True, Unwrap=True, Branch=0, TrackingAxis="Wavelength",
     DegeneracyTolerance=1e-7, MinimumOverlap=.5)
-velocity = S.groupVelocity(
-    Wavelength=.9, BlochVector=(.1, 0), RelativeStep=1e-4, Tolerance=1e-4)
 ```
 
 Tracking is enabled by default. It uses a globally optimal one-to-one assignment
@@ -573,61 +673,6 @@ adjacent physical kz changes are smaller than half a reciprocal period.
 Unresolved roots retain NaN values. Returned wavelengths, transverse vectors,
 branch, tracking axis and ordering record the scan convention.
 
-`groupVelocity` evaluates the local vector gradient `grad_k(omega)/c` without
-differencing independently sorted eigenvalues. Let `D0=dkz/dk0`, `Dx=dkz/dkx`,
-`Dy=dkz/dky`, with `k0=omega/c` and all wavevectors in radians/micrometer:
-
-```
-v_group/c = (-Dx/D0, -Dy/D0, 1/D0).
-```
-
-The frequency derivative holds **physical kx,ky fixed**, reevaluating all
-dispersive materials. The QZ pencil is differentiated with a fixed auxiliary
-port basis, using central differences at two step sizes and Richardson
-extrapolation. Left/right eigenvectors project its derivatives into each
-semisimple eigenspace. Shared derivative eigenvectors resolve distinct slopes
-at a differentiable degeneracy. Noncommuting directional derivatives, such as
-a biaxial optic-axis cone, have no unique vector gradient and are rejected.
-The method uses one cell QZ solve plus 12 perturbed S-matrix assemblies; it
-does not run QZ on those perturbed cell pencils or reconstruct modal fields.
-All perturbed assemblies retain the simulation's cascade memory budget and
-statistics. `setScatteringMemory` therefore also applies to the derivative
-cascades, and `computationInfo()["disk_cascades"]` includes them. The budget
-still excludes resident modes, pencil matrices and the QZ eigensolve.
-
-Regression checks compare homogeneous electric/magnetic dispersion and the
-built-in Drude model with analytic derivatives. Absorbing media or complex
-transverse Bloch vectors retain complex dispersion velocities rather than
-reporting real group velocities; a nonsmooth material-table knot is rejected
-when its one-sided slopes fail the derivative tolerance.
-
-The result contains:
-
-- `dispersion_velocity_over_c`: complex `(mode_count,3)` derivative velocities,
-  ordered x,y,z. These are not energy-transport velocities in absorbing media.
-- `group_velocity_over_c`: the same shape, with real-valued entries only when
-  transverse wavevectors, kz and the velocity are locally real within tolerance;
-  otherwise NaN. The array retains complex dtype for consistency with matrices.
-- `kz_derivatives`: complex `(mode_count,3)` entries `(D0,Dx,Dy)`.
-- `effective_indices`, `mode_vectors`, `wavelength_um`, `bloch_vector`:
-  principal-branch eigenvalues and the normalized tangential derivative basis.
-  At exact degeneracy use `mode_vectors` to identify the resolved slopes;
-  arbitrary original QZ polarizations need not diagonalize the derivatives.
-- `derivative_valid`, `propagating`, `estimated_error`, `status`: per-mode
-  diagnostics. Status is `ok`, `complex_dispersion`, `unresolved_root`,
-  `defective_or_ill_conditioned`, `direction_dependent_degeneracy`,
-  `derivative_not_converged`, or `singular_frequency_derivative`.
-
-`RelativeStep` multiplies k0 and must lie in `(0,.1)`. `estimated_error` combines
-step refinement and one-sided derivative consistency, propagates uncertainty
-through division by D0, then divides the largest component error by
-`max(1,max(abs(v/c)))`. `Tolerance` controls acceptance. The one-sided check
-rejects material-table kinks without extra stack solves. Estimates exclude
-Fourier truncation and eigenvalue conditioning errors; verify harmonic and
-step convergence near band edges. Material tables must cover the perturbed
-wavelength interval. Invalid derivatives remain NaN. This is a local derivative
-of the frequency-domain dispersion, not a fixed-3D-k frequency eigensolver.
-
 ## 前端调用返回值逐项表
 
 N 为二维谐波数，M 为模态数（通常 4N），L=2*order+1 为一维基数，P 为采样点数，W/B 为波长/Bloch 点数，Nk/Nb 为共振路径点/分支数。数组记为 dtype[shape]，列表为实际 Python list。
@@ -638,8 +683,7 @@ N 为二维谐波数，M 为模态数（通常 4N），L=2*order+1 为一维基�
 | `Simulation.blochModes(...)` | `ModeSolution` | 模态对象完整字段 |
 | `ModeSolution.fields(...)` | `complex128[P,6]` | Ex,Ey,Ez,Hx,Hy,Hz |
 | `Simulation.bandStructure(...)` | `dict` | [能带跟踪完整字段](#能带跟踪完整字段) |
-| `Simulation.groupVelocity(...)` | `dict` | [群速度完整字段](#群速度完整字段) |
-| `resonanceBands(...)` | `ResonanceBands` | [共振能带完整字段](#共振能带完整字段) |
+| `metasurfaceBands(...)` | `ResonanceBands` | [共振能带完整字段](#共振能带完整字段) |
 | `ResonanceBands(...)` | `ResonanceBands` | 从 data/labels 包装；算法输出字段见下表 |
 | `ResonanceBands.mode(...)` | `ResonanceMode` | [共振模态对象字段](spectrum_api.md#共振模态对象字段) |
 | `ResonanceBands.plot(...)` | `matplotlib.axes.Axes` | 绘图坐标轴；第三方对象无本库数值字段 |
@@ -706,22 +750,6 @@ N 为二维谐波数，M 为模态数（通常 4N），L=2*order+1 为一维基�
 | `tracking_axis` | `str` | Wavelength/BlochVector |
 | `ordering` | `str` | 排序约定说明 |
 
-### 群速度完整字段
-
-| 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
-| --- | --- | --- |
-| `dispersion_velocity_over_c` | `complex128[M,3]` | 色散速度 / 群速度 / kz 导数，列按 x/y/z 或导数约定见群速度正文 |
-| `group_velocity_over_c` | `complex128[M,3]` | 色散速度 / 群速度 / kz 导数，列按 x/y/z 或导数约定见群速度正文 |
-| `kz_derivatives` | `complex128[M,3]` | 色散速度 / 群速度 / kz 导数，列按 x/y/z 或导数约定见群速度正文 |
-| `estimated_error` | `list[float]` | M 项误差 |
-| `derivative_valid` | `list[bool]` | M 项导数有效性 / 传播性 |
-| `propagating` | `list[bool]` | M 项导数有效性 / 传播性 |
-| `status` | `list[str]` | M 项状态 |
-| `effective_indices` | `list[complex]` | M 项有效折射率 |
-| `mode_vectors` | `complex128[4N,M]` | 导数使用的模态列 |
-| `wavelength_um` | `float` | 波长 |
-| `bloch_vector` | `list[complex]` | 两分量约化波矢 |
-
 ### 共振能带完整字段
 
 | 字段 / 元素 | Python 类型 / NumPy dtype 与 shape | 含义 |
@@ -729,7 +757,9 @@ N 为二维谐波数，M 为模态数（通常 4N），L=2*order+1 为一维基�
 | `k0` | `complex128[Nk,Nb]` | 复频率 |
 | `frequency_thz` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
 | `wavelength_um` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
-| `quality_factor` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
+| `Qfactor` | `float64[Nk,Nb]` | 总 Q |
+| `k0_error` | `float64[Nk,Nb]` | 局部复频误差估计 |
+| `Qstatus` | `ndarray[str][Nk,Nb]` | 衰减判定 |
 | `residual` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
 | `overlap` | `float64[Nk,Nb]` | 实频率 / 波长 / Q / 残差 / 重叠 |
 | `resolved` | `bool[Nk,Nb]` | 分支匹配是否确认 |

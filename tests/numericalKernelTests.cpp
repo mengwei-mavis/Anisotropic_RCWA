@@ -19,6 +19,105 @@ using namespace rcwa;
 
 constexpr Real tolerance = Real{256} * std::numeric_limits<Real>::epsilon();
 
+TEST_CASE("Independent harmonic solves match full continuity matrices", "[kernels][field]") {
+    SolverState state;
+    state.harmonicCountMode = false;
+    state.orderX = 2;
+    state.truncation = LatticeTruncation::Parallelogramic;
+    state.periodUm = Vec2{Real{1.1}, Real{1.4}};
+    state.thetaDeg = 14;
+    state.phiDeg = 32;
+    auto eps = Tensor3::diagonal(2,3,4);
+    eps(0,2) = eps(2,0) = Real{.15};
+    for (int layers : {0, 2, 5}) {
+        state.layers.resize(layers, UniformLayer{Material::anisotropic("film", eps), Real{.12}});
+        auto stack = prepareStackFromState(state);
+        const auto n = stack.basis.size();
+        REQUIRE(n == 5);
+        Matrix top(2*n,3), bottom(2*n,3);
+        std::vector<Matrix> jumps(layers+1);
+        jumps[layers/2] = Matrix(4*n,3);
+        for (std::size_t i=0; i<top.size(); ++i) {
+            top.data()[i] = Real(i%7)/11;
+            bottom.data()[i] = iu*(Real(i%5)/13);
+            jumps[layers/2].data()[2*i] = Complex{Real{.01}, Real(i%3)/17};
+        }
+        const auto compact = solveStackAmplitudes(stack, top, bottom, jumps);
+        REQUIRE_THROWS_AS(solveStackAmplitudes(stack, top, Matrix(n,3), jumps), std::invalid_argument);
+        for (auto& modes : stack.media) {
+            REQUIRE(hasCompactUniformModes(modes));
+            modes.W = materializeModeMatrix(modes);
+            modes.uniformBlocks.clear();
+        }
+        const auto dense = solveStackAmplitudes(stack, top, bottom, jumps);
+        const auto check = [](const Matrix& a, const Matrix& b) {
+            REQUIRE(maxAbs(a-b) <= 8*tolerance*std::max(Real{1},maxAbs(b)));
+        };
+        check(compact.reflected,dense.reflected);
+        check(compact.transmitted,dense.transmitted);
+        for (int j=0; j<layers; ++j) {
+            check(compact.layerDownTop[j], dense.layerDownTop[j]);
+            check(compact.layerUpBottom[j], dense.layerUpBottom[j]);
+        }
+    }
+}
+
+TEST_CASE("Grid sampling preserves periodic copies and region priority", "[kernels][pattern]") {
+    PatternedLayer2D layer;
+    layer.periodXUm = 1;
+    layer.periodYUm = Real{1.25};
+    layer.sampleCountX = 39;
+    layer.sampleCountY = 28;
+    const auto a = Material::constant("a", 2);
+    const auto b = Material::constant("b", 3);
+    const Vec2 center{Real{.47}, Real{-.56}};
+    const auto basis = makeHarmonicBasisOrders(1,1,LatticeTruncation::Parallelogramic);
+    for (const auto& region : {
+        PatternRegion::ellipse(a,center,33,{Real{.18},Real{.27}}),
+        PatternRegion::roundedRectangle(a,center,27,{Real{.3},Real{.24}},Real{.08}),
+        PatternRegion::cross(a,center,72,{Real{.4},Real{.32}},{Real{.09},Real{.12}}),
+        PatternRegion::ring(a,center,Real{.22},Real{.11}),
+        PatternRegion::capsule(a,center,17,Real{.6},Real{.12}),
+        PatternRegion::rectangle(a,center,13,{Real{.7},Real{.2}}),
+        PatternRegion::polygon(a,center,7,{{0,0},{Real{.27},0},{0,Real{.32}}})}) {
+        layer.regions = {region, PatternRegion::circle(b,center,Real{.11})};
+        const auto cache = precomputePatternedLayer2dGeometry(layer,basis);
+        const auto nx=cache.sampleCountX, ny=cache.sampleCountY;
+        for (int j=0; j<ny; ++j) for (int i=0; i<nx; ++i) {
+            const Real x=((i+Real{.5})/nx-Real{.5})*layer.periodXUm;
+            const Real y=((j+Real{.5})/ny-Real{.5})*layer.periodYUm;
+            const auto& mat = patternedMaterialAt(layer,x,y);
+            const auto slot = &mat == &layer.background ? 0u : (&mat == &layer.regions[0].material ? 1u : 2u);
+            REQUIRE(cache.sampleMaterialIndices[j*nx+i] == slot);
+        }
+    }
+}
+
+TEST_CASE("Joint film propagation equals separate TE and TM recurrences", "[kernels][film]") {
+    const std::vector<IsotropicFilm> films{
+        {{2,Real{.07}},{Real{1.3},Real{.02}},Real{.18}},
+        {Real{.25},1,Real{.27}}, {1,1,0}, {4,1,Real{.41}}};
+    for (Real kx : {Real{0},Real{.5},Real{.81}}) {
+        const auto pair = detail::isotropicFilmChannels(1,1,Real{.25},1,films,kx,0,Real{.71});
+        for (int p=0; p<2; ++p) {
+            const auto single = isotropicFilmStack(1,1,Real{.25},1,films,kx,0,Real{.71},
+                p==0 ? Polarization::TE : Polarization::TM);
+            REQUIRE(std::abs(pair[p].reflection-single.reflection) < tolerance);
+            REQUIRE(std::abs(pair[p].transmission-single.transmission) < tolerance);
+            REQUIRE(std::abs(pair[p].transmittance-single.transmittance) < tolerance);
+        }
+    }
+}
+
+TEST_CASE("Piecewise convolution preserves lossy contrast for both Fourier signs", "[kernels][fourier]") {
+    const Complex a{2,Real{.4}}, b{Real{1.4},Real{.9}};
+    for (int order : {0,2,7}) {
+        const auto matrix = piecewiseConvolution({-1, Real{-.25}, 1}, {a,b}, order, 2);
+        const auto coefficients = fourierCoeffsBinaryGrating(Real{.375},a,b,4*order+1,Real{-.3125});
+        REQUIRE(maxAbs(matrix - toeplitzConvMatrix(coefficients,2*order+1)) < tolerance);
+    }
+}
+
 TEST_CASE("Mueller conversion preserves coherent and incoherent polarization statistics", "[kernels][polarization]") {
     const auto stokes=[](const std::array<Complex,2>& e) {
         return std::array<Real,4>{std::norm(e[0])+std::norm(e[1]),
@@ -65,9 +164,7 @@ TEST_CASE("Mueller conversion preserves coherent and incoherent polarization sta
 }
 
 TEST_CASE("Material loss eigenvalues retain scale without overflow or underflow", "[kernels][material]") {
-    const Real large = sizeof(Real)==sizeof(float) ? Real{1e20f} : Real(1e200);
-    const Real small = sizeof(Real)==sizeof(float) ? Real{1e-25f} : Real(1e-200);
-    for (const Real scale : {small,Real{1},large}) {
+    for (const Real scale : {1e-200,1.,1e200}) {
         Tensor3 epsilon = Tensor3::diagonal(iu*(2*scale),iu*(2*scale),iu*(3*scale));
         epsilon(0,1) = epsilon(1,0) = iu*(3*scale);
         // The loss matrix has eigenvalues {-scale,3*scale,5*scale}.
@@ -328,7 +425,10 @@ TEST_CASE("Truncated Fourier convolution preserves both edges and zero padding",
                                                        LatticeTruncation::Parallelogramic);
             const auto actual = convMatrix2d(values, shape[0], shape[1], retained[0], retained[1]);
             REQUIRE(maxAbs(actual - convMatrix2d(values, shape[0], shape[1], basis)) == 0);
-            // Repeated calls exercise the same cached map with new coefficients.
+            // The same envelope with a permuted interior must keep its actual ordering.
+            auto permuted = basis;
+            if (permuted.size() > 3) std::swap(permuted.orders[1], permuted.orders[2]);
+            const auto reordered = convMatrix2d(values, shape[0], shape[1], permuted);
             auto shifted = values;
             for (auto& value : shifted) value += Complex{3, 2};
             const auto cached = convMatrix2d(shifted, shape[0], shape[1], retained[0], retained[1]);
@@ -338,6 +438,10 @@ TEST_CASE("Truncated Fourier convolution preserves both edges and zero padding",
                     const int y = basis.orders[r].n - basis.orders[c].n + shape[1] / 2;
                     const bool available = x >= 0 && x < shape[0] && y >= 0 && y < shape[1];
                     REQUIRE(actual(r, c) == (available ? values[y * shape[0] + x] : Complex{}));
+                    const auto original = [&](std::size_t i) {
+                        return basis.size() > 3 && (i == 1 || i == 2) ? 3 - i : i;
+                    };
+                    REQUIRE(reordered(r, c) == actual(original(r), original(c)));
                     REQUIRE(cached(r, c) == (available ? shifted[y * shape[0] + x] : Complex{}));
                 }
         }
@@ -387,7 +491,7 @@ TEST_CASE("Profile allocation covers saturated budgets and sub-ulp midpoints", "
                       std::invalid_argument);
 }
 
-TEST_CASE("Alloy dispersion retains the configured arithmetic precision", "[kernels][material]") {
+TEST_CASE("Alloy dispersion retains double precision", "[kernels][material]") {
     // Afromowitz equation evaluated independently with 50-digit decimal
     // arithmetic for Al0.3Ga0.7As at 1.55 um.
     const auto material = catalogMaterial("AlGaAs", {}, Real{.3});
@@ -492,7 +596,7 @@ TEST_CASE("Direct rational scattering preserves general port transforms and deri
         Real analytic=Real{.21}*gradients[d](0,0).real();
         for(std::size_t i=0;i<state.size();++i)
             analytic+=std::real(std::conj(gradients[a].data()[i])*direction.data()[i]);
-        const Real step=sizeof(Real)==sizeof(float)?Real{.002}:Real{1e-4};
+        constexpr Real step=1e-4;
         const auto plus=reference(state+step*direction,thickness+Real{.21}*step);
         const auto minus=reference(state-step*direction,thickness-Real{.21}*step);
         const auto halfPlus=reference(state+(step/2)*direction,thickness+Real{.21}*step/2);
@@ -505,13 +609,12 @@ TEST_CASE("Direct rational scattering preserves general port transforms and deri
         numerical=(4*fine-numerical)/3;
         CAPTURE(n,thickness,analytic,numerical);
         // Relative tolerance accounts for subtraction error near port resonances.
-        const Real derivativeTolerance=sizeof(Real)==sizeof(float)?Real{5e-4}:Real{2e-8};
+        constexpr Real derivativeTolerance=2e-8;
         REQUIRE(std::abs(analytic-numerical)<derivativeTolerance*std::max(Real{1},std::abs(analytic)));
     }
 }
 
 TEST_CASE("Power-norm propagation agrees with refined nonnormal scattering", "[kernels][autodiff]") {
-    if constexpr(sizeof(Real)==sizeof(float)) SKIP("Power-norm Pade scaling uses double precision");
     for(const std::size_t n:{2,6}) for(const Real strength:{Real{1},Real{20},Real{200},Real{1000}}) {
         Matrix state(2*n,2*n);
         for(std::size_t i=0;i<n;++i) {
@@ -567,9 +670,8 @@ TEST_CASE("Principal pivot exchanges arbitrary complex variables and preserves p
                 for(std::size_t i=0;i<a.size();++i) value+=std::real(std::conj(seed.data()[i])*reference.value(result).data()[i]);
                 return value;
             };
-            const Real step=sizeof(Real)==sizeof(float)?Real{.003}:Real{1e-5};
-            REQUIRE(std::abs(analytic-(objective(step)-objective(-step))/(2*step))<
-                (sizeof(Real)==sizeof(float)?Real{.001}:Real{2e-9}));
+            constexpr Real step=1e-5;
+            REQUIRE(std::abs(analytic-(objective(step)-objective(-step))/(2*step))<2e-9);
             REQUIRE_THROWS_AS(tape.principalPivot(x,{0,0}),std::invalid_argument);
             REQUIRE_THROWS_AS(tape.principalPivot(x,{n}),std::invalid_argument);
         }
@@ -739,9 +841,6 @@ TEST_CASE("Differentiable chiral slab has analytic rotation and coupling gradien
 }
 
 TEST_CASE("Bounded rational propagation agrees with refined scattering and gradients", "[kernels][autodiff]") {
-    if constexpr(sizeof(Real)==sizeof(float)) {
-        SKIP("Rational propagation is double precision; float retains the tested Taylor kernel");
-    }
     auto c=coupledConstitutive();
     // Strong off-diagonal coupling and lossy modes exercise a nonnormal state.
     c(0,4)+=Real{.45};c(4,0)-=Real{.23};c(1,3)+=iu*Real{.31};
@@ -825,8 +924,8 @@ TEST_CASE("Native reverse mode differentiates every complex constitutive compone
         return realPairing(seed.S11,s.S11)+realPairing(seed.S21,s.S21);
     };
     const auto g=evaluate(layer).vjp(seed);
-    const Real step=sizeof(Real)==sizeof(float)?Real{.002}:Real{.000002};
-    const Real error=sizeof(Real)==sizeof(float)?Real{.003}:Real{.0000001};
+    constexpr Real step=2e-6;
+    constexpr Real error=1e-7;
     for(std::size_t i=0;i<36;++i) for(bool imaginary:{false,true}) {
         auto plus=layer,minus=layer;const Complex delta=imaginary?iu*step:Complex{step};
         plus.constitutive.cells[0].data()[i]+=delta;minus.constitutive.cells[0].data()[i]-=delta;
@@ -879,13 +978,12 @@ TEST_CASE("Patterned bianisotropic power gradients include cells and movable bou
         return DifferentiableScattering({l,l},{Real{.7},Real{.8}},1,1,Real{1.21},{Real{.11},Real{.07}},1,Real{1.2},order);
     };
     std::vector<Complex> incident(18);incident[4]=Complex{.7,.2};incident[13]=Complex{.3,-.4};
-    const Real defaultStep=sizeof(Real)==sizeof(float)?Real{.003}:Real{.000003};
-    const Real error=sizeof(Real)==sizeof(float)?Real{.004}:Real{.000002};
+    constexpr Real step=3e-6;
+    constexpr Real error=2e-6;
     for(auto order:{LiOrder::YThenX,LiOrder::XThenY}) for(bool bottom:{false,true}) {
         const auto result=evaluate(layer,order);const auto g=result.powerGradient(incident,Real{.3},Real{.7},bottom);
         const auto objective=[&](const DifferentiableLayer& l) {const auto p=evaluate(l,order).power(incident,bottom);return Real{.3}*p.R+Real{.7}*p.T;};
         for(int variable=0;variable<4;++variable) {
-            const Real step=variable==3 && sizeof(Real)==sizeof(float)?Real{.001}:defaultStep;
             auto plus=layer,minus=layer;Real analytic{};
             if(variable<2) {
                 auto& a=variable?plus.constitutive.y:plus.constitutive.x;
@@ -897,15 +995,7 @@ TEST_CASE("Patterned bianisotropic power gradients include cells and movable bou
             } else {
                 plus.thicknessUm+=step;minus.thicknessUm-=step;analytic=g.thicknessUm[0]+g.thicknessUm[1];
             }
-            Real finiteDifference=(objective(plus)-objective(minus))/(2*step);
-            if(variable==3 && sizeof(Real)==sizeof(float)) {
-                // Thickness is resonance-sensitive: cancel the O(h^2) bias
-                // without making float subtraction dominated by roundoff.
-                plus.thicknessUm=layer.thicknessUm+step/2;
-                minus.thicknessUm=layer.thicknessUm-step/2;
-                const Real fine=(objective(plus)-objective(minus))/step;
-                finiteDifference=(4*fine-finiteDifference)/3;
-            }
+            const Real finiteDifference=(objective(plus)-objective(minus))/(2*step);
             CAPTURE(variable,bottom,static_cast<int>(order),finiteDifference,analytic);
             REQUIRE(std::abs(finiteDifference-analytic)<error);
         }

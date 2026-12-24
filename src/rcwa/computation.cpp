@@ -228,7 +228,11 @@ DiskMatrix DiskWorkspace::add(const DiskMatrix &a, const DiskMatrix &b, Complex 
     for (std::size_t r = 0; r < a.rows(); r += size)
         for (std::size_t c = 0; c < a.cols(); c += size) {
             const auto nr = std::min(size, a.rows() - r), nc = std::min(size, a.cols() - c);
-            out.write(r, c, alpha * a.read(r, c, nr, nc) + beta * b.read(r, c, nr, nc));
+            auto tile = a.read(r, c, nr, nc);
+            const auto rhs = b.read(r, c, nr, nc);
+            for (std::size_t i = 0; i < tile.size(); ++i)
+                tile.data()[i] = alpha * tile.data()[i] + beta * rhs.data()[i];
+            out.write(r, c, tile);
         }
     return out;
 }

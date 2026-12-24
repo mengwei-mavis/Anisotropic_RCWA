@@ -1,8 +1,10 @@
-# PWEM API：独立的周期晶体能带体系
+# sRCWA · PWEM 周期晶体能带 API
 
-本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+[API 总索引](rcwa_api_reference.md) · [C++ API](cpp_api.md) ·
+[模态 API](modes_api.md) · [使用指南](../README.md)
 
-[前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
+本文记录 Python 的平面波展开（PWEM）接口。它使用独立的 `UnitCell2D` / `UnitCell3D`
+单胞模型，计算无限周期晶体的实频能带、模态、Berry 曲率和绘图结果。
 
 PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
 不依赖 RCWA 的层、入射光或厚度。不通过“厚度为 0”推断二维结构。
@@ -18,6 +20,8 @@ PWEM 使用自己的 `UnitCell2D` / `UnitCell3D` 建模和 `PWEM` 求解器，
 - [能力与完整性](#能力与完整性)：已支持与未实现的边界。
 - [数值算法与收敛](#数值算法与收敛)、[GitHub 对照](#github-对照)、[验证](#验证)。
 - [算例脚本](../pwem_case/example/)：各算例的结构参数与求解设置。
+
+所有公开调用的返回类型、字段和数组形状见[前端调用返回值逐项表](#前端调用返回值逐项表)。
 
 ## 快速开始
 
@@ -40,7 +44,7 @@ for ax, pol in zip(axes, ("TE", "TM")):
     bands = crystal.bands(path, labels=["Γ", "X", "M", "Γ"],
                           polarization=pol, num_bands=6, points_per_segment=20)
     bands.plot(ax=ax, title=pol)
-fig.savefig("bands.png", dpi=240)
+fig.savefig("pwem_case/images/bands.png", dpi=240)
 plt.close(fig)
 ```
 
@@ -62,7 +66,7 @@ cell.addTriangle(side=.566, corner_radius=.100, epsilon=1,
 crystal = cell.pwem(orders=3)
 berry = crystal.berry(polarization="TE", band=0, mesh=12,
                       k_bounds=((0, 1), (0, 1)))
-ax = berry.plot(output="berry.png")
+ax = berry.plot(output="pwem_case/images/berry.png")
 plt.close(ax.figure)
 ```
 
@@ -79,14 +83,14 @@ from sRCWA.pwem import sample_1d_layers
 epsilon = sample_1d_layers(1, [0, .4, 1], [12, 1], resolution=128)
 one_d = PWEM(epsilon, periods=1, orders=5)
 bands_1d = one_d.bands([(0,), (.5,)], polarization="TE", num_bands=4)
-bands_1d.plot(output="bands_1d.png")
+bands_1d.plot(output="pwem_case/images/bands_1d.png")
 
 cell = UnitCell3D(((1, 0, 0), (0, 1, 0), (0, 0, 1)), resolution=24)
 cell.addSphere(radius=.25, epsilon=12)
 bands_3d = cell.pwem(orders=1).bands(
     [(0, 0, 0), (.5, 0, 0), (.5, .5, 0), (.5, .5, .5), (0, 0, 0)],
     labels=["Γ", "X", "M", "R", "Γ"], polarization="vector", num_bands=6)
-bands_3d.plot(output="bands_3d.png")
+bands_3d.plot(output="pwem_case/images/bands_3d.png")
 ```
 
 三维必须使用 `vector`。一维在 y/z 方向均匀、沿 x 传播；二维在 z 方向无限均匀且
@@ -175,7 +179,7 @@ k0 = crystal.solve((.1, .2, .3), polarization="vector", num_bands=6)
 
 自定义形状可自行采样，再使用同一个 `PWEM` 求解器，无需另写算法：
 
-```python
+```text
 PWEM(epsilon, periods=None, orders=3, normalization_length=None,
      *, lattice_vectors=None)
 ```
@@ -193,7 +197,7 @@ PWEM(epsilon, periods=None, orders=3, normalization_length=None,
 
 ## 求解接口
 
-```python
+```text
 crystal.bands(vertices, *, points_per_segment=20, polarization,
               num_bands=8, labels=None, inverse_rule="fourier") -> BandResult
 
@@ -205,6 +209,9 @@ crystal.solve(kpoint, *, polarization, num_bands=None,
 
 crystal.solve_modes(kpoint, *, polarization, num_bands=None,
                     inverse_rule="fourier") -> (k0, vectors)
+
+crystal.sample_modes(kpoint, vectors, points, *, polarization,
+                     periodic_part=False) -> fields
 ```
 
 以上为签名示意。单点和路径输入都是**倒格基矢分数坐标**，不是笛卡尔波矢：
@@ -310,7 +317,7 @@ unit 支持 `normalized/Hz/GHz/THz`；换算实际频率必须显式提供几何
 `relative_width: float=2*width/(upper+lower)`。`BandResult.path_gaps()` 返回
 `tuple[PathGap, ...]`，没有额外的全布里渊区带隙字段。
 
-```python
+```text
 bands.plot(ax=None, *, num_bands=None, x_axis="distance", ylim=None,
            title=None, label=None, output=None, figsize=(7,5.5), dpi=240,
            frequency_unit="normalized", length_unit=None, gap_after=None, **kwargs)
@@ -353,7 +360,7 @@ for gap in gaps:
 | `minimum_gap` | 所有采样顶点与邻带的最小 k0 间隔，rad/几何长度单位 |
 | `band` / `polarization` / `lattice_vectors` / `normalization_length` | 带索引及求解元数据 |
 
-```python
+```text
 berry.plot(ax=None, *, colorbar=True, clim=None, points=None, title=None,
            output=None, figsize=(6,5), dpi=240, **kwargs)
 ```
@@ -381,12 +388,12 @@ berry.plot(ax=None, *, colorbar=True, clim=None, points=None, title=None,
 | 本征场 | 标量和全矢量 H 的 Fourier 系数、任意分数坐标场采样；vector E 场与群速度未封装 |
 | 大规模部分谱、目标频率、对称性分块、跨点模式跟踪 | 未实现；当前稠密全谱求解 |
 | 任意多边形、CAD、3D 材料函数 | 无高层入口；可自行生成 epsilon 数组 |
-| 有限厚度开放板的泄漏模、复频、Q 因子 | 不属于当前 PWEM；参见 [模态 API](modes_api.md) 的 resonanceBands |
+| 有限厚度开放板的泄漏模、复频、Q 因子 | 不属于当前 PWEM；参见 [模态 API](modes_api.md) 的 metasurfaceBands |
 | 超胞板模型 | 可用 3D 周期晶格与空气间隔近似周期板阵列，需收敛空气层；不施加出射边界 |
 
 RCWA 入射偏振按入射面定义；板的 TE-like/TM-like 是模态分类，不能直接等同本处的
 二维 TE/TM 标量分离。`run_huang_2020_science_fig1b.py`、`run_trushin_2026_fig1c.py`
-虽然位于 pwem_case 目录，实际调用 RCWA 的 `resonanceBands`，不是 PWEM 能力证明。
+虽然位于 pwem_case 目录，实际调用 RCWA 的 `metasurfaceBands`，不是 PWEM 能力证明。
 历史文件 `run_tm_pwem_fdfd_dispersive_benchmark.py` 实际只算无色散 TE（Hz）PWEM，
 没有 FDFD 比较；图片名称已改为 `te_pwem_circle_benchmark.png`。
 
@@ -540,6 +547,7 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | `normalization_length` | `float` | a |
 | `polarization` | `str` | TE/TM/vector |
 | `lattice_vectors` | `float64[D,D]` | 实空间基矢 |
+| `reciprocal_vectors` | `float64[D,D]` | 求解器使用的倒格矢，按行存储 |
 | `cartesian_kpoints` | `float64[Nk,D]` | 笛卡尔倒空间坐标 |
 | `normalized_kpoints` | `float64[Nk,D]` | k*a/(2*pi) |
 
@@ -560,6 +568,7 @@ D 为维度，Ng 为保留平面波数，Nb 为返回带数，Nk=(顶点数-1)*p
 | `kpoints` | `float64[Nu+1,Nv+1,2]` | 倒格分数坐标节点 |
 | `flux` | `float64[Nu,Nv]` | 每个小网格的 Berry 通量 rad |
 | `lattice_vectors` | `float64[2,2]` | 实空间基矢 |
+| `reciprocal_vectors` | `float64[2,2]` | 计算 Berry 网格面积和标注坐标时使用的倒格矢 |
 | `normalization_length` | `float` | a |
 | `polarization` | `str` | TE/TM |
 | `band` | `int` | 零基带索引 |

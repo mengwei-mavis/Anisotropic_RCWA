@@ -17,7 +17,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import solveFr, summarizeFr
 
@@ -130,7 +131,7 @@ plot_filenames = {
     ),
 }
 plot_filename = plot_filenames[wsm_parameter_mode]
-plot_path = sRCWA.configPath("rcwa_images_dir") / plot_filename
+plot_path = root / f"nonreciprocal_case/images/{plot_filename}"
 figure_size = (12.0, 8.0)
 figure_dpi = 240
 show_plot = True

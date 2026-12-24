@@ -91,17 +91,6 @@ Matrix convolution(const std::vector<Complex>& coefficients,
     return result;
 }
 
-void enforceHermitian(Matrix& matrix) {
-    for (std::size_t r = 0; r < matrix.rows(); ++r) {
-        matrix(r, r) = Complex{matrix(r, r).real(), 0};
-        for (std::size_t c = r + 1; c < matrix.cols(); ++c) {
-            const Complex value = (matrix(r, c) + std::conj(matrix(c, r))) / Real{2};
-            matrix(r, c) = value;
-            matrix(c, r) = std::conj(value);
-        }
-    }
-}
-
 // Validate and invert one lossless dielectric tensor via scaled Cholesky.
 // This fixed-size operation avoids a LAPACK call/allocation per voxel.
 std::array<Real, 9> inverseTensor(Real* values) {
@@ -256,7 +245,7 @@ PwemCrystal::PwemCrystal(std::vector<Real> epsilon,
         }
         mInverseEpsilonFourier = tensorConvolution(reciprocal, mShape, mBasis);
         mInverseEpsilonMatrix = inverse(tensorConvolution(epsilon, mShape, mBasis));
-        enforceHermitian(mInverseEpsilonMatrix);
+        detail::enforceHermitian(mInverseEpsilonMatrix);
         return;
     }
     mEpsilon = convolution(periodicSampleFourier(epsilon, mShape), mShape, mBasis);
@@ -266,7 +255,15 @@ PwemCrystal::PwemCrystal(std::vector<Real> epsilon,
     }
     mInverseEpsilonFourier = convolution(periodicSampleFourier(epsilon, mShape), mShape, mBasis);
     mInverseEpsilonMatrix = inverse(mEpsilon);
-    enforceHermitian(mInverseEpsilonMatrix);
+    detail::enforceHermitian(mInverseEpsilonMatrix);
+}
+
+std::vector<std::vector<Real>> PwemCrystal::reciprocalVectors() const {
+    std::vector<std::vector<Real>> rows;
+    rows.reserve(mDimension);
+    for (int i = 0; i < mDimension; ++i)
+        rows.emplace_back(mReciprocal[i].begin(), mReciprocal[i].begin() + mDimension);
+    return rows;
 }
 
 const Matrix& PwemCrystal::inverseEpsilon(PwemInverseRule rule) const {
@@ -407,20 +404,50 @@ Matrix PwemCrystal::sampleModes(const std::vector<Real>& reducedK,
     for (Real value : fractionalPoints) requireFinite(value, "PWE sample coordinate");
     const std::size_t points = fractionalPoints.size() / mShape.size();
     Matrix result(checkedProduct(points, components, "PWE sampled fields"), coefficients.cols());
-    for (std::size_t point = 0; point < points; ++point)
-        for (std::size_t g = 0; g < mBasis.size(); ++g) {
-            Real phase = 0;
-            for (int axis = 0; axis < mDimension; ++axis)
-                phase += (Real(mBasis[g][axis]) + (periodicPart ? Real{0} : reducedK[axis])) *
-                         fractionalPoints[point*mShape.size() + axis];
-            phase *= twoPi;
-            requireFinite(phase, "PWE field phase");
-            const Complex weight = std::exp(Complex{0, phase});
-            for (std::size_t component = 0; component < components; ++component)
-                for (std::size_t band = 0; band < coefficients.cols(); ++band)
-                    result(components*point + component, band) +=
-                        weight * coefficients(components*g + component, band);
+    // The last reciprocal axis varies fastest. Evaluate independent 1-D
+    // phases once per point, then form their tensor product in basis order.
+    const auto width = [&](int axis) -> std::size_t {
+        return axis < mDimension ? 2 * mOrders[axis] + 1 : 1;
+    };
+    const auto nx = width(0), ny = width(1), nz = width(2);
+    std::vector<Complex> phases(nx + ny + nz, Complex{1});
+    const std::size_t stride = components * coefficients.cols();
+    const bool reduced = periodicPart || std::all_of(reducedK.begin(), reducedK.end(),
+        [](Real k) { return std::abs(k) <= 1; });
+    for (std::size_t point = 0; point < points; ++point) {
+        const auto* u = fractionalPoints.data() + point * mShape.size();
+        auto* dst = result.data().data() + point * stride;
+        const auto* src = coefficients.data().data();
+        const auto accumulate = [&](Complex phase) {
+            for (std::size_t i = 0; i < stride; ++i) dst[i] += phase * src[i];
+            src += stride;
+        };
+        // Preserve the original summation and overflow check for unbounded
+        // coordinates, where separate argument reduction can lose accuracy.
+        if (mDimension == 1 || !reduced || std::any_of(u, u + mDimension,
+                [](Real x) { return std::abs(x) > 1; })) {
+            for (const auto& order : mBasis) {
+                Real phase{};
+                for (int a = 0; a < mDimension; ++a)
+                    phase += (Real(order[a]) + (periodicPart ? Real{0} : reducedK[a])) * u[a];
+                requireFinite(twoPi * phase, "PWE field phase");
+                accumulate(std::exp(Complex{0, twoPi * phase}));
+            }
+            continue;
         }
+        auto* next = phases.data();
+        for (int a = 0; a < mDimension; ++a) {
+            const Real shift = periodicPart ? Real{0} : reducedK[a];
+            for (int g = -mOrders[a]; g <= mOrders[a]; ++g)
+                *next++ = std::exp(Complex{0, twoPi * ((Real(g) + shift) * u[a])});
+        }
+        for (std::size_t i = 0; i < nx; ++i)
+            for (std::size_t j = 0; j < ny; ++j) {
+                const Complex xy = phases[i] * phases[nx + j];
+                for (std::size_t k = 0; k < nz; ++k)
+                    accumulate(xy * phases[nx + ny + k]);
+            }
+    }
     return result;
 }
 
@@ -503,7 +530,10 @@ PwemBands PwemCrystal::solvePath(const std::vector<Real>& reducedK,
     PwemBands result;
     result.pointCount = pointCount;
     std::vector<Real> point(mShape.size());
-    for (std::size_t i = 0; i < pointCount; ++i) {
+    // Sorted eigenvalues at an identical endpoint do not depend on path history.
+    const bool closed = pointCount > 1 && std::equal(reducedK.begin(),
+        reducedK.begin() + mDimension, reducedK.end() - mDimension);
+    for (std::size_t i = 0; i < pointCount - closed; ++i) {
         std::copy_n(reducedK.begin() + i * mShape.size(), mShape.size(), point.begin());
         const auto values = solve(point, polarization, bandCount, inverseRule);
         if (i == 0) {
@@ -511,6 +541,11 @@ PwemBands PwemCrystal::solvePath(const std::vector<Real>& reducedK,
             result.k0.reserve(checkedProduct(pointCount, result.bandCount, "PWE bands"));
         }
         result.k0.insert(result.k0.end(), values.begin(), values.end());
+    }
+    if (closed) {
+        const auto end = result.k0.size();
+        result.k0.resize(end + result.bandCount);
+        std::copy_n(result.k0.begin(), result.bandCount, result.k0.begin() + end);
     }
     return result;
 }

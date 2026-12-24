@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import solveFr
 
@@ -86,10 +87,7 @@ paper_emissivity_fwhm_um = 0.094
 paper_nonreciprocity_fwhm_um = 0.075
 paper_reverse_field_peak = 8.0
 
-plot_path = (
-    sRCWA.configPath("rcwa_images_dir")
-    / "wu_2022_wsm_sio2_multilayer_fig2d_fig3_combined.png"
-)
+plot_path = root / "nonreciprocal_case/images/wu_2022_wsm_sio2_multilayer_fig2d_fig3_combined.png"
 figure_size = (10.5, 8.2)
 figure_dpi = 240
 show_plot = True

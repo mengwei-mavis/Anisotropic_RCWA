@@ -1,40 +1,67 @@
 #pragma once
+
 #include "rcwa/modes.hpp"
 
 namespace rcwa {
+
 struct ReciprocalPath {
     std::size_t dimension{};
-    std::vector<Real> points; // Point-major reduced coordinates.
-    std::vector<Real> distance; // Cartesian distance when reciprocal vectors are given.
-    std::vector<std::size_t> vertexIndices;
-};
-// Shared sampling for periodic-crystal and open-slab band paths. Basis vectors are rows.
-[[nodiscard]] ReciprocalPath reciprocalPath(const std::vector<std::vector<Real>>& vertices,
-    int pointsPerSegment, const std::vector<std::vector<Real>>& reciprocalVectors = {});
-
-struct ResonanceBandOptions {
-    RootOptions root;
-    Real minimumOverlap{.5}, duplicateTolerance{1e-6};
-    bool storeModes{false};
-    std::size_t seedPoint{0}; // Sampled path index; continue in both directions.
-    bool adaptiveReference{false}; // Re-anchor outgoing channels at each local seed.
-    std::optional<std::array<Real,2>> searchRange; // Real k0 window, not plot limits.
-};
-struct ResonanceBandResult {
-    std::vector<Vec2> blochVectors;
+    std::vector<Real> points;
     std::vector<Real> distance;
     std::vector<std::size_t> vertexIndices;
+};
+
+// Shared sampling for periodic-crystal and open-slab band paths.
+// Reciprocal basis vectors are stored by row.
+[[nodiscard]] ReciprocalPath reciprocalPath(const std::vector<std::vector<Real>>& vertices,
+                                            int pointsPerSegment,
+                                            const std::vector<std::vector<Real>>& reciprocalVectors = {});
+
+struct GuidedSlabSpectrum {
+    Polarization polarization;
+    std::vector<std::array<int, 3>> indices;
+    std::vector<Real> k0;
+};
+
+struct GuidedSlabResult {
+    ReciprocalPath path;
+    std::vector<HarmonicIndex> harmonics;
+    std::vector<GuidedSlabSpectrum> spectra;
+};
+
+[[nodiscard]] GuidedSlabResult guidedSlabBands(Vec2 period,Real thickness,Real core,
+                                               Real top,Real bottom,
+                                               const std::vector<std::vector<Real>>& vertices,
+                                               int pointsPerSegment,int harmonics,
+                                               Polarization polarization);
+
+struct MetasurfaceOptions {
+    int quadrature{8};
+    Real minimumOverlap{.5};
+    bool storeModes{};
+    std::vector<Complex> seeds; // Empty selects contour discovery. Otherwise k0 in rad/um.
+    std::size_t seedPoint{};
+};
+
+struct ResonanceBandResult {
+    ReciprocalPath path;
     std::size_t bandCount{};
     // Point-major, then seed/band. Failed roots are NaN and carry a status.
     std::vector<Complex> k0;
-    std::vector<Real> qualityFactors, residuals, overlaps;
+    std::vector<Real> qualityFactors, k0Errors, residuals, overlaps;
     std::vector<bool> resolved;
-    std::vector<std::string> status;
+    std::vector<std::string> status, qualityStatus;
     std::vector<std::optional<ResonanceMode>> modes;
+    std::vector<std::string> searchStatus;
+    std::vector<std::size_t> rootCounts, contourEvaluations, candidateCounts;
 };
-[[nodiscard]] ResonanceBandResult resonanceBands(const ResonanceProblem& problem,
-    const std::vector<Vec2>& vertices, int pointsPerSegment,
-    const std::vector<Complex>& seeds, const ResonanceBandOptions& options = {});
+
+[[nodiscard]] ResonanceBandResult metasurfaceBands(const ResonanceProblem& problem,
+                                                   const std::vector<std::vector<Real>>& vertices,
+                                                   int pointsPerSegment,
+                                                   std::array<Real, 2> range,
+                                                   Real depth,
+                                                   const MetasurfaceOptions& options = {});
 
 struct BandTrackingOptions {
     bool track{true}, unwrap{true};
@@ -50,27 +77,11 @@ struct BandFrame {
     std::vector<Real> overlaps, residuals;
     std::vector<bool> finite, resolved;
 };
+
 // A globally optimal one-to-one assignment, not a greedy nearest eigenvalue.
 [[nodiscard]] std::vector<std::size_t> minimumCostAssignment(const Matrix& costs);
 [[nodiscard]] BandFrame trackBandFrame(const ModeSolution& solution,
-    const BandTrackingOptions& options={},const BandFrame* previous=nullptr);
+                                       const BandTrackingOptions& options = {},
+                                       const BandFrame* previous = nullptr);
 
-struct GroupVelocityOptions {
-    Real relativeStep{1e-4};
-    Real tolerance{1e-4};
-};
-struct GroupVelocityResult {
-    // Rows are modes, columns x,y,z. Real group velocity is only reported for
-    // resolved locally propagating modes; complex derivatives remain separate.
-    Matrix dispersionVelocityOverC, groupVelocityOverC, kzDerivatives;
-    Matrix modeVectors;
-    std::vector<Real> estimatedError;
-    std::vector<bool> derivativeValid, propagating;
-    std::vector<std::string> status;
-};
-// Fixed physical kx,ky for the k0 derivative. All material dispersion is
-// evaluated at the perturbed frequency. Center must include left QZ vectors.
-[[nodiscard]] GroupVelocityResult cellGroupVelocity(const SolverState& state,
-    Vec2 period,Complex bx,Complex by,const ModeSolution& center,
-    const GroupVelocityOptions& options={});
 }

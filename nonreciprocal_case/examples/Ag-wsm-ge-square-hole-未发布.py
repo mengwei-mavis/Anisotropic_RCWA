@@ -12,7 +12,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import plotFr, solveFr
 
@@ -53,7 +54,7 @@ ag_parameters = {
     "wp_rad_s": 1.39e16,
     "gamma_rad_s": 2.7e13,
 }
-plot_path = sRCWA.configPath("rcwa_images_dir") / "Ag-wsm-ge-square-hole.png"
+plot_path = root / "nonreciprocal_case/images/Ag-wsm-ge-square-hole.png"
 figure_size = (12.0, 4.8)
 figure_dpi = 240
 show_plot = True

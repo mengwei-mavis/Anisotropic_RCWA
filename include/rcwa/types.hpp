@@ -11,12 +11,10 @@
 
 namespace rcwa {
 
-#ifdef RCWA_SINGLE_PRECISION
-using Real = float;
-#else
 using Real = double;
-#endif
 using Complex = std::complex<Real>;
+static_assert(sizeof(Real) == 8 && std::numeric_limits<Real>::is_iec559 &&
+              std::numeric_limits<Real>::digits == 53, "sRCWA requires IEEE 754 binary64");
 
 inline constexpr Complex iu{Real{0.0}, Real{1.0}};
 inline constexpr Real pi = static_cast<Real>(3.141592653589793238462643383279502884);

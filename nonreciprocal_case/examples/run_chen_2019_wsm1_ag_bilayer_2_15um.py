@@ -35,7 +35,8 @@ from numpy.polynomial.legendre import leggauss
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -86,7 +87,7 @@ cutoff_quadrature_order = 280
 intraband_theta_order = 180
 intraband_chebyshev_order = 360
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "tsurimaki_2020_wsm1_grating_fig4b.png"
+plot_path = root / "nonreciprocal_case/images/tsurimaki_2020_wsm1_grating_fig4b.png"
 figure_dpi = 240
 show_plot = False
 

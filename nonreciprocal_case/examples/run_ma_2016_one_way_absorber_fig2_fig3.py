@@ -22,7 +22,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 
 
@@ -93,7 +94,7 @@ field_z_max_um = (
 )
 field_z_point_count = 1601
 
-combined_plot_path = sRCWA.configPath("rcwa_images_dir") / "ma_2016_one_way_absorber_combined.png"
+combined_plot_path = root / "nonreciprocal_case/images/ma_2016_one_way_absorber_combined.png"
 combined_figure_size = (14.0, 16.0)
 figure_dpi = 240
 show_plot = True

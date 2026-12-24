@@ -1,10 +1,12 @@
-# sRCWA 热辐射 API
+# sRCWA · 热辐射 API
 
-本文集中说明 Python 热辐射接口。C++ 类型和函数继续见 [C++ 热辐射接口](cpp_api.md#热辐射接口)。
+[API 总索引](rcwa_api_reference.md) · [C++ 热辐射接口](cpp_api.md#热辐射接口) ·
+[使用指南](../README.md)
 
-[API 总索引](rcwa_api_reference.md) · [使用指南](../README.md)
+本文说明 Python 热辐射接口，覆盖多体近场交换、真空间隙热场、介质内部热沉积、
+稳态温度反馈和瞬态传热。每个计算都沿用 RCWA 的全局坐标和 `exp(-iωt)` 约定。
 
-物理模型、参考文章和验证依据见[热辐射文献与实现](thermal_references.md)。
+数值验证可从[热交换计算工作流](#热交换计算工作流)开始。积分域截断、频率采样和波矢采样需要分别检查。
 
 - [热储库与多体建模](#热储库与多体建模)
 - [近场热交换](#近场热交换)
@@ -69,7 +71,7 @@ layer_system = sRCWA.ThermalSystem(Bodies=groups, Gaps=[0.0, 0.0])
 
 已实现：多端定向热交换、偏振与衍射耦合、透明体环境、独立层组温度、热流/热导/光子谱、真空间隙两点关联、介质内部超额关联与净热沉积、间隙复用、横向位移、温度相关光学反馈、导热与热容耦合、稳态及瞬态温度，以及平面结构的自适应频率/径向积分。
 
-仍需独立扩展：严格零厚度导电片及面源、非局域/磁电耦合材料、Floquet 时变系统、任意有限三维物体、非共格周期算法、横向非均匀温度、介质内部绝对自涨落场、相变滞回动力学和热光伏电池模型。GrapheneKubo 使用材料文档中的有效薄层模型。
+平面波下的零厚度导电界面可用 [sheetResponse](field_api.md#零厚度导电片)。热辐射求解尚未接入导电片及其涨落面源，GrapheneKubo 在热辐射体层中仍使用有效薄层模型。热模块仍需独立扩展非局域/磁电耦合材料、Floquet 时变系统、任意有限三维物体、非共格周期算法、横向非均匀温度、介质内部绝对自涨落场、相变滞回动力学和热光伏电池模型。
 
 ## 近场热交换
 
@@ -145,7 +147,19 @@ print(heat["net_W_m2"], heat["net_error_W_m2"], heat["converged"])
 
 ### 热流、光谱、光子谱和微分热导
 
-`ThermalSpectrum.kernel_per_m2` 为 `K[frequency,source,receiver]`，积分后 `K` 的单位是 m^-2。标准定义：
+设 F 为波长数、N 为热储库数。光谱对象按输入波长顺序保存数据。
+
+| `ThermalSpectrum` 属性 | 含义 |
+| --- | --- |
+| `wavelengths_um`、`omega_rad_s` | 长度 F 的波长和角频率数组，后者按 2πc/λ 计算，λ 换算为米。 |
+| `reservoirs` | 长度 N 的名称元组，决定源、接收方和温度向量的顺序。 |
+| `balance_residual_per_m2` | 每个波长的等温平衡残差，单位 m⁻²。 |
+| `kernel_per_m2` | 形状 `(F,N,N)`，依次对应频率、源、接收方，单位 m⁻²。 |
+
+`spectralFlux(Temperatures)` 返回字典。定向热流谱 `directed_per_rad_s` 的形状为 `(F,N,N)`。
+净热流谱 `net_per_rad_s`、`net_per_um` 和光子数通量谱 `net_photons_per_rad_s` 的形状均为 `(F,N)`。
+
+定向热流密度按下式积分。
 
 \[
 q_{i\to j}=\int \frac{d\omega}{2\pi}\Theta(\omega,T_i)K_{i\to j}(\omega),

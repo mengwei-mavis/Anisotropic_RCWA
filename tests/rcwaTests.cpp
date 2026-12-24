@@ -73,7 +73,6 @@ TEST_CASE("workspace policies share one validation contract", "[computation]") {
     REQUIRE_THROWS_AS(solver.setComputationOptions(options), std::invalid_argument);
 }
 
-
 TEST_CASE("shared Matrix budget covers workers, copies and exception cleanup", "[computation]") {
     using namespace rcwa;
     ComputationOptions options;
@@ -428,7 +427,7 @@ TEST_CASE("perfect boundary termination imposes exact tangential fields") {
 
 TEST_CASE("planar surface plasmon satisfies TM boundary and attenuation conventions") {
     using namespace rcwa;
-    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
+    constexpr Real tolerance = 1e-12;
     const Real wavelength = 0.8, k0 = twoPi / wavelength;
     const auto lossless = planarSurfacePlasmon(-10, 1, wavelength);
     REQUIRE(lossless.bound);
@@ -480,7 +479,7 @@ TEST_CASE("planar surface plasmon satisfies TM boundary and attenuation conventi
 
 TEST_CASE("canonical isotropic wave formulas use the outgoing branch") {
     using namespace rcwa;
-    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{1e-12};
+    constexpr Real tolerance = 1e-12;
 
     REQUIRE(outgoingSqrt(Complex{4.0, 0.0}) == Complex{2.0, 0.0});
     REQUIRE(std::real(outgoingSqrt(Complex{4.0, -1e-15})) < 0.0);
@@ -1765,7 +1764,7 @@ TEST_CASE("1D lamellar smoke point matches RETICOLO V9") {
     solver.setPolarization(Polarization::TM);
 
     const SpectrumResult result = solver.solveSpectrumOnly();
-    const Real tolerance = sizeof(Real) == sizeof(float) ? Real{2e-5f} : Real{3e-12};
+    constexpr Real tolerance = 3e-12;
     REQUIRE(result.N == 11);
     REQUIRE(result.tOrders[5] == Catch::Approx(0.9108230459339913).margin(tolerance));
     REQUIRE(result.rTotal == Catch::Approx(0.0329121778206903).margin(tolerance));
@@ -5070,6 +5069,19 @@ TEST_CASE("directional thermal channels are power-normalized scattering deficits
     REQUIRE(combined.thermalChannels[0].tmEmissivity ==
             Catch::Approx(emission.tmEmissivity).margin(2e-12));
 
+    const auto repeated = mixing.solveSpectrumThermalBatchForAngles(
+        {31.0, -31.0}, 23.0, {1.08, 1.05, 1.08}, {Polarization::TE, Polarization::TM}, 2);
+    REQUIRE(repeated.spectra.size() == 12);
+    REQUIRE(repeated.thermalChannels.size() == 6);
+    for (std::size_t i=0; i<6; ++i) {
+        const auto original = 2*(i/3) + (i%3 != 1);
+        REQUIRE(repeated.thermalChannels[i].tmEmissivity ==
+                Catch::Approx(combined.thermalChannels[original].tmEmissivity).margin(2e-12));
+        for (std::size_t p=0; p<2; ++p)
+            REQUIRE(repeated.spectra[2*i+p].rTotal ==
+                    Catch::Approx(combined.spectra[2*original+p].rTotal).margin(2e-12));
+    }
+
     RcwaSolver absorbingHalfSpace;
     absorbingHalfSpace.setWavelength(1.05);
     absorbingHalfSpace.setIncidence(20.0, 11.0);
@@ -5461,6 +5473,46 @@ TEST_CASE("batch spectra with periodic layers reuse wavelength caches consistent
     }
 }
 
+TEST_CASE("dispersive grating batches preserve repeated requests and wavelengths") {
+    using namespace rcwa;
+
+    GratingLayer layer;
+    layer.materialRidge = Material::dispersive("ridge", [](Real wavelength) {
+        return std::pair<Complex, Complex>{{2.0 + 0.1 / wavelength, 0.01}, {1.0, 0.0}};
+    });
+    layer.materialGroove = Material::air();
+    RcwaSolver solver;
+    solver.setHarmonicOrders(1, 0, LatticeTruncation::Parallelogramic);
+    solver.addGratingLayer(layer);
+
+    const std::vector<SpectrumAnglePolarization> requests{
+        {12, Polarization::TE}, {-12, Polarization::TM}, {12, Polarization::TM},
+        {12, Polarization::TE}, {0, Polarization::TE}};
+    const std::vector<Real> wavelengths{0.94, 0.82, 0.94};
+    for (int workers : {1, 4}) {
+        const auto rows = solver.solveSpectrumBatchForAnglePolarizations(
+            requests, 0, wavelengths, workers);
+        REQUIRE(rows.size() == requests.size() * wavelengths.size());
+        RcwaSolver point = solver;
+        std::size_t index = 0;
+        for (const auto& request : requests) {
+            point.setIncidence(request.thetaDeg, 0);
+            point.setPolarization(request.polarization);
+            for (Real wavelength : wavelengths) {
+                point.setWavelength(wavelength);
+                const auto expected = point.solveSpectrumOnly();
+                const auto& row = rows[index++];
+                REQUIRE(row.thetaDeg == request.thetaDeg);
+                REQUIRE(row.wavelengthUm == wavelength);
+                REQUIRE(row.rOrders.size() == expected.rOrders.size());
+                REQUIRE(row.tOrders.size() == expected.tOrders.size());
+                REQUIRE(row.rTotal == Catch::Approx(expected.rTotal).margin(1e-12));
+                REQUIRE(row.tTotal == Catch::Approx(expected.tTotal).margin(1e-12));
+            }
+        }
+    }
+}
+
 TEST_CASE("stack builder classifies static and dynamic periodic tensor caches once") {
     using namespace rcwa;
 
@@ -5514,12 +5566,8 @@ TEST_CASE("stack builder reuses only exactly equal thickness-independent modal b
     using namespace rcwa;
 
     constexpr Real wavelengthUm = 0.94;
-    const Real modalTolerance = sizeof(Real) == sizeof(float)
-        ? Real{2e-4f}
-        : Real{2e-12};
-    const Real powerTolerance = sizeof(Real) == sizeof(float)
-        ? Real{3e-4f}
-        : Real{3e-11};
+    constexpr Real modalTolerance = 2e-12;
+    constexpr Real powerTolerance = 3e-11;
     const Material air = Material::vacuum();
     const Material dielectric = Material::constant("modal cache dielectric", {3.1, 0.04});
     PatternedLayer2D first;
@@ -8899,9 +8947,7 @@ TEST_CASE("Lanczos smoothing preserves DC and damps nonzero Fourier orders") {
 
     Matrix convolution(basis.size(), basis.size(), Complex{1.0, 0.0});
     applyLanczosSmoothing(convolution, basis, 1.0, 1.0, options);
-    const Real smoothingTolerance = sizeof(Real) == sizeof(float)
-        ? Real{2e-5f}
-        : Real{1e-14};
+    constexpr Real smoothingTolerance = 1e-14;
     for (std::size_t row = 0; row < basis.size(); ++row) {
         for (std::size_t column = 0; column < basis.size(); ++column) {
             const int dm = basis.orders[row].m - basis.orders[column].m;

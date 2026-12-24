@@ -11,13 +11,21 @@ struct QnmNormalization {
     Complex norm{}, volume{}, exterior{};
     Real derivativeError{}, quadratureError{};
 };
+struct RadiationChannel {
+    bool top{};
+    HarmonicIndex order;
+    Real teFlux{}, tmFlux{}, relativeAmplitude{};
+};
 class ResonanceMode {
   public:
     Complex k0{}, derivativePairing{};
     Real residual{}, qualityFactor{}, derivativeError{};
+    Real k0Error{};
+    std::string qualityStatus;
     std::vector<Real> singularValues;
     std::size_t multiplicity{1};
     [[nodiscard]] Matrix trackingVector() const;
+    [[nodiscard]] std::vector<RadiationChannel> radiationChannels() const;
     [[nodiscard]] Matrix fields(const std::vector<Vec3>& points) const;
     [[nodiscard]] Matrix residue(const Matrix& rhs) const;
     [[nodiscard]] QnmNormalization normalization(int quadrature=24,
@@ -27,6 +35,11 @@ class ResonanceMode {
   private:
     friend class ResonanceProblem;
     std::shared_ptr<const ResonanceModeData> mData;
+};
+struct PoleSearch {
+    std::vector<ResonanceMode> modes;
+    std::size_t evaluations{}, candidates{};
+    std::string status{"stable"};
 };
 class ResonanceProblem {
   public:
@@ -42,6 +55,8 @@ class ResonanceProblem {
     [[nodiscard]] ResonanceProblem withBloch(std::array<Complex,2> bloch,
         std::optional<Real> referenceK0={}) const;
     [[nodiscard]] Vec2 period() const;
+    [[nodiscard]] PoleSearch search(Vec2 bloch,std::array<Real,2> range,Real depth,
+                                    int quadrature=8,RootOptions options={}) const;
   private:
     std::shared_ptr<const ResonanceData> mData;
 };
@@ -62,17 +77,14 @@ class ModeSolution {
     PreparedStack stack;
     std::vector<LayerSpec> layers;
     std::vector<TensorFourierMatrices> tensors;
-    Matrix portModes, leftPortModes, pencilA, pencilB;
+    Matrix portModes;
     bool repeatedCell{};
     FieldReconstruction fieldReconstruction{FieldReconstruction::Fourier};
 };
 [[nodiscard]] ModeSolution solveLayerEigenmodes(const SolverState &state, std::size_t layer,
                                                 Vec2 periodUm, Complex blochX, Complex blochY);
 [[nodiscard]] ModeSolution solveCellBlochModes(const SolverState &state, Vec2 periodUm, Complex blochX,
-                                               Complex blochY, int branch = 0, bool fieldData = true,
-                                               bool derivatives = false);
-[[nodiscard]] std::pair<Matrix, Matrix> cellBlochPencil(const SolverState &, Vec2, Complex, Complex,
-                                                        const LayerModes *referencePorts = nullptr);
+                                               Complex blochY, int branch = 0, bool fieldData = true);
 
 // Lateral compactification and tilted-invariant layers (RETICOLO retcao/reti).
 class CoordinateMap {

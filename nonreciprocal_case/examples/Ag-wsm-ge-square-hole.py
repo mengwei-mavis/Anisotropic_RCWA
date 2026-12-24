@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import csv
+import sys
+from pathlib import Path
 
 import matplotlib
 import numpy as np
+
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import plotFr, solveFr
 
@@ -56,10 +61,10 @@ moo3_parameters = {
     "twist_deg": 0.0,
 }
 
-plot_path = sRCWA.configPath("rcwa_root_output_dir") / "Ag-wsm-moo3-ge-square-hole.png"
+plot_path = root / "nonreciprocal_case/images/Ag-wsm-moo3-ge-square-hole.png"
 spectrum_data_paths = {
-    "TE": sRCWA.configPath("rcwa_data_dir") / "Ag-wsm-moo3-ge-square-hole-te.csv",
-    "TM": sRCWA.configPath("rcwa_data_dir") / "Ag-wsm-moo3-ge-square-hole-tm.csv",
+    "TE": root / "data/Ag-wsm-moo3-ge-square-hole-te.csv",
+    "TM": root / "data/Ag-wsm-moo3-ge-square-hole-tm.csv",
 }
 figure_size = (12.0, 4.8)
 figure_dpi = 240

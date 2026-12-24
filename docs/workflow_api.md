@@ -1,10 +1,11 @@
-# sRCWA 计算与工作流 API
+# sRCWA · 计算与工作流
 
-本文记录 Python 接口；C++ 类型、签名与示例统一见 [C++ API](cpp_api.md)。
+本文记录构建、运行时配置、冻结准备栈、厚度扫描、模块组合、磁盘矩阵和断点续算。Python 接口以
+工作流为主，C++ 类型、签名与原生示例统一见 [C++ 接口](cpp_api.md)。
 
 [前端调用返回值逐项表](#前端调用返回值逐项表)：每个公开调用的返回类型、所有字段和嵌套结构。
 
-构建验证、PreparedStack 厚度复用、模块组合、磁盘矩阵、缓存和断点续算。
+适合已经完成基础建模、需要批量复用或部署到独立进程的场景。
 
 [API 总索引](rcwa_api_reference.md) · [使用指南](../README.md) · [材料 API](materials_api.md)
 
@@ -15,13 +16,13 @@
 - [热交换计算工作流](thermal_api.md#热交换计算工作流)
 
 - [构建与验证](#构建与验证)
-- [Python prepared stack API](#python-prepared-stack-api)
+- [Python `PreparedStack` 接口](#python-preparedstack-接口)
 - [`sRCWA` 运行时工具](#srcwa-运行时工具)
 - [纹理库、任意 profile 与模块近场](#纹理库任意-profile-与模块近场)
 - [对称、端口与截断](#对称端口与截断)
 - [磁盘矩阵与散射组合](#磁盘矩阵与散射组合)
 - [插值与断点恢复](#插值与断点恢复)
-- [Computation policies: mirrors, disk cache and sparse matrices](#computation-policies-mirrors-disk-cache-and-sparse-matrices)
+- [计算策略：镜像、磁盘缓存与稀疏矩阵](#计算策略镜像磁盘缓存与稀疏矩阵)
 
 ## 构建与验证
 
@@ -34,10 +35,10 @@ Python 包安装命令见 [README](../README.md)。需要开发用的 C++ 构建
 cmake --preset release
 cmake --build --preset release --parallel
 ctest --preset release --output-on-failure
-& $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.extDir())"
+& $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA; print(sRCWA.CONFIG_FILE); print(sRCWA.loadBackend().__file__)"
 ```
 
-`release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.rcwa_python_executable` 读取（默认 `.venv`，不存在时自动查找）。若改用其他构建目录，可在 `paths.rcwa_build_dir` 中指定它，或用对应的大写环境变量 `RCWA_BUILD_DIR` 覆盖；此项控制 Python 后端加载，CMake 输出目录仍由 `-B` 或预设决定。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
+`release` 预设将编译产物写入 `build/`，Python 解释器从 `config.json` 的 `paths.rcwa_python_executable` 读取（默认 `.venv`，不存在时自动查找）。改用其他构建目录时，通过 `-B` 或预设指定 CMake 输出目录，并相应更新 `paths.rcwa_build` 与 `paths.rcwa_extension`。导入 `sRCWA` 后可用 `CONFIG_FILE` 和 `extDir()` 检查实际配置与后端。仅构建 C++ 核心：
 
 ```powershell
 cmake -S . -B build-cpp -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DRCWA_ENABLE_PYTHON_BINDINGS=OFF
@@ -45,23 +46,22 @@ cmake --build build-cpp --parallel
 ctest --test-dir build-cpp --output-on-failure
 ```
 
-Windows wheel 可执行 `./tools/build_wheel.ps1`；脚本使用当前 Python 环境中已安装的 `build`、`twine`、`scikit-build-core`、`pybind11` 和 `numpy`，通过 `--no-isolation` 构建，不安装或升级依赖。版本号在 `sRCWA/_version.py`。下游 CMake 集成见 [C++ API](cpp_api.md#c-api)。
+Windows wheel 可执行 `./tools/build_wheel.ps1`。脚本使用当前 Python 环境中已安装的 `build`、`twine`、`scikit-build-core`、`pybind11` 和 `numpy`，通过 `--no-isolation` 构建，不安装或升级依赖。构建工具直接从 `sRCWA/__init__.py` 读取 `__version__`。下游 CMake 集成见 [C++ API](cpp_api.md#c-api)。
 
 | CMake 选项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `RCWA_ENABLE_PYTHON_BINDINGS` | 顶层 `ON`，子项目 `OFF` | 构建 Python 扩展。 |
-| `RCWA_SINGLE_PRECISION` | `OFF` | 使用单精度实数、复数与 FFTW3f；需重新验证数值误差。 |
 | `RCWA_ENABLE_IPO` | `ON` | Release 构建启用可用的 IPO/LTO。 |
-| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 注册 C++ 集成和内核测试；启用 Python 绑定时也注册 GDS 导入测试。 |
+| `RCWA_BUILD_TESTING` | 顶层 `ON`，子项目 `OFF` | 注册 `rcwaTests` 和 `rcwaKernelTests` 两个原生测试目标。 |
 | `RCWA_ENABLE_WARNINGS` | 顶层 `ON`，子项目 `OFF` | 对本项目的库和绑定启用编译器告警，不影响第三方依赖。 |
 | `RCWA_CONFIG_FILE` | 根目录 `config.json` | 指定 Python/CMake 共用的完整配置文件；也可使用同名环境变量。 |
 
-扩展加载优先使用明确的 `paths.rcwa_extension_dir`；该项为空时，已安装 wheel 使用包内扩展，
-源码安装使用明确的 `paths.rcwa_build_dir/python`。不扫描 `build-*`、不按时间戳挑选其他构建，
+扩展加载优先使用 `paths.rcwa_extension`。该项为空时，已安装 wheel 使用包内扩展，
+源码安装使用 `paths.rcwa_build` 下的 `python/`。不扫描 `build-*`、不按时间戳挑选其他构建，
 指定扩展缺失或进程中已加载不同路径的扩展直接报错。`buildDir()` 在未配置源码构建目录时
 报错。`RCWA_BLAS_THREADS` 的无效值直接报错，不静默采用配置默认值。
 
-## Python prepared stack API
+## Python `PreparedStack` 接口
 
 `sim.prepareStack(Wavelength=None, Theta=None, Phi=None)` 返回独立的 `PreparedStack`
 对象；`None` 使用仿真当前波长或角度。它冻结当前材料在该波长处的取值、横向纹理、
@@ -102,6 +102,7 @@ s = prepared.S(profiles[1])
 | `incidentSpectrum(Thicknesses=None)` | 冻结的完整配置激励下的字典，含长度为 1 的 `lambda_um/R0/T0/R/T/A` 数组及 `excitation` 元数据。 |
 | `diffractionAmplitudes(Thicknesses=None)` | 各反射/透射级次的 `order/side/k/E/H/Jones/propagating/theta_deg/phi_deg/efficiency` 字典列表，格式同 Simulation。 |
 | `diffractionJones(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))` | Reuses the prepared modal stack; FromBottom=None returns both incidence ports with one cascade. False/True selects one port. |
+| `diffractionMueller(Thicknesses=None, FromBottom=False, IncidentOrder=(0,0))` | 逐衍射级次返回功率归一化的 4×4 Mueller 矩阵，Stokes 顺序为 I、Q、U、V。 |
 | `directionalThermalChannels(Thicknesses=None, Polarizations=None)` | 顶部零级热通道结构化数组；默认 TE/TM，可选 TE/TM/LCP/RCP，与配置激励无关。 |
 | `observables(Thicknesses=None, Polarizations=None)` | 返回 `(incident_spectrum, thermal)`，共享一次 S 级联；Polarizations 只选择热通道。 |
 | `observablesBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | 每个 profile 只级联一次 S；光谱数组每个 profile 一项，热通道按 profile 主序、偏振次序排列。 |
@@ -116,7 +117,7 @@ s = prepared.S(profiles[1])
 | `layer_names` | 无 | `list[str]`，长度 `L`，从上到下排列。 |
 | `thicknesses_um` | 无 | 独立的 `list[float]`，长度 `L`；修改它不会改变对象。 |
 | `spectrum(Thicknesses, Polarizations)` | `Thicknesses: 1-D float[L]`；偏振字符串或字符串序列 | 与 `Simulation.spectrum` 相同的结构化数组，单 profile shape `(P,)`。 |
-| `spectrumBatch(ThicknessProfiles, Polarizations)` | `Sequence[Sequence[float]]` 或 `float[B,L]`；空 profile 合法 | 结构化数组 shape `(B*P,)`，profile 主序、偏振次序；没有 profile 编号字段。 |
+| `spectrumBatch(ThicknessProfiles, Polarizations=None, Workers=1)` | `Sequence[Sequence[float]]` 或 `float[B,L]`；空 profile 合法 | 结构化数组 shape `(B*P,)`，profile 主序、偏振次序；没有 profile 编号字段。 |
 | `diffractionOrders` | 单个厚度向量和偏振序列 | 结构化数组 shape `(P*N,)`，偏振主序、级次次序。 |
 | `S` | 单个厚度向量或 `None` | S 参数结构化数组；完整端口时长度为 `16*N*N`。 |
 | `fieldGrid` | `Plane/Bounds/Points/fixed_um` 四个关键字必须提供，厚度向量可省略 | `dict`；`values` shape `(C,V,U)`，完整字段见[冻结栈场网格字段](#冻结栈场网格字段)，结构元数据与 Simulation 版本不同。 |
@@ -133,7 +134,7 @@ s = prepared.S(profiles[1])
 ```python
 prepared.save("stack.rcwa")
 # 可在另一个进程中运行，无需原 Simulation 或材料回调。
-from sRCWA.simulation import PreparedStack
+from sRCWA import PreparedStack
 restored = PreparedStack.load("stack.rcwa")
 rows = restored.incidentSpectrum()
 ```
@@ -259,8 +260,8 @@ print(mode['bound'], mode['beta'], mode['propagation_length_um'])
 | `configPath(name)` | 读取 `paths` 中的小写配置键，对应的大写环境变量优先；JSON 相对路径以配置目录为基准，环境变量相对路径以 Python 工作目录为基准。可选路径为 `null` 时返回 `None`。 |
 | `configPaths(name)` | 读取 `search_paths` 中的路径列表，返回绝对路径列表。 |
 | `configValue(section, name)` | 读取原始配置值；配置项缺失时报告配置文件和键名。 |
-| `buildDir()` | 返回当前选择的 CMake 构建目录 `pathlib.Path`。优先读取 `RCWA_BUILD_DIR`。 |
-| `extDir()` | 返回包含 `rcwa_cpp` 扩展的目录。`RCWA_EXTENSION_DIR` 优先级最高。 |
+| `buildDir()` | 返回当前选择的 CMake 构建目录 `pathlib.Path`。优先读取 `RCWA_BUILD`。 |
+| `extDir()` | 返回包含 `rcwa_cpp` 扩展的目录。`RCWA_EXTENSION` 优先级最高。 |
 | `loadBackend()` | 加载并检查编译扩展；扩展过旧或缺少必需方法时抛出 `RuntimeError`。 |
 | `timer(label)` | 上下文管理器，退出时打印 `[time] label: ...s`。 |
 
@@ -336,11 +337,11 @@ shifted_s = base.moduleSParameters([
 整周期位移视为零；零次重复和空模块跳过，但所有位移仍须有限。
 原生模块结构见 [C++ 厚度复用](cpp_api.md#c-厚度复用)。
 
-冻结状态、厚度约束、返回形状与近场支持范围统一见 [Python prepared stack API](#python-prepared-stack-api)。
+冻结状态、厚度约束、返回形状与近场支持范围统一见 [Python `PreparedStack` 接口](#python-preparedstack-接口)。
 
 ## 对称、端口与截断
 
-镜像平面的适用条件和统计字段见 [Computation policies](#computation-policies-mirrors-disk-cache-and-sparse-matrices)。
+镜像平面的适用条件和统计字段见 [计算策略](#计算策略镜像磁盘缓存与稀疏矩阵)。
 
 ```python
 full = profile.scattering()
@@ -504,7 +505,7 @@ configuration 必须完整描述物理模型、选项、结果约定及材料 me
 当前 checkpoint 是 C++ 管理的目录，每条记录原子发布；不支持旧 SQLite 文件。
 不要用固定 `solver_id` 绕过正常构建身份校验，除非调用者自行承担版本管理。
 
-## Computation policies: mirrors, disk cache and sparse matrices
+## 计算策略：镜像、磁盘缓存与稀疏矩阵
 
 ```python
 S.setSymmetry(X=0.13, Y=-0.09, Automatic=True)
@@ -513,15 +514,11 @@ S.setSparseProducts(Enabled=True)
 info = S.computationInfo()
 ```
 
-`setSymmetry(X=None, Y=None, Polarization=None, Automatic=True)` replaces the
-mirror policy. Coordinates are in micrometers. A reflection must preserve the
-harmonic set, transverse Bloch vector, and epsilon/mu Fourier tensors; invalid
-requests raise an error. Displaced planes include Fourier translation phases,
-and magnetic components use axial-vector parity. Two sectors per mirror (four
-for two mirrors) are solved separately. For ordinary material stacks, explicit
-mirror sectors now remain separate through interface solves, propagation and
-S cascades; the exterior result is transformed back to the original port basis.
-Full modes are retained for coherent fields. `computationInfo()` reports
+`setSymmetry(X=None, Y=None, Polarization=None, Automatic=True)` 会替换镜像策略，坐标单位为微米。
+镜像必须保持谐波集合、横向 Bloch 波矢以及 epsilon/mu Fourier 张量不变，否则直接报错。
+偏移镜像面会加入 Fourier 平移相位，磁场分量遵循轴矢量奇偶性。每个镜像拆成两个扇区，
+两个镜像最多拆成四个扇区。普通材料栈会在界面、传播和 S 级联阶段保持扇区分离，最后再变换回原端口基。
+相干场所需的完整模态仍会保留。`computationInfo()` 报告
 `symmetry_interfaces`, `symmetry_cascades` and `symmetry_max_port`.
 When a compact uniform modal block has no reliable inverse (including exact
 Rayleigh cutoffs), the stack retains the complete interface path to avoid a
@@ -530,41 +527,24 @@ Uniform layers retain their compact
 4x4 formulation. PEC/PMC aperture geometries are validated but currently use
 their existing complete waveguide solver without additional mirror splitting.
 
-`Polarization="TE"` or `"TM"` optionally selects unit incident s or p amplitude.
-It does not delete modes. A later `setExcitationPlanewave` may replace these
-amplitudes. With no explicit planes, `Automatic=True` retains the existing
-automatic y-mirror split and angle reuse. `Automatic=False` disables automatic
-optimizations; explicit planes remain active. These conditions follow the
-solver's symmetry policy without requiring an internal sector layout.
+`Polarization="TE"` 或 `"TM"` 可选择单位 s 或 p 入射振幅，但不会删除模态。
+之后调用 `setExcitationPlanewave` 可以替换这些振幅。未显式设置镜像面时，`Automatic=True`
+保留自动 y 镜像分块和角度复用，`Automatic=False` 只关闭自动优化，显式镜像仍有效。
+这些规则由求解器的对称策略决定，不要求调用方了解内部扇区布局。
 
-`setCache(Directory="", ReadOnly=False)` disables disk caching by default.
-A nonempty directory enables persistent modal records for ordinary dielectric
-layers, including anisotropic and complex-Bloch calculations. Stack solves and
-`layerModes` use the cache; another process running the same build can reuse
-records. Keys contain complete evaluated operators, wavevectors, wavelength,
-precision and execution policy. Thickness is excluded: a hit reuses the modal
-basis and recomputes propagation phases and substeps with the ordinary layer
-algorithm for the requested thickness. Hash filenames only locate records;
-full input bytes must match. Readers check version, dimensions, finite values
-and checksums. Invalid records trigger a miss and recomputation. Writers publish
-via unique temporary files and atomic replacement. Read-only mode never creates
-or repairs files. I/O failures increment `cache_rejected` and preserve the
-normal calculation path.
+`setCache(Directory="", ReadOnly=False)` 默认关闭磁盘缓存。指定目录后，普通介电层（包括各向异性和
+复 Bloch 计算）会持久化模态记录，整栈求解和 `layerModes` 都可以复用这些记录。缓存键包含完整的
+已计算算子、波矢、波长、精度和执行策略，不包含厚度，因此命中后只重算传播相位和子步。文件名的
+哈希只用于定位，读取时仍会比较完整输入字节、版本、维度、有限性和校验和。无效记录会视为未命中
+并重新计算。写入通过临时文件和原子替换发布，只读模式不会创建或修复文件。I/O 失败会增加
+`cache_rejected`，但保留正常求解路径。
 
-The cache excludes conductor waveguide layers and exterior halfspaces. It stores
-thickness-independent eigenvalues and modal bases (including compact uniform
-blocks and their inverses), not full S matrices or Python material functions.
-Mirror ports are rebuilt by stack preparation after loading. The independent
-`modal_cache` module owns key construction, serialization, validation and atomic
-file publication; geometry schedules reuse and the layer module owns propagation.
-Uniform scalar
-**spectrum** calculations retain their Fresnel shortcut and do not populate
-modal files. Caches include a source/header/build-configuration fingerprint,
-including incremental rebuild changes; they are not external interchange files.
-`computationInfo()` returns cumulative `cache_hits`, `cache_misses`,
-`cache_writes`, `cache_rejected`, `symmetry_blocks`, and `sparse_products`, plus
-active options. Worker copies share counters; execution policies are scoped per
-thread and separate simulations have separate counters.
+缓存不包含导体波导层和外部半空间。它只保存与厚度无关的本征值和模态基，不保存完整 S 矩阵或
+Python 材料回调。加载后由准备阶段重新构建镜像端口。均匀标量 `spectrum` 继续使用 Fresnel
+快捷路径，不会生成模态文件。缓存包含源码、头文件和构建配置指纹，增量重编译也会使指纹变化，
+因此缓存不是跨版本交换格式。`computationInfo()` 返回累计的 `cache_hits`、`cache_misses`、
+`cache_writes`、`cache_rejected`、`symmetry_blocks` 和 `sparse_products`，以及当前选项。
+工作线程共享计数器，每个线程独立维护策略作用域，不同 Simulation 对象拥有各自计数器。
 
 返回值是包含以下全部键的普通 `dict`（计数器和字节数为 Python `int`；路径为
 `str`；开关为 `bool`；未设置镜像面时 `mirror_x_um/mirror_y_um` 为 `None`）：
@@ -584,26 +564,19 @@ thread and separate simulations have separate counters.
 | `peak_workspace_bytes` | `int` | 工作区累计峰值字节数。 |
 | `matrix_budget_bytes`, `matrix_live_bytes`, `matrix_peak_bytes`, `matrix_rejected_allocations` | `int` | 矩阵内存预算、当前占用、峰值占用和被预算拒绝的分配次数。 |
 
-`setScatteringMemory(BudgetBytes=0, Directory="", BlockSize=128)` enables automatic
-spill for ordinary Redheffer cascade workspaces, including prepared, mirror-sector
-and selected-port paths. Zero keeps the resident path; a positive budget must be
-at least 4096 bytes, and BlockSize must be positive. The conservative temporary
-estimate is `16 * max_port_extent**2 * sizeof(Complex)`. Above the threshold,
-inputs are written to a private DiskWorkspace and blocked products/LU run there;
-output blocks are read back. The workspace is removed on success or exception.
-Directory must already exist; an empty string uses the system temporary directory.
-An insufficient one-column LU-panel budget raises an error rather than silently
-allocating a large resident workspace. Disk I/O failures also propagate.
+`setScatteringMemory(BudgetBytes=0, Directory="", BlockSize=128)` 为普通 Redheffer 级联工作区启用自动
+落盘，适用于准备栈、镜像扇区和端口投影路径。`BudgetBytes=0` 保持内存路径，正值至少为 4096，
+`BlockSize` 必须为正数。估算的临时内存上限为 `16 * max_port_extent**2 * sizeof(Complex)`。
+超过预算时，输入写入私有 `DiskWorkspace`，分块乘法和 LU 在磁盘上执行，再读回输出块。成功或异常
+退出都会删除工作区。`Directory` 必须已存在，空字符串使用系统临时目录。预算不足以容纳一列 LU
+面板时会直接报错，不会静默分配更大的内存；磁盘 I/O 错误也会向上传播。
 
-This is **per-worker temporary cascade memory**, not a process RSS ceiling. Modes,
-input/output matrices, interface solves, eigensolvers and field-amplitude solves
-remain resident. Uniform scalar/local 2x2 shortcuts remain local. Rank-aware
-redundant-constraint cascades (including conductor/module paths) retain their
-resident solver, since blocked LU cannot substitute for the consistency solve.
-`computationInfo()` reports `disk_cascades`, `disk_cascade_bypasses`,
-`scattering_workspace_budget_bytes`, `scattering_workspace_directory` and
-`scattering_workspace_block_size`. Counters are cumulative and shared by workers.
-Enable this for memory pressure; disk operations can be considerably slower.
+这是**每个工作线程的临时级联预算**，不是进程 RSS 上限。模态、输入/输出矩阵、界面求解、本征求解
+和场振幅求解仍驻留内存。均匀标量和局部 2×2 快路径也保持内存路径。包含秩约束的导体/模块级联
+需要一致性求解，继续使用驻留内存的求解器。`computationInfo()` 报告 `disk_cascades`、
+`disk_cascade_bypasses`、`scattering_workspace_budget_bytes`、`scattering_workspace_directory`
+和 `scattering_workspace_block_size`。计数器由工作线程共享且累计增长。内存紧张时可以启用此功能，
+但磁盘操作通常明显更慢。
 
 ```python
 sim.setScatteringMemory(BudgetBytes=64 * 1024**2, BlockSize=128)
@@ -621,7 +594,12 @@ do not gain a universal sparse speedup.
 The separate immutable CSR utility supports general complex matrices:
 
 ```python
-A = rcwa_cpp.SparseMatrix.fromDense(dense_array)
+import numpy as np
+from sRCWA.workflow import SparseMatrix
+
+dense_array = np.diag(np.arange(1., 33.)).astype(complex)
+RHS = np.ones((32, 2), dtype=complex)
+A = SparseMatrix.fromDense(dense_array)
 # Or: SparseMatrix(Rows, Columns, RowPointers, ColumnIndices, Values)
 # CSR indices: zero-based, sorted and unique within each row.
 product = A.multiply(RHS)  # RHS is two-dimensional
@@ -670,6 +648,7 @@ raise explicit errors instead of silently using an incorrect factorization.
 | `PreparedStack.incidentSpectrum(...)` | `dict` | [配置激励光谱字段](spectrum_api.md#配置激励光谱字段)，W=1 |
 | `PreparedStack.diffractionAmplitudes(...)` | `list[dict]，2N 项` | [物理振幅字段](field_api.md#物理振幅字段) |
 | `PreparedStack.diffractionJones(...)` | `list[dict]，2N 项（FromBottom=None 时为 4N）` | [衍射 Jones 字段](field_api.md#衍射-jones-字段) |
+| `PreparedStack.diffractionMueller(...)` | `list[dict]`，单侧 2N 项，双侧 4N 项 | 与 [Simulation 的 Mueller 输出](simulation_api.md) 使用相同约定。 |
 | `PreparedStack.directionalThermalChannels(...)` | `ndarray[P]（结构化）` | [热通道字段](spectrum_api.md#热通道字段) |
 | `PreparedStack.observables(...)` | `tuple[dict,ndarray]` | [联合观测元素](#联合观测元素) |
 | `PreparedStack.observablesBatch(...)` | `tuple[dict,ndarray]` | 联合观测元素，profile 主序 |
@@ -880,6 +859,12 @@ Simulation.computationInfo() 固定返回下表全部 30 个键。
 
 ## 原生自动微分与磁电耦合
 
+## 第二阶段 API
+
+`Simulation.opticalForce`、`Simulation.dipoleRadiation` 和
+`sRCWA.workflow.optimizeDesign` 的物理约定与验收限制集中记录在
+[场与功率 API 的第二阶段科研计算](field_api.md#第二阶段科研计算)。
+
 `sRCWA.DifferentiableRCWA` 在 C++ 内进行反向自动微分，支持有限层的完整复数
 ε、μ、ξ、ζ 张量。Python 仅传递输入和梯度，不需要 PyTorch/JAX。
 使用 `exp(-iωt)`、`h=Z0 H` 以及无量纲本构约定：
@@ -934,8 +919,7 @@ DifferentiableRCWA(Layers, Wavelength, Lattice=(1,1), Orders=(0,0),
 随后联合消去 `Ez,hz`。双精度有限层使用短步 `[13/13]` Padé 近似，
 缩放依据 `min(||G||₁, sqrt(||G²||₁ + δ))`，其中 `δ` 是平方乘积的舍入误差上界；
 将这一界缩至不超过 4，减少非正规生成矩阵的过度缩放。短步直接求 S 矩阵后反复倍增。
-单精度使用范数不超过
-0.25 的十二阶 Taylor 展开。不会对有限层进行本征分解，也不会构造整个厚层的传输矩阵。
+这一过程无需对有限层进行本征分解，也无需构造整个厚层的传输矩阵。
 这不是论文 BCM 四阶边界递推的逐式移植。
 
 Fourier 组装将 Kronecker 求和打包成 BLAS 矩阵收缩，在一个反向节点内完成，
@@ -945,7 +929,6 @@ Fourier 组装将 Kronecker 求和打包成 BLAS 矩阵收缩，在一个反向�
 双精度将 Padé 的奇偶多项式 `U,V` 与端口基底 `W` 组合，直接求解
 `(V W J - U W) X = V W J + U W`，其中 `J=diag(I,-I)`，
 从 `X` 的四个块恢复散射矩阵，省去中间传输矩阵及其端口逆变换。
-单精度保留逐项累加顺序，避免共振附近的舍入误差放大。
 Li 法向变换使用通用的可微主元变换节点，支持任意主元索引和非对称复矩阵，
 不保存多个选择、乘积和重组节点；材料单元及边界仍是独立设计变量。
 反向矩阵乘法直接使用 BLAS 共轭转置标志并累加到梯度，减少临时数组。
@@ -963,6 +946,7 @@ Li 法向变换使用通用的可微主元变换节点，支持任意主元索�
 | `result.doublings` | 各有限层实际采用的散射倍增次数 |
 | `result.power(Incident=None, FromBottom=False)` | 所有传播级次的总 `R,T,A`；`A=1-R-T` |
 | `result.powerGradient(Objective="T", Incident=None, FromBottom=False)` | 实目标 `R`、`T` 或 `A` 对所有有限层参数的反向梯度 |
+| `result.orderObjective(Order, Objective="T", Polarization="both", Incident=None, FromBottom=False)` | 指定出射级次的功率效率 `value` 和 `gradient`，以字典返回 |
 | `result.powerObjective(Incidents, Weights, FromBottom=None)` | 多个入射场景的加权 R/T/A 总目标；返回 `value,powers,gradient`，只执行一次反传 |
 | `result.vjp(Cotangents)` | 任意实目标对 S 的余切反传；字典可以省略不需要的 S 块 |
 
@@ -978,6 +962,39 @@ Li 法向变换使用通用的可微主元变换节点，支持任意主元索�
 值为 `2*result.S["S21"][i,j]` 的 `S21` 数组。
 若一个设计参数同时影响 ξ 与 ζ，必须按链式法则收缩两个块的梯度。
 每次反传都使用独立的梯度工作区，同一个结果可以多次反传；构造时保存了输入快照。
+
+### 指定级次效率及梯度的收敛
+
+`Order=(m,n)` 选择基组中的出射级次。`Objective` 可取 `"T"` 或 `"R"`，方向相对入射侧定义。
+`Polarization` 选择出射 `"s"`、`"p"` 或 `"both"`（两偏振功率之和）。入射偏振由
+`Incident` 指定。每一出射通道先相干叠加入射贡献，再用该侧的纵向通量权重乘振幅模方，
+除以总入射功率。基组内倏逝出射通道的效率和梯度均为零。超出基组或精确截止会报错。
+
+下面以空气中的矩形光栅为例，同时检查透射 +1 级效率和无量纲化的厚度梯度。
+
+```python
+import numpy as np
+import sRCWA
+from sRCWA.spectrum import converge
+
+cells = np.tile(np.eye(6, dtype=complex), (1, 2, 1, 1))
+cells[0, 0, :3, :3] *= 4
+layer = dict(constitutive=cells, thickness_um=.27, x_boundaries=[-.5, -.1, .5])
+
+def evaluate(m):
+    result = sRCWA.DifferentiableRCWA([layer], Wavelength=.7, Orders=(m, 0))
+    obj = result.orderObjective((1, 0), Objective="T", Polarization="s")
+    slope = obj["gradient"]["thickness_um"][0]
+    return {"eta": obj["value"], "scaled_slope": layer["thickness_um"] * slope}
+
+report = converge(evaluate, [3, 5, 9, 13, 17, 25, 33, 41],
+                  atol=1e-6, rtol=.01, stable_steps=2, stop_on_convergence=False)
+print(report["converged"], report["level"], report["values"])
+```
+
+双精度下，本例在 M=3 和 5 时梯度符号相反，到 M=41 时两项均通过所设窗口。
+这个结论只适用于所列算例和容差。中心差分验证固定离散系统上的导数，阶数扫描检查
+观测量的数值稳定性。两者都不能给出连续问题的严格误差界。
 
 ### 迭代优化接口的性能路径
 
@@ -1021,7 +1038,7 @@ print(objective["value"], objective["gradient"]["thickness_um"])
   外介质和谐波阶数固定；色散或光轴旋转参数可在外部对本构梯度应用链式法则。
 - 不改变 `Simulation.setMaterial` 的材料契约；普通近场、热辐射、PEC/PMC、模态和
   PWEM 接口尚未接入这个磁电耦合后端。
-- 使用现有 CPU/MKL 计算，保存反向图会增加内存，不使用 GPU，也不是 PyTorch 的自动计算图。
+- 使用现有 CPU/MKL 计算，保存反向图会增加内存，也不是 PyTorch 的自动计算图。
   大网格、高阶和优化前需实际测量内存与耗时。
 - 精确外端口 Rayleigh 截止、奇异法向本构枢轴或奇异散射线性系统会报错。
   不添加人工损耗或本征梯度展宽。改变 `MinimumDoublings` 可检查纵向传播误差；
@@ -1033,4 +1050,4 @@ print(objective["value"], objective["gradient"]["thickness_um"])
 可运行示例：
 `python nonreciprocal_case/examples/run_differentiable_bianisotropic_design.py`。
 它用原生 `vjp` 联合优化磁电耦合参数和层厚，先用中心差分验证参数链式梯度，
-再执行 100 步优化；图片保存到配置的 `nonreciprocal_case/images/`。
+再执行 100 步优化。图片保存到项目的 `nonreciprocal_case/images/`。

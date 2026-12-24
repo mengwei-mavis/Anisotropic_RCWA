@@ -28,14 +28,13 @@ FFTW 调用集中在 `fourier.cpp`，稠密 LAPACK/BLAS 在 `matrix.cpp`，
 
 Python 前端入口负责组织调用，输入规范化和独立处理阶段放在模块私有函数中：
 
-- `__init__.py`：维护公开入口表，首次访问时导入所属模块并缓存原对象；不初始化数值后端。
+- `__init__.py` 维护版本号和公开入口。首次访问建模、冻结栈、自动微分或理想导体边界时按需加载并缓存原生对象。仅导入包不会初始化数值后端。
 - `runtime.py`：配置、路径与原生扩展加载。专业模块调用 `loadBackend()`，不反向依赖包顶层的后端变量。
-- `simulation.py`：RCWA 建模、冻结栈、自动微分与理想导体边界；PML 由材料建模接口处理。
 - `workflow.py`：检查点、材料来源与磁盘/稀疏矩阵；`spectrum.py` 和 `analysis.py` 分别负责光谱后处理、场投影与复根分析。
 - `gds.py`：`_ImportOptions` 规范化几何选项；快照读取、解码、单元选择、层级遍历和几何输出分别处理。层级遍历保留源文件顺序与资源限制。
 - `unit_cell.py`：`_shape_2d` 准备形状边界和局部坐标采样器；`UnitCell2D.sample()` 遍历周期副本并应用材料。形状准备不调用用户的材料函数。
 - 单胞预览和 PWEM 绘图共用 `unit_cell.py` 内的私有 `_save_figure`；不依赖额外绘图辅助文件。Matplotlib 在绘图方法内导入。
-- `modes.py`：`_resonance_inputs` 校验扫描输入，`_resonance_problem` 准备或复用问题对象，`resonanceBands()` 调用后端并包装结果。
+- `modes.py` 统一处理倒空间路径和标签。`guidedSlabBands()` 求均匀板导模，`metasurfaceBands()` 准备或复用出射问题并包装复频结果。
 
 ### 前端数据与执行边界
 
@@ -84,6 +83,8 @@ GDSII 导入功能另需可选依赖 gdstk。
 cmake --preset release
 cmake --build --preset release --parallel 4
 ctest --preset release
+& $env:RCWA_PYTHON_EXECUTABLE -B -c "import sRCWA as s; print(s.new().spectrum([1.0], ['TE']))"
+& $env:RCWA_PYTHON_EXECUTABLE -B -m unittest discover -s tests -p "test_*.py"
 ```
 
 | CTest 目标 | 覆盖范围 |
@@ -91,8 +92,7 @@ ctest --preset release
 | `rcwaTests` | 散射、场、材料、导体、激励、冻结栈与模态 |
 | `rcwaKernelTests` | 数值内核与 PWEM |
 
-当前只注册以上两个原生目标；已经删除的 Python 测试文件不注册到 CTest，
-避免发现零个测试却报告通过。测试固定 BLAS/OMP 单线程。
+CTest 注册上述两个原生目标，固定 BLAS/OMP 单线程。Python 命令单独验证扩展加载、一次透射求解，以及分段纹理在默认轴和指定轴上的 Fourier 矩阵。
 启用测试构建时，Python 扩展同时启用 GIL 引用计数检查。
 
 只运行原生测试：
@@ -101,9 +101,10 @@ ctest --preset release
 ctest --test-dir build --output-on-failure -L native
 ```
 
-单精度使用独立构建目录，设置 `RCWA_SINGLE_PRECISION=ON`，构建
-`rcwaKernelTests` 后运行 `ctest -L kernels`。集成测试仍包含双精度容差。
+求解器仅支持 IEEE 754 双精度。C++ 的 `Real` 和 `Complex` 分别为
+`double` 和 `std::complex<double>`，对应 NumPy 的 `float64` 和 `complex128`。
+单独运行数值内核测试可执行 `ctest --test-dir build --output-on-failure -L kernels`。
 
-Linux 构建和单精度内核检查见
+Linux 的 Release 和 Debug 构建及测试见
 [GitHub Actions 配置](../.github/workflows/ci.yml)。依赖由工作流安装，
 CMake 不自动下载源码。打包和构建选项见[工作流 API](workflow_api.md#构建与验证)。

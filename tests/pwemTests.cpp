@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "rcwa/pwem.hpp"
+#include "rcwa/bands.hpp"
 #include "rcwa/fourier.hpp"
 
 #include <algorithm>
@@ -10,8 +11,8 @@
 namespace {
 using namespace rcwa;
 
-Real accuracy() {
-    return sizeof(Real) == sizeof(float) ? Real{2e-3} : Real{1e-8};
+constexpr Real accuracy() {
+    return 1e-8;
 }
 
 Real bilayerDiscriminant(Real k0) {
@@ -90,6 +91,29 @@ TEST_CASE("PWE homogeneous dispersion in 1D 2D 3D", "[pwem]") {
             }
         }
     }
+}
+
+TEST_CASE("PWE uses the crystal reciprocal basis for closed paths", "[pwem][bands]") {
+    const std::vector<std::vector<Real>> lattice{{2,0,0},{1,3,0},{1,-1,4}};
+    const PwemCrystal crystal({4}, {1,1,1}, {}, {0,0,0}, lattice);
+    const auto dual = crystal.reciprocalVectors();
+    REQUIRE(dual.size() == 3);
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(dual[i].size() == 3);
+        for (int j = 0; j < 3; ++j) {
+            Real product = 0;
+            for (int d = 0; d < 3; ++d) product += dual[i][d]*lattice[j][d];
+            REQUIRE(std::abs(product - (i == j ? twoPi : Real{0})) < accuracy());
+        }
+    }
+    const auto path = reciprocalPath({{0,0,0},{0,0,.5},{0,0,0}}, 2, dual);
+    const auto bands = crystal.solvePath(path.points, path.distance.size(), PwemPolarization::Vector);
+    REQUIRE(bands.pointCount == 5);
+    REQUIRE(bands.bandCount == 2);
+    REQUIRE(std::abs(path.distance.back() - twoPi/4) < accuracy());
+    REQUIRE(std::abs(bands.k0[4] - twoPi/16) < accuracy());
+    REQUIRE(bands.k0.front() == bands.k0[8]);
+    REQUIRE(bands.k0[1] == bands.k0[9]);
 }
 
 TEST_CASE("PWE zero modes and unsupported boundaries", "[pwem]") {
@@ -406,6 +430,38 @@ TEST_CASE("PWE vector fields retain normalized acoustic modes at Gamma", "[pwem]
             for (std::size_t axis = 0; axis < 3; ++axis) normSquared += std::norm(modes(axis, b));
             REQUIRE(std::abs(normSquared - 1) < accuracy());
             REQUIRE(std::abs(modes(2, b)) < accuracy());
+        }
+    }
+}
+
+TEST_CASE("PWE separable sampling matches direct multi-axis Fourier sums", "[pwem]") {
+    for (int dim : {2, 3}) {
+        const std::vector<int> shape(dim,5), orders(dim,1);
+        PwemCrystal crystal(std::vector<Real>(dim==2 ? 25 : 125, 2), shape, std::vector<Real>(dim,1), orders);
+        for (auto pol : {PwemPolarization::TE, PwemPolarization::Vector}) {
+            if (dim==3 && pol==PwemPolarization::TE) continue;
+            const std::size_t components = pol==PwemPolarization::Vector ? 3 : 1;
+            Matrix modes(components*crystal.planeWaveCount(), 3);
+            for (std::size_t i=0; i<modes.size(); ++i)
+                modes.data()[i] = Complex{Real(i%11), Real(i%7)} / Real{20};
+            std::vector<Real> k(dim,Real{.17}), points(3*dim,Real{-.21});
+            points[1]=Real{.35};
+            points[dim]=Real{1.3};
+            for (bool periodic : {false,true}) {
+                auto fields = crystal.sampleModes(k,modes,points,pol,periodic);
+                Matrix expected(3*components, modes.cols());
+                for (int p=0; p<3; ++p) for (std::size_t g=0; g<crystal.planeWaveCount(); ++g) {
+                    Real phase{};
+                    std::size_t q=g;
+                    for (int a=dim-1; a>=0; --a,q/=3)
+                        phase += (Real(q%3)-1+(periodic ? 0 : k[a])) * points[p*dim+a];
+                    const Complex weight=std::exp(Complex{0,twoPi*phase});
+                    for (std::size_t c=0; c<components; ++c)
+                        for (std::size_t b=0; b<modes.cols(); ++b)
+                            expected(p*components+c,b) += weight*modes(g*components+c,b);
+                }
+                REQUIRE(maxAbs(fields-expected) < accuracy());
+            }
         }
     }
 }

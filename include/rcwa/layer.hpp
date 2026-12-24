@@ -94,9 +94,6 @@ struct TransverseSymmetryTransform {
     std::size_t harmonicCount, std::size_t harmonic, std::size_t column,
     const std::array<Complex, 4>& target);
 [[nodiscard]] const std::vector<Complex>& propagationPhase(const LayerModes& modes);
-[[nodiscard]] Matrix propagationMatrixBlock(const LayerModes& modes,
-                                               std::size_t offset,
-                                               std::size_t count);
 [[nodiscard]] LayerModes layerModesWithThickness(
     const LayerModes& modalBasisSource,
     Real thicknessUm,

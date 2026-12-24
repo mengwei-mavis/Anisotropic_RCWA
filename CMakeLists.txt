@@ -16,15 +16,12 @@ option(
     RCWA_ENABLE_PYTHON_BINDINGS
     "Build Python extension bindings (defaults to ON only for a top-level build)"
     ${_top_level})
-option(RCWA_SINGLE_PRECISION "Build the solver with float/complex-float arithmetic" OFF)
 option(RCWA_ENABLE_IPO "Enable interprocedural optimization for release builds when available" ON)
 option(RCWA_ENABLE_WARNINGS "Enable compiler warnings for project implementation targets" ${_top_level})
 option(
     RCWA_BUILD_TESTING
     "Build RCWA tests (defaults to ON only for a top-level build)"
     ${_top_level})
-set(RCWA_REQUIRE_FFTW ON)
-
 rcwa_add_mkl()
 rcwa_add_fftw()
 if(RCWA_BUILD_TESTING)
@@ -78,7 +75,7 @@ rcwa_enable_warnings(rcwa)
 file(GLOB _cache_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/rcwa/*.hpp")
 set(_cache_inputs ${RCWA_SOURCES} ${_cache_headers}
     "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps.cmake")
-set(_cache_signature "${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${CMAKE_CXX_FLAGS}:${CMAKE_CXX_FLAGS_RELEASE}:${RCWA_SINGLE_PRECISION}")
+set(_cache_signature "${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${CMAKE_CXX_FLAGS}:${CMAKE_CXX_FLAGS_RELEASE}")
 foreach(_cache_input IN LISTS _cache_inputs)
     get_filename_component(_cache_input "${_cache_input}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_cache_input}")
@@ -162,15 +159,8 @@ function(rcwa_add_test_with_runtime test_name target_name)
         TIMEOUT 300)
 endfunction()
 
-if(RCWA_SINGLE_PRECISION)
-    target_compile_definitions(rcwa PUBLIC RCWA_SINGLE_PRECISION=1)
-endif()
-
 if(RCWA_HAS_LAPACKE)
-    target_compile_definitions(rcwa PUBLIC RCWA_HAS_LAPACKE=1)
-    if(NOT RCWA_SINGLE_PRECISION)
-        target_compile_definitions(rcwa PRIVATE LAPACK_COMPLEX_STRUCTURE=1)
-    endif()
+    target_compile_definitions(rcwa PUBLIC RCWA_HAS_LAPACKE=1 PRIVATE LAPACK_COMPLEX_STRUCTURE=1)
     target_link_libraries(rcwa PRIVATE ${RCWA_LAPACKE_TARGET})
 else()
     message(FATAL_ERROR "RCWA: LAPACKE/BLAS/LAPACK backend is required")
@@ -234,6 +224,18 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
     rcwa_enable_warnings(rcwa_cpp)
     target_link_libraries(rcwa_cpp PRIVATE rcwa Python3::NumPy)
     set(_python_dir "${CMAKE_CURRENT_BINARY_DIR}/python")
+    if(WIN32)
+        # MinGW truncates the output before LTO. Keep the importable .pyd
+        # intact until the linker and pybind11's strip step have finished.
+        set(_published_module "${_python_dir}/$<TARGET_FILE_NAME:rcwa_cpp>")
+        set(_python_dir "${_python_dir}/.link")
+        add_custom_command(TARGET rcwa_cpp POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:rcwa_cpp>" "${_published_module}.tmp"
+            COMMAND "${CMAKE_COMMAND}" -E rename "${_published_module}.tmp" "${_published_module}"
+            VERBATIM)
+        set_property(TARGET rcwa_cpp APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+            "${_published_module}" "${_published_module}.tmp")
+    endif()
     set_target_properties(rcwa_cpp PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${_python_dir}"
         RUNTIME_OUTPUT_DIRECTORY "${_python_dir}"
@@ -248,6 +250,13 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
 
     if(RCWA_BUILD_TESTING)
         target_compile_definitions(rcwa_cpp PRIVATE PYBIND11_ASSERT_GIL_HELD_INCREF_DECREF)
+        rcwa_add_test_with_runtime(rcwaPythonTests Python3::Interpreter
+            -B -m unittest discover -s tests -p "test_*.py")
+        set_tests_properties(rcwaPythonTests PROPERTIES
+            LABELS "python"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_property(TEST rcwaPythonTests APPEND PROPERTY ENVIRONMENT
+            "RCWA_EXTENSION=${CMAKE_CURRENT_BINARY_DIR}/python")
     endif()
 
     install(TARGETS rcwa_cpp
@@ -255,19 +264,15 @@ if(RCWA_ENABLE_PYTHON_BINDINGS)
         RUNTIME DESTINATION sRCWA
         ARCHIVE DESTINATION sRCWA
     )
-    string(JSON _package_config SET "${_rcwa_config_json}" paths rcwa_materials_dir "\"materials\"")
-    string(JSON _package_config SET "${_package_config}" paths rcwa_public_data_dir "\"public_data\"")
-    foreach(_source_path rcwa_build_dir rcwa_extension_dir
+    string(JSON _package_config SET "${_rcwa_config_json}" paths rcwa_materials "\"materials\"")
+    foreach(_source_path rcwa_build rcwa_extension rcwa_dist
             fetchcontent_source_dir_fftw3 fetchcontent_source_dir_catch2)
         string(JSON _package_config SET "${_package_config}" paths ${_source_path} null)
     endforeach()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" CONTENT "${_package_config}\n")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/package/config.json" DESTINATION sRCWA)
-    install(DIRECTORY "${RCWA_MATERIALS_DIR}/"
+    install(DIRECTORY "${RCWA_MATERIALS}/"
         DESTINATION sRCWA/materials
-        FILES_MATCHING PATTERN "*.txt")
-    install(DIRECTORY "${RCWA_PUBLIC_DATA_DIR}/"
-        DESTINATION sRCWA/public_data
         FILES_MATCHING PATTERN "*.txt")
 
 endif()

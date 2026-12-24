@@ -9,6 +9,33 @@
 
 namespace rcwa {
 
+namespace detail {
+std::pair<std::vector<Real>, std::vector<Real>> gaussLegendre(int order) {
+    if (order < 1) throw std::invalid_argument("Gauss order must be positive");
+    std::vector<Real> nodes(order), weights(order);
+    for (int i=0; i<(order+1)/2; ++i) {
+        Real root=std::cos(pi*(i+Real{.75})/(order+Real{.5}));
+        Real derivative{};
+        for (int iteration=0; iteration<32; ++iteration) {
+            Real p0=1, p1=root;
+            for (int j=2; j<=order; ++j) {
+                const Real next=((2*j-1)*root*p1-(j-1)*p0)/j;
+                p0=p1; p1=next;
+            }
+            derivative=order*(root*p1-p0)/(root*root-1);
+            const Real change=p1/derivative;
+            root-=change;
+            if (std::abs(change)<Real{8}*std::numeric_limits<Real>::epsilon()) break;
+            if (iteration==31) throw std::runtime_error("Gauss-Legendre quadrature did not converge");
+        }
+        const Real weight=Real{2}/((Real{1}-root*root)*derivative*derivative);
+        nodes[i]=-root; nodes[order-1-i]=root;
+        weights[i]=weights[order-1-i]=weight;
+    }
+    return {std::move(nodes),std::move(weights)};
+}
+}
+
 std::array<Complex, 4> physicalPlaneWaveTangentialState(Complex kx,
                                                             Complex ky,
                                                             Complex kz,
@@ -175,13 +202,12 @@ Real transmittedPower(Complex incidentAdmittance, const IsotropicPortState& port
         ? outgoing / incoming * std::norm(amplitude) : Real{0};
 }
 
-// Each film is a two-port in one common real reference admittance. Scaling
-// its characteristic entries by exp(i*delta) keeps thick passive films bounded.
-// sin(delta)/q is evaluated through its analytic limit near q=0.
-std::pair<Complex, Complex> filmScattering(const IsotropicFilm& film,
-                                          Complex transverseSquared,
-                                          Real k0, Real reference,
-                                          Polarization polarization) {
+struct FilmPhase {
+    Complex phase, cosine, sineOverQ;
+};
+
+// Scaling by exp(i*delta) keeps thick passive films bounded.
+FilmPhase filmPhase(const IsotropicFilm& film, Complex transverseSquared, Real k0) {
     const Complex q = outgoingSqrt(film.epsilon*film.mu - transverseSquared);
     const Real distance = k0*film.thicknessUm;
     const Complex delta = q*distance;
@@ -194,24 +220,69 @@ std::pair<Complex, Complex> filmScattering(const IsotropicFilm& film,
     } else {
         sineOverQ = (phase*phase - Complex{1})/(Real{2}*iu*q);
     }
-    // The normal-incidence limit also exists at exactly epsilon=0 or mu=0.
-    const auto transverseRatio = [&](Complex material) {
-        return transverseSquared == Complex{} ? Complex{} :
-            checkedRatio(transverseSquared, material, "film transverse constitutive ratio");
-    };
-    Complex electric, magnetic;
-    if (polarization == Polarization::TE) {
-        electric = film.mu;
-        magnetic = film.epsilon - transverseRatio(film.mu);
-    } else {
-        electric = film.mu - transverseRatio(film.epsilon);
-        magnetic = film.epsilon;
+    return {phase, cosine, sineOverQ};
+}
+
+struct FilmChannel {
+    IsotropicPortState substrate;
+    Complex yi;
+    Real reference;
+    Complex reflection, transmission;
+
+    FilmChannel(IsotropicPortState port, Complex admittance)
+        : substrate(port), yi(admittance), reference(std::abs(yi)) {
+        // Match incident admittance even at very small Y. Keep the E/H
+        // pair coefficient so TM stays finite at an exit cutoff.
+        requirePositive(reference, "film reference admittance");
+        const Complex electric = reference * substrate.electric;
+        const Complex sum = electric + substrate.magnetic;
+        reflection = checkedRatio(electric-substrate.magnetic, sum, "film exit reflection");
+        transmission = checkedRatio(Real{2}*reference, sum, "film exit transmission");
     }
-    const Complex b = -iu*reference*electric*sineOverQ;
-    const Complex c = -iu*magnetic*sineOverQ/reference;
-    const Complex denominator = Real{2}*cosine + b + c;
-    return {checkedRatio(b-c, denominator, "film reflection"),
-            checkedRatio(Real{2}*phase, denominator, "film transmission")};
+
+    void append(const FilmPhase& propagation, Complex electric, Complex magnetic) {
+        const auto& [phase, cosine, sineOverQ] = propagation;
+        const Complex b = -iu*reference*electric*sineOverQ;
+        const Complex c = -iu*magnetic*sineOverQ/reference;
+        const Complex sum = Real{2}*cosine + b + c;
+        const Complex r = checkedRatio(b-c, sum, "film reflection");
+        const Complex t = checkedRatio(Real{2}*phase, sum, "film transmission");
+        const Complex denominator = Complex{1} - r*reflection;
+        transmission = checkedRatio(t*transmission, denominator, "film cascade transmission");
+        reflection = r + checkedRatio(t*t*reflection, denominator, "film cascade reflection");
+    }
+
+    FresnelAmplitudes finish() {
+        const Complex entrance = yi/reference;
+        const Complex entranceSum = entrance + Complex{1};
+        const Complex r = checkedRatio(entrance-Complex{1}, entranceSum, "film entrance reflection");
+        const Complex t = checkedRatio(Real{2}*entrance, entranceSum, "film entrance transmission");
+        const Complex reverseT = checkedRatio(Complex{2}, entranceSum, "film entrance reverse transmission");
+        const Complex denominator = Complex{1} + r*reflection;
+        transmission = checkedRatio(t*transmission, denominator, "film stack transmission");
+        reflection = r + checkedRatio(reverseT*t*reflection, denominator, "film stack reflection");
+
+        return {reflection, substrate.electric * transmission, std::norm(reflection),
+                transmittedPower(yi, substrate, transmission)};
+    }
+};
+
+template<class Append>
+void cascadeFilms(const std::vector<IsotropicFilm>& films, Complex transverseSquared,
+                  Real wavelengthUm, Append append) {
+    const Real k0 = twoPi / wavelengthUm;
+    for (auto film = films.rbegin(); film != films.rend(); ++film) {
+        requireFinite(film->epsilon, "film epsilon");
+        requireFinite(film->mu, "film mu");
+        if (film->thicknessUm < Real{0} || !std::isfinite(film->thicknessUm))
+            throw std::invalid_argument("film thickness must be finite and non-negative");
+        if (film->thicknessUm == 0) continue;
+        const auto ratio = [&](Complex material) {
+            return transverseSquared == Complex{} ? Complex{} :
+                checkedRatio(transverseSquared, material, "film transverse constitutive ratio");
+        };
+        append(filmPhase(*film, transverseSquared, k0), *film, ratio);
+    }
 }
 
 }
@@ -247,12 +318,12 @@ Complex validatedIncidentIndex(const Material& superstrate, Real wavelengthUm) {
         throw std::invalid_argument(
             "incident superstrate must be an isotropic scalar material");
     }
+    return detail::validatedScalarIncidentIndex(epsilonScalar, muScalar);
+}
+
+Complex detail::validatedScalarIncidentIndex(Complex epsilonScalar, Complex muScalar) {
     const Real materialScale = std::max({Real{1}, std::abs(epsilonScalar), std::abs(muScalar)});
-#ifdef RCWA_SINGLE_PRECISION
-    const Real lossTolerance = Real{1e-5f};
-#else
     const Real lossTolerance = Real{1e-12};
-#endif
     if (std::abs(std::imag(epsilonScalar)) > lossTolerance * materialScale ||
         std::abs(std::imag(muScalar)) > lossTolerance * materialScale) {
         throw std::invalid_argument(
@@ -319,40 +390,34 @@ FresnelAmplitudes isotropicFilmStack(Complex superstrateEpsilon,
     const auto substrate = isotropicPortState(
         substrateEpsilon, substrateMu, kxNormalized, kyNormalized, polarization);
     const Complex yi = polarization == Polarization::TE ? incident.teAdmittance : incident.tmAdmittance;
-    // Match the incident admittance scale. An absolute floor makes the
-    // artificial entrance and exit nearly perfect mirrors at small Y and
-    // loses even the transparent-interface limit through cancellation.
-    const Real reference = std::abs(yi);
-    requirePositive(reference, "film reference admittance");
-    const Complex exitElectric = reference * substrate.electric;
-    const Complex exitSum = exitElectric + substrate.magnetic;
-    const Complex entrance = yi/reference;
-    Complex reflection = checkedRatio(exitElectric-substrate.magnetic, exitSum, "film exit reflection");
-    // Carry the coefficient of the E/H pair, not its electric component.
-    // The latter vanishes for TM at cutoff while H remains finite.
-    Complex transmission = checkedRatio(Real{2}*reference, exitSum, "film exit transmission");
-    const Complex transverseSquared = kxNormalized*kxNormalized + kyNormalized*kyNormalized;
-    for (auto film = films.rbegin(); film != films.rend(); ++film) {
-        requireFinite(film->epsilon, "film epsilon");
-        requireFinite(film->mu, "film mu");
-        if (film->thicknessUm < Real{0} || !std::isfinite(film->thicknessUm))
-            throw std::invalid_argument("film thickness must be finite and non-negative");
-        if (film->thicknessUm == 0) continue;
-        const auto [r, t] = filmScattering(*film, transverseSquared, twoPi/wavelengthUm, reference, polarization);
-        const Complex denominator = Complex{1} - r*reflection;
-        transmission = checkedRatio(t*transmission, denominator, "film cascade transmission");
-        reflection = r + checkedRatio(t*t*reflection, denominator, "film cascade reflection");
+    FilmChannel channel(substrate, yi);
+    const Complex transverse = kxNormalized*kxNormalized + kyNormalized*kyNormalized;
+    if (polarization == Polarization::TE) {
+        cascadeFilms(films, transverse, wavelengthUm, [&](const auto& phase, const auto& f, auto ratio) {
+            channel.append(phase, f.mu, f.epsilon - ratio(f.mu));
+        });
+    } else {
+        cascadeFilms(films, transverse, wavelengthUm, [&](const auto& phase, const auto& f, auto ratio) {
+            channel.append(phase, f.mu - ratio(f.epsilon), f.epsilon);
+        });
     }
-    const Complex entranceSum = entrance + Complex{1};
-    const Complex r = checkedRatio(entrance-Complex{1}, entranceSum, "film entrance reflection");
-    const Complex t = checkedRatio(Real{2}*entrance, entranceSum, "film entrance transmission");
-    const Complex reverseT = checkedRatio(Complex{2}, entranceSum, "film entrance reverse transmission");
-    const Complex denominator = Complex{1} + r*reflection;
-    transmission = checkedRatio(t*transmission, denominator, "film stack transmission");
-    reflection = r + checkedRatio(reverseT*t*reflection, denominator, "film stack reflection");
+    return channel.finish();
+}
 
-    return {reflection, substrate.electric * transmission, std::norm(reflection),
-            transmittedPower(yi, substrate, transmission)};
+std::array<FresnelAmplitudes, 2> detail::isotropicFilmChannels(
+    Complex topEpsilon, Complex topMu, Complex bottomEpsilon, Complex bottomMu,
+    const std::vector<IsotropicFilm>& films, Complex kx, Complex ky, Real wavelengthUm) {
+    requirePositive(wavelengthUm, "wavelength");
+    const auto incident = isotropicWaveProperties(topEpsilon, topMu, kx, ky);
+    FilmChannel te(isotropicPortState(bottomEpsilon, bottomMu, kx, ky, Polarization::TE),
+                   incident.teAdmittance);
+    FilmChannel tm(isotropicPortState(bottomEpsilon, bottomMu, kx, ky, Polarization::TM),
+                   incident.tmAdmittance);
+    cascadeFilms(films, kx*kx + ky*ky, wavelengthUm, [&](const auto& phase, const auto& f, auto ratio) {
+        te.append(phase, f.mu, f.epsilon - ratio(f.mu));
+        tm.append(phase, f.mu - ratio(f.epsilon), f.epsilon);
+    });
+    return {te.finish(), tm.finish()};
 }
 
 Complex outgoingSqrt(Complex qSquared) {

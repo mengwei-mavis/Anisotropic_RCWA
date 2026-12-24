@@ -12,6 +12,7 @@ import operator
 import numpy as np
 
 from .unit_cell import _save_figure
+from .modes import _band_path
 
 from .runtime import loadBackend as _load_backend
 
@@ -76,11 +77,12 @@ class BandResult:
     normalization_length: float
     polarization: str
     lattice_vectors: np.ndarray
+    reciprocal_vectors: np.ndarray
 
     @property
     def cartesian_kpoints(self):
         """float64[Nk,D], Cartesian wavevectors in rad/length."""
-        return self.kpoints @ (2 * np.pi * np.linalg.inv(self.lattice_vectors).T)
+        return self.kpoints @ self.reciprocal_vectors
 
     @property
     def normalized_kpoints(self):
@@ -210,10 +212,11 @@ class BerryResult:
     polarization: str
     band: int
     minimum_gap: float
+    reciprocal_vectors: np.ndarray
 
     @property
     def normalized_kpoints(self):
-        return self.kpoints @ (self.normalization_length*np.linalg.inv(self.lattice_vectors).T)
+        return self.kpoints @ self.reciprocal_vectors * (self.normalization_length / (2*np.pi))
 
     @property
     def curvature(self):
@@ -251,7 +254,7 @@ class BerryResult:
                              vmin=clim[0], vmax=clim[1], **kwargs)
         if colorbar:
             ax.figure.colorbar(plot, ax=ax, label=r"Berry curvature $\Omega_q$")
-        reciprocal = self.normalization_length*np.linalg.inv(self.lattice_vectors).T
+        reciprocal = self.reciprocal_vectors * (self.normalization_length / (2*np.pi))
         for label, point in (points or {}).items():
             ax.annotate(label, np.asarray(point)@reciprocal, xytext=(7, 7), textcoords="offset points")
         ax.set(aspect="equal", xlabel=r"$k_x a/(2\pi)$", ylabel=r"$k_y a/(2\pi)$")
@@ -343,7 +346,7 @@ class PWEM:
         self.normalization_length = inputs.normalization_length
         self._native = _backend.PwemCrystal(
             inputs.epsilon, (), inputs.orders, inputs.lattice_vectors.tolist())
-        self.reciprocal_vectors = 2 * np.pi * np.linalg.inv(self.lattice_vectors).T
+        self.reciprocal_vectors = np.asarray(self._native.reciprocal_vectors)
 
     @property
     def dimension(self):
@@ -422,17 +425,7 @@ class PWEM:
         axes = [np.linspace(lo, hi, n+1) for (lo, hi), n in zip(bounds, sizes)]
         points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
         return BerryResult(points, flux, self.lattice_vectors.copy(), self.normalization_length,
-                           polarization, index, gap)
-
-    def _band_path(self, vertices, points_per_segment, labels):
-        points, distance, indices = reciprocal_path(
-            vertices, points_per_segment, reciprocal_vectors=self.reciprocal_vectors)
-        if points.shape[1] != self.dimension:
-            raise ValueError("path dimension must match the crystal")
-        labels = tuple(str(i) for i in range(len(indices))) if labels is None else tuple(labels)
-        if len(labels) != len(indices):
-            raise ValueError("labels must match the path vertices")
-        return points, distance, indices, labels
+                           polarization, index, gap, self.reciprocal_vectors.copy())
 
     def bands(self, vertices, *, points_per_segment=20, polarization,
               num_bands=8, labels=None, inverse_rule="fourier"):
@@ -443,10 +436,13 @@ class PWEM:
         frequencies() have shape (Nk,Nb). num_bands=None returns
         all retained bands. See BandResult for units and plotting options.
         """
-        points, distance, indices, labels = self._band_path(vertices, points_per_segment, labels)
-        k0 = self._native.solve_path(points, polarization, self._bands(num_bands), inverse_rule)
+        vertices, labels = _band_path(vertices, labels, self.dimension)
+        k0, (points, distance, indices) = self._native.bands(
+            vertices, operator.index(points_per_segment), polarization,
+            self._bands(num_bands), inverse_rule)
         return BandResult(points, k0, distance, indices, labels, self.periods,
-                          self.normalization_length, polarization, self.lattice_vectors.copy())
+                          self.normalization_length, polarization, self.lattice_vectors.copy(),
+                          self.reciprocal_vectors.copy())
 
 
 def sample_1d_layers(period, boundaries, epsilons, *, resolution=512):

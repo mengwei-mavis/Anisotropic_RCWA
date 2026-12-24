@@ -14,7 +14,8 @@ import numpy as np
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root))
 import sRCWA
 from sRCWA.spectrum import solveFr, summarizeFr
 
@@ -90,7 +91,7 @@ paper_emission_peak_um = 15.98
 paper_emission_peak = 0.998
 paper_eta_at_emission_lower_bound = 0.935
 
-plot_path = sRCWA.configPath("rcwa_images_dir") / "wu_2022_wide_angle_si_wsm_ag_fig2.png"
+plot_path = root / "nonreciprocal_case/images/wu_2022_wide_angle_si_wsm_ag_fig2.png"
 figure_size = (8.0, 8.6)
 figure_dpi = 240
 show_plot = True
