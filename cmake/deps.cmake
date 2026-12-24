@@ -89,8 +89,9 @@ function(rcwa_add_mkl)
         HINTS ${_rcwa_mkl_roots}
         PATH_SUFFIXES include
     )
+    # Linux MKL wheels ship the versioned runtime without a libmkl_rt.so symlink.
     find_library(MKL_RT_LIBRARY
-        NAMES mkl_rt
+        NAMES mkl_rt libmkl_rt.so.3 libmkl_rt.so.2
         HINTS ${_rcwa_mkl_roots}
         PATH_SUFFIXES lib lib/intel64
     )
